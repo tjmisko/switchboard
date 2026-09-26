@@ -8,11 +8,21 @@ use std::str::FromStr;
 pub struct Process {
     pub name: String,
     pub pid: i32,
+    pub ppid: i32,
     pub tty: i32,
     pub harness: Harness,
     pub cwd: Option<PathBuf>,
     pub state: procfs::process::ProcState,
     pub starttime: u64,
+}
+
+impl Process {
+    pub fn process_key(&self) -> ProcessKey {
+        ProcessKey {
+            pid: self.pid,
+            starttime: self.starttime,
+        }
+    }
 }
 
 #[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
@@ -42,6 +52,7 @@ pub async fn poll_processes(tx: tokio::sync::mpsc::Sender<Event>) {
                 Some(Process {
                     name: stat.comm,
                     pid: stat.pid,
+                    ppid: stat.ppid,
                     tty: stat.tty_nr,
                     harness,
                     cwd: prc.cwd().ok(),
@@ -53,9 +64,9 @@ pub async fn poll_processes(tx: tokio::sync::mpsc::Sender<Event>) {
 
         let mut new_process_set = HashSet::with_capacity(processes.len());
 
-        // Two sets: new processes are detected when no old_process exists
-        // with the key, and old processes detected when there are left-over
-        // keys in the old set.
+        // Two sets:
+        // - new processes detected when no old process found in old_process_set
+        // - old processes detected when left-over keys exist in the old_process_set
         for p in processes {
             let p_key = ProcessKey {
                 pid: p.pid,
@@ -64,14 +75,14 @@ pub async fn poll_processes(tx: tokio::sync::mpsc::Sender<Event>) {
             new_process_set.insert(p_key);
             if !old_process_set.remove(&p_key) {
                 // new process detected (nothing matching in old set)
-                tx.send(Event::ProcessStart(p))
+                tx.send(Event::ProcessDetect(p))
                     .await
-                    .expect("Failed to send ProcessStart event");
+                    .expect("Failed to send ProcessDetect event");
             }
         }
 
-        for k in old_process_set.iter() {
-            tx.send(Event::ProcessDeath(*k))
+        for &k in old_process_set.iter() {
+            tx.send(Event::ProcessDeath(k))
                 .await
                 .expect("Failed to send ProcessDeath event");
         }

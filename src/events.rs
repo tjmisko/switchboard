@@ -3,7 +3,7 @@ use crate::process::ProcessKey;
 
 #[derive(Debug)]
 pub enum Event {
-    ProcessStart(Process),
+    ProcessDetect(Process),
     ProcessDeath(ProcessKey),
     WindowManagerEvent,
     HookEvent,

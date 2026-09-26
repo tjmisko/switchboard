@@ -1,12 +1,12 @@
-use crate::Process;
+use crate::Switchboard;
 use std::fmt::Write as _; // write!/writeln! into a String
 use std::io::Write; // write_all/flush on stdout
 
-pub fn print_board(board: &[Process]) {
+pub fn print_board(board: &Switchboard) {
     // Build the frame body in memory
     let mut body = String::new();
-    for (i, p) in board.iter().enumerate() {
-        writeln!(body, "{i}: {p:#?}\n").unwrap();
+    for (i, a) in board.agents.iter().enumerate() {
+        writeln!(body, "{i}: {a:?}\n").unwrap();
     }
 
     // Erase to EOL before every newline, including the
