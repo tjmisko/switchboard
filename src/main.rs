@@ -9,6 +9,9 @@ use process::{Process, poll_processes};
 mod events;
 use events::Event;
 
+mod wm;
+use wm::poll_window_manager;
+
 use crate::{process::ProcessKey, utils::print_board};
 
 struct Switchboard {
@@ -22,7 +25,7 @@ impl Switchboard {
 
     fn add(&mut self, process: Process) {
         self.agents.push(Agent {
-            title: "Placeholder".to_string(),
+            title: process.harness.process_name().to_string(),
             project: "Placeholder".to_string(),
             process,
         });
@@ -56,11 +59,4 @@ async fn main() {
             _ => todo!(),
         }
     }
-    // How to organize the program?
-    // State----board state:
-    //
-    // Sources:
-    // Process monitor
-    //   - Detect new processes
-    //   -
 }

@@ -1,18 +1,25 @@
 use crate::Event;
 use crate::Harness;
+use procfs::process::ProcState;
+use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::collections::HashSet;
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::time::Duration;
+use tokio::io::unix::AsyncFd;
+use tokio::sync::mpsc;
 
+/// Passive snapshot of one process read during a /proc scan.
+/// Just owns its data, no kernel handles or resources
 #[derive(Debug)]
 pub struct Process {
-    pub name: String,
     pub pid: i32,
     pub ppid: i32,
     pub tty: i32,
     pub harness: Harness,
     pub cwd: Option<PathBuf>,
-    pub state: procfs::process::ProcState,
+    pub state: ProcState,
     pub starttime: u64,
 }
 
@@ -25,69 +32,111 @@ impl Process {
     }
 }
 
+/// Identity of one process lifetime. PID alone does not distinguish
+/// a pid reused by a new process from one in continual use by the same
+/// process. (pid, starttime) is a minimal id to resolve the difference.
 #[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
 pub struct ProcessKey {
     pid: i32,
     starttime: u64,
 }
 
-// See [tty_nr()](#method.tty_nr) to get this value decoded into a (major, minor) tuple
-// pub tty_nr: i32,
-// The ID of the foreground process group of the controlling terminal of the process.
+/// Return a vector of harness-like processes.
+/// - Depends on matching harness comm name.
+///
+/// # Note
+///
+/// Per-process races can be caused by a process exiting
+/// between the directory listing and the stat read. If
+/// the race condition is encountered, the processes is skipped.
+fn scan_harnesses() -> Option<Vec<Process>> {
+    let all = procfs::process::all_processes().ok()?;
+    let mut out = Vec::new();
+    for entry in all {
+        let Ok(process) = entry else { continue };
+        let Ok(stat) = process.stat() else { continue };
+        let Ok(harness) = Harness::from_str(&stat.comm) else {
+            continue;
+        };
+        let Ok(state) = stat.state() else { continue };
+        if matches!(state, ProcState::Zombie | ProcState::Dead) {
+            continue;
+        }
+        out.push(Process {
+            pid: stat.pid,
+            ppid: stat.ppid,
+            tty: stat.tty_nr,
+            harness,
+            cwd: process.cwd().ok(),
+            state,
+            starttime: stat.starttime,
+        });
+    }
+    Some(out)
+}
 
-/// Polling-based provider of process start and stop events for
-/// processes associated with Harnesses.
-pub async fn poll_processes(tx: tokio::sync::mpsc::Sender<Event>) {
-    let mut old_process_set = HashSet::<ProcessKey>::new();
+fn read_starttime(pid: i32) -> Option<u64> {
+    procfs::process::Process::new(pid)
+        .ok()?
+        .stat()
+        .ok()
+        .map(|stat| stat.starttime)
+}
+
+/// Open a watch on the file using pidfd_open. When the pidfd
+/// becomes readable, the process is no longer alive.
+///
+/// # References
+/// - See `man 2 pidfd_open` for details.
+fn open_watch(key: ProcessKey) -> Option<AsyncFd<OwnedFd>> {
+    let pid = Pid::from_raw(key.pid)?;
+    let fd = pidfd_open(pid, PidfdFlags::NONBLOCK).ok()?;
+    // (starttime, pid) keys the process. Mismatch indicates
+    // a new process has replaced the one we were watching on this pid
+    if read_starttime(key.pid) != Some(key.starttime) {
+        return None;
+    }
+    // Register with tokio reactor. Registration failures
+    // remain outside of watched fds.
+    AsyncFd::new(fd).ok()
+}
+
+async fn watch_death(key: ProcessKey, pidfd: AsyncFd<OwnedFd>, deaths: mpsc::Sender<ProcessKey>) {
+    let _ = pidfd.readable().await;
+    let _ = deaths.send(key).await;
+}
+
+pub async fn poll_processes(tx: mpsc::Sender<Event>) {
+    let (deaths_tx, mut deaths_rx) = mpsc::channel::<ProcessKey>(64);
+    let mut watched = HashSet::<ProcessKey>::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(500));
+
     loop {
-        let processes: Vec<Process> = procfs::process::all_processes()
-            .expect("Can't read /proc")
-            .filter_map(|prc| {
-                let prc: procfs::process::Process = prc.ok()?;
-                let stat = prc.stat().ok()?;
-                let starttime = stat.starttime;
-                let harness = Harness::from_str(&stat.comm).ok()?;
-                let state = stat.state().ok()?;
+        tokio::select! {
+            _ = tick.tick() => {
+                let Some(processes) = scan_harnesses() else { continue };
+                for p in processes {
+                    let key = p.process_key();
+                    if watched.contains(&key) {
+                        continue;
+                    }
+                    let Some(pidfd) = open_watch(key) else { continue };
 
-                Some(Process {
-                    name: stat.comm,
-                    pid: stat.pid,
-                    ppid: stat.ppid,
-                    tty: stat.tty_nr,
-                    harness,
-                    cwd: prc.cwd().ok(),
-                    state,
-                    starttime,
-                })
-            })
-            .collect();
+                    // Insert before spawning: death event must not arrive before process entry.
+                    watched.insert(key);
+                    tokio::spawn(watch_death(key, pidfd, deaths_tx.clone()));
 
-        let mut new_process_set = HashSet::with_capacity(processes.len());
-
-        // Two sets:
-        // - new processes detected when no old process found in old_process_set
-        // - old processes detected when left-over keys exist in the old_process_set
-        for p in processes {
-            let p_key = ProcessKey {
-                pid: p.pid,
-                starttime: p.starttime,
-            };
-            new_process_set.insert(p_key);
-            if !old_process_set.remove(&p_key) {
-                // new process detected (nothing matching in old set)
-                tx.send(Event::ProcessDetect(p))
-                    .await
-                    .expect("Failed to send ProcessDetect event");
+                    if tx.send(Event::ProcessDetect(p)).await.is_err() {
+                        return;
+                    }
+                }
+            }
+            Some(key) = deaths_rx.recv() => {
+                watched.remove(&key);
+                if tx.send(Event::ProcessDeath(key)).await.is_err() {
+                    return;
+                }
             }
         }
-
-        for &k in old_process_set.iter() {
-            tx.send(Event::ProcessDeath(k))
-                .await
-                .expect("Failed to send ProcessDeath event");
-        }
-        old_process_set = new_process_set;
-        // poll all processes every 100 millis
-        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
     }
 }
