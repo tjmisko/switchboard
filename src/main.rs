@@ -1,3 +1,5 @@
+mod agents;
+
 mod harness;
 use harness::Harness;
 
@@ -9,39 +11,13 @@ use process::{Process, poll_processes};
 mod events;
 use events::Event;
 
+mod switchboard;
+use switchboard::Switchboard;
+
 mod wm;
 use wm::poll_window_manager;
 
 use crate::{process::ProcessKey, utils::print_board};
-
-struct Switchboard {
-    agents: Vec<Agent>,
-}
-
-impl Switchboard {
-    fn new() -> Self {
-        Self { agents: Vec::new() }
-    }
-
-    fn add(&mut self, process: Process) {
-        self.agents.push(Agent {
-            title: process.harness.process_name().to_string(),
-            project: "Placeholder".to_string(),
-            process,
-        });
-    }
-
-    fn remove(&mut self, p_key: ProcessKey) {
-        self.agents.retain(|a| a.process.process_key() != p_key)
-    }
-}
-
-#[derive(Debug)]
-struct Agent {
-    title: String,
-    project: String,
-    process: Process,
-}
 
 #[tokio::main]
 async fn main() {

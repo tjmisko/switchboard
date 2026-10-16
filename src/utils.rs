@@ -5,7 +5,7 @@ use std::io::Write; // write_all/flush on stdout
 pub fn print_board(board: &Switchboard) {
     // Build the frame body in memory
     let mut body = String::new();
-    for (i, a) in board.agents.iter().enumerate() {
+    for (i, a) in board.agents().enumerate() {
         writeln!(body, "{i}: {a:?}\n").unwrap();
     }
 
