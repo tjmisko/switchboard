@@ -1,0 +1,32 @@
+[
+  {
+    "window_id": 7,
+    "tab_id": 9,
+    "pane_id": 9,
+    "title": "scrubbed",
+    "left_col": 0,
+    "top_row": 0,
+    "is_active": true,
+    "tty_name": "/dev/null"
+  },
+  {
+    "window_id": 8,
+    "tab_id": 10,
+    "pane_id": 10,
+    "title": "scrubbed",
+    "left_col": 0,
+    "top_row": 0,
+    "is_active": true,
+    "tty_name": "/dev/zero"
+  },
+  {
+    "window_id": 8,
+    "tab_id": 11,
+    "pane_id": 11,
+    "title": "scrubbed",
+    "left_col": 0,
+    "top_row": 0,
+    "is_active": true,
+    "tty_name": "/dev/full"
+  }
+]
