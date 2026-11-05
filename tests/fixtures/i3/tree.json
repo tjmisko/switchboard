@@ -1,0 +1,246 @@
+{
+  "id": 1,
+  "type": "root",
+  "name": "root",
+  "focused": false,
+  "nodes": [
+    {
+      "id": 2,
+      "type": "output",
+      "name": "__i3",
+      "focused": false,
+      "nodes": [
+        {
+          "id": 3,
+          "type": "con",
+          "name": "content",
+          "focused": false,
+          "nodes": [
+            {
+              "id": 4,
+              "type": "workspace",
+              "name": "__i3_scratch",
+              "num": -1,
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 1920,
+                "height": 1080
+              },
+              "focused": false,
+              "nodes": [],
+              "floating_nodes": [
+                {
+                  "id": 5,
+                  "type": "floating_con",
+                  "name": "scratch term",
+                  "window": 4000005,
+                  "window_properties": {
+                    "class": "XTerm",
+                    "instance": "xterm",
+                    "title": "scratch term"
+                  },
+                  "focused": false,
+                  "rect": {
+                    "x": 100,
+                    "y": 100,
+                    "width": 800,
+                    "height": 600
+                  },
+                  "nodes": [],
+                  "floating_nodes": []
+                }
+              ]
+            }
+          ],
+          "floating_nodes": []
+        }
+      ],
+      "floating_nodes": []
+    },
+    {
+      "id": 6,
+      "type": "output",
+      "name": "eDP-1",
+      "focused": false,
+      "nodes": [
+        {
+          "id": 7,
+          "type": "con",
+          "name": "content",
+          "focused": false,
+          "nodes": [
+            {
+              "id": 8,
+              "type": "workspace",
+              "name": "1",
+              "num": 1,
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 1920,
+                "height": 1080
+              },
+              "focused": false,
+              "nodes": [
+                {
+                  "id": 9,
+                  "type": "con",
+                  "name": null,
+                  "window": null,
+                  "focused": false,
+                  "rect": {
+                    "x": 0,
+                    "y": 0,
+                    "width": 1920,
+                    "height": 1080
+                  },
+                  "nodes": [
+                    {
+                      "id": 10,
+                      "type": "con",
+                      "name": "scrubbed title [sbp:0] [sbw:2448536:0]",
+                      "window": 4000010,
+                      "window_properties": {
+                        "class": "wezterm",
+                        "instance": "wezterm",
+                        "title": "scrubbed title [sbp:0] [sbw:2448536:0]"
+                      },
+                      "focused": false,
+                      "rect": {
+                        "x": 0,
+                        "y": 20,
+                        "width": 800,
+                        "height": 600
+                      },
+                      "nodes": [],
+                      "floating_nodes": []
+                    },
+                    {
+                      "id": 11,
+                      "type": "con",
+                      "name": "editor",
+                      "window": 4000011,
+                      "window_properties": {
+                        "class": "Nvim",
+                        "instance": "nvim",
+                        "title": "editor"
+                      },
+                      "focused": true,
+                      "rect": {
+                        "x": 960,
+                        "y": 20,
+                        "width": 800,
+                        "height": 600
+                      },
+                      "nodes": [],
+                      "floating_nodes": []
+                    }
+                  ],
+                  "floating_nodes": []
+                }
+              ],
+              "floating_nodes": [
+                {
+                  "id": 12,
+                  "type": "floating_con",
+                  "name": "popup",
+                  "window": 4000012,
+                  "window_properties": {
+                    "class": "Dialog",
+                    "instance": "dialog",
+                    "title": "popup"
+                  },
+                  "focused": false,
+                  "rect": {
+                    "x": 300,
+                    "y": 200,
+                    "width": 800,
+                    "height": 600
+                  },
+                  "nodes": [],
+                  "floating_nodes": []
+                }
+              ]
+            },
+            {
+              "id": 13,
+              "type": "workspace",
+              "name": "web",
+              "num": -1,
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 1920,
+                "height": 1080
+              },
+              "focused": false,
+              "nodes": [
+                {
+                  "id": 14,
+                  "type": "con",
+                  "name": "browser",
+                  "window": 4000014,
+                  "window_properties": {
+                    "class": "Firefox",
+                    "instance": "firefox",
+                    "title": "browser"
+                  },
+                  "focused": false,
+                  "rect": {
+                    "x": 0,
+                    "y": 20,
+                    "width": 800,
+                    "height": 600
+                  },
+                  "nodes": [],
+                  "floating_nodes": []
+                }
+              ],
+              "floating_nodes": []
+            },
+            {
+              "id": 15,
+              "type": "workspace",
+              "name": "2:code",
+              "num": 2,
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 1920,
+                "height": 1080
+              },
+              "focused": false,
+              "nodes": [
+                {
+                  "id": 16,
+                  "type": "con",
+                  "name": "srv",
+                  "window": 4000016,
+                  "window_properties": {
+                    "class": "XTerm",
+                    "instance": "xterm",
+                    "title": "srv"
+                  },
+                  "focused": false,
+                  "rect": {
+                    "x": 0,
+                    "y": 20,
+                    "width": 800,
+                    "height": 600
+                  },
+                  "nodes": [],
+                  "floating_nodes": []
+                }
+              ],
+              "floating_nodes": []
+            }
+          ],
+          "floating_nodes": []
+        }
+      ],
+      "floating_nodes": []
+    }
+  ],
+  "floating_nodes": []
+}

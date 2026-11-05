@@ -1,0 +1,103 @@
+{
+  "id": 1,
+  "type": "root",
+  "name": "root",
+  "focused": false,
+  "nodes": [
+    {
+      "id": 2,
+      "type": "output",
+      "name": "__i3",
+      "focused": false,
+      "nodes": [
+        {
+          "id": 3,
+          "type": "con",
+          "name": "content",
+          "focused": false,
+          "nodes": [
+            {
+              "id": 4,
+              "type": "workspace",
+              "name": "__i3_scratch",
+              "num": -1,
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 1920,
+                "height": 1080
+              },
+              "focused": false,
+              "nodes": [],
+              "floating_nodes": []
+            }
+          ],
+          "floating_nodes": []
+        }
+      ],
+      "floating_nodes": []
+    },
+    {
+      "id": 6,
+      "type": "output",
+      "name": "eDP-1",
+      "focused": false,
+      "nodes": [
+        {
+          "id": 8,
+          "type": "workspace",
+          "name": "3",
+          "num": 3,
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "width": 1920,
+            "height": 1080
+          },
+          "focused": false,
+          "nodes": [
+            {
+              "id": 20,
+              "type": "con",
+              "name": "scrubbed title [sbp:0] [sbw:2000:0]",
+              "app_id": "foot",
+              "pid": 2000,
+              "window": null,
+              "focused": true,
+              "visible": true,
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 800,
+                "height": 600
+              },
+              "nodes": [],
+              "floating_nodes": []
+            },
+            {
+              "id": 21,
+              "type": "con",
+              "name": "other",
+              "app_id": "foot",
+              "pid": 2001,
+              "window": null,
+              "focused": false,
+              "visible": true,
+              "rect": {
+                "x": 960,
+                "y": 0,
+                "width": 800,
+                "height": 600
+              },
+              "nodes": [],
+              "floating_nodes": []
+            }
+          ],
+          "floating_nodes": []
+        }
+      ],
+      "floating_nodes": []
+    }
+  ],
+  "floating_nodes": []
+}
