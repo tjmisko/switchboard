@@ -21,6 +21,7 @@ pub struct Process {
     pub cwd: Option<PathBuf>,
     pub state: ProcState,
     pub starttime: u64,
+    pub boot: u128,
 }
 
 impl Process {
@@ -28,6 +29,7 @@ impl Process {
         ProcessKey {
             pid: self.pid,
             starttime: self.starttime,
+            boot: self.boot,
         }
     }
 }
@@ -39,6 +41,19 @@ impl Process {
 pub struct ProcessKey {
     pub pid: i32,
     pub starttime: u64,
+    pub boot: u128,
+}
+
+pub fn boot_id() -> u128 {
+    static BOOT: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
+    *BOOT.get_or_init(|| {
+        let value = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").expect("read boot identity");
+        u128::from_str_radix(&value.trim().replace('-', ""), 16).expect("parse boot identity")
+    })
+}
+
+pub fn key_for_pid(pid: i32) -> Option<ProcessKey> {
+    Some(ProcessKey { pid, starttime: read_starttime(pid)?, boot: boot_id() })
 }
 
 /// Return a vector of harness-like processes.
@@ -62,6 +77,8 @@ fn scan_harnesses() -> Option<Vec<Process>> {
         if matches!(state, ProcState::Zombie | ProcState::Dead) {
             continue;
         }
+        if stat.tty_nr == 0 { continue; }
+        if process.cmdline().ok().is_some_and(|args| args.iter().any(|arg| matches!(arg.as_str(), "app-server" | "--daemon" | "--daemonize"))) { continue; }
         out.push(Process {
             pid: stat.pid,
             ppid: stat.ppid,
@@ -70,8 +87,11 @@ fn scan_harnesses() -> Option<Vec<Process>> {
             cwd: process.cwd().ok(),
             state,
             starttime: stat.starttime,
+            boot: boot_id(),
         });
     }
+    let keys: HashSet<_> = out.iter().map(|p| p.pid).collect();
+    out.retain(|p| !keys.contains(&p.ppid));
     Some(out)
 }
 
@@ -114,7 +134,7 @@ pub async fn poll_processes(tx: mpsc::Sender<Event>) {
     loop {
         tokio::select! {
             _ = tick.tick() => {
-                let Some(processes) = scan_harnesses() else { continue };
+                let Ok(Some(processes)) = tokio::task::spawn_blocking(scan_harnesses).await else { continue };
                 for p in processes {
                     let key = p.process_key();
                     if watched.contains(&key) {

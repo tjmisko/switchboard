@@ -52,7 +52,7 @@ pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> O
 
 async fn focus(key: ProcessKey, route: &Route) -> io::Result<()> {
     let stat = procfs::process::Process::new(key.pid).and_then(|p| p.stat()).map_err(io::Error::other)?;
-    if stat.starttime != key.starttime { return Err(io::Error::other("process lifetime ended")); }
+    if stat.starttime != key.starttime || key.boot != crate::process::boot_id() { return Err(io::Error::other("process lifetime ended")); }
     terminal::command("wezterm", &["cli", "--no-auto-start", "activate-pane", "--pane-id", &route.pane.to_string()]).await?;
     terminal::command("hyprctl", &["dispatch", "focuswindow", &format!("address:{}", route.address)]).await?;
     let panes = terminal::panes().await?;

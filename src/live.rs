@@ -9,6 +9,7 @@ pub struct Target {
     pub project: String,
     pub session: Option<String>,
     pub observed_at: i64,
+    pub status: u8,
 }
 
 #[derive(Debug, Default)]
@@ -28,6 +29,7 @@ impl LiveView {
                 title: a.title.chars().take(256).collect(),
                 project: a.project.chars().take(256).collect(),
                 session: a.session.clone(), observed_at: a.observed_at,
+                status: a.spans.status(),
             }).collect(),
         }
     }
@@ -36,8 +38,10 @@ impl LiveView {
         serde_json::json!({"v": 1, "version": self.version, "generated_at": self.generated_at,
             "targets": self.targets.iter().map(|t| serde_json::json!({
                 "pid": t.key.pid, "starttime": t.key.starttime, "tty": t.tty,
+                "boot": format!("{:032x}", t.key.boot),
                 "title": t.title, "project": t.project, "session": t.session,
                 "observed_at": t.observed_at,
+                "status": t.status,
             })).collect::<Vec<_>>()})
     }
 }

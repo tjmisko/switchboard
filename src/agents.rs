@@ -8,6 +8,8 @@ pub struct Agent {
     pub observed_at: i64,
     pub ended_at: Option<i64>,
     pub session: Option<String>,
+    pub spans: crate::spans::Spans,
+    pub previous: Vec<(String, crate::spans::Spans)>,
 }
 
 impl Agent {
@@ -19,6 +21,8 @@ impl Agent {
             observed_at: at,
             ended_at: None,
             session: None,
+            spans: Default::default(),
+            previous: Vec::new(),
         }
     }
 

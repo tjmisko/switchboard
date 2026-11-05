@@ -1,30 +1,7 @@
-mod agents;
-mod config;
-mod live;
-mod feed;
-mod terminal;
-mod nav;
-
-mod harness;
-use harness::Harness;
-
-mod utils;
-
-mod process;
-use process::{Process, poll_processes};
-
-mod events;
-use events::Event;
-
-mod switchboard;
-use switchboard::Switchboard;
+use switchboard::{config, events::Event, feed, live, nav, process::poll_processes, switchboard::Switchboard, utils::print_board, wm::poll_window_manager};
 
 use std::time::Duration;
 
-mod wm;
-use wm::poll_window_manager;
-
-use crate::utils::print_board;
 
 const BOARD_STATE_TICK: u64 = 250;
 
