@@ -69,6 +69,31 @@ fn lines(path: &Path) -> Vec<Value> {
     out
 }
 
+fn records(path: &Path) -> Vec<Value> {
+    let Ok(file) = File::open(path) else {
+        return Vec::new();
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= 16 * 1024 * 1024)
+    {
+        return Vec::new();
+    }
+    let mut reader = BufReader::new(file);
+    let mut out = Vec::new();
+    let mut bytes = Vec::new();
+    while let Ok(n) = reader.read_until(b'\n', &mut bytes) {
+        if n == 0 || bytes.last() != Some(&b'\n') {
+            break;
+        }
+        if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
+            out.push(value);
+        }
+        bytes.clear();
+    }
+    out
+}
+
 fn usage(value: &Value, root: &Target, prefix: &str, at: i64) -> Option<Event> {
     let message = value.get("message")?;
     let id = message.get("id")?.as_str()?;
@@ -156,6 +181,38 @@ impl Scanner {
             });
         }
         out
+    }
+
+    pub fn codex_names(&self, index: &Path, roots: &[Target], at: i64) -> Vec<Event> {
+        let roots: Vec<_> = roots
+            .iter()
+            .filter(|r| r.harness == Harness::Codex && r.session.is_some())
+            .collect();
+        if roots.is_empty() {
+            return Vec::new();
+        }
+        let mut names = HashMap::new();
+        for value in records(index) {
+            if let (Some(id), Some(name)) = (value["id"].as_str(), value["thread_name"].as_str()) {
+                names.insert(
+                    id.to_owned(),
+                    name.trim().chars().take(128).collect::<String>(),
+                );
+            }
+        }
+        roots
+            .into_iter()
+            .filter_map(|root| {
+                let name = names.get(root.session.as_deref()?)?;
+                (!name.is_empty()).then(|| Event {
+                    at,
+                    kind: EventKind::Named {
+                        key: root.key,
+                        name: name.clone(),
+                    },
+                })
+            })
+            .collect()
     }
 
     pub fn scan(&mut self, base: &Path, roots: &[Target], at: i64) -> Vec<Event> {
@@ -296,14 +353,22 @@ pub async fn run(
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude/sessions")
         });
+    let codex = std::env::var_os("SWITCHBOARD_CODEX_INDEX")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join(".codex/session_index.jsonl")
+        });
     let mut scanner = Scanner::default();
     loop {
         let roots = views.borrow_and_update().targets.clone();
         let path = base.clone();
         let sessions = sessions.clone();
+        let codex = codex.clone();
         let result = tokio::task::spawn_blocking(move || {
             let at = chrono::Utc::now().timestamp_millis();
             let mut events = scanner.names(&sessions, &roots, at);
+            events.extend(scanner.codex_names(&codex, &roots, at));
             events.extend(scanner.scan(&path, &roots, at));
             (scanner, events)
         })

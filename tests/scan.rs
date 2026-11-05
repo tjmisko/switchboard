@@ -83,13 +83,17 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
 }
 
 fn named_board(tag: &str) -> (std::path::PathBuf, Switchboard) {
+    named_board_for(tag, Harness::Claude)
+}
+
+fn named_board_for(tag: &str, harness: Harness) -> (std::path::PathBuf, Switchboard) {
     let dir = std::env::temp_dir().join(format!("switchboard-names-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = Process {
         pid: 42,
         ppid: 1,
         tty: 1,
-        harness: Harness::Claude,
+        harness,
         cwd: Some("/tmp/project".into()),
         state: procfs::process::ProcState::Sleeping,
         starttime: 7,
@@ -216,4 +220,72 @@ fn should_not_log_name_events() {
         },
     };
     assert!(switchboard::wire::encode(&event).is_err());
+}
+
+fn codex_title_after(tag: &str, index: Option<&str>) -> String {
+    let (dir, mut board) = named_board_for(tag, Harness::Codex);
+    let path = dir.join("session_index.jsonl");
+    if let Some(index) = index {
+        std::fs::write(&path, index).unwrap();
+    }
+    let view = LiveView::new(&board, 1, 2);
+    for event in Scanner::default().codex_names(&path, &view.targets, 100) {
+        board.apply(event);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    board.agents().next().unwrap().title.clone()
+}
+
+#[test]
+fn should_title_codex_session_from_thread_name_when_id_matches() {
+    let index = "{\"id\":\"other\",\"thread_name\":\"Not this\"}\n{\"id\":\"session\",\"thread_name\":\" Digest downloads \"}\n";
+    assert_eq!(
+        codex_title_after("codex-match", Some(index)),
+        "Digest downloads"
+    );
+}
+
+#[test]
+fn should_use_latest_thread_name_when_codex_session_was_renamed() {
+    let index = "{\"id\":\"session\",\"thread_name\":\"First\"}\n{\"id\":\"session\",\"thread_name\":\"Second\"}\n";
+    assert_eq!(codex_title_after("codex-renamed", Some(index)), "Second");
+}
+
+#[test]
+fn should_skip_malformed_and_partial_lines_when_reading_codex_index() {
+    let index =
+        "not json\n{\"id\":\"session\",\"thread_name\":\"Good\"}\n{\"id\":\"session\",\"thread_na";
+    assert_eq!(codex_title_after("codex-malformed", Some(index)), "Good");
+}
+
+#[test]
+fn should_keep_default_codex_title_when_index_is_missing_unmatched_or_blank() {
+    assert_eq!(codex_title_after("codex-missing", None), "codex");
+    assert_eq!(
+        codex_title_after(
+            "codex-unmatched",
+            Some("{\"id\":\"other\",\"thread_name\":\"x\"}\n")
+        ),
+        "codex"
+    );
+    assert_eq!(
+        codex_title_after(
+            "codex-blank",
+            Some("{\"id\":\"session\",\"thread_name\":\"  \"}\n")
+        ),
+        "codex"
+    );
+}
+
+#[test]
+fn should_title_pi_session_when_hook_carries_session_name() {
+    let (dir, mut board) = named_board_for("pi", Harness::Pi);
+    let key = board.agents().next().unwrap().process.process_key();
+    for (name, expected) in [("fix tests", "fix tests"), ("renamed", "renamed")] {
+        let payload = serde_json::json!({"session_id": "session", "session_name": name});
+        let event = switchboard::hook::parse(&payload, "SessionStart", Some(key), 10).unwrap();
+        board.apply(event);
+        assert_eq!(board.agents().next().unwrap().title, expected);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
