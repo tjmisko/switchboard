@@ -1,0 +1,10 @@
+[Unit]
+Description=switchboard agent navigation
+
+[Service]
+ExecStart=/home/user/Projects/switchboard/target/release/switchboard
+Restart=on-failure
+UMask=0077
+
+[Install]
+WantedBy=default.target

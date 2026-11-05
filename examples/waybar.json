@@ -1,0 +1,10 @@
+{
+  "custom/switchboard": {
+    "exec": "switchboard bar",
+    "return-type": "json",
+    "interval": 1,
+    "on-click": "switchboard attention",
+    "on-scroll-up": "switchboard next",
+    "on-scroll-down": "switchboard prev"
+  }
+}

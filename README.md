@@ -1,0 +1,129 @@
+# switchboard
+
+Linux agent discovery, keyboard navigation, and a local timeline.
+
+## Run
+
+```sh
+cargo build --release --bins
+target/release/switchboard
+```
+
+Open `http://127.0.0.1:8788`. In another terminal:
+
+```sh
+target/release/switchboard list
+target/release/switchboard next
+target/release/switchboard prev
+target/release/switchboard attention
+target/release/switchboard focus PID:STARTTIME
+target/release/switchboard mode attention
+target/release/switchboard mode all
+target/release/switchboard metrics
+```
+
+`list` supplies the PID and starttime. A bound session ID also works with
+`focus`. Discovery alone shows unknown status. Hooks provide status evidence.
+
+Navigation joins the controlling tty to a WezTerm pane and its Hyprland window.
+The terminal must supply `[sbw:GUI_PID:WINDOW_ID]` in the window title. The
+existing Switchboard WezTerm formatter supplies it. Mappings refresh every two
+seconds; unavailable or stale routes return an error. Commands run serially and
+verify both the active pane and window before replying.
+
+Current Hyprland uses Lua dispatch; older builds use the legacy fallback. See
+the [Hyprland CLI documentation](https://wiki.hypr.land/configuring/core/advanced-configuration/using-hyprctl/).
+
+## Hooks and consumers
+
+Put both release binaries on `PATH`. Merge the entries from
+`examples/claude-hooks.json` into Claude's existing hook configuration. Do not
+replace the entire configuration. The emitter drains stdin, sends only selected
+metadata, exits silently, and tolerates a missing daemon.
+
+Permission clears require a matching writer and call ID. When a provider omits
+the call ID, attention remains until that writer's stop or a positive child end.
+A sibling completion cannot clear it.
+
+`examples/hyprland.lua`, `examples/waybar.json`, and `examples/switchboard.service`
+are optional integration examples. They are not installed automatically.
+`switchboard bar` reads the published file directly. It does not enter the command
+queue. Other consumers can read `live.json`; watch its directory and reopen it
+after replacement.
+
+Claude artifact scans supply child identity and token usage. Hooks supply
+attention. Scans run on binding changes, rescan hooks, and a 20-second check.
+Usage replaces the previous report for the same session and message, including
+after resume. Unreported cost stays null.
+
+## Paths and configuration
+
+| Variable | Default |
+|---|---|
+| `SWITCHBOARD_RUNTIME_DIR` | `$XDG_RUNTIME_DIR/switchboard` |
+| `SWITCHBOARD_STATE_DIR` | `$XDG_STATE_HOME/switchboard`, or `~/.local/state/switchboard` |
+| `SWITCHBOARD_LISTEN` | `127.0.0.1:8788`; `off` disables HTTP |
+| `SWITCHBOARD_CLAUDE_PROJECTS` | `~/.claude/projects` |
+
+The runtime directory contains `commands.sock`, `hooks.sock`, `live.json`, and
+the daemon lock. Runtime and state directories are private. Only one daemon can
+own a runtime or state directory. HTTP accepts loopback addresses only.
+
+The single store owner appends binary records before applying them. Each batch
+contains at most 64 records. File data and the log directory are synced before
+the batch changes the store. An append error stops the daemon.
+
+Logs live in `STATE/log/YYYY-MM-DD.sblog`, partitioned by UTC append day.
+Restart replays every retained segment, repairs only an incomplete final frame,
+and reconciles process lifetimes using boot ID, PID, and starttime. Corruption
+stops recovery. Logs are not deleted automatically. SIGINT and SIGTERM stop the
+sources and drain accepted records.
+
+The replaceable live feed is separate from the log. It publishes after changed
+batches, with no publication timer. Encoding and file replacement run outside
+the store. Navigation and publication receive independent latest values.
+
+`GET /api/timeline?day=YYYY-MM-DD` clips maintained status spans to a local day.
+Times are millisecond offsets from `t0`; null durations remain open. Responses
+support gzip and ETags. `/api/live` returns the compact live view.
+
+## Validation
+
+```sh
+cargo test
+cargo clippy --all-targets -- -D warnings
+python3 scripts/smoke.py
+python3 scripts/verify-focus.py
+```
+
+Build debug binaries before `smoke.py`, and release binaries before
+`verify-focus.py`. The smoke test uses a temporary pseudo-terminal, runtime,
+state directory, and HTTP port. The focus test uses the running desktop,
+temporarily changes focus, and restores the previous pane and window. It reports
+client-to-verification, receipt-to-dispatch, and receipt-to-verification
+percentiles separately.
+
+`VALIDATION.md` records the desktop measurements and the remaining latency gap.
+
+## MVP limits
+
+Claude is the first complete hook/artifact path. Codex and Pi processes can be
+discovered and navigated; their provider readers and Pi extension remain later
+work. Codex hooks can use the same emitter vocabulary, but shared app-server
+attribution still depends on an existing session binding.
+
+The dashboard is a compact timeline page. Migrating the existing dashboard's
+full layout, operator activity, quota readers, and the optional pane-title idle
+hint remains planned work. Missed interrupt hooks can therefore leave working
+status stale. Quiet live roots and observed approvals never expire merely for
+being quiet.
+
+Status projections are maintained per agent. Updates currently reproject that
+agent's spans; incremental updates to settled regions remain follow-up work.
+
+Inferred child activity expires after two minutes without artifact activity.
+Unobserved attention placeholders have the same cap. Flat children are limited
+to 128 per session; live publication contains at most 256 roots and reports an
+`omitted` count. Text fields are bounded. Artifact files over 64 MiB are skipped;
+changed files are read again, without persisted cursors. These limits keep the
+first implementation bounded and can be revised after measurement.
