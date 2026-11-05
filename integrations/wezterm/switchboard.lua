@@ -63,6 +63,22 @@ function M.setup(opts)
     end
   end)
   wezterm.on('update-status', report)
+
+  wezterm.on('user-var-changed', function(window, pane, name, value)
+    if name ~= 'SWITCHBOARD_SESSION' or not window or not pane then
+      return
+    end
+    value = tostring(value or '')
+    if value == '' or value:find('%s') then
+      return
+    end
+    local called, success = pcall(wezterm.run_child_process, {
+      bin, 'pane-bind', value, tostring(GUI_PID), tostring(window:window_id()), tostring(pane:pane_id()),
+    })
+    if not called or not success then
+      wezterm.log_error('switchboard pane-bind failed')
+    end
+  end)
 end
 
 return M

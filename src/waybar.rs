@@ -140,6 +140,11 @@ pub fn display_name(row: &Value, names: &Value) -> (String, String, String) {
 }
 
 pub fn selector(row: &Value) -> String {
+    if row["remote"] == true
+        && let Some(selector) = row["selector"].as_str()
+    {
+        return selector.to_owned();
+    }
     format!(
         "boot:{}:pid:{}:start:{}",
         row["boot"].as_str().unwrap_or_default(),
@@ -227,6 +232,9 @@ pub fn presentation(
             if row["focused"] == true {
                 classes.push("focused");
             }
+            if row["stale"] == true {
+                classes.push("stale");
+            }
             let (project, full, task) = display_name(row, names);
             let label = if task.is_empty() {
                 project.clone()
@@ -259,7 +267,7 @@ pub fn presentation(
             );
             let select = selector(row);
             sessions.push(json!({"key": select, "index": index, "pid": row["pid"], "label": label, "status": status,
-                "classes": classes, "focused": row["focused"] == true, "navigable": row["tty"].as_i64().is_some_and(|tty| tty != 0),
+                "classes": classes, "focused": row["focused"] == true, "navigable": row["navigable"].as_bool().unwrap_or_else(|| row["tty"].as_i64().is_some_and(|tty| tty != 0)),
                 "focus_selector": select, "tooltip": format!("{label}\n{status}"), "tooltip_markup": tooltip}));
             let fitted: String = task.chars().take(36).collect();
             slots.push(json!({"text": format!("<span size='90%'><b>{}</b>{}</span>", escape(&project), if fitted.is_empty() { String::new() } else { format!(" · {}{}", escape(&fitted), if fitted != task { "…" } else { "" }) }),
@@ -317,7 +325,7 @@ pub fn presentation(
     Presentation { frame, ini, slots }
 }
 
-fn live_owner(view: &Value) -> Option<ProcessKey> {
+pub fn live_owner(view: &Value) -> Option<ProcessKey> {
     let pid = i32::try_from(view["publisher_pid"].as_i64()?).ok()?;
     let key = process::key_for_pid(pid)?;
     if process::definitely_dead(key) {

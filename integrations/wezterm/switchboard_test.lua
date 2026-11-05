@@ -64,4 +64,19 @@ assert(#ran == 6, 'a failed report is retried')
 
 callbacks['update-status'](nil, nil)
 assert(#ran == 6)
+local before = #ran
+callbacks['user-var-changed'](window(9, true), pane(3), 'OTHER', 'x')
+callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_SESSION', '')
+callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_SESSION', 'a b')
+callbacks['user-var-changed'](nil, nil, 'SWITCHBOARD_SESSION', 'box:boot:1')
+assert(#ran == before, 'unrelated or invalid user vars run nothing')
+
+callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_SESSION', 'box:boot:00:pid:7:start:8')
+assert(#ran == before + 1)
+assert(table.concat(ran[#ran], ' ') == '/bin/switchboard pane-bind box:boot:00:pid:7:start:8 4321 9 3')
+
+fail_run = true
+callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_SESSION', 'box:x')
+assert(#logs == 2 and #ran == before + 2)
+fail_run = false
 print('ok')

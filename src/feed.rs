@@ -47,7 +47,7 @@ pub fn polybar(view: &serde_json::Value, names: &serde_json::Value) -> String {
     rows(view)
         .iter()
         .map(|row| {
-            let colour = match row["status"].as_u64() {
+            let colour = match row["status"].as_u64().filter(|_| row["stale"] != true) {
                 Some(1 | 4) => "#a6e3a1",
                 Some(2) => "#f9e2af",
                 Some(3) => "#f38ba8",
@@ -85,9 +85,45 @@ pub fn pick(view: &serde_json::Value, names: &serde_json::Value) -> String {
 }
 
 pub async fn publish(
+    rx: watch::Receiver<Arc<LiveView>>,
+    focused: watch::Receiver<Option<crate::process::ProcessKey>>,
+    path: PathBuf,
+) {
+    publish_with(rx, focused, path, None).await
+}
+
+pub fn combine(
+    json: &mut serde_json::Value,
+    view: &LiveView,
+    remote: &crate::federation::RemoteView,
+) {
+    let version = json["version"].as_u64().unwrap_or(0) + remote.revision;
+    json["version"] = version.into();
+    if remote.rows.is_empty() {
+        return;
+    }
+    let mut locals: Vec<Option<serde_json::Value>> = json["targets"]
+        .as_array_mut()
+        .map(std::mem::take)
+        .unwrap_or_default()
+        .into_iter()
+        .map(Some)
+        .collect();
+    let merged = crate::federation::merge(&view.targets, &remote.rows)
+        .into_iter()
+        .filter_map(|row| match row {
+            crate::federation::Merged::Local(i, _) => locals.get_mut(i)?.take(),
+            crate::federation::Merged::Remote(r) => Some(r.json.clone()),
+        })
+        .collect();
+    json["targets"] = serde_json::Value::Array(merged);
+}
+
+pub async fn publish_with(
     mut rx: watch::Receiver<Arc<LiveView>>,
     mut focused: watch::Receiver<Option<crate::process::ProcessKey>>,
     path: PathBuf,
+    mut remote: Option<watch::Receiver<Arc<crate::federation::RemoteView>>>,
 ) {
     let owner = crate::process::key_for_pid(std::process::id() as i32).expect("publisher identity");
     let capabilities = capabilities();
@@ -99,6 +135,7 @@ pub async fn publish(
         } else {
             None
         };
+        let remote_view = remote.as_mut().map(|r| r.borrow_and_update().clone());
         let dest = path.clone();
         let capabilities = capabilities.clone();
         let result = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
@@ -116,6 +153,9 @@ pub async fn publish(
             {
                 row["focused"] = (focus == Some(target.key)).into();
             }
+            if let Some(remote_view) = remote_view {
+                combine(&mut json, &view, &remote_view);
+            }
             std::fs::write(&tmp, json.to_string())?;
             std::fs::rename(tmp, dest)
         })
@@ -125,6 +165,7 @@ pub async fn publish(
                 tokio::select! {
                     result = rx.changed() => if result.is_err() { return; },
                     result = focused.changed(), if focus_open => if result.is_err() { focus_open = false; },
+                    result = async { remote.as_mut().unwrap().changed().await }, if remote.is_some() => if result.is_err() { remote = None; },
                 }
             }
             error => {

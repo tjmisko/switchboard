@@ -1,7 +1,7 @@
 use crate::{config, feed, nav, utils, waybar};
 use std::io;
 
-const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain PID | bar [polybar] | watch | pick | metrics]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain PID | bar [polybar] | watch | pick | stream | pane-bind VALUE GUI WINDOW PANE | metrics]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 
 pub async fn run(args: &[String]) -> io::Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -16,6 +16,7 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             Ok(())
         }
         ["activity", state] => activity(state),
+        ["stream"] => crate::stream::run().await,
         ["watch"] => {
             utils::watch(config::feed_path(), std::time::Duration::from_millis(250)).await
         }
