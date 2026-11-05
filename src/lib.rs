@@ -5,6 +5,7 @@ pub mod config;
 pub mod events;
 pub mod feed;
 pub mod harness;
+pub mod herdr;
 pub mod hook;
 pub mod ingest;
 pub mod live;

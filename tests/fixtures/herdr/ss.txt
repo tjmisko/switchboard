@@ -1,0 +1,10 @@
+u_str LISTEN 0      128                                       /run/user/1000/herdr/herdr.sock 1001 * 0
+u_str LISTEN 0      128                                /run/user/1000/herdr/herdr-client.sock 1002 * 0
+u_str ESTAB  0      0                                  /run/user/1000/herdr/herdr-client.sock 1003 * 1004
+u_str ESTAB  0      0                                  /run/user/1000/herdr/herdr-client.sock 1005 * 1006
+u_str ESTAB  0      0                                                                        * 1004 * 1003
+u_str ESTAB  0      0                                                                        * 1006 * 1005
+u_str LISTEN 0      128                                       /run/user/1000/other/other.sock 2001 * 0
+u_dgr UNCONN 0      0                                                                        * 11194 * 11195
+u_str ESTAB  0      0                                                                        * 9 * 
+not a socket line

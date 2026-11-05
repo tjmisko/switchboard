@@ -1,0 +1,30 @@
+{
+  "type": "pane_list",
+  "panes": [
+    {
+      "pane_id": "p_1", "terminal_id": "t_1", "workspace_id": "w_1", "tab_id": "w_1:2",
+      "focused": true, "agent": "claude", "agent_status": "working", "revision": 7,
+      "cwd": "/home/user/project", "foreground_cwd": "/home/user/project",
+      "terminal_title": "claude", "title": null
+    },
+    {
+      "pane_id": "p_2", "terminal_id": "t_2", "workspace_id": "w_1", "tab_id": "w_1:2",
+      "focused": false, "agent": "pi", "agent_status": "blocked", "revision": 3,
+      "terminal_title": "pi"
+    },
+    {
+      "pane_id": "p_3", "terminal_id": "t_3", "workspace_id": "w_1", "tab_id": "w_1:3",
+      "focused": false, "agent": "codex", "agent_status": "done", "revision": 1,
+      "terminal_title": "codex"
+    },
+    {
+      "pane_id": "p_4", "terminal_id": "t_4", "workspace_id": "w_1", "tab_id": "w_1:3",
+      "focused": false, "agent": null, "agent_status": "unknown", "revision": 1,
+      "terminal_title": "zsh"
+    },
+    {
+      "pane_id": "p_5", "terminal_id": "t_5", "workspace_id": "w_1", "tab_id": "w_1:3",
+      "focused": false, "agent": "claude", "agent_status": "unknown", "revision": 1
+    }
+  ]
+}

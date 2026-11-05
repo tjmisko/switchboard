@@ -43,6 +43,7 @@ pub fn tty_number(path: &str) -> Option<i32> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Terminal {
     WezTerm,
+    Herdr,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,12 +54,17 @@ pub enum PaneHandle {
         window: u64,
         pane: u64,
     },
+    Herdr {
+        socket: std::path::PathBuf,
+        pane: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WindowHint {
     Tag(String),
     Pid(i32),
+    HostTty(i32),
 }
 
 #[derive(Clone, Debug)]
@@ -78,12 +84,14 @@ impl Terminal {
     pub fn available(self) -> bool {
         match self {
             Terminal::WezTerm => on_path("wezterm"),
+            Terminal::Herdr => on_path("herdr") && crate::herdr::running(),
         }
     }
 
     pub async fn panes(self, windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
         match self {
             Terminal::WezTerm => wezterm_panes(windows).await,
+            Terminal::Herdr => Ok(crate::herdr::scan().await?.panes),
         }
     }
 
@@ -102,6 +110,10 @@ impl Terminal {
                 .await?;
                 Ok(())
             }
+            (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
+                crate::herdr::focus(socket, pane).await
+            }
+            _ => Err(io::Error::other("pane handle does not match terminal")),
         }
     }
 
@@ -123,6 +135,10 @@ impl Terminal {
                     })
                 }))
             }
+            (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
+                crate::herdr::is_focused(socket, pane).await
+            }
+            _ => Err(io::Error::other("pane handle does not match terminal")),
         }
     }
 }

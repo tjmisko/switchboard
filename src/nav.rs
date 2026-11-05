@@ -52,6 +52,7 @@ impl Route {
             PaneHandle::WezTerm {
                 gui, window, pane, ..
             } => Some((*gui, *window, *pane)),
+            PaneHandle::Herdr { .. } => None,
         }
     }
 }
@@ -63,23 +64,46 @@ fn hint_matches(hint: &WindowHint, window: &Window) -> bool {
             window.title.ends_with(&tag) || window.tag.as_deref() == Some(tag.as_str())
         }
         WindowHint::Pid(pid) => window.pid == *pid,
+        WindowHint::HostTty(_) => false,
     }
+}
+
+fn resolve(
+    pane: &Pane,
+    panes: &[Pane],
+    windows: &[Window],
+    depth: usize,
+    seen: &mut Vec<i32>,
+) -> Option<Route> {
+    let WindowHint::HostTty(host) = &pane.window else {
+        let mut matches = windows.iter().filter(|w| hint_matches(&pane.window, w));
+        let (Some(window), None) = (matches.next(), matches.next()) else {
+            return None;
+        };
+        return Some(Route {
+            chain: vec![pane.clone()],
+            window: window.clone(),
+        });
+    };
+    if depth >= 2 || seen.contains(host) {
+        return None;
+    }
+    seen.push(pane.tty);
+    let mut hosts = panes.iter().filter(|p| p.tty == *host);
+    let (Some(outer), None) = (hosts.next(), hosts.next()) else {
+        return None;
+    };
+    let mut route = resolve(outer, panes, windows, depth + 1, seen)?;
+    route.chain.push(pane.clone());
+    Some(route)
 }
 
 pub fn join(panes: &[Pane], windows: &[Window]) -> HashMap<i32, Route> {
     let mut out = HashMap::new();
     for pane in panes {
-        let mut matches = windows.iter().filter(|w| hint_matches(&pane.window, w));
-        let (Some(window), None) = (matches.next(), matches.next()) else {
-            continue;
-        };
-        out.insert(
-            pane.tty,
-            Route {
-                chain: vec![pane.clone()],
-                window: window.clone(),
-            },
-        );
+        if let Some(route) = resolve(pane, panes, windows, 0, &mut Vec::new()) {
+            out.insert(pane.tty, route);
+        }
     }
     out
 }
@@ -88,6 +112,7 @@ struct Map {
     sampled: Instant,
     routes: HashMap<i32, Route>,
     focused: Option<i32>,
+    herdr: HashMap<i32, u8>,
 }
 
 async fn refresh() -> io::Result<Map> {
@@ -96,6 +121,13 @@ async fn refresh() -> io::Result<Map> {
     let mut panes = Vec::new();
     for terminal in [Terminal::WezTerm] {
         panes.extend(terminal.panes(&windows).await?);
+    }
+    let mut herdr = HashMap::new();
+    if Terminal::Herdr.available()
+        && let Ok(scan) = crate::herdr::scan().await
+    {
+        panes.extend(scan.panes);
+        herdr = scan.status;
     }
     tokio::task::spawn_blocking(move || {
         let routes = join(&panes, &windows);
@@ -108,6 +140,7 @@ async fn refresh() -> io::Result<Map> {
             sampled,
             routes,
             focused,
+            herdr,
         }
     })
     .await
@@ -263,13 +296,29 @@ pub async fn serve(
         sampled: Instant::now(),
         routes: HashMap::new(),
         focused: None,
+        herdr: HashMap::new(),
     }));
     let changed = Arc::new(tokio::sync::Notify::new());
     tokio::spawn(crate::wm::watch_layout(changed.clone()));
     tokio::spawn(async move {
         let mut last = None;
+        let mut last_herdr = None;
         loop {
-            if let Ok(map) = refresh().await {
+            let refreshed = refresh().await;
+            let herdr = refreshed
+                .as_ref()
+                .map_or_else(|_| HashMap::new(), |m| m.herdr.clone());
+            if last_herdr.as_ref() != Some(&herdr) {
+                last_herdr = Some(herdr.clone());
+                let event = crate::events::Event::now(crate::events::EventKind::HerdrStatus(herdr));
+                let Some(events) = events.upgrade() else {
+                    return;
+                };
+                if events.try_send(event).is_err() {
+                    last_herdr = None;
+                }
+            }
+            if let Ok(map) = refreshed {
                 let places: HashMap<i32, crate::events::Place> = map
                     .routes
                     .iter()
