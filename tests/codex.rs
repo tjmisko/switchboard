@@ -490,3 +490,24 @@ fn should_count_usage_once_when_the_same_report_is_polled_and_pushed() {
     }
     assert_eq!(board.usage().count(), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn should_time_out_when_the_server_never_answers_initialize() {
+    let (mut fake, _rx, task) = start(codex_root(), Duration::from_secs(3600));
+    assert_eq!(fake.request().await["method"], "initialize");
+    let result = task.await.unwrap();
+    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    drop(fake);
+}
+
+#[tokio::test]
+async fn should_keep_a_partial_line_when_the_poll_tick_fires_mid_line() {
+    let (mut fake, mut rx, _task) = start(codex_root(), Duration::from_millis(20));
+    fake.handshake().await;
+    let text = tokens().to_string();
+    let (head, tail) = text.split_at(text.len() / 2);
+    fake.replies.write_all(head.as_bytes()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    fake.say(tail).await;
+    assert!(matches!(next(&mut rx).await.kind, EventKind::Usage(_)));
+}
