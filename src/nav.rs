@@ -48,11 +48,12 @@ impl Route {
     }
 
     fn wezterm_ids(&self) -> Option<(Option<i64>, u64, u64)> {
-        match &self.pane().handle {
+        self.chain.iter().find_map(|pane| match &pane.handle {
             PaneHandle::WezTerm {
                 gui, window, pane, ..
             } => Some((*gui, *window, *pane)),
-        }
+            _ => None,
+        })
     }
 }
 
@@ -63,23 +64,46 @@ fn hint_matches(hint: &WindowHint, window: &Window) -> bool {
             window.title.ends_with(&tag) || window.tag.as_deref() == Some(tag.as_str())
         }
         WindowHint::Pid(pid) => window.pid == *pid,
+        WindowHint::HostTty(_) => false,
     }
+}
+
+const MAX_HOST_HOPS: usize = 2;
+
+fn resolve(
+    pane: &Pane,
+    panes: &[Pane],
+    windows: &[Window],
+    hops: usize,
+) -> Option<(Vec<Pane>, Window)> {
+    if let WindowHint::HostTty(tty) = pane.window {
+        if hops >= MAX_HOST_HOPS {
+            return None;
+        }
+        let mut hosts = panes
+            .iter()
+            .filter(|host| host.tty == tty && host.tty != pane.tty);
+        let (Some(host), None) = (hosts.next(), hosts.next()) else {
+            return None;
+        };
+        let (mut chain, window) = resolve(host, panes, windows, hops + 1)?;
+        chain.push(pane.clone());
+        return Some((chain, window));
+    }
+    let mut matches = windows.iter().filter(|w| hint_matches(&pane.window, w));
+    let (Some(window), None) = (matches.next(), matches.next()) else {
+        return None;
+    };
+    Some((vec![pane.clone()], window.clone()))
 }
 
 pub fn join(panes: &[Pane], windows: &[Window]) -> HashMap<i32, Route> {
     let mut out = HashMap::new();
     for pane in panes {
-        let mut matches = windows.iter().filter(|w| hint_matches(&pane.window, w));
-        let (Some(window), None) = (matches.next(), matches.next()) else {
+        let Some((chain, window)) = resolve(pane, panes, windows, 0) else {
             continue;
         };
-        out.insert(
-            pane.tty,
-            Route {
-                chain: vec![pane.clone()],
-                window: window.clone(),
-            },
-        );
+        out.insert(pane.tty, Route { chain, window });
     }
     out
 }
@@ -94,8 +118,11 @@ async fn refresh() -> io::Result<Map> {
     let sampled = Instant::now();
     let windows = Wm::detect().windows().await?;
     let mut panes = Vec::new();
-    for terminal in [Terminal::WezTerm] {
-        panes.extend(terminal.panes(&windows).await?);
+    panes.extend(Terminal::WezTerm.panes(&windows).await?);
+    if Terminal::Tmux.available()
+        && let Ok(tmux) = Terminal::Tmux.panes(&windows).await
+    {
+        panes.extend(tmux);
     }
     tokio::task::spawn_blocking(move || {
         let routes = join(&panes, &windows);
