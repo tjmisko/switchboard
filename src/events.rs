@@ -58,6 +58,7 @@ pub enum Action {
     AttentionRaise,
     AttentionClear,
     Rescan,
+    ToolStart,
 }
 
 #[derive(Debug, Clone)]
@@ -69,4 +70,5 @@ pub struct Hook {
     pub action: Action,
     pub user_input: bool,
     pub label: Option<String>,
+    pub tool: Option<String>,
 }

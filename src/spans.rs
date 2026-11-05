@@ -16,6 +16,7 @@ pub struct Spans {
     pub attention: Vec<Span>,
     edges: HashMap<(String, bool, Option<String>), (i64, bool)>,
     stopped: HashMap<String, i64>,
+    pending: HashMap<String, Vec<(String, String, i64)>>,
     pub idle: bool,
     pub idle_since: Option<i64>,
     pub settled: Vec<StatusSpan>,
@@ -66,6 +67,49 @@ impl Spans {
     }
 
     pub fn apply(&mut self, hook: &Hook, at: i64) -> bool {
+        match hook.action {
+            Action::ToolStart => {
+                let (Some(tool), Some(id)) = (&hook.tool, &hook.correlation) else {
+                    return false;
+                };
+                if self.pending.len() >= 256 && !self.pending.contains_key(&hook.writer) {
+                    return false;
+                }
+                let calls = self.pending.entry(hook.writer.clone()).or_default();
+                if calls.len() >= 32 {
+                    calls.remove(0);
+                }
+                calls.push((tool.clone(), id.clone(), at));
+                return false;
+            }
+            Action::AttentionClear => {
+                if let (Some(calls), Some(id)) =
+                    (self.pending.get_mut(&hook.writer), &hook.correlation)
+                {
+                    calls.retain(|(_, call, _)| call != id);
+                }
+            }
+            Action::RunEnd | Action::RunFailed if hook.correlation.is_none() => {
+                self.pending.remove(&hook.writer);
+            }
+            Action::AttentionRaise if hook.correlation.is_none() => {
+                let adopted = self.pending.get(&hook.writer).and_then(|calls| {
+                    calls
+                        .iter()
+                        .rev()
+                        .find(|(tool, _, start)| Some(tool) == hook.tool.as_ref() && *start <= at)
+                        .map(|(_, id, _)| id.clone())
+                });
+                if let Some(id) = adopted {
+                    let hook = Hook {
+                        correlation: Some(id),
+                        ..hook.clone()
+                    };
+                    return self.apply(&hook, at);
+                }
+            }
+            _ => {}
+        }
         if !hook.writer.is_empty() && !self.children.contains_key(&hook.writer) {
             if hook.action != Action::AttentionRaise || self.children.len() >= 128 {
                 return false;

@@ -108,7 +108,7 @@ pub fn definitely_dead(key: ProcessKey) -> bool {
 /// Per-process races can be caused by a process exiting
 /// between the directory listing and the stat read. If
 /// the race condition is encountered, the processes is skipped.
-fn scan_harnesses() -> Option<Vec<Process>> {
+pub fn scan_harnesses() -> Option<Vec<Process>> {
     let all = procfs::process::all_processes().ok()?;
     let mut out = Vec::new();
     for entry in all {

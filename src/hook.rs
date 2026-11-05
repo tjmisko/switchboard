@@ -32,10 +32,12 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         "SessionEnd" => Action::SessionEnd,
         "UserPromptSubmit" | "RunStart" => Action::RunStart,
         "Stop" | "RunEnd" => Action::RunEnd,
+        "Interrupt" => Action::RunEnd,
         "StopFailure" | "RunFailed" => Action::RunFailed,
         "PermissionRequest" | "AttentionRaise" => Action::AttentionRaise,
         "PreToolUse" if user_input => Action::AttentionRaise,
-        "PostToolUse" | "AttentionClear" => Action::AttentionClear,
+        "PreToolUse" | "ToolStart" => Action::ToolStart,
+        "PostToolUse" | "AttentionClear" | "PermissionResolved" => Action::AttentionClear,
         "ChildActivity" => Action::RunStart,
         "ChildSpawn" | "ChildStop" | "SubagentStart" | "SubagentStop" => Action::Rescan,
         _ => return None,
@@ -47,7 +49,12 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
     let label = payload
         .get("session_name")
         .and_then(Value::as_str)
-        .map(|s| s.chars().take(128).collect());
+        .map(|s| s.chars().take(128).collect::<String>())
+        .filter(|s| !s.is_empty());
+    if action == Action::ToolStart && correlation.is_none() {
+        return None;
+    }
+    let tool = (!tool.is_empty()).then(|| tool.chars().take(64).collect());
     Some(Event {
         at,
         kind: EventKind::Hook(Hook {
@@ -58,6 +65,7 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
             action,
             user_input,
             label,
+            tool,
         }),
     })
 }
@@ -84,6 +92,14 @@ fn root(harness: Harness) -> Option<ProcessKey> {
     found
 }
 
+fn root_by_cwd(harness: Harness, cwd: &std::path::Path) -> Option<ProcessKey> {
+    let mut matches = process::scan_harnesses()?
+        .into_iter()
+        .filter(|p| p.harness == harness && p.cwd.as_deref() == Some(cwd));
+    let only = matches.next()?;
+    matches.next().is_none().then(|| only.process_key())
+}
+
 pub fn main() {
     let mut stdin = io::stdin().lock();
     let mut bytes = Vec::new();
@@ -99,13 +115,17 @@ pub fn main() {
     let Ok(harness) = Harness::from_str(&args[0]) else {
         return;
     };
-    let Ok(payload) = serde_json::from_slice(&bytes) else {
+    let Ok(payload) = serde_json::from_slice::<Value>(&bytes) else {
         return;
     };
+    let key = root(harness).or_else(|| {
+        let cwd = payload.get("cwd")?.as_str()?;
+        root_by_cwd(harness, std::path::Path::new(cwd))
+    });
     let Some(record) = parse(
         &payload,
         &args[1],
-        root(harness),
+        key,
         chrono::Utc::now().timestamp_millis(),
     ) else {
         return;

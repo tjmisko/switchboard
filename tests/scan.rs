@@ -37,6 +37,7 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
             action: Action::RunEnd,
             user_input: false,
             label: None,
+            tool: None,
         }),
     });
     let row = "{\"timestamp\":\"2026-11-05T12:00:00Z\",\"message\":{\"id\":\"m1\",\"model\":\"test\",\"usage\":{\"input_tokens\":10,\"output_tokens\":2},\"stop_reason\":null}}\n";

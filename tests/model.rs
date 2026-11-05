@@ -27,6 +27,7 @@ fn hook(writer: &str, action: Action, correlation: Option<&str>) -> Hook {
         action,
         user_input: false,
         label: None,
+        tool: None,
     }
 }
 
@@ -180,4 +181,94 @@ fn inferred_child_expiry_keeps_observed_attention() {
     placeholder.apply(&hook("missing", Action::AttentionRaise, None), 30);
     placeholder.expire(200_000);
     assert_eq!(placeholder.status(), 0);
+}
+
+fn tool(writer: &str, action: Action, call: Option<&str>, name: &str) -> Hook {
+    Hook {
+        tool: Some(name.into()),
+        ..hook(writer, action, call)
+    }
+}
+
+#[test]
+fn should_clear_permission_when_the_adopted_call_completes() {
+    let mut spans = Spans::default();
+    spans.apply(&hook("", Action::RunStart, None), 1);
+    assert!(!spans.apply(&tool("", Action::ToolStart, Some("x"), "Bash"), 10));
+    assert!(spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 12));
+    assert_eq!(spans.status(), 3);
+    assert!(spans.apply(&tool("", Action::AttentionClear, Some("x"), "Bash"), 30));
+    assert_eq!(spans.status(), 1);
+}
+
+#[test]
+fn should_keep_permission_when_a_sibling_call_completes() {
+    let mut spans = Spans::default();
+    spans.apply(&tool("", Action::ToolStart, Some("x"), "Bash"), 10);
+    spans.apply(&tool("", Action::ToolStart, Some("y"), "view_image"), 11);
+    spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 12);
+    assert!(!spans.apply(
+        &tool("", Action::AttentionClear, Some("y"), "view_image"),
+        20
+    ));
+    assert_eq!(spans.status(), 3);
+}
+
+#[test]
+fn should_not_adopt_a_call_from_another_writer() {
+    let mut spans = Spans::default();
+    spans.apply(&tool("child", Action::ToolStart, Some("x"), "Bash"), 10);
+    spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 12);
+    assert!(!spans.apply(
+        &tool("child", Action::AttentionClear, Some("x"), "Bash"),
+        20
+    ));
+    assert_eq!(spans.status(), 3);
+}
+
+#[test]
+fn should_not_adopt_a_call_that_already_completed() {
+    let mut spans = Spans::default();
+    spans.apply(&tool("", Action::ToolStart, Some("x"), "Bash"), 10);
+    spans.apply(&tool("", Action::AttentionClear, Some("x"), "Bash"), 11);
+    spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 12);
+    assert!(!spans.apply(&tool("", Action::AttentionClear, Some("x"), "Bash"), 20));
+    assert_eq!(spans.status(), 3);
+}
+
+#[test]
+fn should_clear_a_denied_permission_when_the_run_stops() {
+    let mut spans = Spans::default();
+    spans.apply(&hook("", Action::RunStart, None), 1);
+    spans.apply(&tool("", Action::ToolStart, Some("x"), "Bash"), 10);
+    spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 12);
+    assert!(spans.apply(&hook("", Action::RunEnd, None), 40));
+    assert_eq!(spans.status(), 2);
+    spans.apply(&hook("", Action::RunStart, None), 50);
+    spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 52);
+    assert!(!spans.apply(&tool("", Action::AttentionClear, Some("x"), "Bash"), 60));
+    assert_eq!(spans.status(), 3);
+}
+
+#[test]
+fn should_bound_pending_calls_when_tools_never_complete() {
+    let mut spans = Spans::default();
+    for n in 0..1000 {
+        spans.apply(
+            &tool("", Action::ToolStart, Some(&n.to_string()), "Bash"),
+            n,
+        );
+    }
+    spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 2000);
+    assert!(!spans.apply(&tool("", Action::AttentionClear, Some("0"), "Bash"), 2001));
+    assert!(spans.apply(&tool("", Action::AttentionClear, Some("999"), "Bash"), 2002));
+}
+
+#[test]
+fn should_idle_after_interrupt_when_codex_turn_is_cancelled() {
+    let mut spans = Spans::default();
+    spans.apply(&hook("", Action::RunStart, None), 1);
+    assert_eq!(spans.status(), 1);
+    assert!(spans.apply(&hook("", Action::RunEnd, None), 5));
+    assert_eq!(spans.status(), 2);
 }

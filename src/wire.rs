@@ -88,6 +88,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 Action::AttentionRaise => 5,
                 Action::AttentionClear => 6,
                 Action::Rescan => 7,
+                Action::ToolStart => 8,
             });
             out.push(u8::from(h.user_input));
             field(&mut out, 2, h.session.as_bytes())?;
@@ -97,6 +98,9 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             }
             if let Some(label) = &h.label {
                 field(&mut out, 5, label.as_bytes())?;
+            }
+            if let Some(tool) = &h.tool {
+                field(&mut out, 6, tool.as_bytes())?;
             }
         }
         EventKind::Tick => {}
@@ -251,6 +255,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 5 => Action::AttentionRaise,
                 6 => Action::AttentionClear,
                 7 => Action::Rescan,
+                8 => Action::ToolStart,
                 _ => return Err(invalid()),
             };
             let user_input = match r.byte()? {
@@ -265,9 +270,11 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let writer = text(&fields, 3)?.unwrap_or_default();
             let correlation = text(&fields, 4)?;
             let label = text(&fields, 5)?;
+            let tool = text(&fields, 6)?;
             if writer.len() > 256
                 || correlation.as_ref().is_some_and(|s| s.len() > 256)
                 || label.as_ref().is_some_and(|s| s.len() > 256)
+                || tool.as_ref().is_some_and(|s| s.len() > 256)
             {
                 return Err(invalid());
             }
@@ -279,6 +286,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 writer,
                 correlation,
                 label,
+                tool,
             })
         }
         4 => {

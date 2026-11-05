@@ -36,6 +36,17 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             action: Action::AttentionRaise,
             user_input: true,
             label: Some("test".into()),
+            tool: None,
+        }),
+        EventKind::Hook(Hook {
+            key: None,
+            session: "test".into(),
+            writer: String::new(),
+            correlation: Some("call".into()),
+            action: Action::ToolStart,
+            user_input: false,
+            label: None,
+            tool: Some("Bash".into()),
         }),
         EventKind::Tick,
     ];
