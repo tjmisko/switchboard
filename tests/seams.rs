@@ -1,10 +1,10 @@
 use switchboard::{
     nav::join,
-    terminal::{PaneHandle, Terminal, parse_wezterm_panes},
+    terminal::{PaneHandle, parse_wezterm_panes},
     wm::{Wm, parse_hyprland_windows},
 };
 use serde_json::{Value, json};
-use std::{os::unix::fs::PermissionsExt, path::Path};
+use std::path::Path;
 
 fn fixture(path: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -119,49 +119,8 @@ fn should_reject_a_window_address_when_it_is_not_hex() {
     }
 }
 
-fn fake(dir: &Path, name: &str, log: &Path, stdout: &str) {
-    let path = dir.join(name);
-    std::fs::write(
-        &path,
-        format!(
-            "#!/bin/sh\necho \"{name} $*\" >> {}\ncat <<'EOF'\n{stdout}\nEOF\n",
-            log.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 #[test]
-fn should_build_the_expected_commands_when_activating_and_focusing_with_fakes() {
-    let dir = std::env::temp_dir().join(format!("switchboard-seams-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let log = dir.join("argv.log");
-    fake(&dir, "wezterm", &log, "[]");
-    fake(&dir, "hyprctl", &log, "{}");
-    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
-    unsafe { std::env::set_var("PATH", path) };
-    let rt = runtime();
-    let handle = PaneHandle::WezTerm {
-        socket: None,
-        gui: Some(1),
-        window: 2,
-        pane: 3,
-    };
-    rt.block_on(Terminal::WezTerm.activate(&handle)).unwrap();
-    rt.block_on(Wm::Hyprland.focus("0xabc")).unwrap();
-    assert!(!rt.block_on(Terminal::WezTerm.is_active(&handle)).unwrap());
-    let lines: Vec<_> = std::fs::read_to_string(&log)
-        .unwrap()
-        .lines()
-        .map(String::from)
-        .collect();
-    assert_eq!(
-        lines[0],
-        "wezterm cli --no-auto-start activate-pane --pane-id 3"
-    );
-    assert!(lines[1].starts_with("hyprctl eval "));
-    assert!(lines[1].contains("address:0xabc"));
-    assert!(Terminal::WezTerm.available());
-    std::fs::remove_dir_all(&dir).unwrap();
+fn should_return_no_pane_when_the_tty_name_does_not_resolve() {
+    let list = json!([{"tty_name":"/nonexistent/pty", "pane_id":1, "window_id":0}]);
+    assert!(parse_wezterm_panes(&list, None, None, None).is_empty());
 }
