@@ -1,0 +1,12 @@
+{
+  "type": "pane_process_info",
+  "process_info": {
+    "pane_id": "p_1",
+    "shell_pid": 4242,
+    "tty": "/dev/pts/7",
+    "foreground_process_group_id": 4300,
+    "foreground_processes": [
+      {"pid": 4300, "name": "claude", "argv0": "claude", "cwd": "/home/user/project"}
+    ]
+  }
+}

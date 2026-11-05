@@ -47,6 +47,7 @@ pub enum Terminal {
     Foot,
     Alacritty,
     Tmux,
+    Herdr,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +67,10 @@ pub enum PaneHandle {
         socket: std::path::PathBuf,
         pane: String,
         client: String,
+    },
+    Herdr {
+        socket: std::path::PathBuf,
+        pane: String,
     },
 }
 
@@ -97,6 +102,7 @@ impl Terminal {
             Terminal::Foot => on_path("foot"),
             Terminal::Alacritty => on_path("alacritty"),
             Terminal::Tmux => on_path("tmux"),
+            Terminal::Herdr => on_path("herdr") && crate::herdr::running(),
         }
     }
 
@@ -111,6 +117,7 @@ impl Terminal {
                     .map_err(io::Error::other)
             }
             Terminal::Tmux => tmux_panes().await,
+            Terminal::Herdr => Ok(crate::herdr::scan().await?.panes),
         }
     }
 
@@ -163,6 +170,9 @@ impl Terminal {
                 .await?;
                 Ok(())
             }
+            (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
+                crate::herdr::focus(socket, pane).await
+            }
             _ => Err(io::Error::other("pane handle does not match terminal")),
         }
     }
@@ -212,6 +222,9 @@ impl Terminal {
                 )
                 .await?;
                 Ok(out.trim_ascii() == b"111")
+            }
+            (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
+                crate::herdr::is_focused(socket, pane).await
             }
             _ => Err(io::Error::other("pane handle does not match terminal")),
         }
@@ -615,7 +628,7 @@ fn owns_window(terminal: Terminal, class: &str) -> bool {
     match terminal {
         Terminal::Foot => class == "foot" || class == "footclient",
         Terminal::Alacritty => class == "alacritty",
-        Terminal::WezTerm | Terminal::Kitty | Terminal::Tmux => false,
+        Terminal::WezTerm | Terminal::Kitty | Terminal::Tmux | Terminal::Herdr => false,
     }
 }
 

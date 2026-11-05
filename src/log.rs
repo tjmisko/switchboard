@@ -92,7 +92,9 @@ impl Log {
         for event in events.iter().filter(|e| {
             !matches!(
                 e.kind,
-                crate::events::EventKind::Placement(_) | crate::events::EventKind::Named { .. }
+                crate::events::EventKind::Placement(_)
+                    | crate::events::EventKind::Named { .. }
+                    | crate::events::EventKind::HerdrStatus(_)
             )
         }) {
             let bytes = wire::encode(event)?;

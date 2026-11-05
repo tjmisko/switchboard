@@ -11,6 +11,7 @@ pub struct Switchboard {
     horizon: i64,
     usage: HashMap<(String, String), (i64, crate::events::Usage)>,
     places: HashMap<i32, crate::events::Place>,
+    herdr: HashMap<i32, u8>,
 }
 
 impl Switchboard {
@@ -26,9 +27,13 @@ impl Switchboard {
             EventKind::Tick => None,
             EventKind::ChildObserved(c) => Some(c.key),
             EventKind::Named { key, .. } => Some(*key),
-            EventKind::Usage(_) | EventKind::Placement(_) => None,
+            EventKind::Usage(_) | EventKind::Placement(_) | EventKind::HerdrStatus(_) => None,
         };
-        let changed = self.apply_inner(event);
+        let at = event.at;
+        let mut changed = self.apply_inner(event);
+        if changed && affected.is_some() {
+            changed |= self.sync_herdr(affected, at);
+        }
         if changed {
             for agent in self
                 .agents
@@ -39,6 +44,20 @@ impl Switchboard {
                     .spans
                     .project(agent.session_started_at, agent.ended_at, self.horizon);
             }
+        }
+        changed
+    }
+
+    fn sync_herdr(&mut self, key: Option<ProcessKey>, at: i64) -> bool {
+        let mut changed = false;
+        for agent in self
+            .agents
+            .iter_mut()
+            .filter(|a| a.ended_at.is_none() && Some(a.process.process_key()) == key)
+        {
+            changed |= agent
+                .spans
+                .set_herdr(self.herdr.get(&agent.process.tty).copied(), at);
         }
         changed
     }
@@ -228,6 +247,22 @@ impl Switchboard {
                 }
                 self.places = places;
                 true
+            }
+            EventKind::HerdrStatus(statuses) => {
+                self.herdr = statuses;
+                let mut changed = false;
+                for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
+                    if agent
+                        .spans
+                        .set_herdr(self.herdr.get(&agent.process.tty).copied(), event.at)
+                    {
+                        agent
+                            .spans
+                            .project(agent.session_started_at, agent.ended_at, self.horizon);
+                        changed = true;
+                    }
+                }
+                changed
             }
             EventKind::Usage(u) => {
                 let id = (u.session.clone(), u.message.clone());
