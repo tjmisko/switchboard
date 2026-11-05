@@ -21,6 +21,7 @@ pub mod waybar;
 pub mod web;
 pub mod wire;
 pub mod wm;
+pub mod x11;
 
 pub use events::Event;
 pub use harness::Harness;
