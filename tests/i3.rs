@@ -21,7 +21,7 @@ use tokio::{
 static LOCK: Mutex<()> = Mutex::new(());
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
-const VARS: [&str; 3] = ["SWAYSOCK", "I3SOCK", "HYPRLAND_INSTANCE_SIGNATURE"];
+const VARS: [&str; 4] = ["SWAYSOCK", "I3SOCK", "HYPRLAND_INSTANCE_SIGNATURE", "DISPLAY"];
 
 struct Env {
     dir: PathBuf,
