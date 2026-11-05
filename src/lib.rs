@@ -14,6 +14,8 @@ pub mod wm;
 pub mod wire;
 pub mod log;
 pub mod ingest;
+pub mod hook;
+pub mod collector;
 
 pub use events::Event;
 pub use harness::Harness;

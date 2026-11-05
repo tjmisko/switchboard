@@ -29,6 +29,11 @@ async fn main() {
     if socket.exists() { std::fs::remove_file(&socket).unwrap(); }
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let hook_path = dir.join("hooks.sock");
+    if hook_path.exists() { std::fs::remove_file(&hook_path).unwrap(); }
+    let hooks = tokio::net::UnixDatagram::bind(&hook_path).unwrap();
+    std::fs::set_permissions(&hook_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    tokio::spawn(switchboard::collector::run(hooks, tx.clone()));
     let (log, board) = switchboard::log::Log::recover(&config::state_dir().join("log")).expect("recover event log");
     let restored = board.agents().filter(|a| a.ended_at.is_none()).map(|a| a.process.process_key()).collect();
     tokio::spawn(poll_processes(tx.clone(), restored));

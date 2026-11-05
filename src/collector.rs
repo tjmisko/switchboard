@@ -1,0 +1,18 @@
+use crate::{events::{Event, EventKind}, wire};
+use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::{net::UnixDatagram, sync::mpsc};
+
+pub static RECEIVED: AtomicU64 = AtomicU64::new(0);
+pub static MALFORMED: AtomicU64 = AtomicU64::new(0);
+pub static DROPPED: AtomicU64 = AtomicU64::new(0);
+
+pub async fn run(socket: UnixDatagram, tx: mpsc::Sender<Event>) -> std::io::Result<()> {
+    let mut bytes = vec![0; wire::MAX_RECORD + 1];
+    loop {
+        let n = socket.recv(&mut bytes).await?;
+        RECEIVED.fetch_add(1, Ordering::Relaxed);
+        let Ok(event) = wire::decode(&bytes[..n]) else { MALFORMED.fetch_add(1, Ordering::Relaxed); continue; };
+        if !matches!(event.kind, EventKind::Hook(_)) { MALFORMED.fetch_add(1, Ordering::Relaxed); continue; }
+        if tx.try_send(event).is_err() { DROPPED.fetch_add(1, Ordering::Relaxed); }
+    }
+}
