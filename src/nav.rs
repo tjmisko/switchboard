@@ -53,6 +53,7 @@ impl Route {
                 gui, window, pane, ..
             } => Some((*gui, *window, *pane)),
             PaneHandle::Kitty { .. } => None,
+            PaneHandle::Window => None,
         }
     }
 }
@@ -100,6 +101,11 @@ async fn refresh() -> io::Result<Map> {
             Ok(found) => panes.extend(found),
             Err(e) if terminal == Terminal::WezTerm => return Err(e),
             Err(_) => {}
+        }
+    }
+    for terminal in [Terminal::Foot, Terminal::Alacritty] {
+        if terminal.available() {
+            panes.extend(terminal.panes(&windows).await?);
         }
     }
     tokio::task::spawn_blocking(move || {

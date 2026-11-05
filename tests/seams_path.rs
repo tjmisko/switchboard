@@ -208,3 +208,14 @@ fn should_return_no_panes_without_error_when_the_tty_name_does_not_resolve() {
     let panes = rt.block_on(Terminal::WezTerm.panes(&[])).unwrap();
     assert!(panes.is_empty());
 }
+
+#[test]
+fn should_report_unavailable_when_the_foot_or_alacritty_binary_is_missing() {
+    let sb = Sandbox::new();
+    assert!(!Terminal::Foot.available());
+    assert!(!Terminal::Alacritty.available());
+    sb.fake("foot", "");
+    sb.fake("alacritty", "");
+    assert!(Terminal::Foot.available());
+    assert!(Terminal::Alacritty.available());
+}
