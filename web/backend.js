@@ -1,7 +1,7 @@
 "use strict";
 
 (function (root) {
-  const STATUS = ["", "working", "idle", "permission", "dormant", "suspended"];
+  const STATUS = ["", "working", "idle", "permission", "dormant", "suspended", "limited"];
   const capabilities = { flags: false, summaries: false, memory: false, billing: false, plan: false };
   const iso = (ms) => new Date(ms).toISOString();
 

@@ -8,6 +8,7 @@ pub mod harness;
 pub mod herdr;
 pub mod hook;
 pub mod ingest;
+pub mod limit;
 pub mod live;
 pub mod log;
 pub mod nav;

@@ -90,6 +90,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 Action::AttentionClear => 6,
                 Action::Rescan => 7,
                 Action::ToolStart => 8,
+                Action::RunLimited => 9,
             });
             out.push(u8::from(h.user_input));
             field(&mut out, 2, h.session.as_bytes())?;
@@ -257,6 +258,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 6 => Action::AttentionClear,
                 7 => Action::Rescan,
                 8 => Action::ToolStart,
+                9 => Action::RunLimited,
                 _ => return Err(invalid()),
             };
             let user_input = match r.byte()? {

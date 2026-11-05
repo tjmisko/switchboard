@@ -209,6 +209,7 @@ pub fn presentation(
                 Some(3) => "permission",
                 Some(4) => "delegating",
                 Some(5) => "suspended",
+                Some(6) => "limited",
                 _ => "unknown",
             };
             let mut classes = vec![if status == "delegating" {
@@ -240,6 +241,7 @@ pub fn presentation(
                 "working" | "delegating" => "#a6e3a1",
                 "idle" => "#f9e2af",
                 "permission" => "#f38ba8",
+                "limited" => "#fab387",
                 _ => "#9399b2",
             };
             let cwd = row["cwd"].as_str().unwrap_or_default();

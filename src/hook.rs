@@ -33,6 +33,7 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         "UserPromptSubmit" | "RunStart" => Action::RunStart,
         "Stop" | "RunEnd" => Action::RunEnd,
         "Interrupt" => Action::RunEnd,
+        "StopFailure" | "RunFailed" if crate::limit::payload(payload) => Action::RunLimited,
         "StopFailure" | "RunFailed" => Action::RunFailed,
         "PermissionRequest" | "AttentionRaise" => Action::AttentionRaise,
         "PreToolUse" if user_input => Action::AttentionRaise,

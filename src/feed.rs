@@ -51,6 +51,7 @@ pub fn polybar(view: &serde_json::Value, names: &serde_json::Value) -> String {
                 Some(1 | 4) => "#a6e3a1",
                 Some(2) => "#f9e2af",
                 Some(3) => "#f38ba8",
+                Some(6) => "#fab387",
                 _ => "#9399b2",
             };
             let text: String = label(row, names).chars().take(24).collect();

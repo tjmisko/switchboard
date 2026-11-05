@@ -68,6 +68,7 @@ pub enum Action {
     RunStart,
     RunEnd,
     RunFailed,
+    RunLimited,
     AttentionRaise,
     AttentionClear,
     Rescan,

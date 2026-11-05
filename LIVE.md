@@ -25,7 +25,7 @@ Each target:
 | `pid`, `starttime`, `boot` | Process identity. Together they make the selector `boot:BOOT:pid:PID:start:STARTTIME`. |
 | `tty` | Controlling tty number. |
 | `title`, `project`, `session`, `cwd`, `agent` | Names. `session` and `cwd` may be null. |
-| `status` | Code: 0 unknown, 1 working, 2 idle, 3 permission, 4 delegating, 5 suspended. |
+| `status` | Code: 0 unknown, 1 working, 2 idle, 3 permission, 4 delegating, 5 suspended, 6 limited (usage limit reached). |
 | `status_name` | The name for `status`. Prefer this. |
 | `status_since`, `observed_at` | Milliseconds since the epoch. |
 | `children` | Count of child agents. |

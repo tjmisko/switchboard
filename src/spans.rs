@@ -14,6 +14,7 @@ pub struct Span {
 pub struct Spans {
     pub activity: Vec<Span>,
     pub attention: Vec<Span>,
+    pub limits: Vec<Span>,
     edges: HashMap<(String, bool, Option<String>), (i64, bool)>,
     stopped: HashMap<String, i64>,
     pending: HashMap<String, Vec<(String, String, i64)>>,
@@ -54,6 +55,8 @@ impl Spans {
             1
         } else if self.activity.iter().any(|s| s.end.is_none()) {
             4
+        } else if self.limits.iter().any(|s| s.end.is_none()) {
+            6
         } else if self.idle {
             2
         } else {
@@ -86,7 +89,12 @@ impl Spans {
         if let Some(run) = self.herdr.last_mut().filter(|s| s.end.is_none()) {
             run.end = Some(at.max(run.start));
         }
-        for span in self.activity.iter_mut().chain(self.attention.iter_mut()) {
+        for span in self
+            .activity
+            .iter_mut()
+            .chain(self.attention.iter_mut())
+            .chain(self.limits.iter_mut())
+        {
             if span.end.is_none() {
                 span.end = Some(at.max(span.start));
             }
@@ -94,6 +102,28 @@ impl Spans {
     }
 
     pub fn apply(&mut self, hook: &Hook, at: i64) -> bool {
+        if hook.action == Action::RunLimited {
+            let ended = Hook {
+                action: Action::RunFailed,
+                ..hook.clone()
+            };
+            let mut changed = self.apply(&ended, at);
+            let newer = self
+                .activity
+                .iter()
+                .any(|s| s.writer.is_empty() && s.start > at);
+            if hook.writer.is_empty() && !newer && !self.limits.iter().any(|s| s.end.is_none()) {
+                self.limits.push(Span {
+                    start: at,
+                    end: None,
+                    writer: String::new(),
+                    correlation: None,
+                    user_input: false,
+                });
+                changed = true;
+            }
+            return changed;
+        }
         match hook.action {
             Action::ToolStart => {
                 let (Some(tool), Some(id)) = (&hook.tool, &hook.correlation) else {
@@ -191,6 +221,11 @@ impl Spans {
                         correlation: hook.correlation.clone(),
                         user_input: hook.user_input,
                     });
+                    if !attention && hook.writer.is_empty() {
+                        for span in self.limits.iter_mut().filter(|s| s.end.is_none()) {
+                            span.end = Some(at.max(span.start));
+                        }
+                    }
                 }
             }
             Action::RunEnd | Action::RunFailed => {
@@ -337,6 +372,12 @@ impl Spans {
                 points.push(at.max(start));
             }
         }
+        for span in &self.limits {
+            points.push(span.start.max(start));
+            if let Some(at) = span.end {
+                points.push(at.max(start));
+            }
+        }
         for run in &self.herdr {
             points.push(run.start.max(start));
             if let Some(at) = run.end {
@@ -369,6 +410,8 @@ impl Spans {
                 1
             } else if self.activity.iter().any(|s| contains(&s)) {
                 4
+            } else if self.limits.iter().any(|s| contains(&s)) {
+                6
             } else if self.idle_since.is_some_and(|idle| idle <= at) {
                 2
             } else {
