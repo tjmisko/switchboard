@@ -108,6 +108,11 @@ pub async fn run(
                 at = at.max(event.at);
                 let usage_only = matches!(event.kind, EventKind::Usage(_));
                 if matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::Rescan)
+                    || matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::RunEnd
+                    && h.writer.is_empty()
+                    && h.key.is_some_and(|key| board.agents().any(|a| {
+                        a.process.process_key() == key && a.process.harness == crate::Harness::Claude
+                    })))
                 {
                     rescan.notify_one();
                 }
