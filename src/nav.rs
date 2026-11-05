@@ -1,5 +1,5 @@
 use crate::{
-    live::LiveView,
+    live::{LiveView, Target},
     process::ProcessKey,
     terminal::{Pane, PaneHandle, Terminal, WindowHint},
     wm::{Window, Wm},
@@ -183,6 +183,30 @@ pub fn pane_tty(routes: &HashMap<i32, Route>, state: &PaneState) -> Option<i32> 
     matches.next().is_none().then_some(*tty)
 }
 
+pub fn attention_target(rows: &[Target], focused: Option<ProcessKey>) -> Option<ProcessKey> {
+    let start = focused
+        .and_then(|key| rows.iter().position(|t| t.key == key))
+        .map_or(0, |i| i + 1);
+    let (mut permission, mut idle, mut working) = (Vec::new(), Vec::new(), Vec::new());
+    for step in 0..rows.len() {
+        let row = &rows[(start + step) % rows.len()];
+        match row.status {
+            3 => permission.push(row.key),
+            2 => idle.push(row.key),
+            1 | 4 => working.push(row.key),
+            _ => {}
+        }
+    }
+    let ring = if !permission.is_empty() {
+        [permission, idle].concat()
+    } else if !idle.is_empty() {
+        [idle, working].concat()
+    } else {
+        working
+    };
+    ring.into_iter().find(|key| Some(*key) != focused)
+}
+
 pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> Option<ProcessKey> {
     let rows = &view.targets;
     if rows.is_empty() {
@@ -192,13 +216,7 @@ pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> O
     let index = match command {
         "next" | "cycle" => current.map_or(0, |i| (i + 1) % rows.len()),
         "prev" => current.map_or(rows.len() - 1, |i| (i + rows.len() - 1) % rows.len()),
-        "attention" => {
-            return rows
-                .iter()
-                .find(|t| t.status == 3 && Some(t.key) != selected)
-                .or_else(|| rows.iter().find(|t| t.status == 3))
-                .map(|t| t.key);
-        }
+        "attention" => return attention_target(rows, selected),
         _ => {
             return command
                 .strip_prefix("focus ")
