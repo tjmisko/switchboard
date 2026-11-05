@@ -233,16 +233,18 @@ async fn line<R: AsyncRead + Unpin>(
     reader: &mut BufReader<R>,
     buffer: &mut Vec<u8>,
 ) -> io::Result<Option<Value>> {
-    buffer.clear();
-    let mut limited = reader.take(MAX_LINE + 1);
+    let room = (MAX_LINE + 1).saturating_sub(buffer.len() as u64);
+    let mut limited = reader.take(room);
     let n = limited.read_until(b'\n', buffer).await?;
-    if n == 0 {
+    if n == 0 && buffer.is_empty() {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
     if buffer.len() as u64 > MAX_LINE {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "oversized line"));
     }
-    Ok(serde_json::from_slice(buffer).ok())
+    let parsed = serde_json::from_slice(buffer).ok();
+    buffer.clear();
+    Ok(parsed)
 }
 
 fn roots(views: &watch::Receiver<Arc<LiveView>>) -> Vec<Target> {
