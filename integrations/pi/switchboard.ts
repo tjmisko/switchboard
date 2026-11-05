@@ -25,6 +25,27 @@ function send(event: string, ctx: any, extra: Record<string, unknown> = {}): voi
   } catch {}
 }
 
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+function usage(message: any): Record<string, unknown> | undefined {
+  const id = message?.responseId || (message?.timestamp ? `pi-${message.timestamp}` : "");
+  if (typeof id !== "string" || !id) return undefined;
+  const used = message.usage ?? {};
+  const payload: Record<string, unknown> = {
+    message_id: id,
+    model: typeof message.model === "string" ? message.model : "",
+    input_tokens: count(used.input),
+    output_tokens: count(used.output),
+    cache_read_tokens: count(used.cacheRead),
+    cache_write_tokens: count(used.cacheWrite),
+  };
+  const cost = used.cost?.total;
+  if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) payload.cost_total = cost;
+  return payload;
+}
+
 function name(ctx: any): Record<string, unknown> {
   try {
     const value = ctx?.sessionManager?.getSessionName?.();
@@ -38,6 +59,7 @@ export default function (pi) {
   let promptOpen = false;
   let blocked = 0;
   let failed = false;
+  let failure = "";
   let lastCtx: any;
 
   function dialogs(ctx: any): void {
@@ -72,14 +94,20 @@ export default function (pi) {
     send("RunStart", ctx);
   });
 
-  pi.on("message_end", (event) => {
-    if (event?.message?.role === "assistant") failed = event.message.stopReason === "error";
+  pi.on("message_end", (event, ctx) => {
+    if (event?.message?.role !== "assistant") return;
+    failed = event.message.stopReason === "error";
+    failure = failed ? String(event.message.errorMessage ?? "").slice(0, 512) : "";
+    if (!interactive) return;
+    const payload = usage(event.message);
+    if (payload) send("Usage", ctx, payload);
   });
 
   pi.on("agent_settled", (_event, ctx) => {
     if (!interactive || ctx?.isIdle?.() === false) return;
-    send(failed ? "RunFailed" : "RunEnd", ctx);
+    send(failed ? "RunFailed" : "RunEnd", ctx, failed && failure ? { error_message: failure } : {});
     failed = false;
+    failure = "";
   });
 
   pi.on("ui_prompt_start", (_event, ctx) => {
