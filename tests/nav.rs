@@ -1,5 +1,22 @@
-use switchboard::nav::{join, join_for_gui};
+use switchboard::{
+    nav::{Route, join},
+    terminal::parse_wezterm_panes,
+    wm::parse_hyprland_windows,
+};
 use serde_json::json;
+
+fn joined(
+    panes: serde_json::Value,
+    clients: serde_json::Value,
+    gui: Option<i64>,
+    socket: Option<&str>,
+    focused_pane: Option<u64>,
+) -> std::collections::HashMap<i32, Route> {
+    join(
+        &parse_wezterm_panes(&panes, gui, socket.map(std::path::Path::new), focused_pane),
+        &parse_hyprland_windows(&clients),
+    )
+}
 
 #[test]
 fn duplicate_window_numbers_require_the_gui_identity() {
@@ -8,20 +25,16 @@ fn duplicate_window_numbers_require_the_gui_identity() {
         {"pid":100, "mapped":true, "title":"terminal [sbw:100:0]", "address":"0x100"},
         {"pid":200, "mapped":true, "title":"terminal [sbw:200:0]", "address":"0x200"}
     ]);
-    assert!(join(&panes, &clients).is_empty());
-    let routes = join_for_gui(
-        &panes,
-        &clients,
-        Some(100),
-        Some(std::path::Path::new("/tmp/gui-sock-100")),
-    );
+    assert!(joined(panes.clone(), clients.clone(), None, None, None).is_empty());
+    let routes = joined(panes, clients, Some(100), Some("/tmp/gui-sock-100"), None);
     assert_eq!(routes.len(), 1);
     let route = routes.values().next().unwrap();
-    assert_eq!(route.address, "0x100");
-    assert_eq!(
-        route.socket.as_deref(),
-        Some(std::path::Path::new("/tmp/gui-sock-100"))
-    );
+    assert_eq!(route.window.address, "0x100");
+    assert!(matches!(
+        &route.pane().handle,
+        switchboard::terminal::PaneHandle::WezTerm { socket: Some(s), .. }
+            if s == std::path::Path::new("/tmp/gui-sock-100")
+    ));
 }
 
 #[test]
@@ -72,8 +85,11 @@ fn should_read_workspace_and_pane_position_when_the_window_is_resolved() {
     let panes = json!([{"tty_name":"/dev/null", "pane_id":3, "window_id":0, "tab_id":2, "left_col":68, "top_row":0}]);
     let clients = json!([{"pid":100, "mapped":true, "title":"t [sbw:100:0]", "address":"0x1",
         "workspace":{"id":4, "name":"4"}, "at":[8, 38]}]);
-    let route = join(&panes, &clients).into_values().next().unwrap();
-    let place = route.place.unwrap();
+    let route = joined(panes, clients, None, None, None)
+        .into_values()
+        .next()
+        .unwrap();
+    let place = route.place().unwrap();
     assert_eq!((place.workspace, place.x, place.y), (4, 8, 38));
     assert_eq!((place.tab, place.col, place.row), (2, 68, 0));
 }
@@ -86,60 +102,60 @@ fn should_leave_place_unknown_when_hyprland_omits_the_workspace() {
         json!({"pid":100, "mapped":true, "title":"t [sbw:100:0]", "address":"0x1", "workspace":{"id":0}, "at":[0, 0]}),
         json!({"pid":100, "mapped":true, "title":"t [sbw:100:0]", "address":"0x1", "workspace":{"id":"4"}, "at":[0, 0]}),
     ] {
-        let route = join(&panes, &json!([client])).into_values().next().unwrap();
-        assert!(route.place.is_none());
+        let route = joined(panes.clone(), json!([client]), None, None, None)
+            .into_values()
+            .next()
+            .unwrap();
+        assert!(route.place().is_none());
     }
 }
 
-fn two_tabs_in_one_window() -> (
-    std::collections::HashMap<i32, switchboard::nav::Route>,
-    serde_json::Value,
-) {
+fn two_tabs_in_one_window(
+    focused_pane: Option<u64>,
+    active_window: bool,
+) -> std::collections::HashMap<i32, Route> {
     let panes = json!([
         {"tty_name":"/dev/null", "pane_id":3, "window_id":1, "tab_id":3, "is_active":true},
         {"tty_name":"/dev/zero", "pane_id":4, "window_id":1, "tab_id":4, "is_active":true}
     ]);
-    let clients = json!([{"pid":100, "mapped":true, "title":"t [sbw:100:1]", "address":"0x1"}]);
-    (join(&panes, &clients), panes)
+    let clients = json!([{"pid":100, "mapped":true, "title":"t [sbw:100:1]", "address":"0x1",
+        "focusHistoryID": if active_window { 0 } else { 1 }}]);
+    joined(panes, clients, Some(100), None, focused_pane)
+}
+
+fn focused_ttys(routes: &std::collections::HashMap<i32, Route>) -> Vec<i32> {
+    routes
+        .iter()
+        .filter(|(_, r)| r.focused())
+        .map(|(tty, _)| *tty)
+        .collect()
 }
 
 #[test]
 fn should_pick_the_gui_focused_pane_when_tabs_share_a_window() {
-    let (routes, panes) = two_tabs_in_one_window();
-    assert_eq!(routes.len(), 2);
-    let expected = routes
-        .iter()
-        .find(|(_, r)| r.pane == 4)
-        .map(|(tty, _)| *tty);
     for _ in 0..50 {
-        assert_eq!(
-            switchboard::nav::focused_tty(
-                &routes.clone().into_iter().collect(),
-                &panes,
-                Some("0x1"),
-                Some(4)
-            ),
-            expected
-        );
+        let routes = two_tabs_in_one_window(Some(4), true);
+        assert_eq!(routes.len(), 2);
+        let expected = routes
+            .iter()
+            .find(|(_, r)| r.pane().title.is_empty() && r.pane().tab == 4)
+            .map(|(tty, _)| *tty)
+            .unwrap();
+        assert_eq!(focused_ttys(&routes), vec![expected]);
     }
 }
 
 #[test]
-fn should_report_no_focus_when_fallback_is_ambiguous() {
-    let (routes, panes) = two_tabs_in_one_window();
-    assert_eq!(
-        switchboard::nav::focused_tty(&routes, &panes, Some("0x1"), None),
-        None
-    );
+fn should_report_two_focused_routes_when_the_fallback_is_ambiguous() {
+    let routes = two_tabs_in_one_window(None, true);
+    assert_eq!(focused_ttys(&routes).len(), 2);
 }
 
 #[test]
 fn should_report_no_focus_when_another_window_is_active() {
-    let (routes, panes) = two_tabs_in_one_window();
-    assert_eq!(
-        switchboard::nav::focused_tty(&routes, &panes, Some("0x2"), Some(4)),
-        None
-    );
+    let routes = two_tabs_in_one_window(Some(4), false);
+    assert_eq!(routes.len(), 2);
+    assert!(focused_ttys(&routes).is_empty());
 }
 
 #[test]
@@ -184,7 +200,7 @@ fn should_find_the_tty_when_pane_state_names_a_routed_pane() {
     use switchboard::nav::{PaneState, pane_tty};
     let panes = json!([{"tty_name":"/dev/null", "pane_id":3, "window_id":0}]);
     let clients = json!([{"pid":100, "mapped":true, "title":"t [sbw:100:0]", "address":"0x1"}]);
-    let routes = join_for_gui(&panes, &clients, Some(100), None);
+    let routes = joined(panes, clients, Some(100), None, None);
     let tty = *routes.keys().next().unwrap();
     let state = |gui, window, pane| PaneState {
         gui,

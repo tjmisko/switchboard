@@ -1,0 +1,210 @@
+use switchboard::{
+    terminal::{PaneHandle, Terminal},
+    wm::{Window, Wm},
+};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+// Every test here replaces PATH, so they run one at a time. Nothing else
+// lives in this binary, so no other thread spawns processes meanwhile.
+static LOCK: Mutex<()> = Mutex::new(());
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+struct Sandbox {
+    dir: PathBuf,
+    saved_path: Option<std::ffi::OsString>,
+    saved_hypr: Option<std::ffi::OsString>,
+    _guard: MutexGuard<'static, ()>,
+}
+
+impl Sandbox {
+    fn new() -> Sandbox {
+        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!(
+            "switchboard-seams-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let saved_path = std::env::var_os("PATH");
+        let saved_hypr = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE");
+        // Safe: LOCK serializes every test in this binary.
+        unsafe {
+            std::env::set_var("PATH", &dir);
+            std::env::remove_var("HYPRLAND_INSTANCE_SIGNATURE");
+        }
+        Sandbox {
+            dir,
+            saved_path,
+            saved_hypr,
+            _guard: guard,
+        }
+    }
+
+    fn log(&self) -> PathBuf {
+        self.dir.join("argv.log")
+    }
+
+    fn script(&self, name: &str, body: &str, mode: u32) {
+        let path = self.dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\nPATH=/usr/bin:/bin\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn fake(&self, name: &str, stdout: &str) {
+        self.script(
+            name,
+            &format!(
+                "echo \"{name} $*\" >> {}\ncat <<'EOF'\n{stdout}\nEOF",
+                self.log().display()
+            ),
+            0o755,
+        );
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        // Safe: LOCK is still held until this struct finishes dropping.
+        unsafe {
+            match &self.saved_path {
+                Some(v) => std::env::set_var("PATH", v),
+                None => std::env::remove_var("PATH"),
+            }
+            match &self.saved_hypr {
+                Some(v) => std::env::set_var("HYPRLAND_INSTANCE_SIGNATURE", v),
+                None => std::env::remove_var("HYPRLAND_INSTANCE_SIGNATURE"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+fn handle() -> PaneHandle {
+    PaneHandle::WezTerm {
+        socket: None,
+        gui: Some(1),
+        window: 2,
+        pane: 3,
+    }
+}
+
+fn wezterm_window() -> Window {
+    Window {
+        address: "0x1".into(),
+        pid: 42,
+        class: "org.wezfurlong.wezterm".into(),
+        title: "t".into(),
+        tag: None,
+        workspace: 1,
+        at: (0, 0),
+        focused: true,
+    }
+}
+
+#[test]
+fn should_build_the_expected_commands_when_activating_and_focusing_with_fakes() {
+    let sb = Sandbox::new();
+    sb.fake("wezterm", "[]");
+    sb.fake("hyprctl", "{}");
+    let rt = runtime();
+    rt.block_on(Terminal::WezTerm.activate(&handle())).unwrap();
+    rt.block_on(Wm::Hyprland.focus("0xabc")).unwrap();
+    assert!(!rt.block_on(Terminal::WezTerm.is_active(&handle())).unwrap());
+    let log = std::fs::read_to_string(sb.log()).unwrap();
+    let lines: Vec<_> = log.lines().collect();
+    assert_eq!(
+        lines[0],
+        "wezterm cli --no-auto-start activate-pane --pane-id 3"
+    );
+    assert!(lines[1].starts_with("hyprctl eval "));
+    assert!(lines[1].contains("address:0xabc"));
+    assert!(Terminal::WezTerm.available());
+}
+
+#[test]
+fn should_report_unavailable_when_the_binary_is_missing() {
+    let _sb = Sandbox::new();
+    assert!(!Terminal::WezTerm.available());
+    assert!(!Wm::Hyprland.available());
+    assert!(Wm::None.available());
+}
+
+#[test]
+fn should_report_unavailable_when_the_binary_is_not_executable() {
+    let sb = Sandbox::new();
+    sb.script("wezterm", "exit 0", 0o644);
+    assert!(!Terminal::WezTerm.available());
+}
+
+#[test]
+fn should_return_an_error_when_a_command_exceeds_the_timeout() {
+    let sb = Sandbox::new();
+    sb.script("wezterm", "exec sleep 5", 0o755);
+    sb.script("hyprctl", "exec sleep 5", 0o755);
+    let rt = runtime();
+    let start = Instant::now();
+    assert!(rt.block_on(Terminal::WezTerm.activate(&handle())).is_err());
+    assert!(rt.block_on(Wm::Hyprland.focus("0xabc")).is_err());
+    assert!(rt.block_on(Wm::Hyprland.windows()).is_err());
+    assert!(start.elapsed() < Duration::from_secs(4));
+}
+
+#[test]
+fn should_return_an_error_when_a_command_exits_nonzero() {
+    let sb = Sandbox::new();
+    sb.script("wezterm", "exit 1", 0o755);
+    sb.script("hyprctl", "exit 1", 0o755);
+    let rt = runtime();
+    assert!(rt.block_on(Terminal::WezTerm.activate(&handle())).is_err());
+    assert!(rt.block_on(Wm::Hyprland.windows()).is_err());
+    assert!(rt.block_on(Wm::Hyprland.active_address()).is_err());
+}
+
+#[test]
+fn should_return_an_error_when_hyprland_output_is_not_json() {
+    let sb = Sandbox::new();
+    sb.fake("hyprctl", "this is \\u not { json");
+    let rt = runtime();
+    assert!(rt.block_on(Wm::Hyprland.windows()).is_err());
+    assert!(rt.block_on(Wm::Hyprland.active_address()).is_err());
+}
+
+#[test]
+fn should_return_an_error_when_wezterm_output_is_not_json() {
+    let sb = Sandbox::new();
+    sb.fake("wezterm", "\\xff garbage ][");
+    let rt = runtime();
+    assert!(rt.block_on(Terminal::WezTerm.panes(&[])).is_err());
+    assert!(
+        rt.block_on(Terminal::WezTerm.panes(&[wezterm_window()]))
+            .is_err()
+    );
+}
+
+#[test]
+fn should_return_no_panes_without_error_when_the_tty_name_does_not_resolve() {
+    let sb = Sandbox::new();
+    sb.fake(
+        "wezterm",
+        r#"[{"tty_name":"/nonexistent/pty","pane_id":1,"window_id":0}]"#,
+    );
+    let rt = runtime();
+    let panes = rt.block_on(Terminal::WezTerm.panes(&[])).unwrap();
+    assert!(panes.is_empty());
+}

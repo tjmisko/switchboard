@@ -1,9 +1,13 @@
-use crate::{live::LiveView, process::ProcessKey, terminal};
-use serde_json::Value;
+use crate::{
+    live::LiveView,
+    process::ProcessKey,
+    terminal::{Pane, PaneHandle, Terminal, WindowHint},
+    wm::{Window, Wm},
+};
 use std::{
     collections::{HashMap, VecDeque},
     io,
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -15,85 +19,67 @@ use tokio::{
 
 #[derive(Clone, Debug)]
 pub struct Route {
-    pub gui: Option<i64>,
-    pub pane: u64,
-    pub window: u64,
-    pub address: String,
-    pub socket: Option<PathBuf>,
-    pub place: Option<crate::events::Place>,
+    pub chain: Vec<Pane>,
+    pub window: Window,
 }
 
-pub fn join(panes: &Value, clients: &Value) -> HashMap<i32, Route> {
-    join_for_gui(panes, clients, None, None)
-}
+impl Route {
+    pub fn pane(&self) -> &Pane {
+        self.chain.last().expect("a route has at least one pane")
+    }
 
-pub fn join_for_gui(
-    panes: &Value,
-    clients: &Value,
-    gui: Option<i64>,
-    socket: Option<&Path>,
-) -> HashMap<i32, Route> {
-    let mut out = HashMap::new();
-    let (Some(panes), Some(clients)) = (panes.as_array(), clients.as_array()) else {
-        return out;
-    };
-    for pane in panes {
-        let (Some(tty), Some(id), Some(window)) = (
-            pane["tty_name"].as_str(),
-            pane["pane_id"].as_u64(),
-            pane["window_id"].as_u64(),
-        ) else {
-            continue;
-        };
-        let Some(tty) = terminal::tty_number(tty) else {
-            continue;
-        };
-        let matches: Vec<_> = clients
-            .iter()
-            .filter(|c| {
-                let Some(pid) = c["pid"].as_i64() else {
-                    return false;
-                };
-                let marker = format!("[sbw:{pid}:{window}]");
-                gui.is_none_or(|gui| pid == gui)
-                    && c["mapped"] == true
-                    && (c["title"].as_str().is_some_and(|s| s.ends_with(&marker))
-                        || c["xdgTag"].as_str() == Some(marker.as_str()))
-            })
-            .collect();
-        if matches.len() == 1
-            && let Some(address) = matches[0]["address"].as_str()
-        {
-            let client = matches[0];
-            let place = match (
-                client["workspace"]["id"].as_i64(),
-                client["at"][0].as_i64(),
-                client["at"][1].as_i64(),
-            ) {
-                (Some(workspace), Some(x), Some(y)) if workspace != 0 => {
-                    Some(crate::events::Place {
-                        workspace,
-                        x,
-                        y,
-                        tab: pane["tab_id"].as_u64().unwrap_or(0),
-                        col: pane["left_col"].as_u64().unwrap_or(0),
-                        row: pane["top_row"].as_u64().unwrap_or(0),
-                    })
-                }
-                _ => None,
-            };
-            out.insert(
-                tty,
-                Route {
-                    gui,
-                    pane: id,
-                    window,
-                    address: address.into(),
-                    socket: socket.map(Path::to_path_buf),
-                    place,
-                },
-            );
+    pub fn focused(&self) -> bool {
+        self.window.focused && self.chain.iter().all(|p| p.focused)
+    }
+
+    pub fn place(&self) -> Option<crate::events::Place> {
+        if self.window.workspace == 0 {
+            return None;
         }
+        let pane = self.pane();
+        Some(crate::events::Place {
+            workspace: self.window.workspace,
+            x: self.window.at.0,
+            y: self.window.at.1,
+            tab: pane.tab,
+            col: pane.col,
+            row: pane.row,
+        })
+    }
+
+    fn wezterm_ids(&self) -> Option<(Option<i64>, u64, u64)> {
+        match &self.pane().handle {
+            PaneHandle::WezTerm {
+                gui, window, pane, ..
+            } => Some((*gui, *window, *pane)),
+        }
+    }
+}
+
+fn hint_matches(hint: &WindowHint, window: &Window) -> bool {
+    match hint {
+        WindowHint::Tag(tag) => {
+            let tag = tag.replacen("[sbw:*:", &format!("[sbw:{}:", window.pid), 1);
+            window.title.ends_with(&tag) || window.tag.as_deref() == Some(tag.as_str())
+        }
+        WindowHint::Pid(pid) => window.pid == *pid,
+    }
+}
+
+pub fn join(panes: &[Pane], windows: &[Window]) -> HashMap<i32, Route> {
+    let mut out = HashMap::new();
+    for pane in panes {
+        let mut matches = windows.iter().filter(|w| hint_matches(&pane.window, w));
+        let (Some(window), None) = (matches.next(), matches.next()) else {
+            continue;
+        };
+        out.insert(
+            pane.tty,
+            Route {
+                chain: vec![pane.clone()],
+                window: window.clone(),
+            },
+        );
     }
     out
 }
@@ -106,71 +92,18 @@ struct Map {
 
 async fn refresh() -> io::Result<Map> {
     let sampled = Instant::now();
-    let clients = terminal::command("hyprctl", &["-j", "clients"]).await?;
-    let clients: Value = serde_json::from_slice(&clients).map_err(io::Error::other)?;
-    let base = std::env::var_os("WEZTERM_UNIX_SOCKET")
-        .map(PathBuf::from)
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-        .or_else(|| std::env::var_os("XDG_RUNTIME_DIR").map(|p| PathBuf::from(p).join("wezterm")));
-    let mut tasks = tokio::task::JoinSet::new();
-    let mut pids = std::collections::HashSet::new();
-    for client in clients.as_array().into_iter().flatten() {
-        if !client["class"]
-            .as_str()
-            .is_some_and(|s| s.to_lowercase().contains("wezterm"))
-        {
-            continue;
-        }
-        let Some(pid) = client["pid"].as_i64() else {
-            continue;
-        };
-        if !pids.insert(pid) || pids.len() > 16 {
-            continue;
-        }
-        let socket = base
-            .as_ref()
-            .map(|base| base.join(format!("gui-sock-{pid}")));
-        tasks.spawn(async move {
-            let (panes, clients) = tokio::join!(
-                terminal::panes_for(socket.as_deref()),
-                terminal::wezterm(socket.as_deref(), &["list-clients", "--format", "json"])
-            );
-            let focused_pane = clients
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .and_then(|cs| {
-                    cs.as_array()?
-                        .iter()
-                        .find(|c| c["pid"].as_i64() == Some(pid))?["focused_pane_id"]
-                        .as_u64()
-                });
-            panes.map(|panes| (Some(pid), socket, panes, focused_pane))
-        });
-    }
-    let mut maps = Vec::new();
-    while let Some(result) = tasks.join_next().await {
-        if let Ok(Ok(map)) = result {
-            maps.push(map);
-        }
-    }
-    if maps.is_empty() {
-        maps.push((None, None, terminal::panes().await?, None));
+    let windows = Wm::detect().windows().await?;
+    let mut panes = Vec::new();
+    for terminal in [Terminal::WezTerm] {
+        panes.extend(terminal.panes(&windows).await?);
     }
     tokio::task::spawn_blocking(move || {
-        let mut routes = HashMap::new();
-        let active = clients
-            .as_array()
-            .and_then(|cs| cs.iter().find(|c| c["focusHistoryID"] == 0))
-            .and_then(|c| c["address"].as_str());
-        let mut focused = None;
-        for (gui, socket, panes, focused_pane) in maps {
-            let joined = join_for_gui(&panes, &clients, gui, socket.as_deref());
-            let selected = focused_tty(&joined, &panes, active, focused_pane);
-            if selected.is_some() {
-                focused = selected;
-            }
-            routes.extend(joined);
-        }
+        let routes = join(&panes, &windows);
+        let mut focused = routes.iter().filter(|(_, route)| route.focused());
+        let focused = match (focused.next(), focused.next()) {
+            (Some((tty, _)), None) => Some(*tty),
+            _ => None,
+        };
         Map {
             sampled,
             routes,
@@ -179,26 +112,6 @@ async fn refresh() -> io::Result<Map> {
     })
     .await
     .map_err(io::Error::other)
-}
-
-pub fn focused_tty(
-    routes: &HashMap<i32, Route>,
-    panes: &Value,
-    active: Option<&str>,
-    focused_pane: Option<u64>,
-) -> Option<i32> {
-    let mut candidates = routes.iter().filter(|(_, route)| {
-        Some(route.address.as_str()) == active
-            && match focused_pane {
-                Some(pane) => route.pane == pane,
-                None => panes.as_array().is_some_and(|ps| {
-                    ps.iter()
-                        .any(|p| p["pane_id"] == route.pane && p["is_active"] == true)
-                }),
-            }
-    });
-    let (tty, _) = candidates.next()?;
-    candidates.next().is_none().then_some(*tty)
 }
 
 #[derive(Debug, PartialEq)]
@@ -226,7 +139,7 @@ pub fn parse_pane_state(command: &str) -> Option<PaneState> {
 
 pub fn pane_tty(routes: &HashMap<i32, Route>, state: &PaneState) -> Option<i32> {
     let mut matches = routes.iter().filter(|(_, route)| {
-        route.gui == Some(state.gui) && route.window == state.window && route.pane == state.pane
+        route.wezterm_ids() == Some((Some(state.gui), state.window, state.pane))
     });
     let (tty, _) = matches.next()?;
     matches.next().is_none().then_some(*tty)
@@ -283,23 +196,17 @@ async fn focus(
     {
         return Err(io::Error::other("process lifetime ended"));
     }
-    terminal::wezterm(
-        route.socket.as_deref(),
-        &["activate-pane", "--pane-id", &route.pane.to_string()],
-    )
-    .await?;
-    crate::wm::focus(&route.address).await?;
+    for pane in &route.chain {
+        pane.terminal.activate(&pane.handle).await?;
+    }
+    let wm = Wm::detect();
+    wm.focus(&route.window.address).await?;
     let dispatched = received.elapsed().as_micros();
-    let panes = terminal::panes_for(route.socket.as_deref()).await?;
-    let active = panes.as_array().is_some_and(|ps| {
-        ps.iter().any(|p| {
-            p["pane_id"] == route.pane && p["window_id"] == route.window && p["is_active"] == true
-        })
-    });
-    let window: Value =
-        serde_json::from_slice(&terminal::command("hyprctl", &["-j", "activewindow"]).await?)
-            .map_err(io::Error::other)?;
-    if !active || window["address"].as_str() != Some(&route.address) {
+    let mut active = true;
+    for pane in &route.chain {
+        active &= pane.terminal.is_active(&pane.handle).await?;
+    }
+    if !active || wm.active_address().await?.as_deref() != Some(&route.window.address) {
         return Err(io::Error::other("focus verification failed"));
     }
     Ok((dispatched, received.elapsed().as_micros()))
@@ -366,7 +273,7 @@ pub async fn serve(
                 let places: HashMap<i32, crate::events::Place> = map
                     .routes
                     .iter()
-                    .filter_map(|(tty, route)| Some((*tty, route.place?)))
+                    .filter_map(|(tty, route)| Some((*tty, route.place()?)))
                     .collect();
                 maps_tx.send_replace(Arc::new(map));
                 if last.as_ref() != Some(&places) {
@@ -412,7 +319,7 @@ pub async fn serve(
                     let malformed = crate::collector::MALFORMED.load(std::sync::atomic::Ordering::Relaxed);
                     let _ = req.reply.send(format!("{}\n", serde_json::json!({"samples": samples, "failures": failures,
                         "max_queue": max_queue, "route_count": map.routes.len(),
-                        "routes": map.routes.iter().map(|(tty,r)| serde_json::json!({"tty": tty, "pane": r.pane, "window": r.window, "address": r.address})).collect::<Vec<_>>(),
+                        "routes": map.routes.iter().map(|(tty,r)| serde_json::json!({"tty": tty, "pane": r.wezterm_ids().map(|i| i.2), "window": r.wezterm_ids().map(|i| i.1), "address": r.window.address})).collect::<Vec<_>>(),
                         "received": received, "dropped": dropped, "malformed": malformed})));
                     continue;
                 }

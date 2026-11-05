@@ -1,3 +1,6 @@
+use serde_json::Value;
+use std::io;
+
 /// Placeholder for the window-manager event source. For now it parks forever
 /// so the spawned task neither panics nor busy-loops while the real
 /// implementation is built out.
@@ -42,7 +45,105 @@ fn event_socket() -> Option<std::path::PathBuf> {
     Some(runtime.join("hypr").join(signature).join(".socket2.sock"))
 }
 
-pub async fn focus(address: &str) -> std::io::Result<()> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wm {
+    Hyprland,
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Window {
+    pub address: String,
+    pub pid: i32,
+    pub class: String,
+    pub title: String,
+    pub tag: Option<String>,
+    pub workspace: i64,
+    pub at: (i64, i64),
+    pub focused: bool,
+}
+
+impl Wm {
+    pub fn detect() -> Wm {
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            return Wm::Hyprland;
+        }
+        Wm::None
+    }
+
+    pub fn available(self) -> bool {
+        match self {
+            Wm::Hyprland => event_socket().is_some_and(|path| path.exists()),
+            Wm::None => true,
+        }
+    }
+
+    pub async fn windows(self) -> io::Result<Vec<Window>> {
+        match self {
+            Wm::Hyprland => {
+                let clients = crate::terminal::command("hyprctl", &["-j", "clients"]).await?;
+                let clients = serde_json::from_slice(&clients).map_err(io::Error::other)?;
+                Ok(parse_hyprland_windows(&clients))
+            }
+            Wm::None => Ok(Vec::new()),
+        }
+    }
+
+    pub async fn active_address(self) -> io::Result<Option<String>> {
+        match self {
+            Wm::Hyprland => {
+                let window: Value = serde_json::from_slice(
+                    &crate::terminal::command("hyprctl", &["-j", "activewindow"]).await?,
+                )
+                .map_err(io::Error::other)?;
+                Ok(window["address"].as_str().map(String::from))
+            }
+            Wm::None => Ok(None),
+        }
+    }
+
+    pub async fn focus(self, address: &str) -> io::Result<()> {
+        match self {
+            Wm::Hyprland => focus_hyprland(address).await,
+            Wm::None => Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported")),
+        }
+    }
+}
+
+pub fn parse_hyprland_windows(clients: &Value) -> Vec<Window> {
+    let mut out = Vec::new();
+    for client in clients.as_array().into_iter().flatten() {
+        let (Some(address), Some(pid)) = (
+            client["address"].as_str(),
+            client["pid"].as_i64().and_then(|p| i32::try_from(p).ok()),
+        ) else {
+            continue;
+        };
+        if client["mapped"] != true {
+            continue;
+        }
+        let workspace = match (client["workspace"]["id"].as_i64(), client["at"][0].as_i64()) {
+            (Some(workspace), Some(_)) if client["at"][1].as_i64().is_some() => workspace,
+            _ => 0,
+        };
+        out.push(Window {
+            address: address.into(),
+            pid,
+            class: client["class"].as_str().unwrap_or("").into(),
+            title: client["title"].as_str().unwrap_or("").into(),
+            tag: client["xdgTag"].as_str().map(String::from),
+            workspace,
+            at: (
+                client["at"][0].as_i64().unwrap_or(0),
+                client["at"][1].as_i64().unwrap_or(0),
+            ),
+            focused: client["focusHistoryID"] == 0,
+        });
+    }
+    out
+}
+
+async fn focus_hyprland(address: &str) -> std::io::Result<()> {
     let valid = address.strip_prefix("0x").is_some_and(|s| {
         !s.is_empty() && s.len() <= 32 && s.bytes().all(|c| c.is_ascii_hexdigit())
     });

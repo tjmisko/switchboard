@@ -1,0 +1,53 @@
+[
+  {
+    "address": "0xaaab4e6a9680",
+    "mapped": true,
+    "at": [
+      8,
+      38
+    ],
+    "workspace": {
+      "id": 4,
+      "name": "4"
+    },
+    "pid": 2448536,
+    "class": "wezterm-terminal",
+    "title": "scrubbed title [sbp:0] [sbw:2448536:0]",
+    "xdgTag": "",
+    "focusHistoryID": 0
+  },
+  {
+    "address": "0xaaab4e7fa350",
+    "mapped": true,
+    "at": [
+      8,
+      38
+    ],
+    "workspace": {
+      "id": 5,
+      "name": "5"
+    },
+    "pid": 2450648,
+    "class": "org.wezfurlong.wezterm",
+    "title": "scrubbed title [sbp:0] [sbw:2450648:0]",
+    "xdgTag": "",
+    "focusHistoryID": 2
+  },
+  {
+    "address": "0xaaab4eb63660",
+    "mapped": true,
+    "at": [
+      8,
+      38
+    ],
+    "workspace": {
+      "id": 2,
+      "name": "2"
+    },
+    "pid": 2450648,
+    "class": "org.wezfurlong.wezterm",
+    "title": "scrubbed title [sbp:0] [sbw:2450648:0]",
+    "xdgTag": "",
+    "focusHistoryID": 3
+  }
+]
