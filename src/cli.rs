@@ -1,7 +1,7 @@
 use crate::{config, feed, nav, waybar};
 use std::io;
 
-const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | bar | metrics]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | bar | metrics]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 
 pub async fn run(args: &[String]) -> io::Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();

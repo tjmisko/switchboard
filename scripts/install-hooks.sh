@@ -3,8 +3,16 @@
 #   install-hooks.sh claude [settings.json]
 #   install-hooks.sh codex  [hooks.json]
 #   install-hooks.sh pi     [extensions dir]
+#   install-hooks.sh wezterm
 set -euo pipefail
 repo=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+if [ "${1:-}" = wezterm ]; then
+  echo "add to wezterm.lua; this script does not edit it:"
+  echo "local switchboard = dofile('$repo/integrations/wezterm/switchboard.lua')"
+  echo "switchboard.setup { bin = '$repo/target/release/switchboard' }"
+  echo "then return switchboard.format_window_title(tab.active_pane.title, tab) from format-window-title"
+  exit 0
+fi
 bin=$repo/target/release/switchboard-hook
 [ -x "$bin" ] || { echo "missing $bin; run cargo build --release" >&2; exit 1; }
 
@@ -18,7 +26,7 @@ pi)
   echo "linked $dir/switchboard.ts; run /reload in open Pi sessions"
   exit 0
   ;;
-*) echo "usage: $0 claude|codex|pi [target]" >&2; exit 2 ;;
+*) echo "usage: $0 claude|codex|pi|wezterm [target]" >&2; exit 2 ;;
 esac
 
 cp "$target" "$target.pre-switchboard-hooks"

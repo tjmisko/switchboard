@@ -141,3 +141,59 @@ fn should_report_no_focus_when_another_window_is_active() {
         None
     );
 }
+
+#[test]
+fn should_parse_pane_state_when_the_command_is_well_formed() {
+    use switchboard::nav::{PaneState, parse_pane_state};
+    assert_eq!(
+        parse_pane_state("pane-state 4321 9 3 true"),
+        Some(PaneState {
+            gui: 4321,
+            window: 9,
+            pane: 3,
+            focused: true
+        })
+    );
+    assert_eq!(
+        parse_pane_state("pane-state 4321 9 3 false").map(|s| s.focused),
+        Some(false)
+    );
+}
+
+#[test]
+fn should_reject_pane_state_when_the_command_is_malformed() {
+    use switchboard::nav::parse_pane_state;
+    for bad in [
+        "pane-state",
+        "pane-state 1 2 3",
+        "pane-state 1 2 3 yes",
+        "pane-state 1 2 3 true extra",
+        "pane-state a 2 3 true",
+        "pane-state -1 2 -3 true",
+        "pane-state 1  2 3 true",
+        "pane-state 1 2 3 TRUE",
+        "pane-state 99999999999999999999 2 3 true",
+        "focus 1 2 3 true",
+    ] {
+        assert_eq!(parse_pane_state(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn should_find_the_tty_when_pane_state_names_a_routed_pane() {
+    use switchboard::nav::{PaneState, pane_tty};
+    let panes = json!([{"tty_name":"/dev/null", "pane_id":3, "window_id":0}]);
+    let clients = json!([{"pid":100, "mapped":true, "title":"t [sbw:100:0]", "address":"0x1"}]);
+    let routes = join_for_gui(&panes, &clients, Some(100), None);
+    let tty = *routes.keys().next().unwrap();
+    let state = |gui, window, pane| PaneState {
+        gui,
+        window,
+        pane,
+        focused: true,
+    };
+    assert_eq!(pane_tty(&routes, &state(100, 0, 3)), Some(tty));
+    assert_eq!(pane_tty(&routes, &state(200, 0, 3)), None);
+    assert_eq!(pane_tty(&routes, &state(100, 1, 3)), None);
+    assert_eq!(pane_tty(&routes, &state(100, 0, 4)), None);
+}
