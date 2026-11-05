@@ -437,7 +437,7 @@ pub async fn run() -> io::Result<()> {
         .exists();
     let no_launch = std::env::var_os("SWITCHBOARD_WAYBAR_NO_LAUNCH").is_some();
     loop {
-        let view: Value = std::fs::read(dir.join("live.json"))
+        let view: Value = std::fs::read(config::feed_path())
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or(Value::Null);

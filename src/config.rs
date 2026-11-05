@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{io, net::SocketAddr, path::PathBuf};
 
 pub fn runtime_dir() -> PathBuf {
     std::env::var_os("SWITCHBOARD_RUNTIME_DIR")
@@ -23,6 +23,36 @@ pub fn state_dir() -> PathBuf {
                 })
                 .join("switchboard")
         })
+}
+
+pub fn commands_socket() -> PathBuf {
+    runtime_dir().join("commands.sock")
+}
+
+pub fn hooks_socket() -> PathBuf {
+    runtime_dir().join("hooks.sock")
+}
+
+pub fn feed_path() -> PathBuf {
+    runtime_dir().join("live.json")
+}
+
+pub fn log_dir() -> PathBuf {
+    state_dir().join("log")
+}
+
+pub fn listen_address() -> io::Result<Option<SocketAddr>> {
+    let address = std::env::var("SWITCHBOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8788".into());
+    if address == "off" {
+        return Ok(None);
+    }
+    let address: SocketAddr = address
+        .parse()
+        .map_err(|_| io::Error::other("SWITCHBOARD_LISTEN must be a socket address or off"))?;
+    if !address.ip().is_loopback() {
+        return Err(io::Error::other("HTTP listens on loopback only"));
+    }
+    Ok(Some(address))
 }
 
 pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {

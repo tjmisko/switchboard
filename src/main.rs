@@ -67,11 +67,8 @@ async fn main() {
                         eprintln!("slot unavailable");
                         std::process::exit(1);
                     };
-                    match nav::client(
-                        &config::runtime_dir().join("commands.sock"),
-                        &format!("focus {selector}"),
-                    )
-                    .await
+                    match nav::client(&config::commands_socket(), &format!("focus {selector}"))
+                        .await
                     {
                         Ok(response) if response == "ok\n" => print!("{response}"),
                         result => {
@@ -88,7 +85,7 @@ async fn main() {
             return;
         }
         if args.as_slice() == ["bar"] {
-            match std::fs::read(config::runtime_dir().join("live.json"))
+            match std::fs::read(config::feed_path())
                 .and_then(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other))
             {
                 Ok(view) => println!("{}", feed::bar(&view)),
@@ -99,12 +96,7 @@ async fn main() {
             }
             return;
         }
-        match nav::client(
-            &config::runtime_dir().join("commands.sock"),
-            &args.join(" "),
-        )
-        .await
-        {
+        match nav::client(&config::commands_socket(), &args.join(" ")).await {
             Ok(response) => {
                 print!("{response}");
                 if response.starts_with("error:") {
@@ -129,13 +121,13 @@ async fn main() {
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     let lock = std::fs::File::create(dir.join("daemon.lock")).unwrap();
     lock.try_lock().expect("switchboard is already running");
-    let socket = dir.join("commands.sock");
+    let socket = config::commands_socket();
     if socket.exists() {
         std::fs::remove_file(&socket).unwrap();
     }
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let hook_path = dir.join("hooks.sock");
+    let hook_path = config::hooks_socket();
     if hook_path.exists() {
         std::fs::remove_file(&hook_path).unwrap();
     }
@@ -149,8 +141,7 @@ async fn main() {
     state_lock
         .try_lock()
         .expect("switchboard state directory is already in use");
-    let (log, board) =
-        switchboard::log::Log::recover(&config::state_dir().join("log")).expect("recover event log");
+    let (log, board) = switchboard::log::Log::recover(&config::log_dir()).expect("recover event log");
     let restored = board
         .agents()
         .filter(|a| a.ended_at.is_none())
@@ -179,12 +170,7 @@ async fn main() {
         rescan.clone(),
     ));
     let mut worker = tokio::spawn(switchboard::ingest::run(log, board, rx, views, query_rx, rescan));
-    let address = std::env::var("SWITCHBOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8788".into());
-    if address != "off" {
-        let address: std::net::SocketAddr = address
-            .parse()
-            .expect("SWITCHBOARD_LISTEN must be a socket address or off");
-        assert!(address.ip().is_loopback(), "HTTP listens on loopback only");
+    if let Some(address) = config::listen_address().expect("HTTP listen address") {
         let http = tokio::net::TcpListener::bind(address)
             .await
             .expect("bind HTTP listener");
@@ -195,7 +181,7 @@ async fn main() {
     tokio::spawn(feed::publish(
         view_rx.clone(),
         focus_rx,
-        dir.join("live.json"),
+        config::feed_path(),
     ));
     tokio::spawn(async move {
         use std::io::IsTerminal;

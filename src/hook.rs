@@ -137,5 +137,5 @@ pub fn main() {
         return;
     };
     let _ = socket.set_nonblocking(true);
-    let _ = socket.send_to(&bytes, crate::config::runtime_dir().join("hooks.sock"));
+    let _ = socket.send_to(&bytes, crate::config::hooks_socket());
 }
