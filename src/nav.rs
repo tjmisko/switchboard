@@ -282,7 +282,7 @@ pub async fn serve(
     listener: UnixListener,
     mut views: watch::Receiver<Arc<LiveView>>,
     focused: watch::Sender<Option<ProcessKey>>,
-    events: mpsc::Sender<crate::events::Event>,
+    events: mpsc::WeakSender<crate::events::Event>,
 ) {
     let (tx, mut rx) = mpsc::channel::<Request>(256);
     tokio::spawn(async move {
@@ -324,7 +324,6 @@ pub async fn serve(
         routes: HashMap::new(),
         focused: None,
     }));
-    let events = events.downgrade();
     let changed = Arc::new(tokio::sync::Notify::new());
     tokio::spawn(crate::wm::watch_layout(changed.clone()));
     tokio::spawn(async move {

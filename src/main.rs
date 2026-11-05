@@ -144,7 +144,12 @@ async fn spawn_readers(
     events: &mpsc::Sender<Event>,
 ) -> io::Result<()> {
     let (focused, focus) = watch::channel(None);
-    tokio::spawn(nav::serve(commands, live.clone(), focused, events.clone()));
+    tokio::spawn(nav::serve(
+        commands,
+        live.clone(),
+        focused,
+        events.downgrade(),
+    ));
     tokio::spawn(feed::publish(live.clone(), focus, config::feed_path()));
     if let Some(address) = config::listen_address()? {
         let http = TcpListener::bind(address).await?;
