@@ -1,0 +1,74 @@
+# live.json
+
+The daemon publishes the live view to `$XDG_RUNTIME_DIR/switchboard/live.json`
+(`SWITCHBOARD_RUNTIME_DIR` overrides the directory). The file is replaced
+atomically. Watch the directory and reopen the file after each replacement.
+
+## Contract (v2)
+
+Top level:
+
+| Field | Meaning |
+|---|---|
+| `v` | Contract version. Always `2`. v1 consumers must be updated. |
+| `version` | Counter that increases with every change. |
+| `generated_at` | Milliseconds since the epoch. |
+| `omitted` | Sessions left out because the list is capped at 256. |
+| `capabilities` | `{"terminals": [...], "wm": "hyprland"}`. `wm` is `none` when no window manager is detected. |
+| `publisher_pid`, `publisher_started`, `publisher_boot` | Identity of the daemon that wrote the file. |
+| `targets` | Sessions, in navigation order. |
+
+Each target:
+
+| Field | Meaning |
+|---|---|
+| `pid`, `starttime`, `boot` | Process identity. Together they make the selector `boot:BOOT:pid:PID:start:STARTTIME`. |
+| `tty` | Controlling tty number. |
+| `title`, `project`, `session`, `cwd`, `agent` | Names. `session` and `cwd` may be null. |
+| `status` | Code: 0 unknown, 1 working, 2 idle, 3 permission, 4 delegating, 5 suspended. |
+| `status_name` | The name for `status`. Prefer this. |
+| `status_since`, `observed_at` | Milliseconds since the epoch. |
+| `children` | Count of child agents. |
+| `workspace` | Workspace number. Null when unknown, negative for special workspaces. |
+| `focused` | True for the session whose pane is focused. |
+
+## Commands
+
+```sh
+switchboard bar              # Waybar JSON
+switchboard bar polybar      # one Polybar line
+switchboard watch            # live view in any terminal, also over SSH
+switchboard pick             # token, label, workspace, cwd; tab separated
+```
+
+`switchboard pick | fzf -d '\t' --with-nth=2,3,4 | cut -f1 | xargs switchboard focus`
+
+For rofi, use `switchboard pick | rofi -dmenu -i -display-columns 2,3,4 -format i`
+and map the index back to the line.
+
+## Polybar
+
+See `examples/polybar.ini`. The module runs `switchboard bar polybar` once a second.
+Each cell is clickable and focuses its session.
+
+## eww
+
+```
+(deflisten agents :initial "[]"
+  "while true; do jq -c '[.targets[] | {project, status: .status_name, workspace, focused}]' \"$XDG_RUNTIME_DIR/switchboard/live.json\"; sleep 1; done")
+```
+
+## i3blocks
+
+```ini
+[switchboard]
+command=jq -r '"\(.targets|length) agents, \([.targets[]|select(.status==3)]|length) need you"' "$XDG_RUNTIME_DIR/switchboard/live.json" 2>/dev/null || echo "switchboard down"
+interval=2
+```
+
+Other one-liners:
+
+```sh
+jq -r '.targets[] | "\(.status_name)\t\(.project)"' "$XDG_RUNTIME_DIR/switchboard/live.json"
+jq '.targets | map(select(.status_name == "permission")) | length' "$XDG_RUNTIME_DIR/switchboard/live.json"
+```

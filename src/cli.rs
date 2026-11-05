@@ -1,7 +1,7 @@
-use crate::{config, feed, nav, waybar};
+use crate::{config, feed, nav, utils, waybar};
 use std::io;
 
-const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | bar | metrics]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | bar [polybar] | watch | pick | metrics]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 
 pub async fn run(args: &[String]) -> io::Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -11,6 +11,17 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             Ok(())
         }
         ["bar"] => bar(),
+        ["bar", "polybar"] => {
+            println!("{}", feed::polybar(&read_view()?, &waybar::projects()));
+            Ok(())
+        }
+        ["watch"] => {
+            utils::watch(config::feed_path(), std::time::Duration::from_millis(250)).await
+        }
+        ["pick"] => {
+            print!("{}", feed::pick(&read_view()?, &waybar::projects()));
+            Ok(())
+        }
         ["display"] | ["display", "status"] => {
             println!("{}", waybar::mode()?);
             Ok(())
@@ -32,9 +43,13 @@ pub async fn run(args: &[String]) -> io::Result<()> {
     }
 }
 
-fn bar() -> io::Result<()> {
+fn read_view() -> io::Result<serde_json::Value> {
     let bytes = std::fs::read(config::feed_path())?;
-    let view = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    serde_json::from_slice(&bytes).map_err(io::Error::other)
+}
+
+fn bar() -> io::Result<()> {
+    let view = read_view()?;
     println!("{}", feed::bar(&view));
     Ok(())
 }

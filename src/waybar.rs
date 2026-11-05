@@ -95,7 +95,7 @@ pub fn set_mode(requested: &str) -> io::Result<String> {
     Ok(next.into())
 }
 
-fn projects() -> Value {
+pub fn projects() -> Value {
     std::fs::read(config_home().join("switchboard/projects.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
