@@ -1,0 +1,5 @@
+pos:	0
+flags:	02400002
+mnt_id:	42
+ino:	88
+tty-index:	1
