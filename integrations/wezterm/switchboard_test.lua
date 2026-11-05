@@ -1,0 +1,67 @@
+local callbacks = {}
+local ran = {}
+local logs = {}
+local fail_run = false
+
+package.preload['wezterm'] = function()
+  return {
+    procinfo = { pid = function() return 4321 end },
+    on = function(name, callback) callbacks[name] = callback end,
+    run_child_process = function(argv)
+      table.insert(ran, argv)
+      if fail_run then return false, '', 'failed' end
+      return true, '', ''
+    end,
+    log_error = function(message) table.insert(logs, message) end,
+  }
+end
+
+local switchboard = dofile(arg[1] or 'switchboard.lua')
+
+local function window(id, focused)
+  return { window_id = function() return id end, is_focused = function() return focused end }
+end
+local function pane(id)
+  return { pane_id = function() return id end }
+end
+
+assert(switchboard.marker(9) == '[sbw:4321:9]')
+assert(switchboard.format_window_title('project', { window_id = 9 }) == 'project [sbw:4321:9]')
+assert(switchboard.format_window_title('project [sbw:1:2]', { window_id = 9 }) == 'project [sbw:4321:9]')
+local tab = { window_id = 9, active_pane = { pane_id = 3 } }
+assert(switchboard.format_window_title('project', tab) == 'project [sbp:3] [sbw:4321:9]')
+assert(switchboard.format_window_title('project [sbp:3] [sbw:4321:9]', tab) == 'project [sbp:3] [sbw:4321:9]')
+assert(switchboard.format_window_title('', tab) == '[sbp:3] [sbw:4321:9]')
+assert(switchboard.format_window_title(nil, nil) == '')
+
+switchboard.setup { bin = '/bin/switchboard' }
+switchboard.setup { bin = '/other' }
+assert(callbacks['update-status'] and callbacks['window-focus-changed'])
+
+callbacks['update-status'](window(9, true), pane(3))
+assert(#ran == 1)
+assert(table.concat(ran[1], ' ') == '/bin/switchboard pane-state 4321 9 3 true')
+
+callbacks['update-status'](window(9, true), pane(3))
+assert(#ran == 1, 'unchanged state is not re-reported')
+
+callbacks['update-status'](window(9, true), pane(4))
+assert(#ran == 2 and ran[2][6] == 'true' and ran[2][5] == '4')
+
+callbacks['update-status'](window(9, false), pane(4))
+assert(#ran == 3 and ran[3][6] == 'false')
+
+callbacks['window-focus-changed'](window(9, false), pane(4))
+callbacks['update-status'](window(9, false), pane(4))
+assert(#ran == 4, 'focus change invalidates the dedupe')
+
+fail_run = true
+callbacks['update-status'](window(9, true), pane(5))
+assert(#logs == 1 and #ran == 5)
+fail_run = false
+callbacks['update-status'](window(9, true), pane(5))
+assert(#ran == 6, 'a failed report is retried')
+
+callbacks['update-status'](nil, nil)
+assert(#ran == 6)
+print('ok')
