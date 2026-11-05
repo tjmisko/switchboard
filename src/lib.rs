@@ -17,6 +17,7 @@ pub mod log;
 pub mod names;
 pub mod nav;
 pub mod process;
+pub mod remote;
 pub mod scan;
 pub mod spans;
 pub mod stream;
