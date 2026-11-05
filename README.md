@@ -64,6 +64,13 @@ after resume. Unreported cost stays null.
 | `SWITCHBOARD_STATE_DIR` | `$XDG_STATE_HOME/switchboard`, or `~/.local/state/switchboard` |
 | `SWITCHBOARD_LISTEN` | `127.0.0.1:8788`; `off` disables HTTP |
 | `SWITCHBOARD_CLAUDE_PROJECTS` | `~/.claude/projects` |
+| `SWITCHBOARD_PROJECTS` | `$XDG_CONFIG_HOME/switchboard/projects.json`, or `~/.config/switchboard/projects.json` |
+
+`projects.json` maps an absolute directory to a short and a full project name.
+The longest matching directory wins, and either name may be left out:
+`{"/home/me/Projects/switchboard": {"short": "sb", "full": "switchboard daemon"}}`.
+The short name is read when a session is discovered. The full name is read when
+the bar renders.
 
 The runtime directory contains `commands.sock`, `hooks.sock`, `live.json`, and
 the daemon lock. Runtime and state directories are private. Only one daemon can

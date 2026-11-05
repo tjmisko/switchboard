@@ -11,6 +11,7 @@ pub mod ingest;
 pub mod limit;
 pub mod live;
 pub mod log;
+pub mod names;
 pub mod nav;
 pub mod process;
 pub mod scan;

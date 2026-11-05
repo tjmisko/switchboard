@@ -118,14 +118,18 @@ pub fn display_name(row: &Value, names: &Value) -> (String, String, String) {
             .max_by_key(|(key, _)| key.len())
             .map(|(_, rule)| rule)
     });
-    let short = rule
-        .and_then(|r| r["canonical"].as_str())
-        .unwrap_or(project)
-        .to_owned();
-    let full = rule
-        .and_then(|r| r["full"].as_str())
-        .unwrap_or(project)
-        .to_owned();
+    let own = (!cwd.is_empty())
+        .then(|| crate::names::lookup(Path::new(cwd)))
+        .flatten()
+        .unwrap_or_default();
+    let short = own
+        .short
+        .or_else(|| rule.and_then(|r| r["canonical"].as_str()).map(str::to_owned))
+        .unwrap_or_else(|| project.to_owned());
+    let full = own
+        .full
+        .or_else(|| rule.and_then(|r| r["full"].as_str()).map(str::to_owned))
+        .unwrap_or_else(|| project.to_owned());
     let title = row["title"].as_str().unwrap_or_default();
     let task = if title == row["agent"].as_str().unwrap_or_default() || title == project {
         ""

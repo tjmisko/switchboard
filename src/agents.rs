@@ -20,9 +20,16 @@ impl Agent {
             title: process.harness.process_name().to_string(),
             project: process
                 .cwd
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .map(|p| p.to_string_lossy().into_owned())
+                .as_deref()
+                .and_then(crate::names::lookup)
+                .and_then(|name| name.short)
+                .or_else(|| {
+                    process
+                        .cwd
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .map(|p| p.to_string_lossy().into_owned())
+                })
                 .unwrap_or_default(),
             process,
             observed_at: at,
