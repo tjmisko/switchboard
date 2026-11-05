@@ -101,6 +101,23 @@ fn usage(value: &Value, root: &Target, prefix: &str, at: i64) -> Option<Event> {
     })
 }
 
+fn session_name(path: &Path, root: &Target) -> Option<String> {
+    let bytes = std::fs::read(path).ok().filter(|b| b.len() <= 65536)?;
+    let record: Value = serde_json::from_slice(&bytes).ok()?;
+    if record["pid"].as_i64() != Some(root.key.pid as i64)
+        || record["procStart"].as_str() != Some(&root.key.starttime.to_string())
+    {
+        return None;
+    }
+    if let Some(session) = &root.session
+        && record["sessionId"].as_str() != Some(session)
+    {
+        return None;
+    }
+    let name: String = record["name"].as_str()?.trim().chars().take(128).collect();
+    (!name.is_empty()).then_some(name)
+}
+
 impl Scanner {
     fn changed(&mut self, key: crate::process::ProcessKey, path: &Path) -> bool {
         let Ok(meta) = std::fs::symlink_metadata(path) else {
@@ -121,6 +138,24 @@ impl Scanner {
         }
         self.stamps.insert((key, path.into()), stamp);
         true
+    }
+
+    pub fn names(&self, dir: &Path, roots: &[Target], at: i64) -> Vec<Event> {
+        let mut out = Vec::new();
+        for root in roots.iter().filter(|r| r.harness == Harness::Claude) {
+            let path = dir.join(format!("{}.json", root.key.pid));
+            let Some(name) = session_name(&path, root) else {
+                continue;
+            };
+            out.push(Event {
+                at,
+                kind: EventKind::Named {
+                    key: root.key,
+                    name,
+                },
+            });
+        }
+        out
     }
 
     pub fn scan(&mut self, base: &Path, roots: &[Target], at: i64) -> Vec<Event> {
@@ -256,12 +291,20 @@ pub async fn run(
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude/projects")
         });
+    let sessions = std::env::var_os("SWITCHBOARD_CLAUDE_SESSIONS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude/sessions")
+        });
     let mut scanner = Scanner::default();
     loop {
         let roots = views.borrow_and_update().targets.clone();
         let path = base.clone();
+        let sessions = sessions.clone();
         let result = tokio::task::spawn_blocking(move || {
-            let events = scanner.scan(&path, &roots, chrono::Utc::now().timestamp_millis());
+            let at = chrono::Utc::now().timestamp_millis();
+            let mut events = scanner.names(&sessions, &roots, at);
+            events.extend(scanner.scan(&path, &roots, at));
             (scanner, events)
         })
         .await;
