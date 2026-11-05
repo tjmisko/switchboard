@@ -89,10 +89,16 @@ impl Log {
             self.day = day;
         }
         let mut batch = Vec::new();
-        for event in events {
+        for event in events
+            .iter()
+            .filter(|e| !matches!(e.kind, crate::events::EventKind::Placement(_)))
+        {
             let bytes = wire::encode(event)?;
             batch.extend((bytes.len() as u32).to_le_bytes());
             batch.extend(bytes);
+        }
+        if batch.is_empty() {
+            return Ok(());
         }
         let file = self.file.as_mut().unwrap();
         file.write_all(&batch)?;

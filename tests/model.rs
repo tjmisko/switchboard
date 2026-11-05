@@ -272,3 +272,116 @@ fn should_idle_after_interrupt_when_codex_turn_is_cancelled() {
     assert!(spans.apply(&hook("", Action::RunEnd, None), 5));
     assert_eq!(spans.status(), 2);
 }
+
+fn on(tty: i32, workspace: i64, x: i64, col: u64) -> (i32, switchboard::events::Place) {
+    (
+        tty,
+        switchboard::events::Place {
+            workspace,
+            x,
+            y: 0,
+            tab: 0,
+            col,
+            row: 0,
+        },
+    )
+}
+
+fn order_of(places: Vec<(i32, switchboard::events::Place)>, agents: &[(i32, i32)]) -> Vec<i32> {
+    let mut board = Switchboard::new();
+    for (n, (pid, tty)) in agents.iter().enumerate() {
+        let p = Process {
+            tty: *tty,
+            ..process(*pid, 100)
+        };
+        board.apply(Event {
+            at: n as i64,
+            kind: EventKind::ProcessDetect(p),
+        });
+    }
+    board.apply(Event {
+        at: 100,
+        kind: EventKind::Placement(places.into_iter().collect()),
+    });
+    switchboard::live::LiveView::new(&board, 1, 100)
+        .targets
+        .iter()
+        .map(|t| t.key.pid)
+        .collect()
+}
+
+#[test]
+fn should_order_by_workspace_when_sessions_are_placed() {
+    let order = order_of(
+        vec![on(1, 3, 0, 0), on(2, 1, 0, 0), on(3, 2, 0, 0)],
+        &[(10, 1), (20, 2), (30, 3)],
+    );
+    assert_eq!(order, [20, 30, 10]);
+}
+
+#[test]
+fn should_order_by_window_then_pane_when_sharing_a_workspace() {
+    let order = order_of(
+        vec![on(1, 1, 500, 0), on(2, 1, 0, 70), on(3, 1, 0, 0)],
+        &[(10, 1), (20, 2), (30, 3)],
+    );
+    assert_eq!(order, [30, 20, 10]);
+}
+
+#[test]
+fn should_put_special_workspaces_after_regular_ones() {
+    let order = order_of(vec![on(1, -98, 0, 0), on(2, 9, 0, 0)], &[(10, 1), (20, 2)]);
+    assert_eq!(order, [20, 10]);
+}
+
+#[test]
+fn should_put_unplaced_sessions_last_in_discovery_order() {
+    let order = order_of(vec![on(3, -98, 0, 0)], &[(10, 1), (20, 2), (30, 3)]);
+    assert_eq!(order, [30, 10, 20]);
+}
+
+#[test]
+fn should_report_no_change_when_placement_repeats() {
+    let mut board = Switchboard::new();
+    let places: std::collections::HashMap<_, _> = [on(1, 1, 0, 0)].into_iter().collect();
+    assert!(board.apply(Event {
+        at: 1,
+        kind: EventKind::Placement(places.clone())
+    }));
+    assert!(!board.apply(Event {
+        at: 2,
+        kind: EventKind::Placement(places)
+    }));
+}
+
+#[test]
+fn should_reorder_when_a_window_moves_workspace() {
+    let mut board = Switchboard::new();
+    for (pid, tty) in [(10, 1), (20, 2)] {
+        board.apply(Event {
+            at: pid as i64,
+            kind: EventKind::ProcessDetect(Process {
+                tty,
+                ..process(pid, 100)
+            }),
+        });
+    }
+    let first: std::collections::HashMap<_, _> =
+        [on(1, 1, 0, 0), on(2, 2, 0, 0)].into_iter().collect();
+    board.apply(Event {
+        at: 50,
+        kind: EventKind::Placement(first),
+    });
+    let moved: std::collections::HashMap<_, _> =
+        [on(1, 3, 0, 0), on(2, 2, 0, 0)].into_iter().collect();
+    assert!(board.apply(Event {
+        at: 60,
+        kind: EventKind::Placement(moved)
+    }));
+    let pids: Vec<_> = switchboard::live::LiveView::new(&board, 1, 60)
+        .targets
+        .iter()
+        .map(|t| t.key.pid)
+        .collect();
+    assert_eq!(pids, [20, 10]);
+}

@@ -14,6 +14,7 @@ pub struct Target {
     pub harness: crate::harness::Harness,
     pub cwd: Option<std::path::PathBuf>,
     pub children: usize,
+    pub place: Option<crate::events::Place>,
 }
 
 #[derive(Debug, Default)]
@@ -26,37 +27,37 @@ pub struct LiveView {
 
 impl LiveView {
     pub fn new(board: &Switchboard, version: u64, at: i64) -> Self {
+        let mut targets: Vec<Target> = board
+            .agents()
+            .filter(|a| a.ended_at.is_none())
+            .map(|a| Target {
+                key: a.process.process_key(),
+                tty: a.process.tty,
+                title: a.title.chars().take(256).collect(),
+                project: a.project.chars().take(256).collect(),
+                session: a.session.clone(),
+                observed_at: a.observed_at,
+                status: a.spans.status(),
+                status_since: a
+                    .spans
+                    .hot
+                    .last()
+                    .or_else(|| a.spans.settled.last())
+                    .map_or(a.observed_at, |s| s.start),
+                harness: a.process.harness,
+                cwd: a.process.cwd.clone(),
+                children: a.spans.children.len(),
+                place: board.place(a.process.tty),
+            })
+            .collect();
+        targets.sort_by_key(order);
+        let omitted = targets.len().saturating_sub(256);
+        targets.truncate(256);
         Self {
             version,
             generated_at: at,
-            omitted: board
-                .agents()
-                .filter(|a| a.ended_at.is_none())
-                .count()
-                .saturating_sub(256),
-            targets: board
-                .agents()
-                .filter(|a| a.ended_at.is_none())
-                .take(256)
-                .map(|a| Target {
-                    key: a.process.process_key(),
-                    tty: a.process.tty,
-                    title: a.title.chars().take(256).collect(),
-                    project: a.project.chars().take(256).collect(),
-                    session: a.session.clone(),
-                    observed_at: a.observed_at,
-                    status: a.spans.status(),
-                    status_since: a
-                        .spans
-                        .hot
-                        .last()
-                        .or_else(|| a.spans.settled.last())
-                        .map_or(a.observed_at, |s| s.start),
-                    harness: a.process.harness,
-                    cwd: a.process.cwd.clone(),
-                    children: a.spans.children.len(),
-                })
-                .collect(),
+            targets,
+            omitted,
         }
     }
 
@@ -71,6 +72,14 @@ impl LiveView {
                 "status_since": t.status_since,
                 "agent": t.harness.process_name(), "children": t.children,
                 "cwd": t.cwd,
+                "workspace": t.place.map(|p| p.workspace),
             })).collect::<Vec<_>>()})
     }
+}
+
+type Order = (bool, Option<(bool, crate::events::Place)>, i64, i32);
+
+fn order(t: &Target) -> Order {
+    let place = t.place.map(|p| (p.workspace < 0, p));
+    (place.is_none(), place, t.observed_at, t.key.pid)
 }

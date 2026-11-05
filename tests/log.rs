@@ -81,3 +81,34 @@ fn replay_keeps_prior_day_open_roots_and_rejects_corruption() {
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn should_not_persist_placement_when_appending() {
+    let dir = dir("placement");
+    let (mut log, _) = Log::recover(&dir).unwrap();
+    let placement = Event {
+        at: 1,
+        kind: EventKind::Placement(Default::default()),
+    };
+    log.append(std::slice::from_ref(&placement)).unwrap();
+    assert!(wire::encode(&placement).is_err());
+    let tick = Event {
+        at: 2,
+        kind: EventKind::Tick,
+    };
+    log.append(&[placement, tick]).unwrap();
+    drop(log);
+    let total: u64 = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().metadata().unwrap().len())
+        .sum();
+    let tick_len = wire::encode(&Event {
+        at: 2,
+        kind: EventKind::Tick,
+    })
+    .unwrap()
+    .len() as u64
+        + 4;
+    assert_eq!(total, tick_len);
+    std::fs::remove_dir_all(dir).unwrap();
+}

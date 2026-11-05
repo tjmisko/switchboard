@@ -38,6 +38,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::Tick => 4,
         EventKind::ChildObserved(_) => 5,
         EventKind::Usage(_) => 6,
+        EventKind::Placement(_) => return Err(invalid()),
     };
     let mut out = vec![1, kind];
     out.extend(event.at.to_le_bytes());
@@ -103,7 +104,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 field(&mut out, 6, tool.as_bytes())?;
             }
         }
-        EventKind::Tick => {}
+        EventKind::Tick | EventKind::Placement(_) => {}
         EventKind::ChildObserved(c) => {
             key(&mut out, c.key);
             out.extend(c.start.to_le_bytes());

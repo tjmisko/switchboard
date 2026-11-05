@@ -10,6 +10,7 @@ pub struct Switchboard {
     sessions: HashMap<String, ProcessKey>,
     horizon: i64,
     usage: HashMap<(String, String), (i64, crate::events::Usage)>,
+    places: HashMap<i32, crate::events::Place>,
 }
 
 impl Switchboard {
@@ -24,7 +25,7 @@ impl Switchboard {
             EventKind::Hook(h) => h.key.or_else(|| self.sessions.get(&h.session).copied()),
             EventKind::Tick => None,
             EventKind::ChildObserved(c) => Some(c.key),
-            EventKind::Usage(_) => None,
+            EventKind::Usage(_) | EventKind::Placement(_) => None,
         };
         let changed = self.apply_inner(event);
         if changed {
@@ -206,6 +207,13 @@ impl Switchboard {
                 };
                 agent.spans.observe(c)
             }
+            EventKind::Placement(places) => {
+                if self.places == places {
+                    return false;
+                }
+                self.places = places;
+                true
+            }
             EventKind::Usage(u) => {
                 let id = (u.session.clone(), u.message.clone());
                 if self
@@ -227,6 +235,10 @@ impl Switchboard {
 
     pub fn usage(&self) -> impl Iterator<Item = &crate::events::Usage> {
         self.usage.values().map(|(_, report)| report)
+    }
+
+    pub fn place(&self, tty: i32) -> Option<crate::events::Place> {
+        self.places.get(&tty).copied()
     }
 
     pub fn contains(&self, key: ProcessKey) -> bool {

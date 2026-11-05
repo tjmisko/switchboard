@@ -19,6 +19,7 @@ pub struct Route {
     pub window: u64,
     pub address: String,
     pub socket: Option<PathBuf>,
+    pub place: Option<crate::events::Place>,
 }
 
 pub fn join(panes: &Value, clients: &Value) -> HashMap<i32, Route> {
@@ -62,6 +63,24 @@ pub fn join_for_gui(
         if matches.len() == 1
             && let Some(address) = matches[0]["address"].as_str()
         {
+            let client = matches[0];
+            let place = match (
+                client["workspace"]["id"].as_i64(),
+                client["at"][0].as_i64(),
+                client["at"][1].as_i64(),
+            ) {
+                (Some(workspace), Some(x), Some(y)) if workspace != 0 => {
+                    Some(crate::events::Place {
+                        workspace,
+                        x,
+                        y,
+                        tab: pane["tab_id"].as_u64().unwrap_or(0),
+                        col: pane["left_col"].as_u64().unwrap_or(0),
+                        row: pane["top_row"].as_u64().unwrap_or(0),
+                    })
+                }
+                _ => None,
+            };
             out.insert(
                 tty,
                 Route {
@@ -69,6 +88,7 @@ pub fn join_for_gui(
                     window,
                     address: address.into(),
                     socket: socket.map(Path::to_path_buf),
+                    place,
                 },
             );
         }
@@ -240,6 +260,7 @@ pub async fn serve(
     listener: UnixListener,
     mut views: watch::Receiver<Arc<LiveView>>,
     focused: watch::Sender<Option<ProcessKey>>,
+    events: mpsc::Sender<crate::events::Event>,
 ) {
     let (tx, mut rx) = mpsc::channel::<Request>(256);
     tokio::spawn(async move {
@@ -281,12 +302,35 @@ pub async fn serve(
         routes: HashMap::new(),
         focused: None,
     }));
+    let events = events.downgrade();
+    let changed = Arc::new(tokio::sync::Notify::new());
+    tokio::spawn(crate::wm::watch_layout(changed.clone()));
     tokio::spawn(async move {
+        let mut last = None;
         loop {
             if let Ok(map) = refresh().await {
+                let places: HashMap<i32, crate::events::Place> = map
+                    .routes
+                    .iter()
+                    .filter_map(|(tty, route)| Some((*tty, route.place?)))
+                    .collect();
                 maps_tx.send_replace(Arc::new(map));
+                if last.as_ref() != Some(&places) {
+                    last = Some(places.clone());
+                    let event =
+                        crate::events::Event::now(crate::events::EventKind::Placement(places));
+                    let Some(events) = events.upgrade() else {
+                        return;
+                    };
+                    if events.try_send(event).is_err() {
+                        last = None;
+                    }
+                }
             }
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                _ = changed.notified() => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
         }
     });
     let mut map = maps_rx.borrow().clone();

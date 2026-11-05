@@ -24,6 +24,17 @@ pub enum EventKind {
     Tick,
     ChildObserved(ChildObservation),
     Usage(Usage),
+    Placement(std::collections::HashMap<i32, Place>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Place {
+    pub workspace: i64,
+    pub x: i64,
+    pub y: i64,
+    pub tab: u64,
+    pub col: u64,
+    pub row: u64,
 }
 
 #[derive(Debug, Clone)]

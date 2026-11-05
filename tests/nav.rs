@@ -66,3 +66,27 @@ fn waybar_selectors_reject_a_different_boot() {
         None
     );
 }
+
+#[test]
+fn should_read_workspace_and_pane_position_when_the_window_is_resolved() {
+    let panes = json!([{"tty_name":"/dev/null", "pane_id":3, "window_id":0, "tab_id":2, "left_col":68, "top_row":0}]);
+    let clients = json!([{"pid":100, "mapped":true, "title":"t [sbw:100:0]", "address":"0x1",
+        "workspace":{"id":4, "name":"4"}, "at":[8, 38]}]);
+    let route = join(&panes, &clients).into_values().next().unwrap();
+    let place = route.place.unwrap();
+    assert_eq!((place.workspace, place.x, place.y), (4, 8, 38));
+    assert_eq!((place.tab, place.col, place.row), (2, 68, 0));
+}
+
+#[test]
+fn should_leave_place_unknown_when_hyprland_omits_the_workspace() {
+    let panes = json!([{"tty_name":"/dev/null", "pane_id":3, "window_id":0}]);
+    for client in [
+        json!({"pid":100, "mapped":true, "title":"t [sbw:100:0]", "address":"0x1", "at":[0, 0]}),
+        json!({"pid":100, "mapped":true, "title":"t [sbw:100:0]", "address":"0x1", "workspace":{"id":0}, "at":[0, 0]}),
+        json!({"pid":100, "mapped":true, "title":"t [sbw:100:0]", "address":"0x1", "workspace":{"id":"4"}, "at":[0, 0]}),
+    ] {
+        let route = join(&panes, &json!([client])).into_values().next().unwrap();
+        assert!(route.place.is_none());
+    }
+}

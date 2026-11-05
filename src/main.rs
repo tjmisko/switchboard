@@ -191,7 +191,7 @@ async fn main() {
         tokio::spawn(switchboard::web::serve(http, queries, view_rx.clone()));
     }
     let (focused, focus_rx) = tokio::sync::watch::channel(None);
-    tokio::spawn(nav::serve(listener, view_rx.clone(), focused));
+    tokio::spawn(nav::serve(listener, view_rx.clone(), focused, tx.clone()));
     tokio::spawn(feed::publish(
         view_rx.clone(),
         focus_rx,
