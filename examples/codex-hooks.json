@@ -1,0 +1,12 @@
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "switchboard-hook codex SessionStart", "timeout": 2}]}],
+    "SessionEnd": [{"hooks": [{"type": "command", "command": "switchboard-hook codex SessionEnd", "timeout": 2}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "switchboard-hook codex RunStart", "timeout": 2}]}],
+    "PreToolUse": [{"hooks": [{"type": "command", "command": "switchboard-hook codex PreToolUse", "timeout": 2}]}],
+    "PermissionRequest": [{"hooks": [{"type": "command", "command": "switchboard-hook codex AttentionRaise", "timeout": 2}]}],
+    "PostToolUse": [{"hooks": [{"type": "command", "command": "switchboard-hook codex AttentionClear", "timeout": 2}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "switchboard-hook codex RunEnd", "timeout": 2}]}],
+    "Interrupt": [{"hooks": [{"type": "command", "command": "switchboard-hook codex Interrupt", "timeout": 2}]}]
+  }
+}
