@@ -32,6 +32,27 @@ Each target:
 | `workspace` | Workspace number. Null when unknown, negative for special workspaces. |
 | `focused` | True for the session whose pane is focused. |
 
+## Remote rows
+
+`~/.config/switchboard/hosts` (`SWITCHBOARD_HOSTS` overrides) lists one `ssh_config` alias
+per line. The daemon runs `ssh -T -o BatchMode=yes HOST switchboard stream` for each
+and merges the rows it reads into `targets`. `switchboard` must be on the remote
+non-interactive `PATH`.
+
+A remote row has the same fields as a local one, plus:
+
+| Field | Meaning |
+|---|---|
+| `remote` | Always `true`. |
+| `host` | The alias from the hosts file. |
+| `selector` | `host:HOST:boot:BOOT:pid:PID:start:STARTTIME`. Use it with `switchboard focus`. |
+| `stale` | True when the host's stream dropped or went quiet. |
+| `navigable` | True when the row is bound to a local WezTerm pane. |
+
+`tty` is `0` and `workspace` is the bound pane's workspace, or null. Rows from a
+host that stays stale for 5 minutes are dropped. `switchboard stream` never forwards
+remote rows.
+
 ## Commands
 
 ```sh

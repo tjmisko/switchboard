@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod announce;
 pub mod cli;
 pub mod codex;
 pub mod collector;
