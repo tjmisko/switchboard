@@ -426,3 +426,128 @@ fn should_pass_remote_status_and_children_through_unchanged() {
     assert_eq!(rows[0].json["children"], 1);
     assert_eq!(rows[0].json["status"], 4);
 }
+
+fn view_of(targets: Vec<Target>) -> switchboard::live::LiveView {
+    switchboard::live::LiveView { version: 10, generated_at: 1, targets, omitted: 0 }
+}
+
+fn remote_rows(hosts: &Hosts, bound: &[(i64, PaneId, Option<Place>)]) -> Vec<RemoteRow> {
+    rendered(hosts, bound, 1001)
+}
+
+fn local_id(pid: i32) -> RowId {
+    RowId::Local(ProcessKey { pid, starttime: 1, boot: 1 })
+}
+
+fn remote_id(pid: i64) -> RowId {
+    RowId::Remote(RemoteKey { host: "alpha".into(), boot: BOOT.into(), pid, starttime: 100 })
+}
+
+#[test]
+fn should_cycle_through_remote_rows_when_moving_next_from_a_local_row() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let remote = remote_rows(&hosts, &[(42, (7, 1, 3), Some(place(1, 50)))]);
+    let view = view_of(vec![target(1, Some(place(1, 10))), target(2, Some(place(1, 90)))]);
+    let next = |from: RowId, cmd: &str| switchboard::nav::choose_any(&view, &remote, Some(&from), cmd, false);
+    assert_eq!(next(local_id(1), "next"), Some(remote_id(42)));
+    assert_eq!(next(remote_id(42), "next"), Some(local_id(2)));
+    assert_eq!(next(local_id(2), "next"), Some(local_id(1)));
+    assert_eq!(next(local_id(1), "prev"), Some(local_id(2)));
+    assert_eq!(next(remote_id(42), "prev"), Some(local_id(1)));
+}
+
+#[test]
+fn should_start_at_the_first_row_when_nothing_is_selected() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let remote = remote_rows(&hosts, &[]);
+    let view = view_of(vec![]);
+    assert_eq!(switchboard::nav::choose_any(&view, &remote, None, "next", false), Some(remote_id(42)));
+    assert_eq!(switchboard::nav::choose_any(&view, &[], None, "next", false), None);
+}
+
+#[test]
+fn should_include_remote_rows_in_attention_when_they_need_permission() {
+    let hosts = hosts_with(vec![row(42, 100, 3)]);
+    let remote = remote_rows(&hosts, &[]);
+    let view = view_of(vec![target(1, None)]);
+    let pick = |from: Option<RowId>| switchboard::nav::choose_any(&view, &remote, from.as_ref(), "attention", false);
+    assert_eq!(pick(Some(local_id(1))), Some(remote_id(42)));
+    assert_eq!(pick(Some(remote_id(42))), Some(local_id(1)));
+}
+
+#[test]
+fn should_skip_non_permission_rows_when_cycling_in_attention_mode() {
+    let hosts = hosts_with(vec![row(42, 100, 3)]);
+    let remote = remote_rows(&hosts, &[]);
+    let view = view_of(vec![target(1, None)]);
+    let next = switchboard::nav::choose_any(&view, &remote, Some(&local_id(1)), "next", true);
+    assert_eq!(next, Some(remote_id(42)));
+}
+
+#[test]
+fn should_find_a_remote_row_when_focusing_by_host_selector() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let remote = remote_rows(&hosts, &[]);
+    let view = view_of(vec![]);
+    let focus = |id: &str| switchboard::nav::choose_any(&view, &remote, None, &format!("focus {id}"), false);
+    assert_eq!(focus(&format!("host:alpha:boot:{BOOT}:pid:42:start:100")), Some(remote_id(42)));
+    assert_eq!(focus(&format!("host:alpha:boot:{BOOT}:pid:42:start:101")), None);
+    assert_eq!(focus(&format!("host:beta:boot:{BOOT}:pid:42:start:100")), None);
+    assert_eq!(focus("host:alpha"), None);
+}
+
+#[test]
+fn should_not_match_a_local_row_when_a_host_selector_carries_local_numbers() {
+    let view = view_of(vec![target(42, None)]);
+    let got = switchboard::nav::choose_any(&view, &[], None, &format!("focus host:alpha:boot:{BOOT}:pid:42:start:1"), false);
+    assert_eq!(got, None);
+}
+
+#[test]
+fn should_still_focus_local_rows_when_remote_rows_exist() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let remote = remote_rows(&hosts, &[]);
+    let view = view_of(vec![target(7, None)]);
+    let got = switchboard::nav::choose_any(&view, &remote, None, "focus 7:1", false);
+    assert_eq!(got, Some(local_id(7)));
+}
+
+#[test]
+fn should_interleave_remote_rows_into_the_published_targets_when_combining() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let remote = RemoteView {
+        revision: 3,
+        rows: remote_rows(&hosts, &[(42, (7, 1, 3), Some(place(1, 50)))]),
+    };
+    let view = view_of(vec![target(1, Some(place(1, 10))), target(2, Some(place(1, 90)))]);
+    let mut json = view.json();
+    switchboard::feed::combine(&mut json, &view, &remote);
+    let pids: Vec<i64> = json["targets"].as_array().unwrap().iter().map(|t| t["pid"].as_i64().unwrap()).collect();
+    assert_eq!(pids, [1, 42, 2]);
+    assert_eq!(json["version"], 13);
+    assert_eq!(json["targets"][1]["remote"], true);
+}
+
+#[test]
+fn should_leave_published_rows_alone_when_no_host_is_configured() {
+    let view = view_of(vec![target(1, None)]);
+    let mut json = view.json();
+    let before = json["targets"].clone();
+    switchboard::feed::combine(&mut json, &view, &RemoteView::default());
+    assert_eq!(json["targets"], before);
+    assert_eq!(json["version"], 10);
+}
+
+#[test]
+fn should_use_the_host_selector_when_a_waybar_row_is_remote() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let rows = remote_rows(&hosts, &[]);
+    let selector = switchboard::waybar::selector(&rows[0].json);
+    assert_eq!(selector, format!("host:alpha:boot:{BOOT}:pid:42:start:100"));
+}
+
+#[test]
+fn should_not_trust_a_selector_field_when_the_row_is_not_remote() {
+    let selector = switchboard::waybar::selector(&json!({"selector": "host:evil:x", "boot": BOOT, "pid": 1, "starttime": 2}));
+    assert_eq!(selector, format!("boot:{BOOT}:pid:1:start:2"));
+}

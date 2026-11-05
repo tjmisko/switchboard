@@ -1,5 +1,5 @@
 use switchboard::{
-    collector, config,
+    collector, config, federation,
     events::{Event, EventKind},
     feed, ingest,
     live::LiveView,
@@ -52,9 +52,11 @@ async fn daemon() -> io::Result<()> {
     let (queries, query_inbox) = mpsc::channel(QUERY_QUEUE);
     let rescan = Arc::new(Notify::new());
 
-    let sources = spawn_sources(hooks, &board, &events, &live, &rescan);
+    let (link, remotes) = switchboard::remote::start(federation::load_hosts()?);
+    let mut sources = spawn_sources(hooks, &board, &events, &live, &rescan);
+    sources.extend(remotes);
     let mut worker = tokio::spawn(ingest::run(log, board, inbox, views, query_inbox, rescan));
-    spawn_readers(commands, &live, queries, &events).await?;
+    spawn_readers(commands, &live, queries, &events, link).await?;
 
     // Receive events or render
     tokio::select! {
@@ -143,6 +145,7 @@ async fn spawn_readers(
     live: &watch::Receiver<Arc<LiveView>>,
     queries: mpsc::Sender<ingest::Query>,
     events: &mpsc::Sender<Event>,
+    link: switchboard::remote::Link,
 ) -> io::Result<()> {
     let (focused, focus) = watch::channel(None);
     tokio::spawn(nav::serve(
@@ -151,8 +154,14 @@ async fn spawn_readers(
         focused,
         events.downgrade(),
         queries.clone(),
+        link.clone(),
     ));
-    tokio::spawn(feed::publish(live.clone(), focus, config::feed_path()));
+    tokio::spawn(feed::publish_with(
+        live.clone(),
+        focus,
+        config::feed_path(),
+        Some(link.view),
+    ));
     if let Some(address) = config::listen_address()? {
         let http = TcpListener::bind(address).await?;
         tokio::spawn(web::serve(http, queries, live.clone()));

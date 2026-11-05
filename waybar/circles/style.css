@@ -24,5 +24,6 @@
 #switchboard-circle.focused.unknown { border-color: #8b8ba8; }
 #switchboard-circle.remote { min-width: 12px; min-height: 12px; border-width: 6px; border-style: double; }
 #switchboard-circle.suspended { opacity: 0.4; }
+#switchboard-circle.stale { opacity: 0.4; }
 #switchboard-circle.headless { background-color: transparent; border-style: dotted; border-color: rgba(120,120,150,0.35); }
 #switchboard-circle:hover { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.15); }

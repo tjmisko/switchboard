@@ -1,4 +1,6 @@
 use crate::{
+    federation::{self, RemoteKey, RemoteRow, RowId},
+    remote::{Link, Msg},
     live::{LiveView, Target},
     process::ProcessKey,
     terminal::{Pane, PaneHandle, Terminal, WindowHint},
@@ -193,16 +195,21 @@ pub fn pane_tty(routes: &HashMap<i32, Route>, state: &PaneState) -> Option<i32> 
 }
 
 pub fn attention_target(rows: &[Target], focused: Option<ProcessKey>) -> Option<ProcessKey> {
+    let rows: Vec<(ProcessKey, u8)> = rows.iter().map(|t| (t.key, t.status)).collect();
+    attention_pick(&rows, focused.as_ref())
+}
+
+pub fn attention_pick<K: Clone + PartialEq>(rows: &[(K, u8)], focused: Option<&K>) -> Option<K> {
     let start = focused
-        .and_then(|key| rows.iter().position(|t| t.key == key))
+        .and_then(|key| rows.iter().position(|(k, _)| k == key))
         .map_or(0, |i| i + 1);
     let (mut permission, mut idle, mut working) = (Vec::new(), Vec::new(), Vec::new());
     for step in 0..rows.len() {
-        let row = &rows[(start + step) % rows.len()];
-        match row.status {
-            3 => permission.push(row.key),
-            2 => idle.push(row.key),
-            1 | 4 => working.push(row.key),
+        let (key, status) = &rows[(start + step) % rows.len()];
+        match status {
+            3 => permission.push(key.clone()),
+            2 => idle.push(key.clone()),
+            1 | 4 => working.push(key.clone()),
             _ => {}
         }
     }
@@ -213,7 +220,52 @@ pub fn attention_target(rows: &[Target], focused: Option<ProcessKey>) -> Option<
     } else {
         working
     };
-    ring.into_iter().find(|key| Some(*key) != focused)
+    ring.into_iter().find(|key| Some(key) != focused)
+}
+
+pub fn choose_any(
+    view: &LiveView,
+    remote: &[RemoteRow],
+    selected: Option<&RowId>,
+    command: &str,
+    attention_only: bool,
+) -> Option<RowId> {
+    if let Some(id) = command.strip_prefix("focus host:") {
+        let key = RemoteKey::from_selector(&format!("host:{id}"))?;
+        return remote.iter().find(|r| r.key == key).map(|r| RowId::Remote(r.key.clone()));
+    }
+    let rows: Vec<(RowId, u8)> = federation::merge(&view.targets, remote)
+        .into_iter()
+        .map(|m| match m {
+            federation::Merged::Local(_, t) => (RowId::Local(t.key), t.status),
+            federation::Merged::Remote(r) => (RowId::Remote(r.key.clone()), r.status),
+        })
+        .collect();
+    if command == "attention" {
+        return attention_pick(&rows, selected);
+    }
+    let cycling = matches!(command, "next" | "prev" | "cycle");
+    if !cycling {
+        let local = choose(view, match selected {
+            Some(RowId::Local(key)) => Some(*key),
+            _ => None,
+        }, command);
+        return local.map(RowId::Local);
+    }
+    let rows: Vec<RowId> = rows
+        .into_iter()
+        .filter(|(_, status)| !attention_only || *status == 3)
+        .map(|(id, _)| id)
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let current = selected.and_then(|id| rows.iter().position(|r| r == id));
+    let index = match command {
+        "prev" => current.map_or(rows.len() - 1, |i| (i + rows.len() - 1) % rows.len()),
+        _ => current.map_or(0, |i| (i + 1) % rows.len()),
+    };
+    Some(rows[index].clone())
 }
 
 pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> Option<ProcessKey> {
@@ -261,6 +313,10 @@ async fn focus(
     {
         return Err(io::Error::other("process lifetime ended"));
     }
+    dispatch(route, received).await
+}
+
+async fn dispatch(route: &Route, received: Instant) -> io::Result<(u128, u128)> {
     for pane in &route.chain {
         pane.terminal.activate(&pane.handle).await?;
     }
@@ -289,6 +345,7 @@ pub async fn serve(
     focused: watch::Sender<Option<ProcessKey>>,
     events: mpsc::WeakSender<crate::events::Event>,
     queries: mpsc::Sender<crate::ingest::Query>,
+    link: Link,
 ) {
     let (tx, mut rx) = mpsc::channel::<Request>(256);
     tokio::spawn(async move {
@@ -340,8 +397,10 @@ pub async fn serve(
     }));
     let changed = Arc::new(tokio::sync::Notify::new());
     tokio::spawn(crate::wm::watch_layout(changed.clone()));
+    let hub = link.hub.clone();
     tokio::spawn(async move {
         let mut last = None;
+        let mut last_panes = None;
         let mut last_herdr = None;
         loop {
             let refreshed = refresh().await;
@@ -364,7 +423,21 @@ pub async fn serve(
                     .iter()
                     .filter_map(|(tty, route)| Some((*tty, route.place()?)))
                     .collect();
+                let panes: HashMap<federation::PaneId, Option<crate::events::Place>> = map
+                    .routes
+                    .values()
+                    .filter_map(|route| {
+                        let (gui, window, pane) = route.wezterm_ids()?;
+                        Some(((gui?, window, pane), route.place()))
+                    })
+                    .collect();
                 maps_tx.send_replace(Arc::new(map));
+                if last_panes.as_ref() != Some(&panes) {
+                    last_panes = Some(panes.clone());
+                    if hub.try_send(Msg::Panes(panes)).is_err() {
+                        last_panes = None;
+                    }
+                }
                 if last.as_ref() != Some(&places) {
                     last = Some(places.clone());
                     let event =
@@ -385,6 +458,7 @@ pub async fn serve(
     });
     let mut map = maps_rx.borrow().clone();
     let mut selected = None;
+    let mut selected_remote: Option<RemoteKey> = None;
     let mut samples = VecDeque::new();
     let mut failures = 0u64;
     let mut max_queue = 0;
@@ -397,6 +471,12 @@ pub async fn serve(
                 if map.sampled > last_completed {
                     selected = map.focused.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
                     focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
+                    selected_remote = match selected {
+                        Some(_) => None,
+                        None => map.focused
+                            .and_then(|tty| map.routes.get(&tty)?.wezterm_ids())
+                            .and_then(|(gui, window, pane)| remote_bound(&link, (gui?, window, pane))),
+                    };
                 }
             },
             Some(req) = rx.recv() => {
@@ -431,7 +511,31 @@ pub async fn serve(
                             focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
                         }
                     }
+                    let bound = remote_bound(&link, (state.gui, state.window, state.pane));
+                    if state.focused {
+                        selected_remote = bound;
+                    } else if bound.is_some() && selected_remote == bound {
+                        selected_remote = None;
+                    }
                     let _ = req.reply.send("ok\n".into());
+                    continue;
+                }
+                if req.text.starts_with("pane-bind ") {
+                    let Some((value, pane)) = federation::parse_pane_bind(&req.text) else {
+                        let _ = req.reply.send("error: usage: pane-bind VALUE GUI WINDOW PANE\n".into());
+                        continue;
+                    };
+                    let (reply, answer) = oneshot::channel();
+                    let sent = link.hub.try_send(Msg::Bind { value, pane, reply }).is_ok();
+                    let result = match sent {
+                        true => tokio::time::timeout(Duration::from_secs(2), answer).await.ok().and_then(Result::ok),
+                        false => None,
+                    };
+                    let _ = req.reply.send(match result {
+                        Some(Ok(())) => "ok\n".into(),
+                        Some(Err(e)) => format!("error: {e}\n"),
+                        None => "error: federation unavailable\n".into(),
+                    });
                     continue;
                 }
                 if req.text == "mode all" || req.text == "mode attention" {
@@ -460,21 +564,51 @@ pub async fn serve(
                         targets: view.targets.iter().filter(|t| t.status == 3).cloned().collect() };
                     &filtered
                 } else { &view };
-                let Some(key) = choose(candidates, selected, &req.text) else {
+                let remote = link.view.borrow().clone();
+                let federated = !remote.rows.is_empty() || selected_remote.is_some() || req.text.starts_with("focus host:");
+                let chosen = if federated {
+                    let cursor = selected_remote.clone().map(RowId::Remote).or(selected.map(RowId::Local));
+                    choose_any(&view, &remote.rows, cursor.as_ref(), &req.text, attention_only)
+                } else {
+                    choose(candidates, selected, &req.text).map(RowId::Local)
+                };
+                let Some(chosen) = chosen else {
                     let _ = req.reply.send("error: target unavailable or unknown command\n".into()); continue;
                 };
-                selected = Some(key);
-                let tty = view.targets.iter().find(|t| t.key == key).unwrap().tty;
-                let result = match map.routes.get(&tty).filter(|_| map.sampled.elapsed() < Duration::from_secs(5)) {
-                    Some(route) => focus(key, tty, route, req.received).await,
-                    None => Err(io::Error::other("terminal/window route unavailable")),
+                let (result, pid) = match &chosen {
+                    RowId::Local(key) => {
+                        selected = Some(*key);
+                        selected_remote = None;
+                        let tty = view.targets.iter().find(|t| t.key == *key).unwrap().tty;
+                        let result = match map.routes.get(&tty).filter(|_| map.sampled.elapsed() < Duration::from_secs(5)) {
+                            Some(route) => focus(*key, tty, route, req.received).await,
+                            None => Err(io::Error::other("terminal/window route unavailable")),
+                        };
+                        (result, key.pid.into())
+                    }
+                    RowId::Remote(key) => {
+                        selected = None;
+                        selected_remote = Some(key.clone());
+                        let pane = remote.rows.iter().find(|r| r.key == *key).and_then(|r| r.pane);
+                        let route = pane.and_then(|(gui, window, pane)| {
+                            let state = PaneState { gui, window, pane, focused: false };
+                            map.routes.get(&pane_tty(&map.routes, &state)?)
+                        }).filter(|_| map.sampled.elapsed() < Duration::from_secs(5));
+                        let result = match (pane, route) {
+                            (None, _) => Err(io::Error::other("remote session is not bound to a local pane")),
+                            (_, None) => Err(io::Error::other("terminal/window route unavailable")),
+                            (_, Some(route)) => dispatch(route, req.received).await,
+                        };
+                        (result, key.pid)
+                    }
                 };
                 last_completed = Instant::now();
                 let _ = req.reply.send(match result {
                     Ok((dispatch_us, verified_us)) => {
-                        focused.send_if_modified(|old| { let changed = *old != Some(key); *old = Some(key); changed });
+                        let now_focused = match &chosen { RowId::Local(key) => Some(*key), RowId::Remote(_) => None };
+                        focused.send_if_modified(|old| { let changed = *old != now_focused; *old = now_focused; changed });
                         if samples.len() == 128 { samples.pop_front(); }
-                        samples.push_back(serde_json::json!({"dispatch_us": dispatch_us, "verified_us": verified_us, "pid": key.pid}));
+                        samples.push_back(serde_json::json!({"dispatch_us": dispatch_us, "verified_us": verified_us, "pid": pid}));
                         "ok\n".into()
                     },
                     Err(e) => { failures += 1; format!("error: {e}\n") }
@@ -482,6 +616,11 @@ pub async fn serve(
             }
         }
     }
+}
+
+fn remote_bound(link: &Link, pane: federation::PaneId) -> Option<RemoteKey> {
+    let view = link.view.borrow();
+    view.rows.iter().find(|r| r.pane == Some(pane)).map(|r| r.key.clone())
 }
 
 pub async fn client(path: &Path, command: &str) -> io::Result<String> {
