@@ -51,6 +51,9 @@ and `examples/hypridle.conf` are optional integration examples. They are not ins
 queue. Other consumers can read `live.json`; watch its directory and reopen it
 after replacement.
 
+`switchboard explain PID` prints the evidence that decided a session's status, how
+long ago it opened, and the open evidence that agreed or lost.
+
 `switchboard activity idle|active` records the operator's idle and active edges. The
 timeline returns them as `activity` spans. An active hold past two hours is
 treated as unknown, and so is the time before the first edge.

@@ -3,6 +3,7 @@ pub mod cli;
 pub mod collector;
 pub mod config;
 pub mod events;
+pub mod explain;
 pub mod feed;
 pub mod harness;
 pub mod herdr;

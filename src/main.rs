@@ -149,6 +149,7 @@ async fn spawn_readers(
         live.clone(),
         focused,
         events.downgrade(),
+        queries.clone(),
     ));
     tokio::spawn(feed::publish(live.clone(), focus, config::feed_path()));
     if let Some(address) = config::listen_address()? {

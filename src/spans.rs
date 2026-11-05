@@ -35,6 +35,22 @@ pub struct Child {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct Evidence {
+    pub kind: &'static str,
+    pub status: u8,
+    pub start: i64,
+    pub writer: String,
+    pub correlation: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Explanation {
+    pub status: u8,
+    pub deciding: Option<Evidence>,
+    pub rest: Vec<Evidence>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct StatusSpan {
     pub start: i64,
     pub end: Option<i64>,
@@ -61,6 +77,55 @@ impl Spans {
             2
         } else {
             0
+        }
+    }
+
+    pub fn explain(&self) -> Explanation {
+        let open = |spans: &[Span], kind: &'static str, status: u8| {
+            spans
+                .iter()
+                .filter(|s| s.end.is_none())
+                .map(|s| Evidence {
+                    kind,
+                    status,
+                    start: s.start,
+                    writer: s.writer.clone(),
+                    correlation: s.correlation.clone(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut found: Vec<Evidence> = Vec::new();
+        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none()) {
+            found.push(Evidence {
+                kind: "herdr",
+                status: run.status,
+                start: run.start,
+                writer: String::new(),
+                correlation: None,
+            });
+        }
+        found.extend(open(&self.attention, "attention", 3));
+        let (root, child): (Vec<_>, Vec<_>) = open(&self.activity, "activity", 1)
+            .into_iter()
+            .partition(|e| e.writer.is_empty());
+        found.extend(root);
+        found.extend(child.into_iter().map(|e| Evidence { status: 4, ..e }));
+        found.extend(open(&self.limits, "usage limit", 6));
+        if self.idle {
+            found.push(Evidence {
+                kind: "idle",
+                status: 2,
+                start: self.idle_since.unwrap_or_default(),
+                writer: String::new(),
+                correlation: None,
+            });
+        }
+        let mut found = found.into_iter();
+        let deciding = found.next();
+        Explanation {
+            status: deciding.as_ref().map_or(0, |e| e.status),
+            deciding,
+            rest: found.collect(),
         }
     }
 
