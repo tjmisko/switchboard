@@ -14,25 +14,30 @@ use events::Event;
 mod switchboard;
 use switchboard::Switchboard;
 
+use std::time::Duration;
+
 mod wm;
 use wm::poll_window_manager;
 
 use crate::{process::ProcessKey, utils::print_board};
 
+const BOARD_STATE_TICK: u64 = 250;
+
 #[tokio::main]
 async fn main() {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(256);
+    let mut tick = tokio::time::interval(Duration::from_millis(BOARD_STATE_TICK));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     tokio::spawn(poll_processes(tx.clone()));
     tokio::spawn(poll_window_manager(tx.clone()));
     let mut board = Switchboard::new();
     print!("\x1b[2J\x1b[?25l"); // clear the screen, hide cursor
 
-    while let Some(event) = rx.recv().await {
-        print_board(&board);
-        match event {
-            Event::ProcessDetect(p) => board.add(p),
-            Event::ProcessDeath(p_key) => board.remove(p_key),
-            _ => todo!(),
+    // Receive events or render
+    loop {
+        tokio::select! {
+            Some(event) = rx.recv() => board.apply(event),
+            _ = tick.tick() => print_board(&board),
         }
     }
 }
