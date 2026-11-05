@@ -208,3 +208,139 @@ fn should_return_no_panes_without_error_when_the_tty_name_does_not_resolve() {
     let panes = rt.block_on(Terminal::WezTerm.panes(&[])).unwrap();
     assert!(panes.is_empty());
 }
+
+fn tmux_handle() -> PaneHandle {
+    PaneHandle::Tmux {
+        socket: "/tmp/scrubbed/t.sock".into(),
+        pane: "%3".into(),
+        client: "/dev/pts/9".into(),
+    }
+}
+
+fn tmux_fixture(name: &str) -> String {
+    std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/tmux")
+            .join(name),
+    )
+    .unwrap()
+}
+
+#[test]
+fn should_build_one_chained_command_when_activating_a_tmux_pane_with_a_fake() {
+    let sb = Sandbox::new();
+    sb.fake("tmux", "");
+    let rt = runtime();
+    rt.block_on(Terminal::Tmux.activate(&tmux_handle()))
+        .unwrap();
+    let log = std::fs::read_to_string(sb.log()).unwrap();
+    assert_eq!(
+        log.trim(),
+        "tmux -S /tmp/scrubbed/t.sock select-window -t %3 ; select-pane -t %3 ; switch-client -c /dev/pts/9 -t %3"
+    );
+    assert!(Terminal::Tmux.available());
+}
+
+#[test]
+fn should_report_active_only_when_tmux_answers_all_three_true() {
+    let sb = Sandbox::new();
+    let rt = runtime();
+    sb.fake("tmux", "111");
+    assert!(
+        rt.block_on(Terminal::Tmux.is_active(&tmux_handle()))
+            .unwrap()
+    );
+    let log = std::fs::read_to_string(sb.log()).unwrap();
+    assert!(log.contains("display-message -p -c /dev/pts/9 -t %3 #{pane_active}"));
+    for answer in ["110", "011", "101", "", "garbage"] {
+        sb.fake("tmux", answer);
+        assert!(
+            !rt.block_on(Terminal::Tmux.is_active(&tmux_handle()))
+                .unwrap()
+        );
+    }
+}
+
+#[test]
+fn should_report_unavailable_when_the_tmux_binary_is_missing() {
+    let _sb = Sandbox::new();
+    assert!(!Terminal::Tmux.available());
+}
+
+#[test]
+fn should_refuse_to_activate_when_the_handle_belongs_to_another_terminal() {
+    let sb = Sandbox::new();
+    sb.fake("tmux", "");
+    sb.fake("wezterm", "[]");
+    let rt = runtime();
+    assert!(rt.block_on(Terminal::Tmux.activate(&handle())).is_err());
+    assert!(
+        rt.block_on(Terminal::WezTerm.activate(&tmux_handle()))
+            .is_err()
+    );
+    assert!(rt.block_on(Terminal::Tmux.is_active(&handle())).is_err());
+    assert!(!sb.log().exists());
+}
+
+#[test]
+fn should_list_panes_from_both_tmux_queries_when_a_fake_replays_fixtures() {
+    let sb = Sandbox::new();
+    sb.script(
+        "tmux",
+        &format!(
+            "echo \"tmux $*\" >> {}\ncase \"$*\" in\n*list-clients*) cat {} ;;\n*) cat {} ;;\nesac",
+            sb.log().display(),
+            sb.dir.join("clients.tsv").display(),
+            sb.dir.join("panes.tsv").display(),
+        ),
+        0o755,
+    );
+    std::fs::write(sb.dir.join("clients.tsv"), tmux_fixture("list-clients.tsv")).unwrap();
+    std::fs::write(sb.dir.join("panes.tsv"), tmux_fixture("list-panes.tsv")).unwrap();
+    let rt = runtime();
+    let panes = rt
+        .block_on(switchboard::terminal::tmux_panes_for(std::path::Path::new(
+            "/tmp/s.sock",
+        )))
+        .unwrap();
+    assert_eq!(panes.len(), 3);
+    let log = std::fs::read_to_string(sb.log()).unwrap();
+    assert!(log.contains("tmux -S /tmp/s.sock list-panes -a -F "));
+    assert!(log.contains("tmux -S /tmp/s.sock list-clients -F "));
+}
+
+#[test]
+fn should_return_an_error_when_tmux_output_is_malformed_or_the_command_fails() {
+    let sb = Sandbox::new();
+    let rt = runtime();
+    let socket = std::path::Path::new("/tmp/s.sock");
+    sb.fake("tmux", "this is not a pane list");
+    assert!(
+        rt.block_on(switchboard::terminal::tmux_panes_for(socket))
+            .is_err()
+    );
+    sb.script("tmux", "exit 1", 0o755);
+    assert!(
+        rt.block_on(switchboard::terminal::tmux_panes_for(socket))
+            .is_err()
+    );
+}
+
+#[test]
+fn should_return_an_error_when_a_tmux_command_exceeds_the_timeout() {
+    let sb = Sandbox::new();
+    sb.script("tmux", "exec sleep 5", 0o755);
+    let rt = runtime();
+    let start = Instant::now();
+    assert!(
+        rt.block_on(Terminal::Tmux.activate(&tmux_handle()))
+            .is_err()
+    );
+    assert!(
+        rt.block_on(switchboard::terminal::tmux_panes_for(std::path::Path::new(
+            "/tmp/s.sock"
+        )))
+        .is_err()
+    );
+    assert!(start.elapsed() < Duration::from_secs(4));
+}
