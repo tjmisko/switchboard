@@ -25,6 +25,7 @@ pub enum EventKind {
     ChildObserved(ChildObservation),
     Usage(Usage),
     Placement(std::collections::HashMap<i32, Place>),
+    Named { key: ProcessKey, name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

@@ -25,6 +25,7 @@ impl Switchboard {
             EventKind::Hook(h) => h.key.or_else(|| self.sessions.get(&h.session).copied()),
             EventKind::Tick => None,
             EventKind::ChildObserved(c) => Some(c.key),
+            EventKind::Named { key, .. } => Some(*key),
             EventKind::Usage(_) | EventKind::Placement(_) => None,
         };
         let changed = self.apply_inner(event);
@@ -206,6 +207,20 @@ impl Switchboard {
                     return false;
                 };
                 agent.spans.observe(c)
+            }
+            EventKind::Named { key, name } => {
+                let Some(agent) = self
+                    .agents
+                    .iter_mut()
+                    .find(|a| a.process.process_key() == key && a.ended_at.is_none())
+                else {
+                    return false;
+                };
+                if agent.title == name {
+                    return false;
+                }
+                agent.title = name;
+                true
             }
             EventKind::Placement(places) => {
                 if self.places == places {

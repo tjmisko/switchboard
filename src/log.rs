@@ -89,10 +89,12 @@ impl Log {
             self.day = day;
         }
         let mut batch = Vec::new();
-        for event in events
-            .iter()
-            .filter(|e| !matches!(e.kind, crate::events::EventKind::Placement(_)))
-        {
+        for event in events.iter().filter(|e| {
+            !matches!(
+                e.kind,
+                crate::events::EventKind::Placement(_) | crate::events::EventKind::Named { .. }
+            )
+        }) {
             let bytes = wire::encode(event)?;
             batch.extend((bytes.len() as u32).to_le_bytes());
             batch.extend(bytes);
