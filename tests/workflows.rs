@@ -1,0 +1,357 @@
+use switchboard::{
+    Harness, Process, Switchboard,
+    events::{Action, ChildObservation, Event, EventKind, Hook},
+    live::{LiveView, Target},
+    scan::Scanner,
+};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+const RUN: &str = "wf_x";
+
+struct Fixture {
+    dir: PathBuf,
+    session: PathBuf,
+    board: Switchboard,
+    targets: Vec<Target>,
+}
+
+impl Fixture {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("switchboard-wf-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let session = dir.join("-tmp-project/session");
+        std::fs::create_dir_all(&session).unwrap();
+        let p = Process {
+            pid: 42,
+            ppid: 1,
+            tty: 1,
+            harness: Harness::Claude,
+            cwd: Some("/tmp/project".into()),
+            state: procfs::process::ProcState::Sleeping,
+            starttime: 1,
+            boot: 1,
+        };
+        let key = p.process_key();
+        let mut board = Switchboard::new();
+        board.apply(Event {
+            at: 1,
+            kind: EventKind::ProcessDetect(p),
+        });
+        board.apply(Event {
+            at: 2,
+            kind: EventKind::Hook(Hook {
+                key: Some(key),
+                session: "session".into(),
+                writer: "".into(),
+                correlation: None,
+                action: Action::RunEnd,
+                user_input: false,
+                label: None,
+                tool: None,
+            }),
+        });
+        let targets = LiveView::new(&board, 1, 2).targets;
+        Self {
+            dir,
+            session,
+            board,
+            targets,
+        }
+    }
+
+    fn run_dir(&self, run: &str) -> PathBuf {
+        self.session.join("subagents/workflows").join(run)
+    }
+
+    fn snapshot(&self, run: &str) -> PathBuf {
+        self.session.join("workflows").join(format!("{run}.json"))
+    }
+
+    fn write(&self, path: &Path, body: &str, secs: u64) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+        set_mtime(path, secs);
+    }
+
+    fn agent(&self, run: &str, name: &str, secs: u64) {
+        let path = self.run_dir(run).join(format!("agent-{name}.jsonl"));
+        self.write(&path, "{}\n", secs);
+    }
+
+    fn journal(&self, run: &str, body: &str, secs: u64) {
+        self.write(&self.run_dir(run).join("journal.jsonl"), body, secs);
+    }
+
+    fn finish(&self, run: &str, status: &str, secs: u64) {
+        let body = format!("{{\"status\":\"{status}\"}}");
+        self.write(&self.snapshot(run), &body, secs);
+    }
+
+    fn probe(&self, scanner: &mut Scanner) -> Vec<ChildObservation> {
+        self.probe_at(scanner, 100)
+    }
+
+    fn probe_at(&self, scanner: &mut Scanner, at: i64) -> Vec<ChildObservation> {
+        scanner
+            .workflows(&self.dir, &self.targets, at)
+            .into_iter()
+            .map(|e| match e.kind {
+                EventKind::ChildObserved(c) => c,
+                other => panic!("unexpected event {other:?}"),
+            })
+            .collect()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+const BASE: u64 = 1_700_000_000;
+
+fn set_mtime(path: &Path, secs: u64) {
+    let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(BASE + secs))
+        .unwrap();
+}
+
+fn ms(secs: u64) -> i64 {
+    (BASE + secs) as i64 * 1000
+}
+
+#[test]
+fn should_report_the_run_as_a_live_child_when_the_run_dir_has_agent_transcripts_and_no_snapshot() {
+    let f = Fixture::new("live");
+    f.journal(RUN, "{\"type\":\"launched\"}\n", 10);
+    f.agent(RUN, "a", 30);
+    f.agent(RUN, "b", 20);
+    let found = f.probe(&mut Scanner::default());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, RUN);
+    assert_eq!(found[0].session, "session");
+    assert_eq!(found[0].start, ms(10));
+    assert_eq!(found[0].last_activity, ms(30));
+    assert_eq!(found[0].end, None);
+}
+
+#[test]
+fn should_report_the_run_ended_at_the_snapshot_mtime_when_a_completed_snapshot_is_newer_than_the_journal_and_every_agent_transcript()
+ {
+    let f = Fixture::new("completed");
+    f.journal(RUN, "{}\n", 10);
+    f.agent(RUN, "a", 20);
+    let mut scanner = Scanner::default();
+    assert_eq!(f.probe(&mut scanner).len(), 1);
+    f.finish(RUN, "completed", 40);
+    let found = f.probe(&mut scanner);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].end, Some(ms(40)));
+    assert_eq!(found[0].start, ms(10));
+}
+
+#[test]
+fn should_keep_the_run_live_when_a_killed_snapshot_is_older_than_the_journal() {
+    let f = Fixture::new("resumed");
+    f.journal(RUN, "{}\n", 50);
+    f.agent(RUN, "a", 45);
+    f.finish(RUN, "killed", 30);
+    let found = f.probe(&mut Scanner::default());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].end, None);
+    assert_eq!(found[0].last_activity, ms(50));
+}
+
+#[test]
+fn should_report_the_run_ended_when_a_snapshot_is_newer_than_the_journal_but_older_than_the_newest_agent_transcript()
+ {
+    let f = Fixture::new("agentnewer");
+    f.journal(RUN, "{}\n", 10);
+    f.agent(RUN, "a", 20);
+    let mut scanner = Scanner::default();
+    assert_eq!(f.probe(&mut scanner).len(), 1);
+    f.finish(RUN, "killed", 30);
+    f.agent(RUN, "a", 31);
+    let found = f.probe(&mut scanner);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].end, Some(ms(30)));
+}
+
+#[test]
+fn should_emit_nothing_for_a_terminal_run_the_scanner_never_reported_open() {
+    let f = Fixture::new("terminal");
+    f.journal(RUN, "{}\n", 10);
+    f.agent(RUN, "a", 20);
+    f.finish(RUN, "completed", 40);
+    let mut scanner = Scanner::default();
+    assert!(f.probe(&mut scanner).is_empty());
+    assert!(f.probe(&mut scanner).is_empty());
+}
+
+#[test]
+fn should_emit_nothing_on_a_second_probe_when_nothing_changed() {
+    let f = Fixture::new("unchanged");
+    f.journal(RUN, "{}\n", 10);
+    f.agent(RUN, "a", 20);
+    let mut scanner = Scanner::default();
+    assert_eq!(f.probe(&mut scanner).len(), 1);
+    assert!(f.probe(&mut scanner).is_empty());
+    f.agent(RUN, "a", 25);
+    let found = f.probe(&mut scanner);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].start, ms(10));
+    assert_eq!(found[0].last_activity, ms(25));
+}
+
+#[test]
+fn should_find_the_live_run_in_a_session_with_more_than_128_historical_agent_metas_across_several_terminal_runs()
+ {
+    let f = Fixture::new("many");
+    for run in 0..4 {
+        let id = format!("wf_old{run}");
+        f.journal(&id, "{}\n", 10);
+        for agent in 0..40 {
+            let meta = f
+                .run_dir(&id)
+                .join(format!("agent-{run}x{agent}.meta.json"));
+            f.write(&meta, "{\"agentType\":\"workflow-subagent\"}", 10);
+            f.agent(&id, &format!("{run}x{agent}"), 15);
+        }
+        f.finish(&id, "completed", 20);
+    }
+    f.journal("wf_live", "{}\n", 100);
+    f.agent("wf_live", "z", 110);
+    let found = f.probe(&mut Scanner::default());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, "wf_live");
+    assert_eq!(found[0].last_activity, ms(110));
+}
+
+#[test]
+fn should_set_root_status_to_4_after_the_observation_is_applied_and_to_2_after_a_tick_120s_past_last_activity()
+ {
+    let mut f = Fixture::new("status");
+    f.journal(RUN, "{}\n", 10);
+    f.agent(RUN, "a", 20);
+    let events = f.probe_events();
+    assert_eq!(events.len(), 1);
+    for event in events {
+        f.board.apply(event);
+    }
+    assert_eq!(f.board.agents().next().unwrap().spans.status(), 4);
+    f.board.apply(Event {
+        at: ms(20) + 119_999,
+        kind: EventKind::Tick,
+    });
+    assert_eq!(f.board.agents().next().unwrap().spans.status(), 4);
+    f.board.apply(Event {
+        at: ms(20) + 120_000,
+        kind: EventKind::Tick,
+    });
+    assert_eq!(f.board.agents().next().unwrap().spans.status(), 2);
+}
+
+impl Fixture {
+    fn probe_events(&self) -> Vec<Event> {
+        Scanner::default().workflows(&self.dir, &self.targets, 100)
+    }
+}
+
+#[test]
+fn should_resolve_the_label_from_the_script_name_and_fall_back_to_workflow_when_the_script_is_absent()
+ {
+    let f = Fixture::new("label");
+    f.journal(RUN, "{}\n", 10);
+    f.journal("wf_y", "{}\n", 10);
+    f.write(
+        &f.session.join("workflows/scripts/deep-review-wf_x.js"),
+        "",
+        5,
+    );
+    let mut found = f.probe(&mut Scanner::default());
+    found.sort_by(|a, b| a.id.cmp(&b.id));
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].label, "deep-review");
+    assert_eq!(found[1].label, "workflow");
+}
+
+#[test]
+fn should_ignore_entries_under_subagents_workflows_that_are_not_wf_directories() {
+    let f = Fixture::new("ignore");
+    f.journal(RUN, "{}\n", 10);
+    f.journal("other_dir", "{}\n", 10);
+    f.write(&f.session.join("subagents/workflows/wf_file"), "", 10);
+    f.write(&f.session.join("subagents/workflows/notes.txt"), "", 10);
+    let found = f.probe(&mut Scanner::default());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, RUN);
+}
+
+#[test]
+fn should_not_read_any_file_contents_when_the_journal_is_invalid_json() {
+    let f = Fixture::new("contents");
+    f.journal(RUN, "\u{0}not json {{{\n", 10);
+    f.agent(RUN, "a", 20);
+    f.write(&f.run_dir(RUN).join("agent-a.meta.json"), "][", 20);
+    let found = f.probe(&mut Scanner::default());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].end, None);
+}
+
+#[test]
+fn should_skip_a_run_without_a_snapshot_when_its_newest_activity_is_older_than_120s() {
+    let f = Fixture::new("dead");
+    f.journal(RUN, "{}\n", 10);
+    f.agent(RUN, "a", 20);
+    let mut scanner = Scanner::default();
+    let now = ms(20) + 120_001;
+    assert!(f.probe_at(&mut scanner, now).is_empty());
+    assert!(f.probe_at(&mut scanner, now + 5000).is_empty());
+}
+
+#[test]
+fn should_report_a_run_without_a_snapshot_as_live_when_an_agent_transcript_is_fresh_even_though_the_journal_is_old()
+ {
+    let f = Fixture::new("fresh");
+    f.journal(RUN, "{}\n", 10);
+    f.agent(RUN, "a", 1000);
+    let found = f.probe_at(&mut Scanner::default(), ms(1000) + 5000);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].start, ms(10));
+    assert_eq!(found[0].last_activity, ms(1000));
+    assert_eq!(found[0].end, None);
+}
+
+#[test]
+fn should_re_evaluate_a_skipped_dead_run_when_its_journal_mtime_changes() {
+    let f = Fixture::new("revive");
+    f.journal(RUN, "{}\n", 10);
+    f.agent(RUN, "a", 20);
+    let mut scanner = Scanner::default();
+    assert!(f.probe_at(&mut scanner, ms(2000)).is_empty());
+    f.journal(RUN, "{}\n{}\n", 2000);
+    f.agent(RUN, "a", 2000);
+    let found = f.probe_at(&mut scanner, ms(2000) + 1000);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].last_activity, ms(2000));
+    assert_eq!(found[0].end, None);
+}
+
+#[test]
+fn should_strip_control_characters_from_the_label_when_the_script_name_contains_them() {
+    let f = Fixture::new("sanitize");
+    f.journal(RUN, "{}\n", 10);
+    f.write(
+        &f.session
+            .join("workflows/scripts/de\u{1b}[31m ep\n_re-view-wf_x.js"),
+        "",
+        5,
+    );
+    let found = f.probe(&mut Scanner::default());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].label, "de31mep_re-view");
+}
