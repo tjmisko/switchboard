@@ -27,6 +27,7 @@ pub enum EventKind {
     Placement(std::collections::HashMap<i32, Place>),
     Named { key: ProcessKey, name: String },
     HerdrStatus(std::collections::HashMap<i32, u8>),
+    Activity { active: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

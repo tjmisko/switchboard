@@ -45,11 +45,15 @@ Permission clears require a matching writer and call ID. When a provider omits
 the call ID, attention remains until that writer's stop or a positive child end.
 A sibling completion cannot clear it.
 
-`examples/hyprland.lua`, `examples/waybar.json`, and `examples/switchboard.service`
-are optional integration examples. They are not installed automatically.
+`examples/hyprland.lua`, `examples/waybar.json`, `examples/switchboard.service`,
+and `examples/hypridle.conf` are optional integration examples. They are not installed automatically.
 `switchboard bar` reads the published file directly. It does not enter the command
 queue. Other consumers can read `live.json`; watch its directory and reopen it
 after replacement.
+
+`switchboard activity idle|active` records the operator's idle and active edges. The
+timeline returns them as `activity` spans. An active hold past two hours is
+treated as unknown, and so is the time before the first edge.
 
 Claude artifact scans supply child identity and token usage. Hooks supply
 attention. Scans run on binding changes, rescan hooks, and a 20-second check.

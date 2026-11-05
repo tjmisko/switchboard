@@ -55,6 +55,7 @@ fn maintained_projection_clips_midnight_and_preserves_open_tails() {
             generated_at: 20,
             agents: board.agents().cloned().collect(),
             usage: Vec::new(),
+            activity: Vec::new(),
         },
         &window,
     );
