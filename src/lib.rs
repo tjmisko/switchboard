@@ -18,6 +18,7 @@ pub mod nav;
 pub mod process;
 pub mod scan;
 pub mod spans;
+pub mod stream;
 pub mod switchboard;
 pub mod terminal;
 pub mod utils;

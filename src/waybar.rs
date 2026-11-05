@@ -317,7 +317,7 @@ pub fn presentation(
     Presentation { frame, ini, slots }
 }
 
-fn live_owner(view: &Value) -> Option<ProcessKey> {
+pub fn live_owner(view: &Value) -> Option<ProcessKey> {
     let pid = i32::try_from(view["publisher_pid"].as_i64()?).ok()?;
     let key = process::key_for_pid(pid)?;
     if process::definitely_dead(key) {
