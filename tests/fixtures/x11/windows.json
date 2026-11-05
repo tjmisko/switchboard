@@ -1,0 +1,36 @@
+{
+  "active": 6291486,
+  "windows": [
+    {
+      "id": 6291486,
+      "pid": 3187782,
+      "desktop": null,
+      "title": "scrubbed title - TigerVNC",
+      "class": "vncviewer\u0000Vncviewer\u0000",
+      "x": 8,
+      "y": 38
+    },
+    {
+      "id": 8388614,
+      "pid": 2448536,
+      "desktop": 2,
+      "title": "scrubbed title [sbp:0] [sbw:2448536:0]",
+      "class": "wezterm-terminal\u0000org.wezfurlong.wezterm\u0000",
+      "x": 100,
+      "y": 60
+    },
+    {
+      "id": 8388700,
+      "pid": 2450648,
+      "desktop": 4294967295,
+      "title": "scrubbed title [sbp:0] [sbw:2450648:0]",
+      "class": "wezterm-terminal\u0000org.wezfurlong.wezterm\u0000",
+      "x": -20,
+      "y": 0
+    },
+    {
+      "id": 8388800,
+      "title": "no pid"
+    }
+  ]
+}
