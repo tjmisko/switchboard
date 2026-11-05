@@ -52,6 +52,7 @@ impl Route {
             PaneHandle::WezTerm {
                 gui, window, pane, ..
             } => Some((*gui, *window, *pane)),
+            PaneHandle::Kitty { .. } => None,
         }
     }
 }
@@ -94,8 +95,12 @@ async fn refresh() -> io::Result<Map> {
     let sampled = Instant::now();
     let windows = Wm::detect().windows().await?;
     let mut panes = Vec::new();
-    for terminal in [Terminal::WezTerm] {
-        panes.extend(terminal.panes(&windows).await?);
+    for terminal in [Terminal::WezTerm, Terminal::Kitty] {
+        match terminal.panes(&windows).await {
+            Ok(found) => panes.extend(found),
+            Err(e) if terminal == Terminal::WezTerm => return Err(e),
+            Err(_) => {}
+        }
     }
     tokio::task::spawn_blocking(move || {
         let routes = join(&panes, &windows);
