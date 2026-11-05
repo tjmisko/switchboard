@@ -15,6 +15,7 @@ use tokio::{
 
 #[derive(Clone, Debug)]
 pub struct Route {
+    pub gui: Option<i64>,
     pub pane: u64,
     pub window: u64,
     pub address: String,
@@ -84,6 +85,7 @@ pub fn join_for_gui(
             out.insert(
                 tty,
                 Route {
+                    gui,
                     pane: id,
                     window,
                     address: address.into(),
@@ -197,6 +199,37 @@ pub fn focused_tty(
     });
     let (tty, _) = candidates.next()?;
     candidates.next().is_none().then_some(*tty)
+}
+
+#[derive(Debug, PartialEq)]
+pub struct PaneState {
+    pub gui: i64,
+    pub window: u64,
+    pub pane: u64,
+    pub focused: bool,
+}
+
+pub fn parse_pane_state(command: &str) -> Option<PaneState> {
+    let mut words = command.strip_prefix("pane-state ")?.split(' ');
+    let state = PaneState {
+        gui: words.next()?.parse().ok()?,
+        window: words.next()?.parse().ok()?,
+        pane: words.next()?.parse().ok()?,
+        focused: match words.next()? {
+            "true" => true,
+            "false" => false,
+            _ => return None,
+        },
+    };
+    words.next().is_none().then_some(state)
+}
+
+pub fn pane_tty(routes: &HashMap<i32, Route>, state: &PaneState) -> Option<i32> {
+    let mut matches = routes.iter().filter(|(_, route)| {
+        route.gui == Some(state.gui) && route.window == state.window && route.pane == state.pane
+    });
+    let (tty, _) = matches.next()?;
+    matches.next().is_none().then_some(*tty)
 }
 
 pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> Option<ProcessKey> {
@@ -381,6 +414,28 @@ pub async fn serve(
                         "max_queue": max_queue, "route_count": map.routes.len(),
                         "routes": map.routes.iter().map(|(tty,r)| serde_json::json!({"tty": tty, "pane": r.pane, "window": r.window, "address": r.address})).collect::<Vec<_>>(),
                         "received": received, "dropped": dropped, "malformed": malformed})));
+                    continue;
+                }
+                if req.text.starts_with("pane-state ") {
+                    let Some(state) = parse_pane_state(&req.text) else {
+                        let _ = req.reply.send("error: usage: pane-state GUI WINDOW PANE true|false\n".into());
+                        continue;
+                    };
+                    if let Some(tty) = pane_tty(&map.routes, &state) {
+                        let key = views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key);
+                        let current = selected.and_then(|k| views.borrow().targets.iter().find(|t| t.key == k).map(|t| t.tty));
+                        let next = match (state.focused, key) {
+                            (true, key) => Some(key),
+                            (false, _) if current == Some(tty) => Some(None),
+                            _ => None,
+                        };
+                        if let Some(next) = next {
+                            selected = next;
+                            last_completed = Instant::now();
+                            focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
+                        }
+                    }
+                    let _ = req.reply.send("ok\n".into());
                     continue;
                 }
                 if req.text == "mode all" || req.text == "mode attention" {
