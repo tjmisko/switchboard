@@ -1,0 +1,11 @@
+{
+  "session_id": "019aaaaa-0000-7000-8000-000000000001",
+  "cwd": "/home/user/project",
+  "message_id": "gen-1762300000-abcdefghijklmnop",
+  "model": "deepseek/deepseek-v4.1-flash",
+  "input_tokens": 1200,
+  "output_tokens": 340,
+  "cache_read_tokens": 800,
+  "cache_write_tokens": 50,
+  "cost_total": 0.001234
+}

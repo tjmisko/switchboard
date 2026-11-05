@@ -18,7 +18,7 @@ pub async fn run(socket: UnixDatagram, tx: mpsc::Sender<Event>) -> std::io::Resu
             MALFORMED.fetch_add(1, Ordering::Relaxed);
             continue;
         };
-        if !matches!(event.kind, EventKind::Hook(_)) {
+        if !matches!(event.kind, EventKind::Hook(_) | EventKind::Usage(_) | EventKind::Activity { .. }) {
             MALFORMED.fetch_add(1, Ordering::Relaxed);
             continue;
         }

@@ -10,10 +10,10 @@ fn should_publish_version_two_with_status_names_when_view_is_serialized() {
     let json = LiveView::default().json();
     assert_eq!(json["v"], 2);
     assert_eq!(json["targets"], json!([]));
-    let named: Vec<_> = (0u8..=6).map(switchboard::live::status_name).collect();
+    let named: Vec<_> = (0u8..=7).map(switchboard::live::status_name).collect();
     assert_eq!(
         named,
-        ["unknown", "working", "idle", "permission", "delegating", "suspended", "unknown"]
+        ["unknown", "working", "idle", "permission", "delegating", "suspended", "limited", "unknown"]
     );
 }
 

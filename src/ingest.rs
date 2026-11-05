@@ -47,7 +47,7 @@ pub async fn run(
             Some(query) = queries.recv() => {
                 let agents = board.agents().filter(|a| a.observed_at < query.window.end && a.ended_at.is_none_or(|end| end > query.window.start)).cloned().collect();
                 let usage = board.usage().filter(|u| u.at >= query.window.start && u.at < query.window.end).cloned().collect();
-                let _ = query.reply.send(crate::view::History { version, generated_at, agents, usage });
+                let _ = query.reply.send(crate::view::History { version, generated_at, agents, usage, activity: board.activity().to_vec() });
                 continue;
             }
         };

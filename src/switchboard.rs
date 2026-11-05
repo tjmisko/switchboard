@@ -3,6 +3,8 @@ use crate::events::{Action, Event, EventKind};
 use crate::process::ProcessKey;
 use std::collections::HashMap;
 
+const ACTIVITY_EDGES: usize = 100_000;
+
 #[derive(Default)]
 pub struct Switchboard {
     agents: Vec<Agent>,
@@ -12,6 +14,7 @@ pub struct Switchboard {
     usage: HashMap<(String, String), (i64, crate::events::Usage)>,
     places: HashMap<i32, crate::events::Place>,
     herdr: HashMap<i32, u8>,
+    activity: Vec<(i64, bool)>,
 }
 
 impl Switchboard {
@@ -27,7 +30,10 @@ impl Switchboard {
             EventKind::Tick => None,
             EventKind::ChildObserved(c) => Some(c.key),
             EventKind::Named { key, .. } => Some(*key),
-            EventKind::Usage(_) | EventKind::Placement(_) | EventKind::HerdrStatus(_) => None,
+            EventKind::Usage(_)
+            | EventKind::Placement(_)
+            | EventKind::HerdrStatus(_)
+            | EventKind::Activity { .. } => None,
         };
         let at = event.at;
         let mut changed = self.apply_inner(event);
@@ -264,6 +270,20 @@ impl Switchboard {
                 }
                 changed
             }
+            EventKind::Activity { active } => {
+                if self
+                    .activity
+                    .last()
+                    .is_some_and(|(at, state)| *state == active || event.at < *at)
+                {
+                    return false;
+                }
+                if self.activity.len() >= ACTIVITY_EDGES {
+                    self.activity.remove(0);
+                }
+                self.activity.push((event.at, active));
+                true
+            }
             EventKind::Usage(u) => {
                 let id = (u.session.clone(), u.message.clone());
                 if self
@@ -285,6 +305,10 @@ impl Switchboard {
 
     pub fn usage(&self) -> impl Iterator<Item = &crate::events::Usage> {
         self.usage.values().map(|(_, report)| report)
+    }
+
+    pub fn activity(&self) -> &[(i64, bool)] {
+        &self.activity
     }
 
     pub fn place(&self, tty: i32) -> Option<crate::events::Place> {

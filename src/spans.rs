@@ -14,6 +14,7 @@ pub struct Span {
 pub struct Spans {
     pub activity: Vec<Span>,
     pub attention: Vec<Span>,
+    pub limits: Vec<Span>,
     edges: HashMap<(String, bool, Option<String>), (i64, bool)>,
     stopped: HashMap<String, i64>,
     pending: HashMap<String, Vec<(String, String, i64)>>,
@@ -31,6 +32,22 @@ pub struct Child {
     pub last_activity: i64,
     pub placeholder: bool,
     pub ended: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Evidence {
+    pub kind: &'static str,
+    pub status: u8,
+    pub start: i64,
+    pub writer: String,
+    pub correlation: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Explanation {
+    pub status: u8,
+    pub deciding: Option<Evidence>,
+    pub rest: Vec<Evidence>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,10 +71,61 @@ impl Spans {
             1
         } else if self.activity.iter().any(|s| s.end.is_none()) {
             4
+        } else if self.limits.iter().any(|s| s.end.is_none()) {
+            6
         } else if self.idle {
             2
         } else {
             0
+        }
+    }
+
+    pub fn explain(&self) -> Explanation {
+        let open = |spans: &[Span], kind: &'static str, status: u8| {
+            spans
+                .iter()
+                .filter(|s| s.end.is_none())
+                .map(|s| Evidence {
+                    kind,
+                    status,
+                    start: s.start,
+                    writer: s.writer.clone(),
+                    correlation: s.correlation.clone(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut found: Vec<Evidence> = Vec::new();
+        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none()) {
+            found.push(Evidence {
+                kind: "herdr",
+                status: run.status,
+                start: run.start,
+                writer: String::new(),
+                correlation: None,
+            });
+        }
+        found.extend(open(&self.attention, "attention", 3));
+        let (root, child): (Vec<_>, Vec<_>) = open(&self.activity, "activity", 1)
+            .into_iter()
+            .partition(|e| e.writer.is_empty());
+        found.extend(root);
+        found.extend(child.into_iter().map(|e| Evidence { status: 4, ..e }));
+        found.extend(open(&self.limits, "usage limit", 6));
+        if self.idle {
+            found.push(Evidence {
+                kind: "idle",
+                status: 2,
+                start: self.idle_since.unwrap_or_default(),
+                writer: String::new(),
+                correlation: None,
+            });
+        }
+        let mut found = found.into_iter();
+        let deciding = found.next();
+        Explanation {
+            status: deciding.as_ref().map_or(0, |e| e.status),
+            deciding,
+            rest: found.collect(),
         }
     }
 
@@ -86,7 +154,12 @@ impl Spans {
         if let Some(run) = self.herdr.last_mut().filter(|s| s.end.is_none()) {
             run.end = Some(at.max(run.start));
         }
-        for span in self.activity.iter_mut().chain(self.attention.iter_mut()) {
+        for span in self
+            .activity
+            .iter_mut()
+            .chain(self.attention.iter_mut())
+            .chain(self.limits.iter_mut())
+        {
             if span.end.is_none() {
                 span.end = Some(at.max(span.start));
             }
@@ -94,6 +167,28 @@ impl Spans {
     }
 
     pub fn apply(&mut self, hook: &Hook, at: i64) -> bool {
+        if hook.action == Action::RunLimited {
+            let ended = Hook {
+                action: Action::RunFailed,
+                ..hook.clone()
+            };
+            let mut changed = self.apply(&ended, at);
+            let newer = self
+                .activity
+                .iter()
+                .any(|s| s.writer.is_empty() && s.start > at);
+            if hook.writer.is_empty() && !newer && !self.limits.iter().any(|s| s.end.is_none()) {
+                self.limits.push(Span {
+                    start: at,
+                    end: None,
+                    writer: String::new(),
+                    correlation: None,
+                    user_input: false,
+                });
+                changed = true;
+            }
+            return changed;
+        }
         match hook.action {
             Action::ToolStart => {
                 let (Some(tool), Some(id)) = (&hook.tool, &hook.correlation) else {
@@ -191,6 +286,11 @@ impl Spans {
                         correlation: hook.correlation.clone(),
                         user_input: hook.user_input,
                     });
+                    if !attention && hook.writer.is_empty() {
+                        for span in self.limits.iter_mut().filter(|s| s.end.is_none()) {
+                            span.end = Some(at.max(span.start));
+                        }
+                    }
                 }
             }
             Action::RunEnd | Action::RunFailed => {
@@ -337,6 +437,12 @@ impl Spans {
                 points.push(at.max(start));
             }
         }
+        for span in &self.limits {
+            points.push(span.start.max(start));
+            if let Some(at) = span.end {
+                points.push(at.max(start));
+            }
+        }
         for run in &self.herdr {
             points.push(run.start.max(start));
             if let Some(at) = run.end {
@@ -369,6 +475,8 @@ impl Spans {
                 1
             } else if self.activity.iter().any(|s| contains(&s)) {
                 4
+            } else if self.limits.iter().any(|s| contains(&s)) {
+                6
             } else if self.idle_since.is_some_and(|idle| idle <= at) {
                 2
             } else {

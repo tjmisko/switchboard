@@ -38,6 +38,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::Tick => 4,
         EventKind::ChildObserved(_) => 5,
         EventKind::Usage(_) => 6,
+        EventKind::Activity { .. } => 7,
         EventKind::Placement(_) | EventKind::Named { .. } | EventKind::HerdrStatus(_) => return Err(invalid()),
     };
     let mut out = vec![1, kind];
@@ -90,6 +91,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 Action::AttentionClear => 6,
                 Action::Rescan => 7,
                 Action::ToolStart => 8,
+                Action::RunLimited => 9,
             });
             out.push(u8::from(h.user_input));
             field(&mut out, 2, h.session.as_bytes())?;
@@ -105,6 +107,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             }
         }
         EventKind::Tick | EventKind::Placement(_) | EventKind::Named { .. } | EventKind::HerdrStatus(_) => {}
+        EventKind::Activity { active } => out.push(u8::from(*active)),
         EventKind::ChildObserved(c) => {
             key(&mut out, c.key);
             out.extend(c.start.to_le_bytes());
@@ -257,6 +260,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 6 => Action::AttentionClear,
                 7 => Action::Rescan,
                 8 => Action::ToolStart,
+                9 => Action::RunLimited,
                 _ => return Err(invalid()),
             };
             let user_input = match r.byte()? {
@@ -361,6 +365,15 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 tokens,
                 cost_micros,
             })
+        }
+        7 => {
+            let active = match r.byte()? {
+                0 => false,
+                1 => true,
+                _ => return Err(invalid()),
+            };
+            r.fields()?;
+            EventKind::Activity { active }
         }
         _ => return Err(invalid()),
     };

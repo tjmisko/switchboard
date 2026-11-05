@@ -1,0 +1,8 @@
+{
+  "/home/user/Projects/switchboard": {"short": "sb", "full": "switchboard daemon"},
+  "/home/user/Projects/switchboard/.worktrees/": {"short": "sb-wt"},
+  "/home/user/Projects/acme": {"full": "Acme data webapp"},
+  "relative/path": {"short": "no"},
+  "/home/user/empty": {"short": "  ", "full": 3},
+  "/home/user/Projects/bad": "not an object"
+}

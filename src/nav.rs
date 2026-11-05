@@ -288,6 +288,7 @@ pub async fn serve(
     mut views: watch::Receiver<Arc<LiveView>>,
     focused: watch::Sender<Option<ProcessKey>>,
     events: mpsc::WeakSender<crate::events::Event>,
+    queries: mpsc::Sender<crate::ingest::Query>,
 ) {
     let (tx, mut rx) = mpsc::channel::<Request>(256);
     tokio::spawn(async move {
@@ -296,6 +297,7 @@ pub async fn serve(
                 return;
             };
             let tx = tx.clone();
+            let queries = queries.clone();
             tokio::spawn(async move {
                 let (reader, mut writer) = stream.into_split();
                 let mut line = String::new();
@@ -304,6 +306,12 @@ pub async fn serve(
                     tokio::time::timeout(Duration::from_secs(2), reader.read_line(&mut line)).await,
                     Ok(Ok(1..))
                 ) {
+                    return;
+                }
+                if let Some(argument) = line.trim().strip_prefix("explain ") {
+                    let _ = writer
+                        .write_all(crate::explain::run(&queries, argument).await.as_bytes())
+                        .await;
                     return;
                 }
                 let (reply, response) = oneshot::channel();

@@ -124,6 +124,7 @@ fn spawn_sources(
         .abort_handle(),
         tokio::spawn(wm::poll_window_manager(events.clone())).abort_handle(),
         tokio::spawn(scan::run(live.clone(), events.clone(), rescan.clone())).abort_handle(),
+        tokio::spawn(switchboard::codex::run(live.clone(), events.clone())).abort_handle(),
         tokio::spawn(clock(events.clone())).abort_handle(),
     ]
 }
@@ -149,6 +150,7 @@ async fn spawn_readers(
         live.clone(),
         focused,
         events.downgrade(),
+        queries.clone(),
     ));
     tokio::spawn(feed::publish(live.clone(), focus, config::feed_path()));
     if let Some(address) = config::listen_address()? {

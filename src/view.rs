@@ -36,12 +36,39 @@ pub struct History {
     pub generated_at: i64,
     pub agents: Vec<Agent>,
     pub usage: Vec<crate::events::Usage>,
+    pub activity: Vec<(i64, bool)>,
+}
+
+const ACTIVE_HOLD_CAP: i64 = 2 * 60 * 60 * 1000;
+
+pub fn activity_spans(edges: &[(i64, bool)], window: &Window, now: i64) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (i, (at, active)) in edges.iter().enumerate() {
+        let next = edges.get(i + 1).map(|edge| edge.0);
+        let hold = (*active).then(|| at.saturating_add(ACTIVE_HOLD_CAP));
+        let end = match (next, hold) {
+            (Some(next), Some(hold)) => Some(next.min(hold)),
+            (Some(next), None) => Some(next),
+            (None, Some(hold)) if hold <= now => Some(hold),
+            (None, _) => None,
+        };
+        let start = (*at).max(window.start);
+        if start >= window.end || end.is_some_and(|end| end <= window.start) {
+            continue;
+        }
+        let end = match end {
+            None if window.end >= now => None,
+            end => Some(end.unwrap_or(i64::MAX).min(window.end)),
+        };
+        out.push(json!([start - window.start, end.map(|end| end - start), u8::from(*active)]));
+    }
+    out
 }
 
 pub fn envelope(history: History, window: &Window) -> Value {
     let mut lanes = Vec::new();
     let mut sessions = serde_json::Map::new();
-    let mut by_status = [0i64; 6];
+    let mut by_status = [0i64; 7];
     let mut attention = Vec::new();
     let mut fanout = 0;
     let mut agent_detail = serde_json::Map::new();
@@ -181,8 +208,8 @@ pub fn envelope(history: History, window: &Window) -> Value {
     json!({"v": 1, "version": history.version, "window": window.day, "t0": window.start,
         "window_end": window.end, "generated_at": history.generated_at, "summary": {
             "from": 0, "to": window.end - window.start, "sessions": sessions.len(),
-            "by_status": {"0": by_status[0], "1": by_status[1], "2": by_status[2], "3": by_status[3], "4": by_status[4], "5": by_status[5]},
+            "by_status": {"0": by_status[0], "1": by_status[1], "2": by_status[2], "3": by_status[3], "4": by_status[4], "5": by_status[5], "6": by_status[6]},
             "attention_union": union, "attention_fanout": fanout, "suspect_lanes": 0, "suspect": 0 },
-        "lanes": lanes, "totals": {"tok_in": totals[0], "tok_out": totals[1], "tok_cache_read": totals[2], "tok_cache_create": totals[3], "cost_usd": cost.map(|n| n as f64 / 1_000_000.)},
+        "lanes": lanes, "activity": activity_spans(&history.activity, window, history.generated_at), "totals": {"tok_in": totals[0], "tok_out": totals[1], "tok_cache_read": totals[2], "tok_cache_create": totals[3], "cost_usd": cost.map(|n| n as f64 / 1_000_000.)},
         "detail": {"sessions": sessions, "agents": agent_detail} })
 }

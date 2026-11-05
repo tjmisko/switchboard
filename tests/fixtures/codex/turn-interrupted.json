@@ -1,0 +1,1 @@
+{"method":"turn/completed","params":{"threadId":"01890f00-0000-7000-8000-000000000001","turn":{"id":"01890f00-0000-7000-8000-000000000011","status":"interrupted","items":[],"startedAt":1700000030,"completedAt":1700000040,"error":null}}}

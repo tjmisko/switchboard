@@ -45,11 +45,23 @@ Permission clears require a matching writer and call ID. When a provider omits
 the call ID, attention remains until that writer's stop or a positive child end.
 A sibling completion cannot clear it.
 
-`examples/hyprland.lua`, `examples/waybar.json`, and `examples/switchboard.service`
-are optional integration examples. They are not installed automatically.
+`examples/hyprland.lua`, `examples/waybar.json`, `examples/switchboard.service`,
+and `examples/hypridle.conf` are optional integration examples. They are not installed automatically.
 `switchboard bar` reads the published file directly. It does not enter the command
 queue. Other consumers can read `live.json`; watch its directory and reopen it
 after replacement.
+
+`switchboard explain PID` prints the evidence that decided a session's status, how
+long ago it opened, and the open evidence that agreed or lost.
+
+`switchboard activity idle|active` records the operator's idle and active edges. The
+timeline returns them as `activity` spans. An active hold past two hours is
+treated as unknown, and so is the time before the first edge.
+
+The Codex observer runs `codex app-server proxy` (`SWITCHBOARD_CODEX` names the
+binary) and only sends `initialize`, `initialized`, and `thread/turns/list`. It
+reads turn end, turn failure, usage-limit, and token-usage evidence for bound
+Codex sessions, and reconnects with backoff. It never starts the daemon.
 
 Claude artifact scans supply child identity and token usage. Hooks supply
 attention. Scans run on binding changes, rescan hooks, and a 20-second check.
@@ -64,6 +76,13 @@ after resume. Unreported cost stays null.
 | `SWITCHBOARD_STATE_DIR` | `$XDG_STATE_HOME/switchboard`, or `~/.local/state/switchboard` |
 | `SWITCHBOARD_LISTEN` | `127.0.0.1:8788`; `off` disables HTTP |
 | `SWITCHBOARD_CLAUDE_PROJECTS` | `~/.claude/projects` |
+| `SWITCHBOARD_PROJECTS` | `$XDG_CONFIG_HOME/switchboard/projects.json`, or `~/.config/switchboard/projects.json` |
+
+`projects.json` maps an absolute directory to a short and a full project name.
+The longest matching directory wins, and either name may be left out:
+`{"/home/me/Projects/switchboard": {"short": "sb", "full": "switchboard daemon"}}`.
+The short name is read when a session is discovered. The full name is read when
+the bar renders.
 
 The runtime directory contains `commands.sock`, `hooks.sock`, `live.json`, and
 the daemon lock. Runtime and state directories are private. Only one daemon can

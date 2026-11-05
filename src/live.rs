@@ -85,6 +85,7 @@ pub fn status_name(status: u8) -> &'static str {
         3 => "permission",
         4 => "delegating",
         5 => "suspended",
+        6 => "limited",
         _ => "unknown",
     }
 }

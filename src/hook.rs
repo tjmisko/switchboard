@@ -1,5 +1,5 @@
 use crate::{
-    events::{Action, Event, EventKind, Hook},
+    events::{Action, Event, EventKind, Hook, Usage},
     harness::Harness,
     process::{self, ProcessKey},
     wire,
@@ -27,12 +27,16 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         .unwrap_or_default();
     let user_input =
         tool == "AskUserQuestion" || tool == "request_user_input" || tool == "ExitPlanMode";
+    if event == "Usage" {
+        return usage(payload, key, session, at);
+    }
     let action = match event {
         "SessionStart" => Action::SessionStart,
         "SessionEnd" => Action::SessionEnd,
         "UserPromptSubmit" | "RunStart" => Action::RunStart,
         "Stop" | "RunEnd" => Action::RunEnd,
         "Interrupt" => Action::RunEnd,
+        "StopFailure" | "RunFailed" if crate::limit::payload(payload) => Action::RunLimited,
         "StopFailure" | "RunFailed" => Action::RunFailed,
         "PermissionRequest" | "AttentionRaise" => Action::AttentionRaise,
         "PreToolUse" if user_input => Action::AttentionRaise,
@@ -66,6 +70,43 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
             user_input,
             label,
             tool,
+        }),
+    })
+}
+
+fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> Option<Event> {
+    let message = payload.get("message_id")?.as_str()?;
+    if message.is_empty() || message.len() > 256 {
+        return None;
+    }
+    let model: String = payload
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .chars()
+        .take(128)
+        .collect();
+    let count = |name: &str| payload.get(name).and_then(Value::as_u64).unwrap_or(0);
+    let cost_micros = payload
+        .get("cost_total")
+        .and_then(Value::as_f64)
+        .filter(|cost| cost.is_finite() && *cost >= 0.0)
+        .map(|cost| (cost * 1_000_000.0).round() as u64);
+    Some(Event {
+        at,
+        kind: EventKind::Usage(Usage {
+            at,
+            key: key?,
+            session,
+            message: message.to_owned(),
+            model,
+            tokens: [
+                count("input_tokens"),
+                count("output_tokens"),
+                count("cache_read_tokens"),
+                count("cache_write_tokens"),
+            ],
+            cost_micros,
         }),
     })
 }

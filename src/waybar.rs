@@ -118,14 +118,18 @@ pub fn display_name(row: &Value, names: &Value) -> (String, String, String) {
             .max_by_key(|(key, _)| key.len())
             .map(|(_, rule)| rule)
     });
-    let short = rule
-        .and_then(|r| r["canonical"].as_str())
-        .unwrap_or(project)
-        .to_owned();
-    let full = rule
-        .and_then(|r| r["full"].as_str())
-        .unwrap_or(project)
-        .to_owned();
+    let own = (!cwd.is_empty())
+        .then(|| crate::names::lookup(Path::new(cwd)))
+        .flatten()
+        .unwrap_or_default();
+    let short = own
+        .short
+        .or_else(|| rule.and_then(|r| r["canonical"].as_str()).map(str::to_owned))
+        .unwrap_or_else(|| project.to_owned());
+    let full = own
+        .full
+        .or_else(|| rule.and_then(|r| r["full"].as_str()).map(str::to_owned))
+        .unwrap_or_else(|| project.to_owned());
     let title = row["title"].as_str().unwrap_or_default();
     let task = if title == row["agent"].as_str().unwrap_or_default() || title == project {
         ""
@@ -209,6 +213,7 @@ pub fn presentation(
                 Some(3) => "permission",
                 Some(4) => "delegating",
                 Some(5) => "suspended",
+                Some(6) => "limited",
                 _ => "unknown",
             };
             let mut classes = vec![if status == "delegating" {
@@ -240,6 +245,7 @@ pub fn presentation(
                 "working" | "delegating" => "#a6e3a1",
                 "idle" => "#f9e2af",
                 "permission" => "#f38ba8",
+                "limited" => "#fab387",
                 _ => "#9399b2",
             };
             let cwd = row["cwd"].as_str().unwrap_or_default();

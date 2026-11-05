@@ -1,7 +1,7 @@
 use crate::{config, feed, nav, utils, waybar};
 use std::io;
 
-const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | bar [polybar] | watch | pick | metrics]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain PID | bar [polybar] | watch | pick | metrics]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 
 pub async fn run(args: &[String]) -> io::Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -15,6 +15,7 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             println!("{}", feed::polybar(&read_view()?, &waybar::projects()));
             Ok(())
         }
+        ["activity", state] => activity(state),
         ["watch"] => {
             utils::watch(config::feed_path(), std::time::Duration::from_millis(250)).await
         }
@@ -41,6 +42,20 @@ pub async fn run(args: &[String]) -> io::Result<()> {
         ["waybar", "focus", index] => focus(index).await,
         command => send(&command.join(" ")).await,
     }
+}
+
+fn activity(state: &str) -> io::Result<()> {
+    let active = match state {
+        "active" => true,
+        "idle" => false,
+        _ => return Err(io::Error::other("activity idle|active")),
+    };
+    let event = crate::events::Event::now(crate::events::EventKind::Activity { active });
+    let bytes = crate::wire::encode(&event)?;
+    let socket = std::os::unix::net::UnixDatagram::unbound()?;
+    socket.set_nonblocking(true)?;
+    socket.send_to(&bytes, config::hooks_socket())?;
+    Ok(())
 }
 
 fn read_view() -> io::Result<serde_json::Value> {
