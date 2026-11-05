@@ -129,9 +129,20 @@ async fn refresh() -> io::Result<Map> {
             .as_ref()
             .map(|base| base.join(format!("gui-sock-{pid}")));
         tasks.spawn(async move {
-            terminal::panes_for(socket.as_deref())
-                .await
-                .map(|panes| (Some(pid), socket, panes))
+            let (panes, clients) = tokio::join!(
+                terminal::panes_for(socket.as_deref()),
+                terminal::wezterm(socket.as_deref(), &["list-clients", "--format", "json"])
+            );
+            let focused_pane = clients
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .and_then(|cs| {
+                    cs.as_array()?
+                        .iter()
+                        .find(|c| c["pid"].as_i64() == Some(pid))?["focused_pane_id"]
+                        .as_u64()
+                });
+            panes.map(|panes| (Some(pid), socket, panes, focused_pane))
         });
     }
     let mut maps = Vec::new();
@@ -141,7 +152,7 @@ async fn refresh() -> io::Result<Map> {
         }
     }
     if maps.is_empty() {
-        maps.push((None, None, terminal::panes().await?));
+        maps.push((None, None, terminal::panes().await?, None));
     }
     tokio::task::spawn_blocking(move || {
         let mut routes = HashMap::new();
@@ -150,18 +161,9 @@ async fn refresh() -> io::Result<Map> {
             .and_then(|cs| cs.iter().find(|c| c["focusHistoryID"] == 0))
             .and_then(|c| c["address"].as_str());
         let mut focused = None;
-        for (gui, socket, panes) in maps {
+        for (gui, socket, panes, focused_pane) in maps {
             let joined = join_for_gui(&panes, &clients, gui, socket.as_deref());
-            let selected = joined
-                .iter()
-                .find(|(_, route)| {
-                    Some(route.address.as_str()) == active
-                        && panes.as_array().is_some_and(|ps| {
-                            ps.iter()
-                                .any(|p| p["pane_id"] == route.pane && p["is_active"] == true)
-                        })
-                })
-                .map(|(tty, _)| *tty);
+            let selected = focused_tty(&joined, &panes, active, focused_pane);
             if selected.is_some() {
                 focused = selected;
             }
@@ -175,6 +177,26 @@ async fn refresh() -> io::Result<Map> {
     })
     .await
     .map_err(io::Error::other)
+}
+
+pub fn focused_tty(
+    routes: &HashMap<i32, Route>,
+    panes: &Value,
+    active: Option<&str>,
+    focused_pane: Option<u64>,
+) -> Option<i32> {
+    let mut candidates = routes.iter().filter(|(_, route)| {
+        Some(route.address.as_str()) == active
+            && match focused_pane {
+                Some(pane) => route.pane == pane,
+                None => panes.as_array().is_some_and(|ps| {
+                    ps.iter()
+                        .any(|p| p["pane_id"] == route.pane && p["is_active"] == true)
+                }),
+            }
+    });
+    let (tty, _) = candidates.next()?;
+    candidates.next().is_none().then_some(*tty)
 }
 
 pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> Option<ProcessKey> {
