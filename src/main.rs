@@ -19,7 +19,7 @@ use std::time::Duration;
 mod wm;
 use wm::poll_window_manager;
 
-use crate::{process::ProcessKey, utils::print_board};
+use crate::utils::print_board;
 
 const BOARD_STATE_TICK: u64 = 250;
 
@@ -36,7 +36,7 @@ async fn main() {
     // Receive events or render
     loop {
         tokio::select! {
-            Some(event) = rx.recv() => board.apply(event),
+            Some(event) = rx.recv() => { board.apply(event); },
             _ = tick.tick() => print_board(&board),
         }
     }

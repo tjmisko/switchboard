@@ -1,4 +1,4 @@
-use crate::Event;
+use crate::events::{Event, EventKind};
 use crate::Harness;
 use procfs::process::ProcState;
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 
 /// Passive snapshot of one process read during a /proc scan.
 /// Just owns its data, no kernel handles or resources
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Process {
     pub pid: i32,
     pub ppid: i32,
@@ -37,8 +37,8 @@ impl Process {
 /// process. (pid, starttime) is a minimal id to resolve the difference.
 #[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
 pub struct ProcessKey {
-    pid: i32,
-    starttime: u64,
+    pub pid: i32,
+    pub starttime: u64,
 }
 
 /// Return a vector of harness-like processes.
@@ -126,14 +126,14 @@ pub async fn poll_processes(tx: mpsc::Sender<Event>) {
                     watched.insert(key);
                     tokio::spawn(watch_death(key, pidfd, deaths_tx.clone()));
 
-                    if tx.send(Event::ProcessDetect(p)).await.is_err() {
+                    if tx.send(Event::now(EventKind::ProcessDetect(p))).await.is_err() {
                         return;
                     }
                 }
             }
             Some(key) = deaths_rx.recv() => {
                 watched.remove(&key);
-                if tx.send(Event::ProcessDeath(key)).await.is_err() {
+                if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() {
                     return;
                 }
             }

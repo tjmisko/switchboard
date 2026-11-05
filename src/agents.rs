@@ -1,18 +1,24 @@
 use crate::Process;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Agent {
-    title: String,
-    project: String,
-    process: Process,
+    pub title: String,
+    pub project: String,
+    pub process: Process,
+    pub observed_at: i64,
+    pub ended_at: Option<i64>,
+    pub session: Option<String>,
 }
 
 impl Agent {
-    pub fn new(title: String, project: String, process: Process) -> Self {
+    pub fn new(process: Process, at: i64) -> Self {
         Self {
-            title,
-            project,
+            title: process.harness.process_name().to_string(),
+            project: process.cwd.as_ref().and_then(|p| p.file_name()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
             process,
+            observed_at: at,
+            ended_at: None,
+            session: None,
         }
     }
 

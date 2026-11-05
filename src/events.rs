@@ -1,10 +1,20 @@
-use crate::process::Process;
-use crate::process::ProcessKey;
+use crate::process::{Process, ProcessKey};
 
-#[derive(Debug)]
-pub enum Event {
+#[derive(Debug, Clone)]
+pub struct Event {
+    pub at: i64,
+    pub kind: EventKind,
+}
+
+impl Event {
+    pub fn now(kind: EventKind) -> Self {
+        Self { at: chrono::Utc::now().timestamp_millis(), kind }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum EventKind {
     ProcessDetect(Process),
     ProcessDeath(ProcessKey),
-    WindowManagerEvent,
-    HookEvent,
+    SessionStart { key: ProcessKey, session: String },
 }
