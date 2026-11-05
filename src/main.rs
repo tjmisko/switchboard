@@ -1,4 +1,7 @@
 mod agents;
+mod config;
+mod live;
+mod feed;
 
 mod harness;
 use harness::Harness;
@@ -31,12 +34,29 @@ async fn main() {
     tokio::spawn(poll_processes(tx.clone()));
     tokio::spawn(poll_window_manager(tx.clone()));
     let mut board = Switchboard::new();
+    let dir = config::runtime_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let (views, view_rx) = tokio::sync::watch::channel(std::sync::Arc::new(live::LiveView::default()));
+    tokio::spawn(feed::publish(view_rx, dir.join("live.json")));
+    let mut version = 0;
     print!("\x1b[2J\x1b[?25l"); // clear the screen, hide cursor
 
     // Receive events or render
     loop {
         tokio::select! {
-            Some(event) = rx.recv() => { board.apply(event); },
+            Some(event) = rx.recv() => {
+                let mut at = event.at;
+                let mut dirty = board.apply(event);
+                for _ in 1..64 {
+                    let Ok(event) = rx.try_recv() else { break; };
+                    at = at.max(event.at);
+                    dirty |= board.apply(event);
+                }
+                if dirty {
+                    version += 1;
+                    views.send_replace(std::sync::Arc::new(live::LiveView::new(&board, version, at)));
+                }
+            },
             _ = tick.tick() => print_board(&board),
         }
     }

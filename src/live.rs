@@ -1,0 +1,43 @@
+use crate::process::ProcessKey;
+use crate::switchboard::Switchboard;
+
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub key: ProcessKey,
+    pub tty: i32,
+    pub title: String,
+    pub project: String,
+    pub session: Option<String>,
+    pub observed_at: i64,
+}
+
+#[derive(Debug, Default)]
+pub struct LiveView {
+    pub version: u64,
+    pub generated_at: i64,
+    pub targets: Vec<Target>,
+}
+
+impl LiveView {
+    pub fn new(board: &Switchboard, version: u64, at: i64) -> Self {
+        Self {
+            version,
+            generated_at: at,
+            targets: board.agents().filter(|a| a.ended_at.is_none()).map(|a| Target {
+                key: a.process.process_key(), tty: a.process.tty,
+                title: a.title.chars().take(256).collect(),
+                project: a.project.chars().take(256).collect(),
+                session: a.session.clone(), observed_at: a.observed_at,
+            }).collect(),
+        }
+    }
+
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({"v": 1, "version": self.version, "generated_at": self.generated_at,
+            "targets": self.targets.iter().map(|t| serde_json::json!({
+                "pid": t.key.pid, "starttime": t.key.starttime, "tty": t.tty,
+                "title": t.title, "project": t.project, "session": t.session,
+                "observed_at": t.observed_at,
+            })).collect::<Vec<_>>()})
+    }
+}
