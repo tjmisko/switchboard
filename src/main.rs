@@ -1,4 +1,4 @@
-use switchboard::{config, events::Event, feed, live, nav, process::poll_processes, switchboard::Switchboard, utils::print_board, wm::poll_window_manager};
+use switchboard::{config, events::Event, feed, live, nav, process::poll_processes, utils::print_board, wm::poll_window_manager};
 
 use std::time::Duration;
 
@@ -15,12 +15,9 @@ async fn main() {
         }
         return;
     }
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(256);
+    let (tx, rx) = tokio::sync::mpsc::channel::<Event>(256);
     let mut tick = tokio::time::interval(Duration::from_millis(BOARD_STATE_TICK));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    tokio::spawn(poll_processes(tx.clone()));
-    tokio::spawn(poll_window_manager(tx.clone()));
-    let mut board = Switchboard::new();
     let dir = config::runtime_dir();
     std::fs::create_dir_all(&dir).unwrap();
     let (views, view_rx) = tokio::sync::watch::channel(std::sync::Arc::new(live::LiveView::default()));
@@ -32,6 +29,11 @@ async fn main() {
     if socket.exists() { std::fs::remove_file(&socket).unwrap(); }
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let (log, board) = switchboard::log::Log::recover(&config::state_dir().join("log")).expect("recover event log");
+    let restored = board.agents().filter(|a| a.ended_at.is_none()).map(|a| a.process.process_key()).collect();
+    tokio::spawn(poll_processes(tx.clone(), restored));
+    tokio::spawn(poll_window_manager(tx.clone()));
+    let mut worker = tokio::spawn(switchboard::ingest::run(log, board, rx, views));
     tokio::spawn(nav::serve(listener, view_rx.clone()));
     tokio::spawn(feed::publish(view_rx.clone(), dir.join("live.json")));
     tokio::spawn(async move {
@@ -43,24 +45,14 @@ async fn main() {
             print_board(&view);
         }
     });
-    let mut version = 0;
     print!("\x1b[2J\x1b[?25l"); // clear the screen, hide cursor
 
     // Receive events or render
     loop {
         tokio::select! {
-            Some(event) = rx.recv() => {
-                let mut at = event.at;
-                let mut dirty = board.apply(event);
-                for _ in 1..64 {
-                    let Ok(event) = rx.try_recv() else { break; };
-                    at = at.max(event.at);
-                    dirty |= board.apply(event);
-                }
-                if dirty {
-                    version += 1;
-                    views.send_replace(std::sync::Arc::new(live::LiveView::new(&board, version, at)));
-                }
+            result = &mut worker => {
+                eprintln!("store stopped: {result:?}");
+                std::process::exit(1);
             },
             _ = tokio::signal::ctrl_c() => { print!("\x1b[?25h"); break; },
         }

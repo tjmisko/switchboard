@@ -56,6 +56,15 @@ pub fn key_for_pid(pid: i32) -> Option<ProcessKey> {
     Some(ProcessKey { pid, starttime: read_starttime(pid)?, boot: boot_id() })
 }
 
+pub fn definitely_dead(key: ProcessKey) -> bool {
+    if key.boot != boot_id() { return true; }
+    match procfs::process::Process::new(key.pid).and_then(|p| p.stat()) {
+        Ok(stat) => stat.starttime != key.starttime || matches!(stat.state(), Ok(ProcState::Dead | ProcState::Zombie)),
+        Err(procfs::ProcError::NotFound(_)) => true,
+        _ => false,
+    }
+}
+
 /// Return a vector of harness-like processes.
 /// - Depends on matching harness comm name.
 ///
@@ -126,25 +135,34 @@ async fn watch_death(key: ProcessKey, pidfd: AsyncFd<OwnedFd>, deaths: mpsc::Sen
     let _ = deaths.send(key).await;
 }
 
-pub async fn poll_processes(tx: mpsc::Sender<Event>) {
+pub async fn poll_processes(tx: mpsc::Sender<Event>, restored: Vec<ProcessKey>) {
     let (deaths_tx, mut deaths_rx) = mpsc::channel::<ProcessKey>(64);
-    let mut watched = HashSet::<ProcessKey>::new();
+    let mut watched: HashSet<ProcessKey> = restored.into_iter().collect();
+    for key in &watched {
+        if let Some(pidfd) = open_watch(*key) { tokio::spawn(watch_death(*key, pidfd, deaths_tx.clone())); }
+    }
     let mut tick = tokio::time::interval(Duration::from_millis(500));
 
     loop {
         tokio::select! {
             _ = tick.tick() => {
+                let keys: Vec<_> = watched.iter().copied().collect();
+                let dead = tokio::task::spawn_blocking(move || keys.into_iter().filter(|key| definitely_dead(*key)).collect::<Vec<_>>()).await.unwrap_or_default();
+                for key in dead {
+                    watched.remove(&key);
+                    if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() { return; }
+                }
                 let Ok(Some(processes)) = tokio::task::spawn_blocking(scan_harnesses).await else { continue };
                 for p in processes {
                     let key = p.process_key();
                     if watched.contains(&key) {
                         continue;
                     }
-                    let Some(pidfd) = open_watch(key) else { continue };
+                    let pidfd = open_watch(key);
 
                     // Insert before spawning: death event must not arrive before process entry.
                     watched.insert(key);
-                    tokio::spawn(watch_death(key, pidfd, deaths_tx.clone()));
+                    if let Some(pidfd) = pidfd { tokio::spawn(watch_death(key, pidfd, deaths_tx.clone())); }
 
                     if tx.send(Event::now(EventKind::ProcessDetect(p))).await.is_err() {
                         return;
@@ -152,7 +170,7 @@ pub async fn poll_processes(tx: mpsc::Sender<Event>) {
                 }
             }
             Some(key) = deaths_rx.recv() => {
-                watched.remove(&key);
+                if !watched.remove(&key) { continue; }
                 if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() {
                     return;
                 }

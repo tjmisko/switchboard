@@ -12,6 +12,8 @@ pub mod terminal;
 pub mod utils;
 pub mod wm;
 pub mod wire;
+pub mod log;
+pub mod ingest;
 
 pub use events::Event;
 pub use harness::Harness;
