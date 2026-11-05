@@ -20,6 +20,73 @@ async fn main() {
         return;
     }
     if !args.is_empty() {
+        if args.as_slice() == ["waybar", "refresh"] {
+            if let Err(error) = switchboard::waybar::atomic(
+                &config::runtime_dir().join("waybar.refresh"),
+                chrono::Utc::now().timestamp_millis().to_string().as_bytes(),
+            ) {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        if args.first().is_some_and(|a| a == "display") {
+            let result = match args.get(1).map(String::as_str) {
+                Some("mode") if args.len() == 3 => switchboard::waybar::set_mode(&args[2]),
+                None | Some("status") => switchboard::waybar::mode(),
+                _ => Err(std::io::Error::other(
+                    "display status | display mode chips|circles|toggle",
+                )),
+            };
+            match result {
+                Ok(mode) => println!("{mode}"),
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
+        if args.as_slice() == ["waybar", "serve"] {
+            if let Err(error) = switchboard::waybar::run().await {
+                eprintln!("Waybar publisher: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        if args.len() == 3 && args[0] == "waybar" && matches!(args[1].as_str(), "slot" | "focus") {
+            let result = args[2]
+                .parse::<usize>()
+                .map_err(std::io::Error::other)
+                .and_then(switchboard::waybar::slot);
+            match result {
+                Ok(json) if args[1] == "slot" => print!("{json}"),
+                Ok(json) => {
+                    let row: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+                    let Some(selector) = row["selector"].as_str() else {
+                        eprintln!("slot unavailable");
+                        std::process::exit(1);
+                    };
+                    match nav::client(
+                        &config::runtime_dir().join("commands.sock"),
+                        &format!("focus {selector}"),
+                    )
+                    .await
+                    {
+                        Ok(response) if response == "ok\n" => print!("{response}"),
+                        result => {
+                            eprintln!("{result:?}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
         if args.as_slice() == ["bar"] {
             match std::fs::read(config::runtime_dir().join("live.json"))
                 .and_then(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other))
@@ -123,8 +190,13 @@ async fn main() {
             .expect("bind HTTP listener");
         tokio::spawn(switchboard::web::serve(http, queries, view_rx.clone()));
     }
-    tokio::spawn(nav::serve(listener, view_rx.clone()));
-    tokio::spawn(feed::publish(view_rx.clone(), dir.join("live.json")));
+    let (focused, focus_rx) = tokio::sync::watch::channel(None);
+    tokio::spawn(nav::serve(listener, view_rx.clone(), focused));
+    tokio::spawn(feed::publish(
+        view_rx.clone(),
+        focus_rx,
+        dir.join("live.json"),
+    ));
     tokio::spawn(async move {
         use std::io::IsTerminal;
         if !std::io::stdout().is_terminal() {

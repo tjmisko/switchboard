@@ -545,7 +545,7 @@ async function loadTimeline(opts) {
   // checks this in commitWindow, ahead of the debounce; this is the backstop for
   // the manual and initial paths, which do not go through a debounce at all.
   const cached = dayCache.get(day);
-  if (cached !== undefined && reason !== "poll") {
+  if (cached !== undefined && reason !== "poll" && reason !== "revalidate") {
     win.seq++;
     settleTimeline(day, cached, { fromCache: true });
     return;
@@ -626,7 +626,12 @@ function settleTimeline(day, text, opts) {
     render(lastData);
   }
   tickLive();
-  if (opts && opts.fromCache) schedulePrefetch(day);
+  if (opts && opts.fromCache) {
+    schedulePrefetch(day);
+    queueMicrotask(() => {
+      if (el.day.value === day) loadTimeline({ reason: "revalidate" });
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2682,7 +2687,7 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal)
         const bar = svgEl("rect", {
           class: sa.suspect ? "subagent-bar subagent-phantom" : "subagent-bar",
           x: sx, y: ry, width: sw, height: GEO.SUB_ROW_H, rx: 1.5,
-          fill: sa.suspect ? "url(#suspecthatch)" : SUBAGENT_COLOR,
+          fill: sa.attention_only ? "none" : sa.suspect ? "url(#suspecthatch)" : SUBAGENT_COLOR,
         });
         attachTip(bar, () => subagentTipHTML(sa));
         bar.addEventListener("click", (ev) => { ev.stopPropagation(); pinPopout(subagentPopoutHTML(sa), ev); });

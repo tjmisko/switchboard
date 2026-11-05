@@ -56,3 +56,14 @@ test("legacy fixtures pass through and empty compact days remain renderable", ()
   assert.equal(data.summary.attention_fanout, 0);
   assert.ok(Date.parse(data.summary.to) > Date.parse(data.summary.from));
 });
+
+test("attention-only children stay visible without becoming work", () => {
+  const raw = fixture();
+  raw.lanes[0].children[0].activity = [];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  const child = data.lanes[0].subagents[0];
+  assert.equal(child.attention_only, true);
+  assert.equal(child.attention[0].reason, "user_input");
+  assert.equal(data.summary.attention_fanout, 1000 * 1e6);
+  assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 1000);
+});

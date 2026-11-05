@@ -17,20 +17,44 @@ pub fn bar(view: &serde_json::Value) -> serde_json::Value {
         "tooltip": rows.iter().map(|t| format!("{} · {}", t["title"].as_str().unwrap_or_default(), t["project"].as_str().unwrap_or_default())).collect::<Vec<_>>().join("\n") })
 }
 
-pub async fn publish(mut rx: watch::Receiver<Arc<LiveView>>, path: PathBuf) {
+pub async fn publish(
+    mut rx: watch::Receiver<Arc<LiveView>>,
+    mut focused: watch::Receiver<Option<crate::process::ProcessKey>>,
+    path: PathBuf,
+) {
+    let owner = crate::process::key_for_pid(std::process::id() as i32).expect("publisher identity");
+    let mut focus_open = true;
     loop {
         let view = rx.borrow_and_update().clone();
+        let focus = if focus_open {
+            *focused.borrow_and_update()
+        } else {
+            None
+        };
         let dest = path.clone();
         let result = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
             let tmp = dest.with_extension("tmp");
-            std::fs::write(&tmp, view.json().to_string())?;
+            let mut json = view.json();
+            json["publisher_pid"] = owner.pid.into();
+            json["publisher_started"] = owner.starttime.into();
+            json["publisher_boot"] = format!("{:032x}", owner.boot).into();
+            for (row, target) in json["targets"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .zip(&view.targets)
+            {
+                row["focused"] = (focus == Some(target.key)).into();
+            }
+            std::fs::write(&tmp, json.to_string())?;
             std::fs::rename(tmp, dest)
         })
         .await;
         match result {
             Ok(Ok(())) => {
-                if rx.changed().await.is_err() {
-                    return;
+                tokio::select! {
+                    result = rx.changed() => if result.is_err() { return; },
+                    result = focused.changed(), if focus_open => if result.is_err() { focus_open = false; },
                 }
             }
             error => {

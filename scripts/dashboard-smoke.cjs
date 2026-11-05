@@ -71,6 +71,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const artifacts=path.join(root,"artifacts/dashboard");fs.mkdirSync(artifacts,{recursive:true});
     const baseline=await original.locator("#timeline-section").screenshot({path:path.join(artifacts,"reference-chart.png"),animations:"disabled"});
     const migrated=await page.locator("#timeline-section").screenshot({path:path.join(artifacts,"ported-chart.png"),animations:"disabled"});
+    const pixelDiff=await page.evaluate(async ([first,second])=>{
+      async function pixels(encoded){const image=new Image();image.src="data:image/png;base64,"+encoded;await image.decode();const canvas=document.createElement("canvas");canvas.width=image.width;canvas.height=image.height;const ctx=canvas.getContext("2d");ctx.drawImage(image,0,0);return ctx.getImageData(0,0,image.width,image.height).data;}
+      const a=await pixels(first),b=await pixels(second);let changed=0;
+      for(let i=0;i<a.length;i+=4)if(a[i]!==b[i]||a[i+1]!==b[i+1]||a[i+2]!==b[i+2]||a[i+3]!==b[i+3])changed++;
+      return {changed,total:a.length/4};
+    },[baseline.toString("base64"),migrated.toString("base64")]);
+    assert.ok(pixelDiff.changed<=50,`${pixelDiff.changed} chart pixels differ`);
     await page.screenshot({path:path.join(artifacts,"dashboard.png"),fullPage:true});
     assert.match(await page.locator("#card-tokens").innerText(), /tokens/i);
     await page.locator("#view-line").click(); await page.waitForFunction(()=>document.getElementById("timeline-section").classList.contains("view-line"));
@@ -79,6 +86,15 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     await page.locator(".name-seg").first().click(); await page.waitForFunction(()=>!document.getElementById("popout").hidden);
     assert.match(await page.locator("#popout").innerText(), /identity/i);
     await page.keyboard.press("Escape");
+    await page.locator("#prev-day").click();
+    await page.waitForFunction((expected)=>dataDay!==expected && !win.pending,day);
+    const session="12345678-1234-1234-1234-000000000000";
+    const projects=path.join(tmp,"projects/-tmp-switchboard");fs.mkdirSync(projects,{recursive:true});
+    fs.writeFileSync(path.join(projects,`${session}.jsonl`),JSON.stringify({timestamp:new Date(`${day}T12:00:00`).toISOString(),message:{id:"late-revision",model:"claude-test",usage:{input_tokens:123,output_tokens:45}}})+"\n");
+    execFileSync(path.join(root,"target/debug/switchboard-hook"),["claude","ChildSpawn"],{env,input:JSON.stringify({session_id:session})});
+    for(let i=0;;i++){const data=await(await fetch(`${base}/api/timeline?day=${day}`)).json();if(data.totals.tok_in===30123)break;if(i>100)throw Error("Late usage was not ingested");await sleep(50);}
+    await page.locator("#next-day").click();
+    await page.waitForFunction(()=>lastData.totals.tok_in===30123);
     await page.locator(".name-seg").first().click({button:"right"}); await page.waitForFunction(()=>!document.getElementById("ctxmenu").hidden);
     assert.equal(await page.locator("#ctxmenu button").count(),1);
     await page.keyboard.press("Escape");
@@ -90,11 +106,16 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     await page.goto(`${base}/states.html`);await page.waitForSelector("#machine-svg .mnode");
     await page.locator('[data-preset="waiting"]').click();
     assert.match(await page.locator("#sb-out").innerText(),/permission/i);
+    await page.goto(base);
+    await page.waitForSelector(".name-seg");
+    const tail = await page.evaluate(()=>Date.parse(lastData.lanes.find((lane)=>lane.session_id==="12345678-1234-1234-1234-000000000000").intervals.at(-1).end));
+    await page.waitForFunction((before)=>Date.parse(lastData.lanes.find((lane)=>lane.session_id==="12345678-1234-1234-1234-000000000000").intervals.at(-1).end)>before,tail,{timeout:10000});
+    assert.ok(requests.includes(304),"Unchanged live polls should reuse the ETag");
     assert.deepEqual(failures,[]);
-    console.log(JSON.stringify({passed:true,chartGeometryMatches:true,chartPixelsMatch:baseline.equals(migrated),views:["sessions","line","projects"],checks:["tokens","popout","context menu","calendar","theme","resize","field guide"],artifacts},null,2));
+    console.log(JSON.stringify({passed:true,chartGeometryMatches:true,chartPixelsMatch:pixelDiff.changed===0,chartPixelDifference:pixelDiff,views:["sessions","line","projects"],checks:["tokens","popout","context menu","calendar","theme","resize","field guide","live tails","ETag","late-data cache revalidation"],artifacts},null,2));
   } finally {
     if(browser)await browser.close(); if(reference)await new Promise((r)=>reference.close(r));
-    daemon.kill("SIGTERM");await new Promise((r)=>daemon.once("exit",r));
+    if(daemon.exitCode===null){daemon.kill("SIGTERM");await new Promise((r)=>daemon.once("exit",r));}
     fs.rmSync(tmp,{recursive:true,force:true});
   }
 })().catch((error)=>{console.error(error);process.exitCode=1;});

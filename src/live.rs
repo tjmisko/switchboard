@@ -10,6 +10,7 @@ pub struct Target {
     pub session: Option<String>,
     pub observed_at: i64,
     pub status: u8,
+    pub status_since: i64,
     pub harness: crate::harness::Harness,
     pub cwd: Option<std::path::PathBuf>,
     pub children: usize,
@@ -45,6 +46,12 @@ impl LiveView {
                     session: a.session.clone(),
                     observed_at: a.observed_at,
                     status: a.spans.status(),
+                    status_since: a
+                        .spans
+                        .hot
+                        .last()
+                        .or_else(|| a.spans.settled.last())
+                        .map_or(a.observed_at, |s| s.start),
                     harness: a.process.harness,
                     cwd: a.process.cwd.clone(),
                     children: a.spans.children.len(),
@@ -61,7 +68,9 @@ impl LiveView {
                 "title": t.title, "project": t.project, "session": t.session,
                 "observed_at": t.observed_at,
                 "status": t.status,
+                "status_since": t.status_since,
                 "agent": t.harness.process_name(), "children": t.children,
+                "cwd": t.cwd,
             })).collect::<Vec<_>>()})
     }
 }

@@ -55,13 +55,14 @@
         })).filter((span) => Date.parse(span.end) > Date.parse(span.start));
         const openActivity = (child.activity || []).some((span) => span[1] == null);
         const openAttention = (child.attention || []).find((span) => span[1] == null);
-        for (const [a, b] of activity) {
+        const geometry = activity.length ? activity : union(attention.map((span) => [Date.parse(span.start), Date.parse(span.end)]));
+        for (const [a, b] of geometry) {
           subagents.push({ tool_use_id: child.id, agent_type: child.type || childDetail.name || "subagent",
             description: childDetail.description || "", start: iso(a), end: iso(b), attention,
             runtime: openActivity ? "active" : "idle", lifecycle: openActivity ? "running" : "ended",
             attention_state: openAttention ? (openAttention[2] === 1 ? "user_input" : "approval") : "none",
-            canonical_agent: source.agent === "codex", suspect: !!child.suspect });
-          if (!child.suspect) work.push([a, b]);
+            canonical_agent: source.agent === "codex", attention_only: !activity.length, suspect: !!child.suspect || !activity.length });
+          if (!child.suspect && activity.length) work.push([a, b]);
         }
       }
       fanout += duration(work);

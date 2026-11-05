@@ -16,6 +16,7 @@ pub mod switchboard;
 pub mod terminal;
 pub mod utils;
 pub mod view;
+pub mod waybar;
 pub mod web;
 pub mod wire;
 pub mod wm;

@@ -179,6 +179,11 @@ pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> O
                 .and_then(|id| {
                     rows.iter().find(|t| {
                         id == format!("{}:{}", t.key.pid, t.key.starttime)
+                            || id
+                                == format!(
+                                    "boot:{:032x}:pid:{}:start:{}",
+                                    t.key.boot, t.key.pid, t.key.starttime
+                                )
                             || t.session.as_deref() == Some(id)
                     })
                 })
@@ -231,7 +236,11 @@ struct Request {
     received: Instant,
 }
 
-pub async fn serve(listener: UnixListener, mut views: watch::Receiver<Arc<LiveView>>) {
+pub async fn serve(
+    listener: UnixListener,
+    mut views: watch::Receiver<Arc<LiveView>>,
+    focused: watch::Sender<Option<ProcessKey>>,
+) {
     let (tx, mut rx) = mpsc::channel::<Request>(256);
     tokio::spawn(async move {
         loop {
@@ -293,6 +302,7 @@ pub async fn serve(listener: UnixListener, mut views: watch::Receiver<Arc<LiveVi
                 map = maps_rx.borrow_and_update().clone();
                 if map.sampled > last_completed {
                     selected = map.focused.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
+                    focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
                 }
             },
             Some(req) = rx.recv() => {
@@ -346,6 +356,7 @@ pub async fn serve(listener: UnixListener, mut views: watch::Receiver<Arc<LiveVi
                 last_completed = Instant::now();
                 let _ = req.reply.send(match result {
                     Ok((dispatch_us, verified_us)) => {
+                        focused.send_if_modified(|old| { let changed = *old != Some(key); *old = Some(key); changed });
                         if samples.len() == 128 { samples.pop_front(); }
                         samples.push_back(serde_json::json!({"dispatch_us": dispatch_us, "verified_us": verified_us, "pid": key.pid}));
                         "ok\n".into()

@@ -23,3 +23,46 @@ fn duplicate_window_numbers_require_the_gui_identity() {
         Some(std::path::Path::new("/tmp/gui-sock-100"))
     );
 }
+
+#[test]
+fn waybar_selectors_reject_a_different_boot() {
+    use switchboard::{
+        Harness, Process, Switchboard,
+        events::{Event, EventKind},
+        live::LiveView,
+        nav::choose,
+    };
+    let mut board = Switchboard::new();
+    let process = Process {
+        pid: 42,
+        ppid: 1,
+        tty: 1,
+        harness: Harness::Claude,
+        cwd: None,
+        state: procfs::process::ProcState::Sleeping,
+        starttime: 100,
+        boot: 1,
+    };
+    let key = process.process_key();
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(process),
+    });
+    let view = LiveView::new(&board, 1, 1);
+    assert_eq!(
+        choose(
+            &view,
+            None,
+            "focus boot:00000000000000000000000000000001:pid:42:start:100"
+        ),
+        Some(key)
+    );
+    assert_eq!(
+        choose(
+            &view,
+            None,
+            "focus boot:00000000000000000000000000000002:pid:42:start:100"
+        ),
+        None
+    );
+}
