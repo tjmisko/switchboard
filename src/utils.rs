@@ -1,11 +1,11 @@
-use crate::Switchboard;
+use crate::live::LiveView;
 use std::fmt::Write as _; // write!/writeln! into a String
 use std::io::Write; // write_all/flush on stdout
 
-pub fn print_board(board: &Switchboard) {
+pub fn print_board(board: &LiveView) {
     // Build the frame body in memory
     let mut body = String::new();
-    for (i, a) in board.agents().enumerate() {
+    for (i, a) in board.targets.iter().enumerate() {
         writeln!(body, "{i}: {a:?}\n").unwrap();
     }
 
