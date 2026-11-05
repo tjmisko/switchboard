@@ -1,0 +1,156 @@
+[
+  {
+    "id": 1,
+    "platform_window_id": null,
+    "is_focused": true,
+    "is_active": true,
+    "last_focused": true,
+    "wm_class": "kitty",
+    "wm_name": "kitty",
+    "tabs": [
+      {
+        "id": 1,
+        "is_focused": false,
+        "is_active": false,
+        "title": "scrubbed",
+        "layout": "tall",
+        "layout_state": {},
+        "enabled_layouts": [
+          "tall"
+        ],
+        "groups": [],
+        "active_window_history": [
+          1
+        ],
+        "windows": [
+          {
+            "id": 1,
+            "is_focused": false,
+            "is_active": true,
+            "title": "scrubbed",
+            "title_overridden": false,
+            "pid": 1001,
+            "cwd": "/home/user/project",
+            "cmdline": [
+              "/usr/bin/fish"
+            ],
+            "last_reported_cmdline": "",
+            "last_cmd_exit_status": 0,
+            "last_focused_at": 0.0,
+            "env": {},
+            "foreground_processes": [
+              {
+                "pid": 1001,
+                "cmdline": [
+                  "/usr/bin/fish"
+                ],
+                "cwd": "/home/user/project"
+              }
+            ],
+            "is_self": false,
+            "at_prompt": true,
+            "lines": 40,
+            "columns": 120,
+            "user_vars": {},
+            "created_at": 0.0,
+            "in_alternate_screen": false,
+            "neighbors": {},
+            "session_name": "",
+            "needs_attention": false,
+            "has_activity_since_last_focus": false
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "is_focused": true,
+        "is_active": true,
+        "title": "scrubbed",
+        "layout": "tall",
+        "layout_state": {},
+        "enabled_layouts": [
+          "tall"
+        ],
+        "groups": [],
+        "active_window_history": [
+          3,
+          2
+        ],
+        "windows": [
+          {
+            "id": 2,
+            "is_focused": false,
+            "is_active": false,
+            "title": "scrubbed",
+            "title_overridden": false,
+            "pid": 2001,
+            "cwd": "/home/user/project",
+            "cmdline": [
+              "/usr/bin/fish"
+            ],
+            "last_reported_cmdline": "",
+            "last_cmd_exit_status": 0,
+            "last_focused_at": 0.0,
+            "env": {},
+            "foreground_processes": [
+              {
+                "pid": 2001,
+                "cmdline": [
+                  "/usr/bin/fish"
+                ],
+                "cwd": "/home/user/project"
+              }
+            ],
+            "is_self": false,
+            "at_prompt": true,
+            "lines": 40,
+            "columns": 120,
+            "user_vars": {},
+            "created_at": 0.0,
+            "in_alternate_screen": false,
+            "neighbors": {},
+            "session_name": "",
+            "needs_attention": false,
+            "has_activity_since_last_focus": false
+          },
+          {
+            "id": 3,
+            "is_focused": true,
+            "is_active": true,
+            "title": "scrubbed",
+            "title_overridden": false,
+            "pid": 3001,
+            "cwd": "/home/user/project",
+            "cmdline": [
+              "/usr/bin/fish"
+            ],
+            "last_reported_cmdline": "",
+            "last_cmd_exit_status": 0,
+            "last_focused_at": 0.0,
+            "env": {},
+            "foreground_processes": [
+              {
+                "pid": 3002,
+                "cmdline": [
+                  "claude"
+                ],
+                "cwd": "/home/user/project"
+              }
+            ],
+            "is_self": false,
+            "at_prompt": true,
+            "lines": 40,
+            "columns": 120,
+            "user_vars": {},
+            "created_at": 0.0,
+            "in_alternate_screen": false,
+            "neighbors": {},
+            "session_name": "",
+            "needs_attention": false,
+            "has_activity_since_last_focus": false
+          }
+        ]
+      }
+    ]
+  }
+]
