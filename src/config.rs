@@ -37,6 +37,19 @@ pub fn feed_path() -> PathBuf {
     runtime_dir().join("live.json")
 }
 
+pub fn hosts_path() -> PathBuf {
+    std::env::var_os("SWITCHBOARD_HOSTS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+                })
+                .join("switchboard/hosts")
+        })
+}
+
 pub fn log_dir() -> PathBuf {
     state_dir().join("log")
 }

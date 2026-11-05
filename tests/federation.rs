@@ -1,0 +1,428 @@
+use switchboard::{
+    Harness,
+    events::Place,
+    federation::*,
+    live::Target,
+    process::ProcessKey,
+};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use tokio::io::BufReader;
+
+const BOOT: &str = "00000000000000000000000000000001";
+
+fn row(pid: i64, start: u64, status: u8) -> Value {
+    json!({"pid": pid, "starttime": start, "boot": BOOT, "tty": 5, "title": "task", "project": "proj",
+        "session": "s", "observed_at": 10, "status": status, "status_since": 11, "agent": "claude",
+        "children": 1, "cwd": "/srv/x", "workspace": 3, "focused": true})
+}
+
+fn snapshot(version: u64, rows: Vec<Value>) -> Vec<u8> {
+    json!({"v": 2, "version": version, "hostname": "box", "publisher_pid": 9, "publisher_started": 50,
+        "publisher_boot": BOOT, "targets": rows})
+    .to_string()
+    .into_bytes()
+}
+
+fn line(version: u64, rows: Vec<Value>) -> Line {
+    parse_line(&snapshot(version, rows)).unwrap()
+}
+
+fn hosts_with(rows: Vec<Value>) -> Hosts {
+    let mut hosts = Hosts::new(&["alpha".to_owned(), "beta".to_owned()]);
+    hosts.apply("alpha", line(1, rows), 1000);
+    hosts
+}
+
+fn value(pid: i64, start: u64) -> String {
+    format!("box:boot:{BOOT}:pid:{pid}:start:{start}")
+}
+
+#[test]
+fn should_keep_valid_hosts_when_the_file_has_comments_blanks_and_junk() {
+    let text = "# mine\nalpha\n\n  beta.example  # work\n-oProxyCommand=x\nbad host\nhost:22\nalpha\nuser@gamma\n";
+    assert_eq!(parse_hosts(text), ["alpha", "beta.example"]);
+}
+
+#[test]
+fn should_return_no_hosts_when_the_file_is_empty() {
+    assert!(parse_hosts("").is_empty());
+}
+
+#[tokio::test]
+async fn should_discard_the_partial_line_when_the_host_drops_mid_line() {
+    let mut reader = BufReader::new(&b"{\"a\":1}\n{\"b\":"[..]);
+    assert_eq!(read_line(&mut reader, 100).await.unwrap(), Read::Line(b"{\"a\":1}".to_vec()));
+    assert_eq!(read_line(&mut reader, 100).await.unwrap(), Read::Eof);
+}
+
+#[tokio::test]
+async fn should_skip_an_oversized_line_when_the_next_line_is_fine() {
+    let mut data = vec![b'x'; 5000];
+    data.extend_from_slice(b"\nok\n");
+    let mut reader = BufReader::with_capacity(16, &data[..]);
+    assert_eq!(read_line(&mut reader, 100).await.unwrap(), Read::TooLong);
+    assert_eq!(read_line(&mut reader, 100).await.unwrap(), Read::Line(b"ok".to_vec()));
+}
+
+#[tokio::test]
+async fn should_accept_a_line_exactly_at_the_limit() {
+    let mut reader = BufReader::with_capacity(4, &b"abcdef\n"[..]);
+    assert_eq!(read_line(&mut reader, 6).await.unwrap(), Read::Line(b"abcdef".to_vec()));
+}
+
+#[test]
+fn should_reject_a_line_when_it_is_truncated_json() {
+    assert!(parse_line(b"{\"v\":2,\"version\":").is_err());
+    assert!(parse_line(b"").is_err());
+    assert!(parse_line(b"\xff\xfe").is_err());
+}
+
+#[test]
+fn should_reject_a_snapshot_when_the_contract_version_differs() {
+    assert!(parse_line(br#"{"v":1,"version":1,"targets":[]}"#).is_err());
+}
+
+#[test]
+fn should_reject_a_snapshot_when_the_publisher_identity_is_missing() {
+    assert!(parse_line(br#"{"v":2,"version":1,"targets":[]}"#).is_err());
+}
+
+#[test]
+fn should_parse_a_heartbeat_when_the_line_says_so() {
+    let line = parse_line(br#"{"v":2,"heartbeat":true,"hostname":"box"}"#).unwrap();
+    assert_eq!(line, Line::Heartbeat { hostname: Some("box".into()) });
+}
+
+#[test]
+fn should_ignore_a_hostname_when_it_contains_odd_characters() {
+    let line = parse_line(br#"{"v":2,"heartbeat":true,"hostname":"a b:c"}"#).unwrap();
+    assert_eq!(line, Line::Heartbeat { hostname: None });
+}
+
+#[test]
+fn should_drop_rows_when_they_are_malformed_or_already_remote() {
+    let mut bad_boot = row(2, 1, 1);
+    bad_boot["boot"] = "zz".into();
+    let mut forwarded = row(3, 1, 1);
+    forwarded["remote"] = true.into();
+    let rows = vec![row(1, 1, 1), bad_boot, row(0, 1, 1), forwarded, json!(7)];
+    let Line::Snapshot { snapshot, .. } = line(1, rows) else { panic!() };
+    assert_eq!(snapshot.rows.len(), 1);
+}
+
+#[test]
+fn should_strip_control_characters_and_cap_length_when_a_row_has_hostile_text() {
+    let mut hostile = row(1, 1, 3);
+    hostile["title"] = format!("a\x1b[2J\n{}", "z".repeat(1000)).into();
+    let Line::Snapshot { snapshot, .. } = line(1, vec![hostile]) else { panic!() };
+    let title = snapshot.rows[0].fields["title"].as_str().unwrap();
+    assert!(!title.contains('\x1b') && !title.contains('\n'));
+    assert_eq!(title.chars().count(), 256);
+}
+
+#[test]
+fn should_treat_an_unknown_status_as_unknown_when_the_code_is_out_of_range() {
+    let Line::Snapshot { snapshot, .. } = line(1, vec![row(1, 1, 99)]) else { panic!() };
+    assert_eq!(snapshot.rows[0].status, 0);
+}
+
+#[test]
+fn should_cap_the_row_count_when_a_snapshot_is_huge() {
+    let rows = (1..=400).map(|pid| row(pid, 1, 1)).collect();
+    let Line::Snapshot { snapshot, .. } = line(1, rows) else { panic!() };
+    assert_eq!(snapshot.rows.len(), 256);
+}
+
+#[test]
+fn should_ignore_a_duplicate_version_when_the_same_snapshot_arrives_twice() {
+    let mut hosts = hosts_with(vec![row(1, 1, 1)]);
+    assert!(!hosts.apply("alpha", line(1, vec![row(2, 1, 1)]), 1001));
+    assert_eq!(hosts.rows().next().unwrap().0.pid, 1);
+}
+
+#[test]
+fn should_ignore_an_older_version_when_snapshots_arrive_reordered() {
+    let mut hosts = hosts_with(vec![]);
+    assert!(hosts.apply("alpha", line(5, vec![row(5, 1, 1)]), 1001));
+    assert!(!hosts.apply("alpha", line(4, vec![row(4, 1, 1)]), 1002));
+    assert_eq!(hosts.rows().next().unwrap().0.pid, 5);
+}
+
+#[test]
+fn should_accept_a_lower_version_when_a_newer_daemon_published_it() {
+    let mut hosts = hosts_with(vec![row(1, 1, 1)]);
+    let mut restarted = json!({"v": 2, "version": 1, "publisher_pid": 9, "publisher_started": 99,
+        "publisher_boot": BOOT, "targets": [row(7, 1, 1)]});
+    restarted["version"] = 1.into();
+    let newer = parse_line(restarted.to_string().as_bytes()).unwrap();
+    assert!(hosts.apply("alpha", newer, 1001));
+    assert_eq!(hosts.rows().next().unwrap().0.pid, 7);
+}
+
+#[test]
+fn should_reject_a_snapshot_when_it_comes_from_an_older_daemon_of_the_same_boot() {
+    let mut hosts = hosts_with(vec![row(1, 1, 1)]);
+    let old = json!({"v": 2, "version": 99, "publisher_pid": 8, "publisher_started": 10,
+        "publisher_boot": BOOT, "targets": [row(7, 1, 1)]});
+    assert!(!hosts.apply("alpha", parse_line(old.to_string().as_bytes()).unwrap(), 1001));
+    assert_eq!(hosts.rows().next().unwrap().0.pid, 1);
+}
+
+#[test]
+fn should_ignore_lines_when_the_host_is_not_configured() {
+    let mut hosts = Hosts::new(&["alpha".into()]);
+    assert!(!hosts.apply("mallory", line(1, vec![row(1, 1, 1)]), 1));
+    assert_eq!(hosts.rows().count(), 0);
+}
+
+#[test]
+fn should_mark_the_host_stale_when_the_transport_drops() {
+    let mut hosts = hosts_with(vec![row(1, 1, 1)]);
+    assert!(!hosts.stale("alpha", 2000));
+    hosts.disconnected("alpha");
+    assert!(hosts.stale("alpha", 2000));
+    assert_eq!(hosts.rows().count(), 1);
+    hosts.apply("alpha", Line::Heartbeat { hostname: None }, 3000);
+    assert!(!hosts.stale("alpha", 3001));
+}
+
+#[test]
+fn should_mark_the_host_stale_when_the_stream_goes_silent() {
+    let hosts = hosts_with(vec![row(1, 1, 1)]);
+    assert!(!hosts.stale("alpha", 1000 + SILENT_MS));
+    assert!(hosts.stale("alpha", 1001 + SILENT_MS));
+}
+
+#[test]
+fn should_drop_rows_when_the_host_stays_stale_past_the_bound() {
+    let mut hosts = hosts_with(vec![row(1, 1, 1)]);
+    hosts.disconnected("alpha");
+    hosts.expire(1000 + DROP_MS);
+    assert_eq!(hosts.rows().count(), 1);
+    hosts.expire(1001 + DROP_MS);
+    assert_eq!(hosts.rows().count(), 0);
+}
+
+#[test]
+fn should_treat_a_host_that_never_connected_as_stale() {
+    assert!(Hosts::new(&["alpha".into()]).stale("alpha", 0));
+    assert!(Hosts::new(&[]).stale("nope", 0));
+}
+
+#[test]
+fn should_round_trip_the_selector_when_a_remote_key_is_formatted() {
+    let key = RemoteKey::from_selector(&format!("host:alpha:boot:{BOOT}:pid:42:start:100")).unwrap();
+    assert_eq!(key, RemoteKey { host: "alpha".into(), boot: BOOT.into(), pid: 42, starttime: 100 });
+    assert_eq!(RemoteKey::from_selector(&key.selector()), Some(key));
+}
+
+#[test]
+fn should_reject_a_selector_when_it_is_malformed() {
+    for bad in [
+        "boot:00000000000000000000000000000001:pid:42:start:100",
+        "host:alpha:pid:42:start:100",
+        "host::boot:00000000000000000000000000000001:pid:42:start:100",
+        "host:alpha:boot:short:pid:42:start:100",
+        "host:alpha:boot:00000000000000000000000000000001:pid:-1:start:100",
+        "host:alpha:boot:00000000000000000000000000000001:pid:42:start:100:extra",
+    ] {
+        assert_eq!(RemoteKey::from_selector(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn should_never_equal_a_local_row_when_a_remote_key_has_the_same_numbers() {
+    let local = ProcessKey { pid: 42, starttime: 100, boot: 1 };
+    let remote = RemoteKey { host: "alpha".into(), boot: BOOT.into(), pid: 42, starttime: 100 };
+    assert_ne!(RowId::Local(local), RowId::Remote(remote));
+}
+
+#[test]
+fn should_keep_hosts_apart_when_two_hosts_run_the_same_pid() {
+    let mut hosts = Hosts::new(&["alpha".into(), "beta".into()]);
+    hosts.apply("alpha", line(1, vec![row(42, 100, 1)]), 1);
+    hosts.apply("beta", line(1, vec![row(42, 100, 1)]), 1);
+    let keys: Vec<_> = hosts.rows().map(|(k, _)| k).collect();
+    assert_eq!(keys.len(), 2);
+    assert_ne!(keys[0], keys[1]);
+}
+
+#[test]
+fn should_bind_the_pane_when_the_session_is_known() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let mut bindings = Bindings::default();
+    let key = bindings.bind(&hosts, &value(42, 100), (7, 1, 3), 0).unwrap();
+    assert_eq!(bindings.bound[&key], (7, 1, 3));
+}
+
+#[test]
+fn should_reject_the_bind_when_the_starttime_is_stale() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let mut bindings = Bindings::default();
+    assert_eq!(bindings.bind(&hosts, &value(42, 99), (7, 1, 3), 0), Err(BindError::StaleStart));
+    bindings.retry(&hosts, 1);
+    assert!(bindings.bound.is_empty());
+}
+
+#[test]
+fn should_reject_the_bind_when_the_user_var_names_an_unknown_host() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let mut bindings = Bindings::default();
+    let other = format!("stranger:boot:{BOOT}:pid:42:start:100");
+    assert_eq!(bindings.bind(&hosts, &other, (7, 1, 3), 0), Err(BindError::UnknownHost));
+}
+
+#[test]
+fn should_reject_the_bind_when_the_value_is_malformed() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let mut bindings = Bindings::default();
+    for bad in ["", "box", "box:", "box:pid:1", "box:boot:x:pid:1:start:1"] {
+        assert_eq!(bindings.bind(&hosts, bad, (7, 1, 3), 0), Err(BindError::Malformed), "{bad}");
+    }
+}
+
+#[test]
+fn should_bind_later_when_the_snapshot_arrives_after_the_user_var() {
+    let mut hosts = hosts_with(vec![]);
+    let mut bindings = Bindings::default();
+    assert_eq!(bindings.bind(&hosts, &value(42, 100), (7, 1, 3), 0), Err(BindError::UnknownSession));
+    hosts.apply("alpha", line(2, vec![row(42, 100, 1)]), 1100);
+    bindings.retry(&hosts, 1100);
+    assert_eq!(bindings.bound.len(), 1);
+}
+
+#[test]
+fn should_forget_a_pending_bind_when_it_waits_too_long() {
+    let mut hosts = hosts_with(vec![]);
+    let mut bindings = Bindings::default();
+    let _ = bindings.bind(&hosts, &value(42, 100), (7, 1, 3), 0);
+    hosts.apply("alpha", line(2, vec![row(42, 100, 1)]), 1100);
+    bindings.retry(&hosts, PENDING_MS + 1);
+    assert!(bindings.bound.is_empty());
+}
+
+#[test]
+fn should_move_the_binding_when_a_pane_shows_a_new_session() {
+    let hosts = hosts_with(vec![row(42, 100, 1), row(43, 101, 1)]);
+    let mut bindings = Bindings::default();
+    bindings.bind(&hosts, &value(42, 100), (7, 1, 3), 0).unwrap();
+    bindings.bind(&hosts, &value(43, 101), (7, 1, 3), 0).unwrap();
+    assert_eq!(bindings.bound.len(), 1);
+    assert_eq!(bindings.bound.keys().next().unwrap().pid, 43);
+}
+
+#[test]
+fn should_drop_the_binding_when_the_session_leaves_the_snapshot() {
+    let mut hosts = hosts_with(vec![row(42, 100, 1)]);
+    let mut bindings = Bindings::default();
+    bindings.bind(&hosts, &value(42, 100), (7, 1, 3), 0).unwrap();
+    hosts.apply("alpha", line(2, vec![]), 1100);
+    bindings.prune(&hosts);
+    assert!(bindings.bound.is_empty());
+}
+
+#[test]
+fn should_parse_pane_bind_when_the_command_is_well_formed() {
+    assert_eq!(parse_pane_bind("pane-bind box:x 7 1 3"), Some(("box:x".into(), (7, 1, 3))));
+    assert_eq!(parse_pane_bind("pane-bind box:x 7 1"), None);
+    assert_eq!(parse_pane_bind("pane-bind box:x 7 1 3 4"), None);
+    assert_eq!(parse_pane_bind("pane-bind box:x a 1 3"), None);
+}
+
+fn place(workspace: i64, x: i64) -> Place {
+    Place { workspace, x, y: 0, tab: 0, col: 0, row: 0 }
+}
+
+fn target(pid: i32, place: Option<Place>) -> Target {
+    Target {
+        key: ProcessKey { pid, starttime: 1, boot: 1 },
+        tty: 1,
+        title: String::new(),
+        project: String::new(),
+        session: None,
+        observed_at: pid.into(),
+        status: 2,
+        status_since: 0,
+        harness: Harness::Claude,
+        cwd: None,
+        children: 0,
+        place,
+    }
+}
+
+fn rendered(hosts: &Hosts, bound: &[(i64, PaneId, Option<Place>)], now: i64) -> Vec<RemoteRow> {
+    let mut bindings = Bindings::default();
+    let mut panes = HashMap::new();
+    for (pid, pane, place) in bound {
+        bindings.bind(hosts, &value(*pid, 100), *pane, 0).unwrap();
+        panes.insert(*pane, *place);
+    }
+    render(hosts, &bindings, &panes, now)
+}
+
+fn names(merged: &[Merged]) -> Vec<String> {
+    merged
+        .iter()
+        .map(|m| match m {
+            Merged::Local(_, t) => format!("local{}", t.key.pid),
+            Merged::Remote(r) => format!("{}{}", r.key.host, r.key.pid),
+        })
+        .collect()
+}
+
+#[test]
+fn should_sort_a_bound_remote_row_by_its_local_pane_when_merging() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let remote = rendered(&hosts, &[(42, (7, 1, 3), Some(place(1, 50)))], 1001);
+    let local = vec![target(1, Some(place(1, 10))), target(2, Some(place(1, 90))), target(3, None)];
+    assert_eq!(names(&merge(&local, &remote)), ["local1", "alpha42", "local2", "local3"]);
+}
+
+#[test]
+fn should_put_unbound_remote_rows_after_unplaced_local_rows_then_by_host() {
+    let mut hosts = Hosts::new(&["alpha".into(), "beta".into()]);
+    hosts.apply("beta", line(1, vec![row(5, 100, 1)]), 1);
+    hosts.apply("alpha", line(1, vec![row(6, 100, 1)]), 1);
+    let remote = rendered(&hosts, &[], 2);
+    let local = vec![target(3, None), target(1, Some(place(1, 10)))];
+    assert_eq!(names(&merge(&local, &remote)), ["local1", "local3", "alpha6", "beta5"]);
+}
+
+#[test]
+fn should_keep_the_local_order_when_there_are_no_remote_rows() {
+    let local = vec![target(1, Some(place(1, 10))), target(2, Some(place(-1, 0))), target(3, None)];
+    assert_eq!(names(&merge(&local, &[])), ["local1", "local2", "local3"]);
+}
+
+#[test]
+fn should_render_unbound_rows_as_not_navigable_and_stale_when_the_host_dropped() {
+    let mut hosts = hosts_with(vec![row(42, 100, 3)]);
+    hosts.disconnected("alpha");
+    let rows = rendered(&hosts, &[], 1001);
+    let json = &rows[0].json;
+    assert_eq!(json["navigable"], false);
+    assert_eq!(json["stale"], true);
+    assert_eq!(json["remote"], true);
+    assert_eq!(json["status_name"], "permission");
+    assert_eq!(json["selector"], format!("host:alpha:boot:{BOOT}:pid:42:start:100"));
+    assert_eq!(json["workspace"], Value::Null);
+}
+
+#[test]
+fn should_render_bound_rows_as_navigable_with_the_local_workspace() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let rows = rendered(&hosts, &[(42, (7, 1, 3), Some(place(4, 0)))], 1001);
+    assert_eq!(rows[0].json["navigable"], true);
+    assert_eq!(rows[0].json["workspace"], 4);
+    assert_eq!(rows[0].pane, Some((7, 1, 3)));
+}
+
+#[test]
+fn should_pass_remote_status_and_children_through_unchanged() {
+    let hosts = hosts_with(vec![row(42, 100, 4)]);
+    let rows = rendered(&hosts, &[], 1001);
+    assert_eq!(rows[0].status, 4);
+    assert_eq!(rows[0].json["children"], 1);
+    assert_eq!(rows[0].json["status"], 4);
+}
