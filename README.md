@@ -58,6 +58,11 @@ long ago it opened, and the open evidence that agreed or lost.
 timeline returns them as `activity` spans. An active hold past two hours is
 treated as unknown, and so is the time before the first edge.
 
+The Codex observer runs `codex app-server proxy` (`SWITCHBOARD_CODEX` names the
+binary) and only sends `initialize`, `initialized`, and `thread/turns/list`. It
+reads turn end, turn failure, usage-limit, and token-usage evidence for bound
+Codex sessions, and reconnects with backoff. It never starts the daemon.
+
 Claude artifact scans supply child identity and token usage. Hooks supply
 attention. Scans run on binding changes, rescan hooks, and a 20-second check.
 Usage replaces the previous report for the same session and message, including

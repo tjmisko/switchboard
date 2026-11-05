@@ -124,6 +124,7 @@ fn spawn_sources(
         .abort_handle(),
         tokio::spawn(wm::poll_window_manager(events.clone())).abort_handle(),
         tokio::spawn(scan::run(live.clone(), events.clone(), rescan.clone())).abort_handle(),
+        tokio::spawn(switchboard::codex::run(live.clone(), events.clone())).abort_handle(),
         tokio::spawn(clock(events.clone())).abort_handle(),
     ]
 }

@@ -1,0 +1,1 @@
+{"method":"turn/completed","params":{"threadId":"01890f00-0000-7000-8000-000000000001","turn":{"id":"01890f00-0000-7000-8000-000000000012","status":"failed","items":[],"startedAt":1700000050,"completedAt":1700000060,"error":{"message":"You've hit your usage limit. Try again at 5:15 PM.","codexErrorInfo":"usageLimitExceeded"}}}}
