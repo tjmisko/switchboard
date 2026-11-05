@@ -1,139 +1,157 @@
 use switchboard::{
-    config, events::Event, feed, live, nav, process::poll_processes, utils::print_board,
-    wm::poll_window_manager,
+    collector, config,
+    events::{Event, EventKind},
+    feed, ingest,
+    live::LiveView,
+    log::Log,
+    nav, process, scan,
+    switchboard::Switchboard,
+    utils, web, wm,
+};
+use std::{
+    fs::File, io, os::unix::fs::PermissionsExt, path::Path, process::ExitCode, sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    net::{TcpListener, UnixDatagram, UnixListener},
+    sync::{Notify, mpsc, watch},
+    task::{AbortHandle, JoinHandle},
 };
 
-use std::time::Duration;
-
-const BOARD_STATE_TICK: u64 = 250;
+const EVENT_QUEUE: usize = 256;
+const QUERY_QUEUE: usize = 8;
+const CLOCK_TICK: Duration = Duration::from_secs(20);
+const RENDER_TICK: Duration = Duration::from_millis(250);
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[tokio::main]
-async fn main() {
+async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if !args.is_empty() {
-        if let Err(error) = switchboard::cli::run(&args).await {
+    let result = match args.is_empty() {
+        true => daemon().await,
+        false => switchboard::cli::run(&args).await,
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
             eprintln!("{error}");
-            std::process::exit(1);
+            ExitCode::FAILURE
         }
-        return;
     }
-    let (tx, rx) = tokio::sync::mpsc::channel::<Event>(256);
-    let mut tick = tokio::time::interval(Duration::from_millis(BOARD_STATE_TICK));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let dir = config::runtime_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let (views, view_rx) =
-        tokio::sync::watch::channel(std::sync::Arc::new(live::LiveView::default()));
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let lock = std::fs::File::create(dir.join("daemon.lock")).unwrap();
-    lock.try_lock().expect("switchboard is already running");
-    let socket = config::commands_socket();
-    if socket.exists() {
-        std::fs::remove_file(&socket).unwrap();
+}
+
+async fn daemon() -> io::Result<()> {
+    let _runtime_lock = claim(&config::runtime_dir())?;
+    let _state_lock = claim(&config::state_dir())?;
+    let hooks = bind_datagram(&config::hooks_socket())?;
+    let commands = bind_listener(&config::commands_socket())?;
+    let (log, board) = Log::recover(&config::log_dir())?;
+
+    let (events, inbox) = mpsc::channel::<Event>(EVENT_QUEUE);
+    let (views, live) = watch::channel(Arc::new(LiveView::default()));
+    let (queries, query_inbox) = mpsc::channel(QUERY_QUEUE);
+    let rescan = Arc::new(Notify::new());
+
+    let sources = spawn_sources(hooks, &board, &events, &live, &rescan);
+    let mut worker = tokio::spawn(ingest::run(log, board, inbox, views, query_inbox, rescan));
+    spawn_readers(commands, &live, queries, &events).await?;
+
+    // Receive events or render
+    tokio::select! {
+        result = &mut worker => {
+            return Err(io::Error::other(format!("store stopped: {result:?}")));
+        }
+        _ = shutdown_signal() => {}
     }
-    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let hook_path = config::hooks_socket();
-    if hook_path.exists() {
-        std::fs::remove_file(&hook_path).unwrap();
+    drain(worker, sources, events).await?;
+    utils::restore_terminal();
+    Ok(())
+}
+
+fn claim(dir: &Path) -> io::Result<File> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    let lock = File::create(dir.join("daemon.lock"))?;
+    lock.try_lock().map_err(|_| {
+        io::Error::other(format!(
+            "switchboard is already running: {} is locked",
+            dir.display()
+        ))
+    })?;
+    Ok(lock)
+}
+
+fn bind_datagram(path: &Path) -> io::Result<UnixDatagram> {
+    remove_stale(path)?;
+    let socket = UnixDatagram::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(socket)
+}
+
+fn bind_listener(path: &Path) -> io::Result<UnixListener> {
+    remove_stale(path)?;
+    let listener = UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+fn remove_stale(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
     }
-    let hooks = tokio::net::UnixDatagram::bind(&hook_path).unwrap();
-    std::fs::set_permissions(&hook_path, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let collector = tokio::spawn(switchboard::collector::run(hooks, tx.clone()));
-    let state = config::state_dir();
-    std::fs::create_dir_all(&state).unwrap();
-    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let state_lock = std::fs::File::create(state.join("daemon.lock")).unwrap();
-    state_lock
-        .try_lock()
-        .expect("switchboard state directory is already in use");
-    let (log, board) = switchboard::log::Log::recover(&config::log_dir()).expect("recover event log");
+}
+
+fn spawn_sources(
+    hooks: UnixDatagram,
+    board: &Switchboard,
+    events: &mpsc::Sender<Event>,
+    live: &watch::Receiver<Arc<LiveView>>,
+    rescan: &Arc<Notify>,
+) -> Vec<AbortHandle> {
     let restored = board
         .agents()
         .filter(|a| a.ended_at.is_none())
         .map(|a| a.process.process_key())
         .collect();
-    let discovery = tokio::spawn(poll_processes(tx.clone(), restored, view_rx.clone()));
-    let wm = tokio::spawn(poll_window_manager(tx.clone()));
-    let tick_tx = tx.clone();
-    let clock = tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(20)).await;
-            if tick_tx
-                .send(Event::now(switchboard::events::EventKind::Tick))
-                .await
-                .is_err()
-            {
-                return;
-            }
-        }
-    });
-    let (queries, query_rx) = tokio::sync::mpsc::channel(8);
-    let rescan = std::sync::Arc::new(tokio::sync::Notify::new());
-    let scanner = tokio::spawn(switchboard::scan::run(
-        view_rx.clone(),
-        tx.clone(),
-        rescan.clone(),
-    ));
-    let mut worker = tokio::spawn(switchboard::ingest::run(log, board, rx, views, query_rx, rescan));
-    if let Some(address) = config::listen_address().expect("HTTP listen address") {
-        let http = tokio::net::TcpListener::bind(address)
-            .await
-            .expect("bind HTTP listener");
-        tokio::spawn(switchboard::web::serve(http, queries, view_rx.clone()));
-    }
-    let (focused, focus_rx) = tokio::sync::watch::channel(None);
-    tokio::spawn(nav::serve(listener, view_rx.clone(), focused, tx.clone()));
-    tokio::spawn(feed::publish(
-        view_rx.clone(),
-        focus_rx,
-        config::feed_path(),
-    ));
-    tokio::spawn(async move {
-        use std::io::IsTerminal;
-        if !std::io::stdout().is_terminal() {
+    vec![
+        tokio::spawn(collector::run(hooks, events.clone())).abort_handle(),
+        tokio::spawn(process::poll_processes(
+            events.clone(),
+            restored,
+            live.clone(),
+        ))
+        .abort_handle(),
+        tokio::spawn(wm::poll_window_manager(events.clone())).abort_handle(),
+        tokio::spawn(scan::run(live.clone(), events.clone(), rescan.clone())).abort_handle(),
+        tokio::spawn(clock(events.clone())).abort_handle(),
+    ]
+}
+
+async fn clock(events: mpsc::Sender<Event>) {
+    loop {
+        tokio::time::sleep(CLOCK_TICK).await;
+        if events.send(Event::now(EventKind::Tick)).await.is_err() {
             return;
         }
-        loop {
-            tick.tick().await;
-            let view = view_rx.borrow().clone();
-            let _ = tokio::task::spawn_blocking(move || print_board(&view)).await;
-        }
-    });
-    use std::io::IsTerminal;
-    if std::io::stdout().is_terminal() {
-        print!("\x1b[2J\x1b[?25l"); // clear the screen, hide cursor
     }
+}
 
-    // Receive events or render
-    tokio::select! {
-            result = &mut worker => {
-                eprintln!("store stopped: {result:?}");
-                std::process::exit(1);
-            },
-            _ = shutdown_signal() => {},
+async fn spawn_readers(
+    commands: UnixListener,
+    live: &watch::Receiver<Arc<LiveView>>,
+    queries: mpsc::Sender<ingest::Query>,
+    events: &mpsc::Sender<Event>,
+) -> io::Result<()> {
+    let (focused, focus) = watch::channel(None);
+    tokio::spawn(nav::serve(commands, live.clone(), focused, events.clone()));
+    tokio::spawn(feed::publish(live.clone(), focus, config::feed_path()));
+    if let Some(address) = config::listen_address()? {
+        let http = TcpListener::bind(address).await?;
+        tokio::spawn(web::serve(http, queries, live.clone()));
     }
-    for task in [
-        collector.abort_handle(),
-        discovery.abort_handle(),
-        wm.abort_handle(),
-        clock.abort_handle(),
-        scanner.abort_handle(),
-    ] {
-        task.abort();
-    }
-    drop(tx);
-    match tokio::time::timeout(Duration::from_secs(10), worker).await {
-        Ok(Ok(Ok(()))) => {}
-        error => {
-            eprintln!("shutdown drain failed: {error:?}");
-            std::process::exit(1);
-        }
-    }
-    if std::io::stdout().is_terminal() {
-        print!("\x1b[?25h");
-    }
+    tokio::spawn(utils::render(live.clone(), RENDER_TICK));
+    Ok(())
 }
 
 async fn shutdown_signal() {
@@ -142,5 +160,22 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {},
         _ = term.recv() => {},
+    }
+}
+
+async fn drain(
+    worker: JoinHandle<io::Result<()>>,
+    sources: Vec<AbortHandle>,
+    events: mpsc::Sender<Event>,
+) -> io::Result<()> {
+    for source in sources {
+        source.abort();
+    }
+    drop(events);
+    match tokio::time::timeout(DRAIN_TIMEOUT, worker).await {
+        Ok(Ok(Ok(()))) => Ok(()),
+        error => Err(io::Error::other(format!(
+            "shutdown drain failed: {error:?}"
+        ))),
     }
 }
