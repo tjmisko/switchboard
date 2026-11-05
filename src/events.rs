@@ -25,6 +25,7 @@ pub enum EventKind {
     ChildObserved(ChildObservation),
     Usage(Usage),
     Placement(std::collections::HashMap<i32, Place>),
+    HerdrStatus(std::collections::HashMap<i32, u8>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

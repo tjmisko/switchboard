@@ -21,6 +21,7 @@ pub struct Spans {
     pub idle_since: Option<i64>,
     pub settled: Vec<StatusSpan>,
     pub hot: Vec<StatusSpan>,
+    pub herdr: Vec<StatusSpan>,
     pub children: HashMap<String, Child>,
 }
 
@@ -41,7 +42,9 @@ pub struct StatusSpan {
 
 impl Spans {
     pub fn status(&self) -> u8 {
-        if self.attention.iter().any(|s| s.end.is_none()) {
+        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none()) {
+            run.status
+        } else if self.attention.iter().any(|s| s.end.is_none()) {
             3
         } else if self
             .activity
@@ -58,7 +61,31 @@ impl Spans {
         }
     }
 
+    pub fn set_herdr(&mut self, status: Option<u8>, at: i64) -> bool {
+        let open = self.herdr.last_mut().filter(|s| s.end.is_none());
+        match (open, status) {
+            (None, None) => return false,
+            (Some(run), Some(status)) if run.status == status => return false,
+            (Some(run), _) => run.end = Some(at.max(run.start)),
+            (None, Some(_)) => {}
+        }
+        if let Some(status) = status {
+            if self.herdr.len() >= 256 {
+                self.herdr.remove(0);
+            }
+            self.herdr.push(StatusSpan {
+                start: at,
+                end: None,
+                status,
+            });
+        }
+        true
+    }
+
     pub fn close(&mut self, at: i64) {
+        if let Some(run) = self.herdr.last_mut().filter(|s| s.end.is_none()) {
+            run.end = Some(at.max(run.start));
+        }
         for span in self.activity.iter_mut().chain(self.attention.iter_mut()) {
             if span.end.is_none() {
                 span.end = Some(at.max(span.start));
@@ -310,6 +337,12 @@ impl Spans {
                 points.push(at.max(start));
             }
         }
+        for run in &self.herdr {
+            points.push(run.start.max(start));
+            if let Some(at) = run.end {
+                points.push(at.max(start));
+            }
+        }
         points.sort_unstable();
         points.dedup();
         points.retain(|at| end.is_none_or(|end| *at <= end));
@@ -319,7 +352,13 @@ impl Spans {
                 break;
             }
             let contains = |s: &&Span| s.start <= at && s.end.is_none_or(|end| end > at);
-            let status = if self.attention.iter().any(|s| contains(&s)) {
+            let status = if let Some(run) = self
+                .herdr
+                .iter()
+                .find(|s| s.start <= at && s.end.is_none_or(|end| end > at))
+            {
+                run.status
+            } else if self.attention.iter().any(|s| contains(&s)) {
                 3
             } else if self
                 .activity
