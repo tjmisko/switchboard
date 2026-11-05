@@ -10,6 +10,9 @@ pub async fn poll_window_manager(_tx: tokio::sync::mpsc::Sender<crate::events::E
 
 pub async fn watch_layout(changed: std::sync::Arc<tokio::sync::Notify>) {
     use tokio::io::AsyncBufReadExt;
+    if Wm::detect() == Wm::X11 {
+        return crate::x11::watch_layout(changed).await;
+    }
     loop {
         if let Some(path) = event_socket()
             && let Ok(stream) = tokio::net::UnixStream::connect(path).await
@@ -48,6 +51,7 @@ fn event_socket() -> Option<std::path::PathBuf> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wm {
     Hyprland,
+    X11,
     None,
 }
 
@@ -68,12 +72,16 @@ impl Wm {
         if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
             return Wm::Hyprland;
         }
+        if std::env::var_os("DISPLAY").is_some() {
+            return Wm::X11;
+        }
         Wm::None
     }
 
     pub fn available(self) -> bool {
         match self {
             Wm::Hyprland => event_socket().is_some_and(|path| path.exists()),
+            Wm::X11 => crate::x11::available(),
             Wm::None => true,
         }
     }
@@ -85,6 +93,7 @@ impl Wm {
                 let clients = serde_json::from_slice(&clients).map_err(io::Error::other)?;
                 Ok(parse_hyprland_windows(&clients))
             }
+            Wm::X11 => crate::x11::windows().await,
             Wm::None => Ok(Vec::new()),
         }
     }
@@ -98,6 +107,7 @@ impl Wm {
                 .map_err(io::Error::other)?;
                 Ok(window["address"].as_str().map(String::from))
             }
+            Wm::X11 => crate::x11::active_address().await,
             Wm::None => Ok(None),
         }
     }
@@ -105,6 +115,7 @@ impl Wm {
     pub async fn focus(self, address: &str) -> io::Result<()> {
         match self {
             Wm::Hyprland => focus_hyprland(address).await,
+            Wm::X11 => crate::x11::focus(address).await,
             Wm::None => Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported")),
         }
     }
