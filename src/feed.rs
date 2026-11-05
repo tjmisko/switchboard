@@ -18,7 +18,7 @@ pub fn bar(view: &serde_json::Value) -> serde_json::Value {
 }
 
 pub fn capabilities() -> serde_json::Value {
-    let terminals: Vec<String> = [crate::terminal::Terminal::WezTerm]
+    let terminals: Vec<String> = { use crate::terminal::Terminal::*; [WezTerm, Kitty, Foot, Alacritty, Tmux] }
         .into_iter()
         .filter(|t| t.available())
         .map(|t| format!("{t:?}").to_lowercase())
