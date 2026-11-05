@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Switchboard · Status Architecture</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="states.css" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("sb-theme");
+        if (t !== "light" && t !== "dark") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-theme", t);
+        if (t === "dark") {
+          var m = document.createElement("meta");
+          m.name = "darkreader-lock";
+          document.head.appendChild(m);
+        }
+      } catch (_) {}
+    })();
+  </script>
+</head>
+<body class="guide-body">
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>Switchboard</h1>
+      <span class="sep">/</span>
+      <span class="muted">Status Architecture</span>
+    </div>
+    <a class="backlink" href="./"><span aria-hidden="true">←</span> Dashboard</a>
+    <button id="theme-toggle" class="icon theme-toggle" title="Toggle theme" aria-label="Toggle color theme">
+      <svg class="ico-sun" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M8 11a3 3 0 1 1 0-6 3 3 0 0 1 0 6m0 1a4 4 0 1 0 0-8 4 4 0 0 0 0 8M8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0m0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13m8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5M3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8m10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0m-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0m9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707M4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.708l1.414 1.415a.5.5 0 0 1 .707 0"/></svg>
+      <svg class="ico-moon" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M6 .278a.77.77 0 0 1 .08.858 7.2 7.2 0 0 0-.878 3.46c0 4.021 3.278 7.277 7.318 7.277q.792-.001 1.533-.16a.79.79 0 0 1 .81.316.73.73 0 0 1-.031.893A8.35 8.35 0 0 1 8.344 16C3.734 16 0 12.286 0 7.71 0 4.266 2.114 1.312 5.124.06A.75.75 0 0 1 6 .278"/></svg>
+    </button>
+  </header>
+
+  <div class="hero-band">
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">Field Guide</p>
+        <h2>A chip is a reduction of a fresh agent graph.</h2>
+        <p class="lede">
+          The switchable unit is an OS root process, identified by <code>(pid, started_at)</code>.
+          A trusted hook binds its exact Claude or Codex session ID. Provider-specific state
+          machines fuse edges with re-readable evidence, then publish one bounded root/descendant
+          graph for the shared reducer.
+        </p>
+        <p class="lede-sub">
+          The chip is intentionally lossy. Provider evidence and graph detail remain available
+          below it; process death and suspension are separate OS facts.
+        </p>
+      </div>
+      <aside class="keystrip" aria-label="Status summary">
+        <p class="cap">First matching outcome</p>
+        <a class="keyrow" href="#reducer"><span class="sw sw-red"></span><span class="kr-t"><b>Red</b><span>Any live node needs approval or input</span></span></a>
+        <a class="keyrow" href="#reducer"><span class="sw sw-green"></span><span class="kr-t"><b>Green</b><span>Root works, or a child is working</span></span></a>
+        <a class="keyrow" href="#reducer"><span class="sw sw-orange"></span><span class="kr-t"><b>Orange</b><span>Root is idle; no higher rule matched</span></span></a>
+        <a class="keyrow" href="#reducer"><span class="sw sw-gray"></span><span class="kr-t"><b>Gray</b><span>Evidence is absent, invalid, stale, or inconclusive</span></span></a>
+        <a class="keyrow" href="#reducer"><span class="sw sw-susp"></span><span class="kr-t"><b>Suspended</b><span>The root process is stopped</span></span></a>
+      </aside>
+    </section>
+  </div>
+
+  <div class="guide-shell">
+    <nav class="rail" aria-label="Sections"><ol id="rail-list"></ol></nav>
+    <main class="guide">
+      <section class="sec" id="model" data-num="01" data-rail="Mental model">
+        <h3>Mental model</h3>
+        <div class="pipeline" id="pipeline"></div>
+        <div class="invariant">
+          <code>(pid, started_at)</code> → exact provider root ID → provider state
+          → fresh <code>Observation</code> → normalized tree
+          → { <code>Reduce</code> → chip; graph diff → history edges }
+        </div>
+        <ul class="tight">
+          <li>Only discovered root processes are switchable. Descendants are provider identities with explicit parentage; no shared-process or shared-log assumption.</li>
+          <li>Binding never uses cwd, title, timestamps, or “most recent session” heuristics.</li>
+          <li>Slow provider I/O runs outside the state lock; generations fence late results.</li>
+          <li>The graph is provider-owned. The reducer is provider-neutral and memoryless except for <code>Summary.Since</code>.</li>
+        </ul>
+      </section>
+
+      <section class="sec" id="machines" data-num="02" data-rail="State machines">
+        <h3>The actual state machines</h3>
+        <p>
+          There is no single shared flat per-writer FSM on <code>main</code>. Each provider runs an
+          extended state machine with parallel regions and keyed state. Hooks apply edges; files or
+          app-server snapshots reconcile levels. The graph is the immutable handoff, not the memory.
+        </p>
+        <div class="machine-equation">
+          <code>ProviderState = control regions × map[node] × map[request] × timers</code>
+          <span>then</span>
+          <code>Project(ProviderState) → Observation</code>
+          <span>then</span>
+          <code>Reduce(Observation) → Summary</code>
+        </div>
+        <p class="hint">
+          An outer OS machine remains separate: <code>running</code> / <code>suspended</code> /
+          <code>gone</code>. Suspension overlays the chip; process death removes the root.
+        </p>
+
+        <div class="machine-tabs" id="machine-tabs" role="tablist" aria-label="Provider state machine"></div>
+        <div class="machine-intro" id="machine-intro"></div>
+        <div class="machine-regions" id="machine-regions" role="tablist" aria-label="State-machine region"></div>
+        <div class="machine-wrap">
+          <div class="machine-diagram">
+            <svg id="machine-svg" role="img" aria-label="Provider state transition diagram"></svg>
+            <p class="machine-key">
+              <span><i class="mk-line hook"></i>edge / protocol event</span>
+              <span><i class="mk-line level"></i>level reconciliation</span>
+              <span><i class="mk-line timer"></i>timer / reset</span>
+              <span><i class="mk-start">◆</i>initial control state</span>
+              <span>node color is local state, not the chip verdict</span>
+            </p>
+          </div>
+          <div class="machine-panel" id="machine-panel"></div>
+        </div>
+        <p class="hint">
+          Select a provider, region, and state. The panel lists the transitions applicable from that
+          state. Holds are explicit because another parallel region may still change.
+        </p>
+
+        <h4>What the old ring got wrong</h4>
+        <p>
+          The seven-state visual was not invented: commit <code>2040a91</code> implemented it on
+          <code>docs/writer-state-model</code>. That commit was never merged into <code>main</code>.
+          The page presented a real design branch as the running architecture.
+        </p>
+        <div class="table-scroll"><table class="drift-table" id="machine-drift"></table></div>
+      </section>
+
+      <section class="sec" id="reducer" data-num="03" data-rail="Reducer">
+        <h3>Reducer</h3>
+        <p>First match wins. The two process rules sit above <code>agentgraph.Reduce</code>.</p>
+        <ol class="ladder" id="ladder"></ol>
+        <p class="hint">
+          A fresh observation reduces identically regardless of <code>Source</code>,
+          <code>Complete</code>, names, node metadata timestamps, or token usage. <code>ObservedAt</code>/<code>FreshUntil</code>
+          bound authority; invalid and expired graphs reduce to gray.
+        </p>
+
+        <h4>Exercise the projection</h4>
+        <div class="sandbox" id="sandbox">
+          <div class="sb-controls">
+            <div class="sb-presets" id="sb-presets"></div>
+            <div id="sb-nodes"></div>
+            <div class="sb-system" id="sb-system"></div>
+          </div>
+          <div class="sb-out" id="sb-out"></div>
+        </div>
+      </section>
+
+      <section class="sec" id="graph" data-num="04" data-rail="Graph contract">
+        <h3>Graph contract</h3>
+        <p>
+          Every projected node has three independent axes. This product state replaces the old
+          one-of-seven writer enum; provider machines decide how evidence reaches each axis.
+        </p>
+        <div class="axes">
+          <div class="axis-block"><h4><code>runtime</code></h4><div class="axis-cards" id="runtime-cards"></div></div>
+          <div class="axis-block"><h4><code>attention</code></h4><div class="axis-cards" id="attention-cards"></div></div>
+          <div class="axis-block"><h4><code>lifecycle</code></h4><div class="axis-cards" id="lifecycle-cards"></div></div>
+        </div>
+        <div class="contract-grid">
+          <article>
+            <p class="cap">Structure</p>
+            <p>One exact root, unique IDs, explicit parent chains, no cycles. Normalization emits deterministic root-first depth-first order.</p>
+          </article>
+          <article>
+            <p class="cap">Positive child liveness</p>
+            <p><code>!terminal &amp;&amp; (attention || runtime∈{active,idle} || lifecycle∈{pending,running})</code>. The root is always included for attention.</p>
+          </article>
+          <article>
+            <p class="cap">Zero-credit topology</p>
+            <p>A child that is only <code>unknown</code>/<code>not_loaded</code> is visible but neither live nor delegating.</p>
+          </article>
+          <article>
+            <p class="cap">Terminal wins</p>
+            <p><code>completed</code>, <code>interrupted</code>, <code>errored</code>, <code>shutdown</code>, and <code>not_found</code> suppress stale child runtime and attention.</p>
+          </article>
+          <article>
+            <p class="cap">Completeness</p>
+            <p>Only a <code>Complete</code> snapshot makes omission authoritative as <code>not_found</code>. Partial omission retains prior topology; the reducer itself ignores the flag.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="sec" id="providers" data-num="05" data-rail="Claude vs. Codex">
+        <h3>Claude vs. Codex</h3>
+        <p>They share the graph contract, not an evidence pipeline.</p>
+        <div class="table-scroll"><table class="provider-table" id="provider-table"></table></div>
+        <div class="provider-notes">
+          <article>
+            <p class="cap">Claude hooks</p>
+            <p><code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PostToolUse</code>, <code>PermissionRequest</code>, <code>Stop</code>, <code>SubagentStart</code>, <code>SubagentStop</code>.</p>
+          </article>
+          <article>
+            <p class="cap">Codex hooks</p>
+            <p><code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>PermissionRequest</code>, <code>Stop</code>, <code>SubagentStart</code>, <code>SubagentStop</code>.</p>
+          </article>
+          <article>
+            <p class="cap">Codex observation</p>
+            <p>The interactive client remains ordinary <code>codex</code>. A separate disposable app-server has a read-only request allowlist: <code>initialize</code>, <code>thread/read</code>, <code>thread/list</code>, <code>thread/turns/list</code>.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="sec" id="authority" data-num="06" data-rail="Authority &amp; limits">
+        <h3>Authority and degradation</h3>
+        <p>
+          Source is not a reducer confidence score. Codex orders exact event time first; otherwise the coordinator
+          resolves freshness, source rank, and observation time. Provider ownership and exact hook overlays add narrower rules.
+        </p>
+        <div class="sources" id="sources"></div>
+        <h4>Current boundaries</h4>
+        <div class="limits" id="limits"></div>
+      </section>
+
+      <section class="sec" id="timeline" data-num="07" data-rail="Timeline vocabulary">
+        <h3>Timeline vocabulary</h3>
+        <p>
+          <code>delegating</code> is the live compact summary when a working descendant outranks the root.
+          <code>dormant</code> is different: history derives it only where a recorded child span overlaps a
+          <code>working</code> parent interval, so compute is credited to the child.
+        </p>
+        <div class="lanemap" id="lanemap"></div>
+        <p class="hint"><code>approval</code> and <code>user_input</code> both serialize as <code>permission</code> on the compact root lane. Suspension is synthesized from OS suspend/resume edges.</p>
+      </section>
+    </main>
+  </div>
+
+  <footer class="footer">
+    <div class="footer-item"><span class="fk">Contract</span><span class="fv"><code>internal/agentgraph</code></span></div>
+    <div class="footer-item"><span class="fk">Claude</span><span class="fv"><code>internal/provider/claude</code></span></div>
+    <div class="footer-item"><span class="fk">Codex</span><span class="fv"><code>internal/provider/codex</code> + <code>cmd/switchboard/codex_hook_transitions.go</code></span></div>
+  </footer>
+
+  <script src="states-model.js"></script>
+  <script src="states.js"></script>
+</body>
+</html>

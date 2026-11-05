@@ -1,60 +1,218 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>switchboard</title>
-<style>
-:root{color-scheme:dark;font:15px system-ui;background:#11131b;color:#d9deee}body{max-width:1200px;margin:48px auto;padding:0 24px}header{display:flex;align-items:center;gap:24px}h1{font-size:24px;letter-spacing:-1px}input{background:#242838;color:inherit;border:1px solid #414960;border-radius:6px;padding:8px}#health{margin-left:auto;color:#a2acc8}.legend{display:flex;gap:18px;margin:24px 0;color:#a2acc8;font-size:13px}.legend span:before{content:'●';color:var(--c);padding-right:6px}.lane{display:grid;grid-template-columns:220px 1fr;align-items:center;padding:16px 0;border-top:1px solid #2d3244}.label{min-width:0;padding-right:16px}.label strong,.label small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.label small{color:#a2acc8;margin-top:4px}.track{height:28px;position:relative;background:#1c2030;border-radius:4px;overflow:hidden}.segment{position:absolute;height:100%;min-width:1px;opacity:.9}.axis{display:flex;justify-content:space-between;margin-left:220px;color:#7e89a8;font-size:12px}.empty{padding:60px 0;color:#a2acc8}footer{color:#7e89a8;font-size:13px;margin-top:28px}#totals{margin:16px 0;color:#a2acc8}@media(max-width:650px){body{margin:24px auto}.lane{grid-template-columns:130px 1fr}.axis{margin-left:130px}header{flex-wrap:wrap}.legend{flex-wrap:wrap}}
-</style>
-<header><h1>switchboard</h1><input type="date" id="day" aria-label="Timeline day"><span id="health">Connecting…</span></header>
-<div class="legend"><span style="--c:#67718c">Unknown</span><span style="--c:#8cbbf3">Working</span><span style="--c:#69c8ac">Idle</span><span style="--c:#ef8a79">Attention</span><span style="--c:#c0a0ea">Delegating</span></div>
-<div id="totals"></div><div class="axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div><main id="lanes"></main>
-<footer>Navigation: switchboard next · switchboard prev · switchboard attention</footer>
-<script>
-const colors=['#67718c','#8cbbf3','#69c8ac','#ef8a79','#c0a0ea','#737789'];
-const names=['Unknown','Working','Idle','Attention','Delegating','Suspended'];
-const day=document.querySelector('#day'), health=document.querySelector('#health');
-const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
-day.value=today();let data=null,etag='',request=0;
-function render(){
- if(!data)return; const root=document.querySelector('#lanes');root.replaceChildren();
- const width=data.window_end-data.t0,now=Math.min(Date.now(),data.window_end)-data.t0;
- for(const lane of data.lanes){
-  const row=document.createElement('div');row.className='lane';
-  const label=document.createElement('div');label.className='label';
-  const title=document.createElement('strong');title.textContent=data.detail.sessions[lane.id]?.name||lane.agent;
-  const subtitle=document.createElement('small');subtitle.textContent=[lane.agent,lane.project,`pid ${lane.pid}`].filter(Boolean).join(' · ');
-  label.append(title,subtitle);const track=document.createElement('div');track.className='track';let offset=lane.start;
-  for(const [duration,status] of lane.segments){
-   const end=duration===null?now:offset+duration;
-   const block=document.createElement('div');block.className='segment';block.style.background=colors[status];
-   block.style.left=`${100*offset/width}%`;block.style.width=`${100*Math.max(0,end-offset)/width}%`;
-   block.title=`${names[status]} · ${new Date(data.t0+offset).toLocaleTimeString()} – ${duration===null?'ongoing':new Date(data.t0+end).toLocaleTimeString()}`;
-   track.append(block);offset=end;
-  }
-  row.append(label,track);root.append(row);
-  for(const child of lane.children){
-   const row=document.createElement('div');row.className='lane';row.style.padding='8px 0';
-   const label=document.createElement('small');label.textContent='↳ '+(child.type||child.id);label.style.color='#a2acc8';
-   const track=document.createElement('div');track.className='track';track.style.height='14px';
-   for(const [offset,duration,reason] of [...child.activity,...child.attention]){
-    const block=document.createElement('div');block.className='segment';
-    block.style.background=reason===undefined?colors[1]:colors[3];block.style.left=`${100*offset/width}%`;
-    block.style.width=`${100*Math.max(0,(duration===null?now-offset:duration))/width}%`;track.append(block);
-   }
-   row.append(label,track);root.append(row);
-  }
- }
- if(!data.lanes.length){const empty=document.createElement('p');empty.className='empty';empty.textContent='No sessions recorded for this day.';root.append(empty)}
- document.querySelector('#totals').textContent=`${data.summary.sessions} sessions · ${data.totals.tok_in.toLocaleString()} input · ${data.totals.tok_out.toLocaleString()} output · ${data.totals.tok_cache_read.toLocaleString()} cache read tokens`;
-}
-async function poll(){
- const serial=++request,selected=day.value;
- try{const res=await fetch(`/api/timeline?day=${encodeURIComponent(selected)}`,{headers:etag?{'If-None-Match':etag}:{}});
-  if(serial!==request||selected!==day.value)return;
-  if(res.status!==304){if(!res.ok)throw Error(`HTTP ${res.status}`);data=await res.json();etag=res.headers.get('etag')||''}
-  health.textContent='Connected';render();
- }catch(e){health.textContent=`Unavailable: ${e.message}`}
-}
-day.onchange=()=>{etag='';data=null;poll()};poll();setInterval(poll,3000);setInterval(render,1000);
-</script>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Switchboard</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="stylesheet" href="style.css" />
+  <!-- Resolve the theme before first paint (no flash) and, when dark, drop the
+       darkreader-lock meta so the DarkReader extension leaves our first-class
+       dark theme alone instead of double-inverting it. app.js keeps both in
+       sync when the toggle is used. -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("sb-theme");
+        if (t !== "light" && t !== "dark") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-theme", t);
+        if (t === "dark") {
+          var m = document.createElement("meta");
+          m.name = "darkreader-lock";
+          document.head.appendChild(m);
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="live-dot"></span>
+      <h1>Switchboard</h1>
+    </div>
+
+    <div class="live-pill" id="live-pill" title="Data is live — polled automatically">
+      <span id="updated">—</span>
+    </div>
+
+    <div class="nav">
+      <button id="prev-day" class="icon" title="Previous day (Ctrl+←)">‹</button>
+      <!-- The day is held in a hidden input (every reader still asks for
+           el.day.value) and opened with our own calendar popover rather than
+           the native picker, which cannot be themed and swallows the keyboard
+           whole while it is up. -->
+      <button class="date-field" id="date-field" type="button" aria-haspopup="dialog" aria-expanded="false"
+              aria-label="Choose a date" title="Choose a date (c)">
+        <span class="date-text" id="day-display">—</span>
+        <svg class="date-ico" viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M3.5 0a.5.5 0 0 1 .5.5V1h8V.5a.5.5 0 0 1 1 0V1h1a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2h1V.5a.5.5 0 0 1 .5-.5M1 4v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V4z"/></svg>
+      </button>
+      <input type="hidden" id="day" />
+      <button id="next-day" class="icon" title="Next day (Ctrl+→)">›</button>
+    </div>
+
+    <!-- the field guide: what the chip colors mean and how a session earns one.
+         A separate page rather than a panel here — it is a ramp you read once,
+         not a control you reach for while watching the day. -->
+    <a class="guidelink" href="states.html" title="What the status colors mean, and how a session gets one">
+      <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/><path d="M5.255 5.786a.237.237 0 0 0 .241.247h.825c.138 0 .248-.113.266-.25.09-.656.54-1.134 1.342-1.134.686 0 1.314.343 1.314 1.168 0 .635-.374.927-.965 1.371-.673.489-1.206 1.06-1.168 1.987l.003.217a.25.25 0 0 0 .25.246h.811a.25.25 0 0 0 .25-.25v-.105c0-.718.273-.927 1.01-1.486.609-.463 1.244-.977 1.244-2.056 0-1.511-1.276-2.241-2.673-2.241-1.267 0-2.655.59-2.75 2.286m1.557 5.763c0 .533.425.927 1.01.927.609 0 1.028-.394 1.028-.927 0-.552-.42-.94-1.029-.94-.584 0-1.009.388-1.009.94"/></svg>
+      Field guide
+    </a>
+
+    <button id="theme-toggle" class="icon theme-toggle" title="Toggle theme" aria-label="Toggle color theme">
+      <svg class="ico-sun" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M8 11a3 3 0 1 1 0-6 3 3 0 0 1 0 6m0 1a4 4 0 1 0 0-8 4 4 0 0 0 0 8M8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0m0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13m8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5M3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8m10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0m-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0m9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707M4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.708l1.414 1.415a.5.5 0 0 1 0 .707"/></svg>
+      <svg class="ico-moon" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M6 .278a.77.77 0 0 1 .08.858 7.2 7.2 0 0 0-.878 3.46c0 4.021 3.278 7.277 7.318 7.277q.792-.001 1.533-.16a.79.79 0 0 1 .81.316.73.73 0 0 1-.031.893A8.35 8.35 0 0 1 8.344 16C3.734 16 0 12.286 0 7.71 0 4.266 2.114 1.312 5.124.06A.75.75 0 0 1 6 .278"/></svg>
+    </button>
+  </header>
+
+  <div id="error" class="error-banner" hidden></div>
+
+  <main>
+    <!-- Topline: agent hours, then the hours net of delegation cost, then the
+         multiplier — gross, net, rate. Top-left, dominant. -->
+    <section class="topline" id="topline"></section>
+
+    <!-- Three views of the same window, toggled by the footer view switcher:
+         session swimlanes (the default), the "agents aloft" concurrency line
+         chart, and hours of work per project. The section carries .view-line or
+         .view-projects while those are active; CSS keys every view-dependent
+         bit off those classes. -->
+    <section class="timeline-section" id="timeline-section">
+      <div class="timeline-wrap" id="timeline-wrap">
+        <!-- The frozen project gutter: its OWN svg, held against the scrollport's
+             left edge by position:sticky on the zero-size wrapper (see
+             .gutter-stick). It used to be a <g> inside #timeline that JS
+             re-translated on every scroll event, which re-rasterized a few
+             hundred SVG nodes per wheel tick and made scrolling stutter. Sticky
+             is the same picture, on the compositor, for no script at all.
+             FIRST child of the wrap on purpose: the wrapper takes no space, so
+             its absolutely positioned svg lands on the plot's own origin — put
+             it after the plot and it starts one plot-height too low. -->
+        <div class="gutter-stick">
+          <svg id="timeline-gutter" role="img" aria-label="Project and session labels">
+            <defs>
+              <!-- cast off the right edge of the gutter, so the column reads as
+                   floating over the bars passing behind it. Only painted once
+                   there is something behind it (see app.js syncGutterFreeze). -->
+              <linearGradient id="gutterShadow" x1="0" y1="0" x2="1" y2="0">
+                <stop class="gutter-shadow-near" offset="0"></stop>
+                <stop class="gutter-shadow-far" offset="1"></stop>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <svg id="timeline" role="img" aria-label="Session swimlanes">
+          <defs>
+            <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <rect width="6" height="6" fill="none"></rect>
+              <line class="hatch-line" x1="0" y1="0" x2="0" y2="6" stroke-width="1.1" stroke-opacity="0.55"></line>
+            </pattern>
+            <!-- suspect (synthesized) stretch: counter-rotated and denser than the
+                 focus hatch above, so the two never read as the same overlay. -->
+            <pattern id="suspecthatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+              <rect width="5" height="5" fill="none"></rect>
+              <line class="suspect-hatch-line" x1="0" y1="0" x2="0" y2="5" stroke-width="1.4"></line>
+            </pattern>
+          </defs>
+        </svg>
+        <canvas id="concurrency" role="img" aria-label="Number of agents working over time"></canvas>
+        <div id="projects" class="projects" aria-label="Hours of work per project"></div>
+        <div id="empty" class="empty" hidden>No activity for this window.</div>
+      </div>
+      <!-- line-view caption: legend + peak/avg readout, sitting under the plot
+           it describes (hidden in the sessions and projects views). -->
+      <div class="chart-caption" id="chart-caption">
+        <div class="chart-legend">
+          <span class="cl-item"><span class="cl-swatch inst"></span>Instantaneous</span>
+          <span class="cl-item cl-smooth"><span class="cl-swatch smooth"></span>30-min average</span>
+          <span class="cl-item"><span class="cl-swatch avgline"></span>Day average</span>
+        </div>
+        <div class="chart-stats" id="chart-stats"></div>
+      </div>
+      <div class="chart-footer">
+        <div class="viewseg" id="viewseg" role="group" aria-label="Chart view — Tab and Shift+Tab cycle the views" title="Tab / Shift+Tab to cycle views">
+          <span class="viewseg-glider" id="viewseg-glider" aria-hidden="true"></span>
+          <button id="view-sessions" class="viewseg-btn" type="button" aria-pressed="true" title="Session swimlanes">sessions</button>
+          <button id="view-line" class="viewseg-btn" type="button" aria-pressed="false" title="Agents working over time">agents aloft</button>
+          <button id="view-projects" class="viewseg-btn" type="button" aria-pressed="false" title="Hours of work per project">projects</button>
+        </div>
+        <div class="zoom" role="group" aria-label="Horizontal time scale">
+          <span class="zoom-cap">scale</span>
+          <button id="zoom-out" class="zoom-btn" type="button" title="Zoom out — compress time (-)" aria-label="Zoom out">−</button>
+          <button id="zoom-reset" class="zoom-read" type="button" title="Reset to default scale"><span id="zoom-val">240</span> px/h</button>
+          <button id="zoom-in" class="zoom-btn" type="button" title="Zoom in — stretch time (+)" aria-label="Zoom in">+</button>
+        </div>
+        <label class="toggle sessions-only" for="opt-focus" title="Toggle with Shift+F">
+          <input type="checkbox" id="opt-focus" class="toggle-input" />
+          <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+          <span class="toggle-label">Show focus</span>
+        </label>
+        <label class="toggle sessions-only" for="opt-ctx-switches" title="Toggle with Shift+C">
+          <input type="checkbox" id="opt-ctx-switches" class="toggle-input" />
+          <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+          <span class="toggle-label">Show context switches</span>
+        </label>
+        <label class="toggle line-only" for="opt-smooth" title="Toggle with 3">
+          <input type="checkbox" id="opt-smooth" class="toggle-input" checked />
+          <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+          <span class="toggle-label">30-min average</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- Bottom boxes: legend · attention/delegation · cost over tokens.
+         Cost and tokens are two cards in one column rather than one card with a
+         rule through it: the dollars are DERIVED from the tokens, and stacking
+         them as peers reads as two facts where a single card read as one long
+         one. -->
+    <section class="boxes" id="boxes" aria-label="Summary">
+      <div class="box legend-box">
+        <div class="box-label">cumulative time</div>
+        <div class="status-key" id="status-key" aria-label="Time by status (key)"></div>
+        <div class="provider-key" id="provider-key" aria-label="Providers (key)" hidden></div>
+      </div>
+      <div class="card attention" id="card-attention"></div>
+      <div class="card-stack">
+        <div class="card cost" id="card-cost"></div>
+        <div class="card tokens" id="card-tokens"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+  <div id="popout" class="popout" hidden></div>
+  <div id="ctxmenu" class="ctxmenu" hidden></div>
+
+  <!-- date popover: our own calendar, in the page's own idiom. Six fixed weeks
+       so paging months never resizes it; the grid itself is stamped by app.js
+       from model.js's monthGrid. -->
+  <div id="calendar" class="cal" role="dialog" aria-modal="true" aria-label="Choose a date" hidden>
+    <div class="cal-head">
+      <button class="cal-page" id="cal-prev" type="button" aria-label="Previous month">‹</button>
+      <div class="cal-title"><span id="cal-ym">—</span><span class="cal-monthname" id="cal-monthname"></span></div>
+      <button class="cal-page" id="cal-next" type="button" aria-label="Next month">›</button>
+    </div>
+    <div class="cal-dow" aria-hidden="true"><span>su</span><span>mo</span><span>tu</span><span>we</span><span>th</span><span>fr</span><span>sa</span></div>
+    <div class="cal-grid" id="cal-grid" role="grid" aria-label="Days"></div>
+    <div class="cal-foot">
+      <button class="cal-today" id="cal-today" type="button">today</button>
+      <span class="cal-keys" aria-hidden="true"><kbd>←↑↓→</kbd><kbd>⏎</kbd><kbd>esc</kbd></span>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <div class="footer-item"><span class="fk">durations</span><span class="fv">Nanoseconds (÷1e9)</span></div>
+    <div class="footer-item"><span class="fk">tokens</span><span class="fv">Raw counts</span></div>
+    <div class="footer-item"><span class="fk">cost</span><span class="fv">USD</span></div>
+    <div class="footer-item"><span class="fk">plan %</span><span class="fv">Read-only from <code>/tmp/claude-plan-usage.json</code></span></div>
+    <div class="footer-item"><span class="fk">contract</span><span class="fv">Switchboard <code>docs/history-schema.md</code></span></div>
+  </footer>
+
+  <script src="model.js"></script>
+  <script src="backend.js"></script>
+  <script src="app.js"></script>
+</body>
 </html>

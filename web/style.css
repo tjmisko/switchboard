@@ -1,0 +1,1456 @@
+:root {
+  /* Theme-independent tokens. Status hues are saturated enough to read on both
+     the dark and light surfaces, so they stay fixed across themes; only the
+     chrome (bg / fg / border, plus the SVG-only tokens below) is themed. */
+  --c-working: #3fb950;
+  --c-delegating: #3fb950;
+  --c-dormant: #3fb950; /* low-alpha green applied at render (see DORMANT_OPACITY) */
+  --c-idle: #d29922;
+  --c-permission: #f85149;
+  --c-suspended: #6e7681;
+  /* re-focusing after a context switch: a deeper red than --c-permission, which
+     means "blocked waiting for you" on every lane of the timeline. Same family
+     as the switching-cost box, because they are the same cost. */
+  --c-refocus: #b3474f;
+  --c-unknown: #3a414c;
+  --c-subagent: #a371f7;
+
+  /* the token card's input split: ONE hue in three steps, not three hues. The
+     three parts are shares of a single quantity, so a categorical palette would
+     invite a decode the bar does not need — and reads run at ~98% of the track,
+     so they take the faintest step and leave the other two visible. Mixed toward
+     --bg-elev, which is themed, so both steps stay legible on either surface. */
+  --tok-read: color-mix(in srgb, var(--accent) 34%, var(--bg-elev));
+  --tok-written: color-mix(in srgb, var(--accent) 66%, var(--bg-elev));
+  --tok-fresh: var(--accent);
+
+  /* The time-back bucket ramp (--fb-*) is NOT here: unlike the status hues it is
+     a data ramp, and a ramp has to keep its DIRECTION across themes. Brightest
+     reads as strongest on a dark card and as weakest on a light one, so the four
+     steps are defined per theme below — strong to faint either way. */
+
+  --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  /* No global scale here on purpose. The page used to carry `zoom: 0.8` so it
+     read at the 80% the design was drawn for, but a root zoom splits the page
+     into two coordinate spaces — measurements (clientX, getBoundingClientRect)
+     come back visual, assignments (style.left) resolve in layout — and every
+     overlay and hit test then owes a correction it is easy to forget. One px is
+     one px again; scale it in the browser if you want it smaller. */
+}
+
+/* ---------- theme palettes ----------
+   Dark is the base (also the fallback when a UA reports no preference). The
+   @media block flips to light when the system asks for it, and the
+   [data-theme] selectors are an explicit user override that wins over both
+   (higher specificity than a bare :root, and media queries add none). app.js
+   stamps data-theme; the head script does it before first paint. */
+:root, :root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1117;
+  --bg-elev: #161b22;
+  --bg-elev-2: #1c2230;
+  --border: #2b3240;
+  --border-soft: #21262d;
+  --fg: #e6edf3;
+  --fg-muted: #9da7b3;
+  --fg-dim: #6e7681;
+  --accent: #58a6ff;
+
+  --hatch-line: #e6edf3;      /* diagonal focus-overlay hatch */
+  --suspect: #d29922;         /* synthesized (unobserved) stretch of a lane */
+  --flag: #db61a2;            /* a lane the OPERATOR declared wrong (not the producer) */
+  --hover-stroke: #ffffff;    /* bar/op/subagent hover halo */
+  --lane-odd: rgba(255, 255, 255, 0.014);
+  --attention-tint: #15281a22;
+  --error-fg: #ffb4ae;
+  --shadow-1: rgba(0, 0, 0, 0.5);
+  --shadow-2: rgba(0, 0, 0, 0.6);
+  --gutter-shadow: #000000;   /* cast by the frozen gutter over the scrolling plot */
+
+  /* time-back buckets, longest to shortest: the working green at its brightest,
+     then the same hue losing ground to the card behind it. Mixed with --bg-elev
+     rather than given an alpha so the hairline that separates the bars (itself
+     painted in --bg-elev) stays crisp against them. */
+  --fb-clear: #56d364;
+  --fb-block: #2ea043;
+  --fb-look: color-mix(in srgb, #238636 72%, var(--bg-elev));
+  --fb-gap: color-mix(in srgb, #1a7f37 36%, var(--bg-elev));
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --bg-elev: #f6f8fa;
+    --bg-elev-2: #eaeef2;
+    --border: #d0d7de;
+    --border-soft: #d8dee4;
+    --fg: #1f2328;
+    --fg-muted: #57606a;
+    --fg-dim: #818b98;
+    --accent: #0969da;
+
+    --hatch-line: #1f2328;
+    --suspect: #9a6700;
+    --flag: #bf3989;
+    --hover-stroke: #1f2328;
+    --lane-odd: rgba(31, 35, 40, 0.03);
+    --attention-tint: #1a7f3722;
+    --error-fg: #cf222e;
+    --shadow-1: rgba(31, 35, 40, 0.16);
+    --shadow-2: rgba(31, 35, 40, 0.24);
+    --gutter-shadow: #1f2328;
+
+    /* the same ramp, re-pointed: on a light card the STRONGEST step is the
+       deepest green, not the brightest, and the faint end fades to the card. */
+    --fb-clear: #1a7f37;
+    --fb-block: #2da44e;
+    --fb-look: color-mix(in srgb, #2da44e 58%, var(--bg-elev));
+    --fb-gap: color-mix(in srgb, #2da44e 24%, var(--bg-elev));
+  }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-elev: #f6f8fa;
+  --bg-elev-2: #eaeef2;
+  --border: #d0d7de;
+  --border-soft: #d8dee4;
+  --fg: #1f2328;
+  --fg-muted: #57606a;
+  --fg-dim: #818b98;
+  --accent: #0969da;
+
+  --hatch-line: #1f2328;
+  --suspect: #9a6700;
+  --flag: #bf3989;
+  --hover-stroke: #1f2328;
+  --lane-odd: rgba(31, 35, 40, 0.03);
+  --attention-tint: #1a7f3722;
+  --error-fg: #cf222e;
+  --shadow-1: rgba(31, 35, 40, 0.16);
+  --shadow-2: rgba(31, 35, 40, 0.24);
+  --gutter-shadow: #1f2328;
+
+  --fb-clear: #1a7f37;
+  --fb-block: #2da44e;
+  --fb-look: color-mix(in srgb, #2da44e 58%, var(--bg-elev));
+  --fb-gap: color-mix(in srgb, #2da44e 24%, var(--bg-elev));
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2 { font-weight: 600; }
+code { font-family: var(--mono); color: var(--fg-muted); }
+
+/* ---------- top bar ---------- */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--bg-elev), var(--bg));
+  flex-wrap: wrap;
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand h1 { font-size: 15px; margin: 0; letter-spacing: 0.2px; }
+.brand .sep { color: var(--fg-dim); margin: 0 8px; }
+.brand .muted { color: var(--fg-muted); font-weight: 400; }
+
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c-working); }
+.dot.live { background: var(--c-working); box-shadow: 0 0 0 3px rgba(63,185,80,0.18); animation: pulse 2s infinite; }
+.dot.warn { background: var(--c-idle); box-shadow: 0 0 0 3px rgba(210,153,34,0.18); }
+.dot.err  { background: var(--c-permission); box-shadow: 0 0 0 3px rgba(248,81,73,0.18); }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
+
+.nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* date-field: the trigger for our own calendar popover (.cal below). The day
+   itself lives in a hidden input; this button only ever shows it, in the ISO
+   form the page speaks everywhere. While the popover is up the field wears the
+   accent border, so trigger and panel read as one open control. */
+.date-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-elev-2);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+.date-field:hover { border-color: var(--fg-dim); }
+.date-field:focus-visible { outline: none; border-color: var(--accent); }
+.date-field[aria-expanded="true"] { border-color: var(--accent); }
+.date-field .date-ico { color: var(--fg-muted); display: block; }
+.date-field[aria-expanded="true"] .date-ico { color: var(--accent); }
+
+button {
+  font-family: var(--sans);
+  font-size: 13px;
+  border-radius: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev-2);
+  color: var(--fg);
+  cursor: pointer;
+}
+button:hover { border-color: var(--fg-dim); }
+button.icon { padding: 5px 9px; font-size: 14px; line-height: 1; color: var(--fg-muted); }
+button.ghost { background: transparent; color: var(--fg-muted); font-size: 12px; }
+/* the forward day arrow on today. A spent control keeps its place in the row —
+   the arrows are a pair, and hiding one would shuffle the topbar every step */
+button.icon:disabled { opacity: 0.3; cursor: default; }
+button.icon:disabled:hover { border-color: var(--border); }
+
+/* field-guide link: a quiet outbound to states.html. Sized and shaped like the
+   icon buttons beside it so the topbar stays one row of controls, but rendered
+   as a link because it navigates rather than acts. */
+.guidelink {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 11px; border-radius: 999px;
+  border: 1px solid var(--border-soft); background: var(--bg-elev-2);
+  font-family: var(--mono); font-size: 12px;
+  color: var(--fg-muted); text-decoration: none; white-space: nowrap;
+}
+.guidelink:hover { color: var(--fg); border-color: var(--fg-dim); }
+.guidelink svg { display: block; color: var(--fg-dim); }
+.guidelink:hover svg { color: var(--c-working); }
+
+/* theme toggle: shows the icon of the ACTIVE theme (moon = dark, sun = light);
+   data-theme drives which one is visible, so it's correct before JS runs. */
+.theme-toggle { margin-left: 10px; display: inline-flex; align-items: center; justify-content: center; }
+.theme-toggle svg { display: block; }
+.theme-toggle:hover { color: var(--fg); }
+:root[data-theme="dark"] .theme-toggle .ico-sun { display: none; }
+:root[data-theme="light"] .theme-toggle .ico-moon { display: none; }
+
+.live-pill {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--fg-muted);
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border-soft);
+  padding: 5px 11px;
+  border-radius: 999px;
+}
+
+/* ---------- error ---------- */
+.error-banner {
+  margin: 12px 18px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--c-permission);
+  background: rgba(248, 81, 73, 0.1);
+  color: var(--error-fg);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+main { padding: 16px 18px 36px; }
+
+/* ---------- topline (dominant figures, top-left) ---------- */
+.topline { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 14px 32px; margin: 2px 2px 18px; }
+.topline .th-val { font-family: var(--mono); font-size: 42px; font-weight: 700; letter-spacing: -1.2px; line-height: 1; }
+.topline .th-val.green { color: var(--c-working); }
+.topline .th-key { font-size: 11px; color: var(--fg-muted); margin-top: 7px; text-transform: uppercase; letter-spacing: 0.7px; }
+
+/* ---------- swimlanes (dominant) ---------- */
+.timeline-section { margin-bottom: 20px; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 10px; flex-wrap: wrap; }
+.section-head h2 { font-size: 13px; margin: 0; color: var(--fg-muted); text-transform: uppercase; letter-spacing: 0.7px; }
+
+/* time-by-status = the swimlane key/legend (stacked rows in a box) */
+.status-key { display: flex; flex-direction: column; gap: 9px; }
+.status-key .sk { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--fg-muted); }
+.status-key .sk-left { display: flex; align-items: center; gap: 7px; }
+.status-key .swatch { width: 11px; height: 11px; border-radius: 2px; flex: none; }
+.status-key .sk-name { color: var(--fg-muted); }
+.status-key .sk-val { font-family: var(--mono); color: var(--fg); }
+/* the idle-while-away carve-out rides under idle, visibly subordinate: it is
+   excluded from the clock above it, so it must not read as one more status */
+.status-key .sk-away .sk-name,
+.status-key .sk-away .sk-val { color: var(--fg-dim); }
+
+/* provider key: shown only in merged multi-provider mode, below the status key. */
+.provider-key { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--border); }
+/* `display: flex` above outranks the [hidden] attribute's UA `display: none`,
+   so renderProviderKey's `hidden = true` never actually hid this — the legend
+   stayed up in the single-provider view it is meant to be absent from, and sat
+   there showing the outgoing day's lane counts through a window change. */
+.provider-key[hidden] { display: none; }
+.provider-key .pk { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--fg-muted); }
+.provider-key .pk-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.provider-key .pk-name { color: var(--fg); }
+.provider-key .pk-count { font-family: var(--mono); color: var(--fg-muted); }
+
+/* chart footer: chart-scoped options sit below the timeline, right-aligned, as a
+   proper pill-wrapped toggle switch rather than a bare checkbox. */
+.chart-footer { display: flex; justify-content: flex-end; gap: 10px; margin: 10px 2px 0; }
+.toggle {
+  display: inline-flex; align-items: center; gap: 9px;
+  padding: 6px 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  font-size: 12px; color: var(--fg-muted);
+  cursor: pointer; user-select: none;
+}
+.toggle:hover { border-color: var(--fg-dim); }
+.toggle-input { position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; pointer-events: none; }
+.toggle-track {
+  position: relative; flex: none;
+  width: 30px; height: 17px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.toggle-thumb {
+  position: absolute; top: 1px; left: 1px;
+  width: 13px; height: 13px; border-radius: 50%;
+  background: var(--fg-dim);
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+.toggle-input:checked + .toggle-track { background: var(--accent); border-color: var(--accent); }
+.toggle-input:checked + .toggle-track .toggle-thumb { transform: translateX(13px); background: #fff; }
+.toggle-input:focus-visible + .toggle-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toggle-label { white-space: nowrap; }
+
+/* horizontal-scale zoom control: sits at the LEFT of the chart footer (the
+   toggles stay right, pushed over by this group's margin-right:auto). */
+.zoom {
+  margin-right: auto;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 5px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  color: var(--fg-muted);
+}
+.zoom-cap { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; padding: 0 4px; }
+.zoom-btn {
+  padding: 1px 0; min-width: 26px;
+  font-size: 16px; line-height: 1; font-weight: 600;
+  border-radius: 999px; color: var(--fg-muted);
+}
+.zoom-btn:disabled { opacity: 0.35; cursor: default; }
+.zoom-btn:disabled:hover { border-color: var(--border); }
+.zoom-read {
+  min-width: 72px; text-align: center;
+  padding: 3px 6px; border-radius: 6px;
+  background: transparent; border: 1px solid transparent;
+  font-family: var(--mono); font-size: 12px; color: var(--fg);
+}
+.zoom-read:hover { border-color: var(--border); }
+
+/* view switcher: a segmented "channel selector" at the LEFT of the footer.
+   A glider pill slides under the active segment — the same faint green fill +
+   hairline the aloft chart draws under its step line. Labels are mono microcaps
+   to match the page's caption language (SCALE / PEAK / CUMULATIVE TIME). app.js
+   measures the glider's geometry (the labels differ in width); CSS animates it
+   once .glider-ready is stamped, so the first paint doesn't slide in from 0. */
+.viewseg {
+  position: relative;
+  margin-right: 10px;
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background: var(--bg-elev);
+}
+.viewseg-glider {
+  position: absolute; top: 3px; bottom: 3px; left: 0; width: 0;
+  border-radius: 999px;
+  background: rgba(63, 185, 80, 0.13);
+  border: 1px solid rgba(63, 185, 80, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  opacity: 0; /* hidden until app.js takes the first measurement */
+}
+.viewseg.glider-ready .viewseg-glider {
+  opacity: 1;
+  transition: transform 0.32s cubic-bezier(0.26, 1.36, 0.44, 1),
+              width 0.32s cubic-bezier(0.26, 1.36, 0.44, 1);
+}
+.viewseg-btn {
+  position: relative; z-index: 1;
+  border: 0; border-radius: 999px;
+  background: transparent; color: var(--fg-dim);
+  font-family: var(--mono); font-size: 11px;
+  text-transform: uppercase; letter-spacing: 0.6px;
+  padding: 5px 13px;
+  transition: color 0.18s ease;
+}
+.viewseg-btn:hover { color: var(--fg); }
+.viewseg-btn[aria-pressed="true"] { color: var(--fg); }
+@media (prefers-reduced-motion: reduce) {
+  .viewseg.glider-ready .viewseg-glider, .viewseg-btn { transition: none; }
+}
+
+/* view-scoped visibility: the three views (sessions, aloft line, per-project
+   hours) all key off one class on the section, so switching is a single class
+   flip. Sessions is the default and carries no class; the other two set
+   .view-line / .view-projects. The time-scale zoom is meaningless for
+   per-project totals, so the projects view drops it along with the
+   .sessions-only toggles. */
+#concurrency, #projects { display: none; }
+.timeline-section.view-line #timeline { display: none; }
+.timeline-section.view-line #concurrency { display: block; }
+.timeline-section.view-line .sessions-only { display: none; }
+/* the sessions gutter belongs to the swimlanes; the aloft view freezes its own
+   y-axis inside the canvas, and the projects ranking has no time axis at all */
+.timeline-section.view-line .gutter-stick,
+.timeline-section.view-projects .gutter-stick { display: none; }
+.timeline-section.view-projects #timeline { display: none; }
+.timeline-section.view-projects #projects { display: flex; }
+.timeline-section.view-projects .sessions-only { display: none; }
+.timeline-section.view-projects .zoom { display: none; }
+/* the zoom pill normally carries the footer's margin-right:auto (anchoring the
+   switcher left); with it hidden here the switcher takes that role itself. */
+.timeline-section.view-projects .viewseg { margin-right: auto; }
+.timeline-section:not(.view-line) .line-only { display: none; }
+.timeline-section:not(.view-line) .chart-caption { display: none; }
+
+/* line-view caption: legend on the left, peak/avg readout on the right. Sits
+   BELOW the plot area, reading as a footnote to the chart above it. */
+.chart-caption {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap; margin: 8px 2px 0;
+}
+.chart-legend { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.cl-item { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--fg-muted); }
+/* the 30-min-average entry follows its toggle: collapsing max-width + fading
+   opacity let the neighbors slide together; the negative margin swallows the
+   16px legend gap the zero-width item would otherwise still hold open. app.js
+   stamps .smooth-off on the caption when the toggle goes off. */
+.cl-item.cl-smooth {
+  max-width: 200px; overflow: hidden; white-space: nowrap;
+  transition: max-width 0.3s cubic-bezier(0.25, 1, 0.35, 1),
+              margin-left 0.3s cubic-bezier(0.25, 1, 0.35, 1),
+              opacity 0.2s ease;
+}
+.chart-caption.smooth-off .cl-smooth { max-width: 0; opacity: 0; margin-left: -16px; }
+@media (prefers-reduced-motion: reduce) {
+  .cl-item.cl-smooth { transition: none; }
+}
+.cl-swatch { width: 15px; height: 0; flex: none; }
+.cl-swatch.inst { border-top: 2px solid var(--c-working); }
+.cl-swatch.smooth { border-top: 2px solid var(--accent); }
+.cl-swatch.avgline { border-top: 2px dashed var(--fg-muted); }
+.chart-stats { display: flex; align-items: baseline; gap: 18px; }
+.chart-stats .cs-item { display: inline-flex; align-items: baseline; gap: 6px; }
+.chart-stats .cs-k { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--fg-dim); }
+.chart-stats .cs-v { font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--fg); }
+
+.timeline-wrap {
+  position: relative;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 6px 0;
+  overflow-x: auto;
+}
+#timeline { display: block; width: 100%; }
+
+/* the frozen gutter's carrier. A zero-size sticky box: it takes no space in the
+   wrap's flow (so the plot still starts at the top-left) and its absolutely
+   positioned svg rides along, which leaves the column parked against the
+   scrollport's left edge with no scroll handler involved. z-index puts it over
+   the plot, so bars slide underneath. */
+.gutter-stick {
+  position: sticky; left: 0; z-index: 3;
+  width: 0; height: 0;
+}
+#timeline-gutter { position: absolute; top: 0; left: 0; display: block; }
+
+.empty {
+  padding: 56px 20px;
+  text-align: center;
+  color: var(--fg-dim);
+  font-family: var(--mono);
+}
+
+/* ---------- projects view: hours of work per project ----------
+   One horizontal STACKED bar per project: a segment per contributing session in
+   lane-start (roughly temporal) order, so a bar reads as the project's day —
+   who worked, in what order, for how long. A single measure on a single hue
+   (the identity green, alternating depth so adjacent segments part) — no ramp
+   restating the bar's own length. The mono total at the row end means no value
+   is gated behind the bar. Rows are HTML, not SVG: the list is short and grows
+   with its content, so the plot area just gets taller. */
+.projects { flex-direction: column; gap: 6px; padding: 12px 16px; width: 100%; }
+.proj-row {
+  display: grid;
+  /* name · bar · duration · cost. The two figures are separate tracks so each
+     reads DOWN the list as a column of like things; the duration column is
+     given a floor so the cost column lands on one edge whether a project ran
+     for 31m or 7h 25m. */
+  grid-template-columns: minmax(120px, 220px) 1fr minmax(58px, max-content) minmax(66px, max-content);
+  align-items: center; gap: 12px;
+  padding: 3px 6px; border-radius: 6px;
+}
+/* rows lift on hover so they read as inspectable; the track steps up with them
+   so its unfilled remainder — the 100% reference — doesn't dissolve into the
+   lifted row background (both would otherwise be --bg-elev-2). */
+.proj-row:hover { background: var(--bg-elev-2); }
+.proj-row:hover .proj-track { background: var(--border); }
+.proj-name { font-size: 12px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-track {
+  height: 16px; border-radius: 4px; background: var(--bg-elev-2);
+  overflow: hidden; display: flex; gap: 2px;
+}
+.proj-seg {
+  flex: none; display: block; height: 100%; border-radius: 1px; min-width: 2px;
+  background: var(--c-working); opacity: 0.85;
+  transition: width 0.35s cubic-bezier(0.25, 1, 0.35, 1);
+  cursor: pointer; /* a segment is a session: click pins its card */
+}
+/* alternate depth so same-hue neighbors stay distinguishable past the 2px gap */
+.proj-seg:nth-child(even) { opacity: 0.55; }
+.proj-hours { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--fg); text-align: right; }
+/* cost sits apart from the duration — a wide gutter and a dimmer weight, so the
+   pair reads as "how long, and separately, how much" rather than as one run-on
+   figure. Tabular figures keep the decimal points in a line. */
+.proj-cost {
+  font-family: var(--mono); font-size: 12px; font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted); text-align: right; padding-left: 18px;
+}
+.proj-row:hover .proj-cost { color: var(--fg); }
+
+/* entry animation: app.js stamps .enter on the container when the view is
+   opened and strips it once the run finishes, so bars grow in on arrival while
+   a live refresh just glides the width transition above. --row-i staggers the
+   rows top-down and --seg-i walks each stack left to right, so a bar assembles
+   in the same temporal order its sessions ran. */
+@keyframes proj-grow { from { width: 0; } }
+.projects.enter .proj-seg {
+  animation: proj-grow 0.5s cubic-bezier(0.25, 1, 0.35, 1) backwards;
+  animation-delay: calc(var(--row-i) * 45ms + var(--seg-i) * 30ms);
+}
+
+.projects-empty { padding: 56px 20px; text-align: center; color: var(--fg-dim); font-family: var(--mono); }
+
+@media (prefers-reduced-motion: reduce) {
+  .proj-seg { transition: none; }
+  .projects.enter .proj-seg { animation: none; }
+}
+
+/* entry sweep (sessions view): a curtain in the wrap's own background parked
+   over the stretch the reveal hasn't reached, with a hairline in the identity
+   green at its leading edge — the same left→right gesture the aloft trace and
+   the project bars use. Geometry and the hairline's fade-out are set per frame
+   by app.js ("chart entry: the sweep"), which is also where reduced motion is
+   honoured: one JS ticker drives both time views, since the aloft chart is a
+   canvas with no element to keyframe. */
+.tl-sweep-cover { fill: var(--bg-elev); }
+.tl-sweep-edge { stroke: var(--c-working); stroke-width: 1; }
+
+/* svg elements */
+.idle-band { fill: rgba(110, 118, 129, 0.08); }
+.lane-bg { fill: transparent; }
+.lane-bg.odd { fill: var(--lane-odd); }
+
+/* focus-overlay hatch: themed via CSS so the diagonal lines read on both
+   surfaces (near-white on dark, near-black on light) */
+.hatch-line { stroke: var(--hatch-line); }
+
+/* suspect (synthesized) stretch: an amber counter-hatch over the bar's real
+   geometry. The bar underneath is NOT truncated — the operator has to be able to
+   see what was flagged — so this reads as "inferred", not as a status of its own.
+   Amber rather than red: nothing is broken, we simply stopped observing. */
+.suspect-hatch-line { stroke: var(--suspect); stroke-opacity: 0.85; }
+.suspect-overlay { stroke: var(--suspect); stroke-width: 0.8; stroke-opacity: 0.6; cursor: help; }
+.suspect-badge {
+  fill: var(--suspect); font-family: var(--mono); font-size: 9px; font-weight: 700;
+  pointer-events: none; user-select: none;
+}
+.subagent-bar.subagent-phantom { stroke: var(--suspect); stroke-width: 0.7; stroke-opacity: 0.7; }
+
+/* operator flag: a lane the operator has declared wrong. Distinct from suspect
+   (amber), which is the PRODUCER doubting its own data — this is a human
+   overruling it, so it gets its own hue rather than borrowing that one.
+   The badge sits on the name band, where there is always room. */
+.flag-badge {
+  fill: var(--flag); font-family: var(--mono); font-size: 9px; font-weight: 700;
+  pointer-events: none; user-select: none;
+}
+.flag-badge.pending { fill-opacity: 0.55; }
+.name-seg.flagged { stroke: var(--flag); stroke-width: 1; stroke-opacity: 0.75; }
+
+/* operator free-time lane (top row): green = free, dark red = occupied */
+.op-lane-bg { fill: rgba(63, 185, 80, 0.05); }
+.op-bar { stroke: rgba(0, 0, 0, 0.28); stroke-width: 0.5; cursor: default; }
+.op-bar.op-free { fill-opacity: 0.92; }
+.op-bar.op-occupied { fill-opacity: 0.85; }
+.op-bar:hover { stroke: var(--hover-stroke); stroke-width: 1; }
+.lane-sep { stroke: var(--border-soft); stroke-width: 1; }
+.axis-line { stroke: var(--border); stroke-width: 1; }
+.axis-tick { stroke: var(--border-soft); stroke-width: 1; }
+.axis-label { fill: var(--fg-dim); font-family: var(--mono); font-size: 11px; }
+
+.lane-gutter { cursor: default; }
+.lane-label { fill: var(--fg-muted); font-family: var(--mono); font-size: 12.5px; font-weight: 600; }
+.lane-sub { fill: var(--fg-dim); font-family: var(--mono); font-size: 11.5px; }
+
+/* ---------- the frozen project gutter ----------
+   Every element left of the axis lives in #timeline-gutter, a second svg that
+   position:sticky holds against the scrollport's left edge (see .gutter-stick),
+   so the column holding each row's identity stays put however far into the
+   afternoon you scroll. It paints over the plot, so it needs its own opaque
+   ground (the wrap's background) and a soft cast edge to say it is floating.
+   The edge is only drawn once something is behind it — app.js flips .scrolled
+   at the 0 boundary, and nothing else in this file needs the scroll position. */
+.tl-gutter-bg { fill: var(--bg-elev); }
+.tl-gutter-shadow { pointer-events: none; opacity: 0; transition: opacity 0.15s linear; }
+#timeline-gutter.scrolled .tl-gutter-shadow { opacity: 1; }
+.gutter-shadow-near { stop-color: var(--gutter-shadow); stop-opacity: 0.5; }
+.gutter-shadow-far { stop-color: var(--gutter-shadow); stop-opacity: 0; }
+
+/* project group headers */
+.group-rule { stroke: var(--border); stroke-width: 1; }
+.group-label { fill: var(--fg-muted); font-family: var(--mono); font-size: 12px; font-weight: 700; letter-spacing: 0.6px; pointer-events: none; }
+/* the session count trailing the project name — dimmed, so the name reads first
+   and the count doesn't compete with it for a truncated gutter */
+.group-count { fill: var(--fg-dim); font-weight: 400; }
+.group-caret { fill: var(--fg-dim); font-family: var(--mono); font-size: 11px; pointer-events: none; }
+
+/* group fold/expand affordances */
+.group-hit { fill: transparent; cursor: pointer; pointer-events: all; }
+.group-collapsed-bg { fill: var(--lane-odd); cursor: pointer; pointer-events: all; }
+.group-collapsed-bg:hover { fill: rgba(88, 166, 255, 0.09); }
+.group-collapsed-meta { fill: var(--fg-dim); font-family: var(--mono); font-size: 11px; pointer-events: none; }
+/* sparkbars marking WHEN a folded group's sessions ran */
+.group-spark { fill: var(--fg-dim); fill-opacity: 0.5; cursor: pointer; }
+.group-spark:hover { fill-opacity: 0.9; }
+
+/* name-span band: each /name slug labels the stretch it was active, drawn just
+   above the session's status bar. The leading pre-/name stretch (".lead") is
+   dimmer/italic so it reads as a project fallback rather than a chosen name. */
+/* pointer signals the click-to-pin summary card (a no-op for sessions the
+   summarizer hasn't reached yet — the tooltip only advertises it when real) */
+.name-seg { fill: rgba(88, 166, 255, 0.13); cursor: pointer; }
+.name-seg:hover { fill: rgba(88, 166, 255, 0.24); }
+.name-seg.lead { fill: rgba(110, 118, 129, 0.10); }
+.name-seg.lead:hover { fill: rgba(110, 118, 129, 0.18); }
+.name-div { stroke: rgba(88, 166, 255, 0.5); stroke-width: 1; stroke-dasharray: 2 2; }
+.name-seg-label { fill: var(--fg); font-family: var(--mono); font-size: 12.5px; font-weight: 600; pointer-events: none; }
+.name-seg-label.lead { fill: var(--fg-dim); font-weight: 400; font-style: italic; }
+
+.bar { stroke: rgba(0, 0, 0, 0.25); stroke-width: 0.5; cursor: pointer; }
+.bar:hover { stroke: var(--hover-stroke); stroke-width: 1; }
+
+.focus-overlay { stroke-width: 1.1; stroke-opacity: 0.8; fill-opacity: 1; pointer-events: none; }
+
+/* context-switch markers: red verticals, shown only via the "show context
+   switches" chart toggle (off by default) */
+.ctx-switch { stroke: #8b1a1a; stroke-width: 0.8; stroke-opacity: 0.5; pointer-events: none; }
+
+.subagent-bar { stroke: rgba(0, 0, 0, 0.3); stroke-width: 0.4; cursor: pointer; }
+.subagent-bar:hover { stroke: var(--hover-stroke); stroke-width: 1; }
+.subagent-attention {
+  fill: var(--c-permission); fill-opacity: 0.94;
+  stroke: rgba(255, 255, 255, 0.55); stroke-width: 0.45;
+  cursor: pointer;
+}
+.subagent-attention.user-input { stroke-dasharray: 1.5 1; }
+.subagent-attention:hover { stroke: var(--hover-stroke); stroke-width: 1; }
+
+/* merged sliver marker: a run of too-thin subagents collapsed to one "×N" bar.
+   A dashed outline distinguishes it from a single solid sub-bar. */
+.subagent-cluster { stroke: rgba(0, 0, 0, 0.55); stroke-width: 0.6; stroke-dasharray: 2 1.5; cursor: pointer; }
+.subagent-cluster:hover { stroke: var(--hover-stroke); stroke-width: 1; stroke-dasharray: none; }
+.subagent-count { fill: rgba(0, 0, 0, 0.78); font-family: var(--mono); font-size: 7px; font-weight: 700; pointer-events: none; }
+
+/* ---------- cards strip ---------- */
+.boxes {
+  display: grid;
+  /* legend column is sized to the narrow legend (≤300px); the two data columns
+     split the rest UNEVENLY. The attention card carries a plot as well as its
+     figures and lays its two halves side by side, so it wants the room; cost and
+     tokens are stacks of short mono rows that read better narrow than stretched.
+     0.7fr rather than 1fr puts the cost/token column at 80% of the width it had
+     — the 20% goes to attention, which is where the horizontal room is used. */
+  grid-template-columns: minmax(230px, 285px) minmax(0, 1.45fr) minmax(0, 0.7fr);
+  gap: 12px;
+  align-items: start;
+}
+/* The cumulative-time box is the swimlane KEY — its swatches ARE the bar colours
+   — so it belongs to the sessions view alone. The line chart and the project
+   ranking draw their own marks and carry their own legends; beside them this is
+   a key to something not on screen.
+
+   With it hidden the strip is two tracks, and the ATTENTION card absorbs the
+   whole of the freed one (1.45 + the legend's share → 2.15) rather than the two
+   splitting it proportionally. The cost stack is deliberately narrow; letting it
+   grow 27% on a view flip would read as the strip re-laying itself out every
+   time you touch the switcher. */
+body.view-line .legend-box,
+body.view-projects .legend-box { display: none; }
+body.view-line .boxes,
+body.view-projects .boxes { grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.7fr); }
+
+/* Collapse to one column while there is still room to spare. At three columns
+   the cost/token stack is the narrowest track: below ~1150px "cache written ·
+   fresh" starts wrapping to three lines. One full-width column reads better than
+   three starved ones, so the strip gives up on three before that happens rather
+   than after. */
+@media (max-width: 1150px) {
+  .boxes,
+  body.view-line .boxes,
+  body.view-projects .boxes { grid-template-columns: 1fr; }
+  .legend-box { max-width: none; }
+}
+/* cost over tokens: two cards, one column, same gap as the grid they sit in */
+.card-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+/* ---------- summary type scale ----------
+   The three summary boxes were set a step below the rest of the page — 11px
+   labels over 13px rows — which read as fine print on the one strip you are
+   meant to be able to take in at a glance. Everything here goes up ~1px, held
+   in one place and scoped to .boxes so the same class names keep their old size
+   in the popout and the tooltip, where the density is wanted. */
+.boxes .box-label,
+.boxes .card-label,
+.boxes .kv-head,
+.boxes .headline .hk,
+.boxes .sc-head { font-size: 12px; }
+.boxes .kv { font-size: 14px; }
+.boxes .sc-row { font-size: 13px; }
+.boxes .status-key .sk,
+.boxes .gauge-head,
+.boxes .muted-note { font-size: 13px; }
+.boxes .gauge-foot { font-size: 12px; }
+.box {
+  background: var(--bg-elev);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+/* the legend reads narrower than the data cards (its rows are short); cap its
+   width so it doesn't stretch to a full grid track. */
+.legend-box { max-width: 300px; }
+.box-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--fg-dim); margin-bottom: 12px; }
+.card {
+  background: var(--bg-elev);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+.card-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--fg-dim); margin-bottom: 10px; }
+
+.headline-row { display: flex; gap: 26px; flex-wrap: wrap; margin-bottom: 12px; }
+.headline .hv { font-family: var(--mono); font-size: 30px; font-weight: 700; letter-spacing: -0.6px; line-height: 1.05; }
+.headline .hv.green { color: var(--c-working); }
+.headline .hk { font-size: 11px; color: var(--fg-muted); margin-top: 4px; }
+.card.cost .cost-estimate-mark {
+  margin-left: 1px; color: var(--fg-muted); font-size: 0.48em;
+  line-height: 0; vertical-align: super; letter-spacing: 0;
+}
+.route-breakdown { border-top: 1px solid var(--border-soft); padding-top: 10px; margin-bottom: 10px; }
+.route-breakdown .kv { font-size: 11px; }
+.route-breakdown .v { font-size: 11px; white-space: normal; text-align: right; }
+.billing-mismatch { color: var(--c-permission); font-size: 11px; margin: 9px 0; }
+
+.card.attention { background: linear-gradient(135deg, var(--attention-tint), var(--bg-elev)); }
+
+.kv-list { display: flex; flex-direction: column; gap: 7px; }
+.kv { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+.kv .k { color: var(--fg-muted); }
+.kv .v { font-family: var(--mono); color: var(--fg); white-space: nowrap; }
+.kv.deemph .k, .kv.deemph .v { color: var(--fg-dim); }
+.kv-sep { height: 1px; background: var(--border-soft); margin: 3px 0; }
+.kv-head { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--fg-dim); margin-bottom: 2px; }
+.muted-note { color: var(--fg-dim); font-style: italic; font-size: 12px; }
+/* footnote tying the figures above to the hatched tails in the plot */
+.suspect-note { color: var(--suspect); margin-top: 8px; }
+
+/* small color key dot before a kv label, tying the row to the split bar */
+.kv .k .dot-k, .dot-k { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 8px; vertical-align: middle; }
+
+/* engagement split: a stacked proportion bar (delegated / attended / prompt) */
+.split-bar {
+  display: flex;
+  height: 9px;
+  border-radius: 5px;
+  overflow: hidden;
+  margin: 5px 0 12px;
+  background: var(--bg-elev-2);
+}
+.split-bar .sb-seg { flex: none; height: 100%; }
+.dim { color: var(--fg-dim); }
+.stale { color: var(--c-idle); }
+.v .dim { font-family: var(--mono); }
+
+/* ---------- attention card: the time-back plot ----------
+   One bar per uninterrupted block, ranked longest to shortest, coloured by which
+   of the four length buckets it fell in. Widths carry TIME, so the row laid end
+   to end is the whole of the time back and any run of it is a share of that
+   total; rank order makes each bucket a single contiguous stretch, so a bucket's
+   width IS its percentage and the legend under the track is reading the picture
+   rather than annotating it. Height is constant — width already carries time,
+   and letting height carry it too would make area ∝ time². */
+.freeshape { margin-top: 16px; }
+.fs-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.fs-head-gloss { opacity: 0.72; }
+.fs-head-r { font-family: var(--mono); font-size: 11.5px; color: var(--fg-dim); letter-spacing: 0; text-transform: none; }
+
+.fb { position: relative; }
+/* The row is one partitioned strip, not a set of columns: every bar is full
+   height, so the ONLY thing varying is width, and width is time. The band is
+   tall enough that a hairline sliver still reads as a block. */
+.fb-bars {
+  position: relative;
+  display: flex; align-items: stretch;
+  height: 40px;
+  margin-top: 9px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.fb-b {
+  flex: none;
+  border-radius: 2px 2px 0 0;
+  background: var(--fb-block);
+  /* a hairline of the card showing between bars is what separates the blocks
+     into blocks rather than one green wash; box-shadow rather than a gap or a
+     margin so it never steals from the width, which is carrying time. Widths are
+     whole pixels (layoutFreeBlocks), so this lands on the grid instead of
+     smearing across two columns at half strength. */
+  box-shadow: inset -1px 0 0 var(--bg-elev);
+  transition: width 0.35s cubic-bezier(0.25, 1, 0.35, 1);
+}
+.fb-b.fb-clear { background: var(--fb-clear); }
+.fb-b.fb-block { background: var(--fb-block); }
+.fb-b.fb-look { background: var(--fb-look); }
+.fb-b.fb-gap { background: var(--fb-gap); }
+/* the first bar of each bucket after the first: a 2px notch of card colour, so
+   the four groups read as four groups even where two steps of the ramp sit next
+   to each other. Painted INSIDE the bar (inset shadow), so it costs the reading
+   nothing — the width still carries the whole of that block's time. */
+.fb-b.bstart { box-shadow: inset -1px 0 0 var(--bg-elev), inset 2px 0 0 var(--bg-elev); }
+.fb-b.has-tip { cursor: help; }
+.fb-b:hover { filter: brightness(1.25); }
+
+/* A COMBED bucket: one segment carrying every block in a bucket that has too
+   many of them to draw one apiece, textured at a FIXED PITCH. The pitch is a
+   constant of the texture and not a count — it says "many small things, none of
+   them worth a bar" at any width, where sixty real sub-pixel bars said it once
+   and then aliased into a moiré that changed when you resized the window. */
+.fb-b.comb {
+  /* 6px pitch, not 4: fine enough to read as "many", coarse enough that the
+     stripe still lands on a pixel once the 0.8 page scale is applied. The comb
+     is a texture, so whatever it loses to rounding it loses uniformly — unlike
+     sixty real bars, where the rounding lands differently on each one and the
+     row shimmers. */
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--bg-elev) 0 1px,
+    transparent 1px 6px
+  );
+}
+
+/* the key: one BRACKET per bucket, spanning exactly the run of bars it
+   describes, with its proportion hanging underneath. The percentages are the
+   surface the section exists for, and a bracket is what attaches each one to
+   the stretch of track it is about — a legend in even columns makes you match
+   colours to find out which bars a number is talking about. Left/width are set
+   in pixels by layoutFreeBlocks, which is the only place that knows where the
+   segment boundaries landed. */
+.fb-key { position: relative; height: 38px; margin-top: 7px; }
+/* a sliver bucket's label drops to a second row rather than vanishing */
+.fb-key.two-row { height: 56px; }
+.fbk.row2 .fbk-lab { margin-top: 22px; }
+.fbk { position: absolute; top: 0; cursor: help; }
+.fbk-rule {
+  display: block; height: 5px;
+  border: 1px solid var(--fg-dim);
+  border-top: 0;
+  border-radius: 0 0 3px 3px;
+  opacity: 0.7;
+}
+.fbk:hover .fbk-rule { border-color: var(--fg-muted); opacity: 1; }
+.fbk-lab { display: block; margin-top: 4px; text-align: center; }
+/* shrink-wraps the text, so its offsetWidth is what the label really occupies —
+   which is what layoutBracketLabels needs to know to keep two of them apart. */
+.fbk-inner { display: inline-block; white-space: nowrap; text-align: center; }
+.fbk-line { display: block; font-size: 11.5px; color: var(--fg-muted); line-height: 1.2; }
+.fbk-line b { font-family: var(--mono); font-size: 13.5px; font-weight: 700; color: var(--fg); }
+.fbk-range { font-family: var(--mono); }
+.fbk-sub { display: block; font-family: var(--mono); font-size: 10px; color: var(--fg-dim); line-height: 1.35; }
+/* the colour key, inline on the proportion line rather than on a line of its
+   own — the dot is one glyph and it does not need a row to itself. */
+.fbk-sw {
+  display: inline-block; width: 8px; height: 8px; border-radius: 2px;
+  margin-right: 6px; vertical-align: baseline;
+  background: var(--fb-block);
+}
+.fbk-sw.fb-clear { background: var(--fb-clear); }
+.fbk-sw.fb-block { background: var(--fb-block); }
+.fbk-sw.fb-look { background: var(--fb-look); }
+.fbk-sw.fb-gap { background: var(--fb-gap); }
+/* progressive shedding as the bracket narrows (see layoutBracketLabels) */
+.fbk.tight .fbk-w { display: none; }
+.fbk.nosub .fbk-sub { display: none; }
+.fbk.mini .fbk-range { display: none; }
+.fbk.nodot .fbk-sw { display: none; }
+.fbk.hide .fbk-lab { display: none; }
+.fbk:hover .fbk-line { color: var(--fg); }
+
+/* the three figures that summarise the distribution, as one dim line under the
+   legend rather than a column beside the plot — the legend is the reading now,
+   and these are its footnote. */
+.fs-foot {
+  display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: flex-end;
+  margin-top: 10px; font-family: var(--mono); font-size: 10.5px; color: var(--fg-dim);
+}
+.fs-foot-i { cursor: help; white-space: nowrap; }
+.fs-foot-i b { color: var(--fg); font-weight: 700; }
+.fs-foot-k { margin-left: 5px; text-transform: uppercase; letter-spacing: 0.4px; }
+
+/* the token card's headline figures. Output leads ALONE, because the other three
+   are not its siblings — they are the parts of the input it was generated from,
+   and the 2×2 grid of equal cells this replaced said otherwise. They sit under
+   their own head (which carries the billed total on its right, the way every
+   other section head on the page does) with the proportion bar between, so the
+   grouping is the reading and no colour has to encode it. */
+.tk-figs {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 13px 14px;
+}
+.tk-out { grid-template-columns: minmax(0, 1fr); margin: 2px 0 16px; }
+.tk-parts { margin-top: 2px; }
+.tk-fig { min-width: 0; display: flex; flex-direction: column; gap: 4px; cursor: help; }
+.tk-v {
+  font-family: var(--mono); font-size: 20px; font-weight: 700; color: var(--fg);
+  line-height: 1; letter-spacing: -0.4px;
+}
+.tk-parts .tk-v { font-size: 18px; }
+.tk-k {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px;
+  color: var(--fg-dim); line-height: 1.15;
+}
+/* narrow card (one-column boxes): three across becomes a squeeze, so the parts
+   fall back to the pairing that still fits. */
+.card.tokens { container-type: inline-size; }
+@container (max-width: 340px) {
+  .tk-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fb-b { transition: none; }
+}
+
+/* ---------- attention card: the headline and what it cost ----------
+   The big percentage is leverage; the switching cost is what the leverage was
+   paid for with. They belong on one line, facing each other — the headline row
+   was empty air to its right, and the cost had been sitting in a filled red box
+   underneath, shouting over the figure it qualifies. Same information, an
+   eighth of the ink: a red rule, a red label, and two figures in a column. */
+.attn-top {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 20px; margin-bottom: 16px;
+}
+.headline .hsub { font-size: 11px; color: var(--fg-dim); margin-top: 3px; }
+/* a box, flat-tinted: the switching cost is a distinct block of its own, not a
+   fade off the edge of the headline. */
+.switch-cost {
+  flex: 0 0 auto;
+  padding: 9px 12px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-soft);
+  border-left: 4px solid #b3202a;
+  background: rgba(179, 32, 42, 0.13);
+}
+.sc-head {
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;
+  color: #ef5a58; font-weight: 600; margin-bottom: 7px;
+}
+.sc-row { display: flex; align-items: baseline; gap: 9px; font-size: 12.5px; cursor: help; }
+.sc-row + .sc-row { margin-top: 5px; }
+.sc-v {
+  flex: none; min-width: 62px; text-align: right;
+  font-family: var(--mono); font-weight: 700; color: var(--fg); white-space: nowrap;
+}
+.sc-k { color: var(--fg-muted); white-space: nowrap; }
+.sc-row:hover .sc-k { color: var(--fg); }
+
+.wall .kv-head { margin-bottom: 6px; }
+/* Whether the two halves fit is a fact about the CARD, not the viewport — the
+   card is a grid track at three columns and nearly the full page at one, so the
+   same viewport width means two very different card widths. Ask the card. */
+.card.attention { container-type: inline-size; }
+@container (max-width: 560px) {
+  .attn-top { flex-direction: column; gap: 14px; }
+  .switch-cost { align-self: stretch; }
+}
+@container (max-width: 420px) {
+  .fb-key { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+}
+
+/* ---------- cost gauge ---------- */
+.gauge-block { margin: 4px 0 14px; }
+.gauge-head { display: flex; align-items: baseline; justify-content: space-between; font-size: 12px; color: var(--fg-muted); margin-bottom: 5px; }
+.gauge-head.week { margin-top: 12px; }
+.gauge-figs { font-family: var(--mono); }
+.gauge-figs b { font-weight: 700; }
+/* pill track, slightly thicker than the original; warm orange fill that echoes
+   the terminal statusline usage bar (Image #3) without copying it. */
+.gauge {
+  height: 11px;
+  border-radius: 6px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border-soft);
+  overflow: hidden;
+}
+.gauge-fill {
+  height: 100%;
+  border-radius: 6px 0 0 6px;
+  transition: width 0.4s ease;
+  background: linear-gradient(180deg, #f0a24e, #e07c33);
+}
+.gauge-foot { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; color: var(--fg-dim); margin-top: 5px; }
+/* read / written / fresh input, in the engagement split's pill. Thinner than
+   that one: it sits between a head and the three figures it partitions rather
+   than heading a section of its own. */
+.tok-bar { height: 7px; margin: 5px 0 9px; }
+.session-costs { margin-top: 6px; border-top: 1px solid var(--border-soft); padding-top: 10px; }
+
+/* ---------- tooltip ---------- */
+.tooltip {
+  position: fixed; z-index: 60; pointer-events: none;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 13px;
+  font-size: 12px;
+  max-width: 320px;
+  box-shadow: 0 6px 24px var(--shadow-1);
+}
+/* ---- the session glance ----
+   Four blocks, in the order a reader wants them: what it is, how long it ran,
+   what it was doing, what it cost. Separated by space and one hairline rather
+   than by a stack of mono rows — the old tooltip put twelve near-identical lines
+   under the cursor and left the eye to sort them. Anything that is not one of
+   those four questions is in the pinned card (.popout), and .t-more says so. */
+.tooltip .t-name {
+  font-family: var(--mono); font-size: 12.5px; font-weight: 700; color: var(--fg);
+  line-height: 1.35; word-break: break-word;
+}
+.tooltip .t-note {
+  margin-left: 7px; font-size: 10px; font-weight: 400; font-style: italic;
+  color: var(--fg-dim); letter-spacing: 0.3px;
+}
+.tooltip .t-headline {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 14px;
+  margin-top: 3px; padding-bottom: 9px; border-bottom: 1px solid var(--border-soft);
+}
+.tooltip .t-headline .t-dur {
+  font-family: var(--mono); font-size: 16px; font-weight: 700; color: var(--fg);
+  letter-spacing: -0.4px; line-height: 1;
+  /* the headline figure never breaks: a long right-hand span (the project
+     context on a project segment) must squeeze itself, not split "13m 3s" */
+  white-space: nowrap;
+}
+.tooltip .t-span {
+  font-family: var(--mono); font-size: 11px; color: var(--fg-dim); white-space: nowrap;
+  /* it yields to the duration when the two cannot both fit */
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+/* the digest one-liner: body copy, clamped — a hover is not where you read four
+   sentences, and an unclamped description used to set the tooltip's whole height */
+.tooltip .t-desc {
+  color: var(--fg); margin-top: 9px; line-height: 1.45;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+/* figure rail: the topline's value-over-key block at tooltip scale, so a glance
+   at one bar reads in the same voice as a glance at the whole day */
+.tooltip .t-rail { display: flex; gap: 18px; margin-top: 10px; }
+.tooltip .t-cell { display: flex; flex-direction: column; gap: 3px; }
+.tooltip .t-cell-v { font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--fg); line-height: 1; }
+.tooltip .t-cell-k {
+  font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--fg-dim); line-height: 1;
+}
+/* the click affordance, set apart at the foot with a leading caret */
+.tooltip .t-more { margin-top: 11px; color: var(--fg-muted); font-size: 11px; }
+.tooltip .t-more::before { content: "▸ "; color: var(--accent); }
+
+.tooltip .t-status { font-weight: 600; font-family: var(--mono); }
+/* segment head: status on the left, the DURATION promoted (bold, larger) and
+   right-aligned as the headline figure, sitting above a dimmed wall-clock line.
+   Duration reads as the point; the clock stays secondary. */
+.tooltip .t-head { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; }
+.tooltip .t-dur { font-family: var(--mono); font-weight: 700; font-size: 14px; color: var(--fg); }
+.tooltip .t-task { color: var(--fg); font-family: var(--mono); margin-top: 5px; word-break: break-word; }
+.tooltip .t-clock { color: var(--fg-dim); font-family: var(--mono); font-size: 11px; margin-top: 5px; }
+.tooltip .t-row { color: var(--fg-muted); margin-top: 3px; font-family: var(--mono); }
+/* formula descriptor box (hover any computed figure): formula → result → why */
+.tooltip .t-formula {
+  margin-top: 6px; font-family: var(--mono); font-size: 11.5px; color: var(--accent);
+  background: rgba(88, 166, 255, 0.08); border: 1px solid var(--border-soft);
+  border-radius: 5px; padding: 3px 6px; white-space: pre-wrap;
+}
+/* the same formula with this window's numbers substituted in, under the symbolic
+   form it instantiates — dimmed so the formula still reads first */
+.tooltip .t-subst { display: block; margin-top: 3px; color: var(--fg-muted); }
+.tooltip .t-result { margin-top: 5px; font-family: var(--mono); color: var(--fg-muted); }
+.tooltip .t-result b { color: var(--fg); font-weight: 700; }
+.tooltip .t-why { margin-top: 6px; color: var(--fg-muted); line-height: 1.45; }
+/* cursor affordance for a computed figure that reveals a descriptor on hover */
+.has-tip { cursor: help; }
+.tooltip .t-desc { color: var(--fg); margin-top: 5px; }
+.tooltip .t-sub { color: #7ee787; margin-top: 4px; }
+.tooltip .t-id { color: var(--fg-dim); margin-top: 4px; font-family: var(--mono); font-size: 11px; word-break: break-all; }
+.tooltip .t-hint { color: var(--fg-dim); margin-top: 5px; font-style: italic; }
+/* the plausibility flag: amber, and always paired with the producer's reason so
+   the operator can judge the lane rather than just distrust it */
+.tooltip .t-status-suspect { color: var(--suspect); }
+.tooltip .t-suspect { color: var(--suspect); margin-top: 5px; }
+.tooltip .t-suspect-why { color: var(--fg-muted); margin-top: 3px; line-height: 1.45; }
+.tooltip .t-hist { color: var(--fg-dim); margin-top: 6px; text-transform: uppercase; font-size: 10px; letter-spacing: 0.5px; }
+.tooltip .t-histrow { color: var(--fg-muted); font-family: var(--mono); font-size: 11px; margin-top: 2px; }
+.tooltip .t-histrow > span { color: var(--fg-dim); margin-right: 6px; }
+.tooltip .t-histrow .lead { color: var(--fg-dim); font-style: italic; }
+.tooltip .t-histrow.dim { color: var(--fg-dim); }
+/* the digest one-liner under a session row in a LIST of sessions (the project
+   hover): indented to the row it belongs to, clamped to one line so four
+   sessions stay a glance. Prose, not mono — it is a sentence, not a figure. */
+.tooltip .t-subdesc {
+  color: var(--fg-muted); font-size: 11px; line-height: 1.4;
+  margin: 1px 0 5px 12px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+
+/* ---------- popout (pinned subagent) ---------- */
+/* a six-bullet session card can outgrow the viewport, so the card caps its
+   height and scrolls its own body instead of running off the plot */
+.popout {
+  position: fixed; z-index: 70;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px 12px;
+  font-size: 13px;
+  max-width: 340px;
+  max-height: min(60vh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 10px 34px var(--shadow-2);
+}
+/* sticky rather than absolute so the close button survives that scroll; the
+   card background rides along so scrolled text never shows through it */
+.popout .po-close {
+  position: sticky; top: 0; float: right;
+  margin: 0 -4px 0 6px;
+  padding: 2px 7px; font-size: 12px;
+  background: var(--bg-elev-2); border: none; color: var(--fg-dim);
+}
+.popout .po-close:hover { color: var(--fg); }
+/* no padding-right to clear that button: a sticky float still sits in flow, so
+   .po-close already takes its own width plus 6px out of the head's line box.
+   Padding would also be the wrong tool — it shortens EVERY line of a head that
+   wraps, where the float shortens only the lines it actually intersects */
+/* ---------- lane context menu (right-click a session) ---------- */
+/* Above the popout: a right-click while a card is pinned must put the menu on
+   top of it, not behind it. */
+.ctxmenu {
+  position: fixed; z-index: 80;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px;
+  font-size: 12.5px;
+  min-width: 210px;
+  box-shadow: 0 10px 34px var(--shadow-2);
+}
+.ctxmenu .cm-head {
+  font-family: var(--mono); font-size: 11px; color: var(--fg-dim);
+  padding: 4px 8px 6px; border-bottom: 1px solid var(--border-soft);
+  margin-bottom: 4px; word-break: break-all;
+}
+.ctxmenu button {
+  display: block; width: 100%; text-align: left;
+  padding: 6px 8px; border: none; border-radius: 5px;
+  background: none; color: var(--fg); font-size: 12.5px; cursor: pointer;
+}
+.ctxmenu button:hover { background: var(--bg-elev); }
+.ctxmenu button:disabled { color: var(--fg-dim); cursor: default; background: none; }
+.ctxmenu button.cm-flag { color: var(--flag); }
+.ctxmenu .cm-note {
+  width: 100%; box-sizing: border-box; margin: 4px 0 2px;
+  padding: 5px 7px; font-size: 12px; font-family: inherit;
+  background: var(--bg); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 5px;
+}
+.ctxmenu .cm-status {
+  padding: 4px 8px; color: var(--fg-muted); font-size: 11.5px; line-height: 1.4;
+}
+.ctxmenu .cm-status b { color: var(--flag); font-weight: 700; }
+
+.popout .po-head { font-weight: 700; font-family: var(--mono); }
+/* the card's own headline: the same duration-over-clock pairing the glance
+   leads with, so the click reads as an expansion of what was hovered rather
+   than a different document */
+.popout .po-headline {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 14px;
+  margin-top: 4px; padding-bottom: 10px; border-bottom: 1px solid var(--border-soft);
+}
+.popout .po-dur { font-family: var(--mono); font-size: 17px; font-weight: 700; color: var(--fg); letter-spacing: -0.4px; }
+.popout .po-span { font-family: var(--mono); font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
+/* section rule: the card is a dossier with three or four parts, and an
+   uppercase micro-label is how the rest of the page (.box-label) names one */
+.popout .po-sec {
+  margin-top: 14px; margin-bottom: 8px;
+  font-size: 10px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--fg-dim);
+}
+/* the reading table: dim key, mono figure, one fact per row. Values line up on
+   their own column, so "what did this cost / how big did it get" is a scan down
+   one edge instead of a hunt through sentences. */
+.popout .po-figs { display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; align-items: baseline; }
+.popout .po-fig-k { color: var(--fg-dim); font-size: 11.5px; }
+.popout .po-fig-v { font-family: var(--mono); font-size: 12px; color: var(--fg-muted); }
+.popout .po-fig-v b { color: var(--fg); font-weight: 700; }
+/* a breakdown of the row above it — indented and quieter, so it reads as part
+   of that figure rather than as another one */
+.popout .po-fig-k.sub { padding-left: 10px; font-size: 11px; opacity: 0.85; }
+.popout .po-fig-v.sub { font-size: 11.5px; color: var(--fg-dim); }
+.popout .po-suspect { color: var(--suspect); margin-top: 10px; font-size: 12px; line-height: 1.4; }
+.popout .po-suspect-why { color: var(--fg-muted); margin-top: 3px; line-height: 1.45; font-size: 11.5px; }
+.popout .po-desc { color: var(--fg); margin-top: 10px; line-height: 1.45; }
+.popout .po-row { color: var(--fg-muted); margin-top: 6px; font-family: var(--mono); font-size: 12px; }
+.popout .po-row b { color: var(--fg); }
+.popout .po-id { color: var(--fg-dim); margin-top: 8px; font-family: var(--mono); font-size: 11px; word-break: break-all; }
+/* the archival session narrative (session-digest summary) — body copy, not mono */
+.popout .po-summary { color: var(--fg-muted); margin-top: 8px; line-height: 1.5; font-size: 12.5px; }
+/* the session's distinct tasks, listed above that narrative — same body-copy
+   voice as .po-summary, one clause per line */
+.popout .po-tasks {
+  color: var(--fg); margin: 8px 0 0; padding-left: 17px;
+  line-height: 1.45; font-size: 12.5px;
+}
+.popout .po-tasks li { margin-top: 4px; }
+.popout .po-tasks li:first-child { margin-top: 0; }
+.popout .po-tasks li::marker { color: var(--fg-dim); }
+
+/* ---------- date popover ----------
+   The page's own calendar, in the page's own language: mono numerals, an
+   ISO-first title (2026-08, the month's name trailing dim behind it), and the
+   selected day wearing exactly the green pill the view switcher's glider wears
+   — one vocabulary for "this is the thing you're looking at". The keyboard
+   cursor is the browser's own focus, moved cell to cell, so the ring is the
+   page's blue and assistive tech follows it for free.
+
+   Six fixed rows: paging months never resizes the panel, so the day under the
+   pointer stays under the pointer. */
+.cal {
+  position: fixed; z-index: 80;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 10px 8px;
+  box-shadow: 0 10px 34px var(--shadow-2);
+  font-family: var(--mono);
+  user-select: none;
+  transform-origin: top center;
+  animation: cal-in 0.16s cubic-bezier(0.26, 1.36, 0.44, 1);
+}
+@keyframes cal-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+.cal-head { display: flex; align-items: center; gap: 6px; }
+.cal-title {
+  flex: 1; display: flex; align-items: baseline; justify-content: center; gap: 7px;
+  font-size: 12.5px; font-weight: 700; color: var(--fg);
+}
+.cal-monthname {
+  font-weight: 400; font-size: 11px; color: var(--fg-dim);
+  text-transform: uppercase; letter-spacing: 0.7px;
+}
+.cal-page {
+  padding: 2px 8px; font-size: 14px; line-height: 1;
+  background: transparent; border-color: transparent; color: var(--fg-dim);
+}
+.cal-page:hover { color: var(--fg); border-color: var(--border-soft); }
+/* spent on the month today is in — there is no later month to page to */
+.cal-page:disabled { opacity: 0.3; cursor: default; }
+.cal-page:disabled:hover { color: var(--fg-dim); border-color: transparent; }
+
+.cal-dow, .cal-grid { display: grid; grid-template-columns: repeat(7, 30px); gap: 2px; }
+.cal-dow {
+  margin: 8px 0 4px;
+  font-size: 10px; text-transform: uppercase; letter-spacing: 0.8px;
+  color: var(--fg-muted); text-align: center;
+  border-bottom: 1px solid var(--border-soft); padding-bottom: 5px;
+}
+/* the weekend reads one step back — the workweek is what this dashboard is
+   about. Sunday-first, so the weekend is the two OUTER columns. */
+.cal-dow span:first-child,
+.cal-dow span:last-child { color: var(--fg-dim); }
+
+.cal-day {
+  position: relative;
+  height: 27px; padding: 0;
+  font-family: var(--mono); font-size: 12px;
+  background: transparent; border: 1px solid transparent; border-radius: 6px;
+  color: var(--fg);
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.cal-day:hover { background: var(--bg-elev); border-color: var(--border-soft); }
+/* three weights, in the order the eye should find them: days with activity
+   behind them read first, days that haven't happened yet step back one, and
+   days outside the month on display are there for orientation only. The two
+   quiet tiers are deliberately a full step apart — collapsing them would make
+   most of a mid-month grid look disabled. */
+.cal-day.future { color: var(--fg-muted); }
+.cal-day.out { color: var(--fg-dim); opacity: 0.5; }
+/* future cells are also `disabled` — the three weights above already say "not
+   now", so this only withdraws the affordances that promise a click, and
+   deliberately does NOT dim further: a mid-month grid is half future, and
+   greying that half would read as a broken calendar rather than a bounded one */
+.cal-day:disabled { cursor: default; }
+.cal-day:disabled:hover { background: transparent; border-color: transparent; }
+/* today: a dot under the numeral, the same mark whether or not it is selected */
+.cal-day.today::after {
+  content: ""; position: absolute; left: 50%; bottom: 3px;
+  width: 3px; height: 3px; margin-left: -1.5px; border-radius: 50%;
+  background: var(--fg-muted);
+}
+/* the selected day — the viewseg glider's exact pill, so "active" looks the
+   same everywhere on the page */
+.cal-day.sel {
+  background: rgba(63, 185, 80, 0.13);
+  border-color: rgba(63, 185, 80, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  color: var(--fg); font-weight: 700; opacity: 1;
+}
+.cal-day.sel.today::after { background: var(--c-working); }
+.cal-day:focus { outline: none; border-color: var(--accent); }
+.cal-day:focus-visible { outline: none; border-color: var(--accent); }
+
+.cal-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--border-soft);
+}
+.cal-today {
+  padding: 3px 9px; font-family: var(--mono); font-size: 10.5px;
+  text-transform: uppercase; letter-spacing: 0.7px;
+  background: transparent; color: var(--fg-muted); border-color: var(--border-soft);
+}
+.cal-today:hover { color: var(--fg); border-color: var(--fg-dim); }
+.cal-keys { display: flex; gap: 4px; }
+.cal-keys kbd {
+  font-family: var(--mono); font-size: 9.5px; color: var(--fg-dim);
+  border: 1px solid var(--border-soft); border-radius: 4px; padding: 1px 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cal { animation: none; }
+  .cal-day { transition: none; }
+}
+
+/* ---------- footer ---------- */
+.footer {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 7px 28px;
+  padding: 14px 18px 28px;
+  font-size: 11px;
+  border-top: 1px solid var(--border-soft);
+}
+.footer-item { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.footer .fk {
+  flex: none; min-width: 62px;
+  text-transform: uppercase; letter-spacing: 0.5px;
+  color: var(--fg-dim);
+}
+.footer .fv { color: var(--fg-muted); min-width: 0; }
+.footer code { font-family: var(--mono); color: var(--fg-muted); }
+
+/* ---------- the pending window ----------
+   Between committing to a day and its data arriving sits a ~1.5s provider
+   subprocess (the render itself is ~22ms). The page holds its frame through
+   that gap and states nothing it might have to take back: figures belonging to
+   the outgoing day fade out rather than sitting under the incoming day's date,
+   and the plot area carries ghost rows in place of the chart.
+
+   Everything here is opacity and transform only, so the whole pending state is
+   composited — it must not cost layout while the fetch is in flight. */
+
+/* Ghost blocks: structure without data. Every figure the pending window shows
+   is one of these — never a dimmed real number, which would still be a readable
+   claim about a day we have not fetched. The pulse is opacity only, so the whole
+   skeleton is composited and costs no layout while the fetch is in flight. */
+.skeleton .ghost,
+.ghost-text,
+.proj-row.ghost-row .ghost-fill {
+  fill: var(--border-soft);
+  background-color: var(--border-soft);
+  animation: ghost-pulse 1180ms ease-in-out infinite;
+  animation-delay: calc(var(--ghost-i, 0) * 90ms);
+}
+
+/* .ghost-text stands in for a line of type, so it has to carry its own box —
+   the elements it replaces (.th-val, .sk-name, .box-label) size themselves to
+   text that is no longer there. */
+.ghost-text {
+  display: block;
+  border-radius: 4px;
+  color: transparent;
+}
+.topline .th-val.ghost-text { height: 42px; margin-bottom: 2px; }
+.topline .th-key.ghost-text { height: 9px; margin-top: 11px; border-radius: 3px; }
+.status-key .sk .ghost-text,
+.card .ghost-text { height: 10px; }
+.card .card-ghost-line { margin-top: 11px; }
+.card .box-label.ghost-text { height: 9px; }
+
+/* The date must NOT be ghosted — it is the one thing on screen that is already
+   true about the window being fetched, and answering instantly is the whole
+   point of the exercise. */
+.window-pending .date-field { opacity: 1; }
+
+/* Figures fade in when they land, so a settle reads as an arrival rather than a
+   flash. The chart has the sweep for this; the numbers get the transition. */
+.topline, .boxes { transition: opacity 200ms ease-in; }
+
+@keyframes ghost-pulse {
+  0%, 100% { opacity: 0.30; }
+  50%      { opacity: 0.62; }
+}
+
+/* projects-view skeleton: the same row rhythm as a real ranking */
+.proj-row.ghost-row { pointer-events: none; }
+.proj-row.ghost-row .ghost-text { min-width: 84px; }
+.proj-row.ghost-row .proj-track { position: relative; }
+.proj-row.ghost-row .ghost-fill { display: block; height: 100%; border-radius: 3px; }
+
+/* A window that failed has an error banner above it; a shimmer still running
+   underneath would read as a request still in flight. */
+.timeline-section.window-failed .skeleton .ghost { animation: none; opacity: 0.3; }
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton .ghost,
+  .ghost-text,
+  .proj-row.ghost-row .ghost-fill { animation: none; opacity: 0.42; }
+  .topline, .boxes { transition: none; }
+}

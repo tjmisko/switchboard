@@ -84,22 +84,28 @@ async fn connection(
             .map(|(_, v)| *v)
             .unwrap_or_default()
     };
-    let bytes = if path == "/" {
-        return respond(
-            &mut stream,
-            "200 OK",
-            "text/html; charset=utf-8",
-            include_bytes!("../web/index.html"),
-            "",
-        )
-        .await;
+    let bytes = if let Some((kind, bytes)) = asset(path) {
+        return respond(&mut stream, "200 OK", kind, bytes, "").await;
     } else if path == "/api/live" {
         let view = views.borrow().clone();
         view.json().to_string().into_bytes()
     } else if path == "/api/settings" {
-        serde_json::json!({"timezone": chrono::Local::now().offset().to_string(), "poll_ms": 3000})
-            .to_string()
-            .into_bytes()
+        let settings = tokio::task::spawn_blocking(crate::config::dashboard_settings)
+            .await
+            .map_err(io::Error::other)?;
+        match settings {
+            Ok(settings) => settings.to_string().into_bytes(),
+            Err(error) => {
+                return respond(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    "text/plain",
+                    error.to_string().as_bytes(),
+                    "",
+                )
+                .await;
+            }
+        }
     } else if path.starts_with("/api/timeline?day=") {
         let Some(window) = Window::local(path.trim_start_matches("/api/timeline?day=")) else {
             return respond(
@@ -165,6 +171,49 @@ async fn connection(
         bytes
     };
     respond(&mut stream, "200 OK", "application/json", &bytes, &extra).await
+}
+
+fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
+    Some(match path.split('?').next()? {
+        "/" | "/index.html" => (
+            "text/html; charset=utf-8",
+            include_bytes!("../web/index.html"),
+        ),
+        "/states.html" => (
+            "text/html; charset=utf-8",
+            include_bytes!("../web/states.html"),
+        ),
+        "/style.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../web/style.css"),
+        ),
+        "/states.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../web/states.css"),
+        ),
+        "/app.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/app.js"),
+        ),
+        "/model.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/model.js"),
+        ),
+        "/backend.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/backend.js"),
+        ),
+        "/states.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/states.js"),
+        ),
+        "/states-model.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/states-model.js"),
+        ),
+        "/favicon.svg" => ("image/svg+xml", include_bytes!("../web/favicon.svg")),
+        _ => return None,
+    })
 }
 
 async fn respond(

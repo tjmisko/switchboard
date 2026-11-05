@@ -1,0 +1,165 @@
+"use strict";
+
+(function (root) {
+  const STATUS = ["", "working", "idle", "permission", "dormant", "suspended"];
+  const capabilities = { flags: false, summaries: false, memory: false, billing: false, plan: false };
+  const iso = (ms) => new Date(ms).toISOString();
+
+  function union(pairs) {
+    const out = [];
+    for (const [a, b] of pairs.filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0])) {
+      const last = out[out.length - 1];
+      if (last && last[1] >= a) last[1] = Math.max(last[1], b);
+      else out.push([a, b]);
+    }
+    return out;
+  }
+
+  function duration(pairs) { return pairs.reduce((sum, [a, b]) => sum + b - a, 0); }
+
+  function adaptSwitchboardTimeline(data, now = Date.now()) {
+    if (!data || data.v !== 1 || !Number.isFinite(data.t0)) return data;
+    const t0 = data.t0;
+    const limit = Math.max(t0, Math.min(now, data.window_end));
+    const endAt = (offset, length) => length == null ? limit : Math.min(t0 + offset + length, data.window_end);
+    const details = data.detail || {};
+    const byStatus = Object.fromEntries(STATUS.map((status) => [status, 0]));
+    const allWork = [];
+    let fanout = 0, perSession = 0;
+    const lanes = [];
+    for (const source of data.lanes || []) {
+      const start = t0 + source.start;
+      const end = source.end == null ? limit : Math.min(t0 + source.end, data.window_end);
+      if (end <= start) continue;
+      const detail = (details.sessions || {})[source.id] || {};
+      const intervals = [];
+      let offset = source.start;
+      const work = [];
+      for (const [length, code] of source.segments || []) {
+        const a = Math.max(start, t0 + offset);
+        const b = Math.min(end, endAt(offset, length));
+        const status = STATUS[code] || "";
+        if (b > a) {
+          intervals.push({ start: iso(a), end: iso(b), status });
+          byStatus[status] += (b - a) * 1e6;
+          if (status === "working") work.push([a, b]);
+        }
+        if (length != null) offset += length;
+      }
+      const subagents = [];
+      for (const child of source.children || []) {
+        const childDetail = (details.agents || {})[child.id] || {};
+        const activity = union((child.activity || []).map(([offset, length]) => [Math.max(t0, t0 + offset), endAt(offset, length)]));
+        const attention = (child.attention || []).map(([offset, length, reason]) => ({
+          start: iso(t0 + offset), end: iso(endAt(offset, length)), reason: reason === 1 ? "user_input" : "approval",
+        })).filter((span) => Date.parse(span.end) > Date.parse(span.start));
+        const openActivity = (child.activity || []).some((span) => span[1] == null);
+        const openAttention = (child.attention || []).find((span) => span[1] == null);
+        for (const [a, b] of activity) {
+          subagents.push({ tool_use_id: child.id, agent_type: child.type || childDetail.name || "subagent",
+            description: childDetail.description || "", start: iso(a), end: iso(b), attention,
+            runtime: openActivity ? "active" : "idle", lifecycle: openActivity ? "running" : "ended",
+            attention_state: openAttention ? (openAttention[2] === 1 ? "user_input" : "approval") : "none",
+            canonical_agent: source.agent === "codex", suspect: !!child.suspect });
+          if (!child.suspect) work.push([a, b]);
+        }
+      }
+      fanout += duration(work);
+      perSession += duration(union(work));
+      allWork.push(...work);
+      let names = [];
+      let nameOffset = source.start;
+      if (source.names) {
+        for (const [length, label] of source.names) {
+          const stop = Math.min(end, endAt(nameOffset, length));
+          if (stop > t0 + nameOffset) names.push({ label, start: iso(t0 + nameOffset), end: iso(stop) });
+          if (length != null) nameOffset += length;
+        }
+      } else if (detail.name) names = [{ label: detail.name, start: iso(start), end: iso(end) }];
+      const focus = (source.focus || []).map(([offset, length]) => ({ start: iso(t0 + offset), end: iso(endAt(offset, length)) }));
+      lanes.push({ ...source, session_id: source.id, start: iso(start), end: iso(end), intervals, names,
+        labels: detail.name ? [detail.name] : [], subagents, focus,
+        suspect_since: Number.isFinite(source.suspect_since) ? iso(t0 + source.suspect_since) : undefined,
+        model: (detail.usage || []).length === 1 ? detail.usage[0].model : undefined,
+        switchboard_usage: detail.usage || [], reported_cost_usd: reportedCost(detail.usage || []) });
+    }
+    const activity = (data.activity || []).map(([offset, length, state]) => ({
+      start: iso(t0 + offset), end: iso(endAt(offset, length)), state: state === 1 ? "active" : "idle",
+    }));
+    const from = lanes.length ? Math.min(...lanes.map((lane) => Date.parse(lane.start))) : t0;
+    const to = lanes.length ? Math.max(...lanes.map((lane) => Date.parse(lane.end))) : limit;
+    return { ...data, switchboard: true, lanes, activity, summary: {
+      from: iso(from), to: iso(Math.max(from + 1, to)), sessions: data.summary && data.summary.sessions || lanes.length,
+      by_status: byStatus, attention_union: duration(union(allWork)) * 1e6,
+      attention_per_session: perSession * 1e6, attention_fanout: fanout * 1e6,
+      suspect_lanes: (data.summary || {}).suspect_lanes || 0,
+      suspect_duration: ((data.summary || {}).suspect || 0) * 1e6,
+    } };
+  }
+
+  function reportedCost(reports) {
+    if (!reports.length || reports.some((report) => !Number.isFinite(report.cost_usd))) return null;
+    return reports.reduce((total, report) => total + report.cost_usd, 0);
+  }
+
+  function switchboardSessionSummary(data, lane) {
+    if (!data || !data.switchboard) return null;
+    const detail = ((data.detail || {}).sessions || {})[lane.session_id] || {};
+    return { name: detail.name || lane.project || lane.agent, switchboard_usage: detail.usage || [] };
+  }
+
+  function switchboardTokenTotals(summary) {
+    if (!summary || !summary.switchboard_usage || !summary.switchboard_usage.length) return null;
+    const out = { output: 0, billedInput: 0, cacheRead: 0, cacheCreation: 0, inputFresh: 0, models: [] };
+    for (const report of summary.switchboard_usage) {
+      const tokens = report.tokens || {};
+      const input = (tokens.input || 0) + (tokens.cache_read || 0) + (tokens.cache_create || 0);
+      out.output += tokens.output || 0; out.billedInput += input; out.cacheRead += tokens.cache_read || 0;
+      out.cacheCreation += tokens.cache_create || 0; out.inputFresh += tokens.input || 0;
+      out.models.push({ label: report.model, output: tokens.output || 0, billedInput: input });
+    }
+    return out;
+  }
+
+  const api = { adaptSwitchboardTimeline, switchboardSessionSummary, switchboardTokenTotals, reportedCost, switchboardCapabilities: capabilities };
+  if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
+  Object.assign(root, api);
+  const cache = new Map();
+  root.switchboardFetchTimeline = async function (url, options) {
+    const cached = cache.get(url);
+    const headers = new Headers(options && options.headers);
+    if (cached && cached.etag) headers.set("If-None-Match", cached.etag);
+    const response = await fetch(url, { ...options, headers });
+    if (!response.ok && response.status !== 304) return response;
+    const payload = response.status === 304 && cached ? cached.payload : await response.json();
+    cache.delete(url);
+    cache.set(url, { payload, etag: response.headers.get("ETag") || (cached && cached.etag) });
+    while (cache.size > 12) cache.delete(cache.keys().next().value);
+    return new Response(JSON.stringify(adaptSwitchboardTimeline(payload)), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  root.renderSwitchboardCostCard = function (data) {
+    const amount = data.totals && data.totals.cost_usd;
+    document.getElementById("card-cost").innerHTML = `<div class="card-label">cost</div><div class="headline-row"><div class="headline"><div class="hv">${Number.isFinite(amount) ? fmtUSD(amount) : "—"}</div><div class="hk">provider-reported</div></div></div>`;
+    document.getElementById("card-tokens").innerHTML = tokensBlockHTML(data.totals || {});
+    attachFormulaTips(document.getElementById("card-tokens"));
+  };
+
+  root.switchboardSessionPopoutHTML = function (data, lane) {
+    const summary = switchboardSessionSummary(data, lane);
+    const tokens = switchboardTokenTotals(summary);
+    const figures = [];
+    if (Number.isFinite(lane.reported_cost_usd)) figures.push(["Reported cost", fmtUSD(lane.reported_cost_usd)]);
+    if (tokens) {
+      figures.push(["Tokens", `${fmtTokens(tokens.output)} out · ${fmtTokens(tokens.billedInput)} in`]);
+      figures.push(["Cache", `${fmtTokens(tokens.cacheRead)} read · ${fmtTokens(tokens.cacheCreation)} written`]);
+      figures.push(["Fresh input", fmtTokens(tokens.inputFresh)]);
+      figures.push(["Models", tokens.models.map((m) => `${escapeHTML(m.label)} ${fmtTokens(m.output)} out`).join(" · ")]);
+    }
+    return `<div class="po-head">${escapeHTML(summary.name || "(unnamed)")}</div>`
+      + `<div class="po-headline"><span class="po-dur">${humanDurationMs(Date.parse(lane.end) - Date.parse(lane.start))}</span><span class="po-span">${fmtClock(lane.start)} → ${fmtClock(lane.end)}</span></div>`
+      + (figures.length ? poSection("figures") + figGridHTML(figures) : "")
+      + poSection("identity") + `<div class="po-id">${escapeHTML([providerLabel(lane.agent), lane.project, `pid ${lane.pid}`].filter(Boolean).join(" · "))}</div>`
+      + `<div class="po-id">${escapeHTML(lane.session_id)}</div>`;
+  };
+})(typeof globalThis !== "undefined" ? globalThis : this);
