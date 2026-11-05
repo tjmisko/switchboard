@@ -1,118 +1,357 @@
 use crate::{live::LiveView, process::ProcessKey, terminal};
 use serde_json::Value;
-use std::{collections::HashMap, io, path::Path, sync::Arc, time::Duration};
-use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, net::{UnixListener, UnixStream}, sync::{mpsc, oneshot, watch}};
+use std::{
+    collections::{HashMap, VecDeque},
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{UnixListener, UnixStream},
+    sync::{mpsc, oneshot, watch},
+};
 
 #[derive(Clone, Debug)]
 pub struct Route {
     pub pane: u64,
     pub window: u64,
     pub address: String,
+    pub socket: Option<PathBuf>,
 }
 
 pub fn join(panes: &Value, clients: &Value) -> HashMap<i32, Route> {
+    join_for_gui(panes, clients, None, None)
+}
+
+pub fn join_for_gui(
+    panes: &Value,
+    clients: &Value,
+    gui: Option<i64>,
+    socket: Option<&Path>,
+) -> HashMap<i32, Route> {
     let mut out = HashMap::new();
-    let (Some(panes), Some(clients)) = (panes.as_array(), clients.as_array()) else { return out; };
+    let (Some(panes), Some(clients)) = (panes.as_array(), clients.as_array()) else {
+        return out;
+    };
     for pane in panes {
-        let (Some(tty), Some(id), Some(window)) = (pane["tty_name"].as_str(), pane["pane_id"].as_u64(), pane["window_id"].as_u64()) else { continue; };
-        let Some(tty) = terminal::tty_number(tty) else { continue; };
-        let matches: Vec<_> = clients.iter().filter(|c| {
-            let Some(pid) = c["pid"].as_i64() else { return false; };
-            let marker = format!("[sbw:{pid}:{window}]");
-            c["mapped"] == true && (c["title"].as_str().is_some_and(|s| s.ends_with(&marker)) || c["xdgTag"].as_str() == Some(marker.as_str()))
-        }).collect();
-        if matches.len() == 1 {
-            if let Some(address) = matches[0]["address"].as_str() {
-                out.insert(tty, Route { pane: id, window, address: address.into() });
-            }
+        let (Some(tty), Some(id), Some(window)) = (
+            pane["tty_name"].as_str(),
+            pane["pane_id"].as_u64(),
+            pane["window_id"].as_u64(),
+        ) else {
+            continue;
+        };
+        let Some(tty) = terminal::tty_number(tty) else {
+            continue;
+        };
+        let matches: Vec<_> = clients
+            .iter()
+            .filter(|c| {
+                let Some(pid) = c["pid"].as_i64() else {
+                    return false;
+                };
+                let marker = format!("[sbw:{pid}:{window}]");
+                gui.is_none_or(|gui| pid == gui)
+                    && c["mapped"] == true
+                    && (c["title"].as_str().is_some_and(|s| s.ends_with(&marker))
+                        || c["xdgTag"].as_str() == Some(marker.as_str()))
+            })
+            .collect();
+        if matches.len() == 1
+            && let Some(address) = matches[0]["address"].as_str()
+        {
+            out.insert(
+                tty,
+                Route {
+                    pane: id,
+                    window,
+                    address: address.into(),
+                    socket: socket.map(Path::to_path_buf),
+                },
+            );
         }
     }
     out
 }
 
-async fn refresh() -> io::Result<HashMap<i32, Route>> {
-    let (panes, clients) = tokio::try_join!(terminal::panes(), terminal::command("hyprctl", &["-j", "clients"]))?;
-    let clients = serde_json::from_slice(&clients).map_err(io::Error::other)?;
-    tokio::task::spawn_blocking(move || join(&panes, &clients)).await.map_err(io::Error::other)
+struct Map {
+    sampled: Instant,
+    routes: HashMap<i32, Route>,
+    focused: Option<i32>,
+}
+
+async fn refresh() -> io::Result<Map> {
+    let sampled = Instant::now();
+    let clients = terminal::command("hyprctl", &["-j", "clients"]).await?;
+    let clients: Value = serde_json::from_slice(&clients).map_err(io::Error::other)?;
+    let base = std::env::var_os("WEZTERM_UNIX_SOCKET")
+        .map(PathBuf::from)
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .or_else(|| std::env::var_os("XDG_RUNTIME_DIR").map(|p| PathBuf::from(p).join("wezterm")));
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut pids = std::collections::HashSet::new();
+    for client in clients.as_array().into_iter().flatten() {
+        if !client["class"]
+            .as_str()
+            .is_some_and(|s| s.to_lowercase().contains("wezterm"))
+        {
+            continue;
+        }
+        let Some(pid) = client["pid"].as_i64() else {
+            continue;
+        };
+        if !pids.insert(pid) || pids.len() > 16 {
+            continue;
+        }
+        let socket = base
+            .as_ref()
+            .map(|base| base.join(format!("gui-sock-{pid}")));
+        tasks.spawn(async move {
+            terminal::panes_for(socket.as_deref())
+                .await
+                .map(|panes| (Some(pid), socket, panes))
+        });
+    }
+    let mut maps = Vec::new();
+    while let Some(result) = tasks.join_next().await {
+        if let Ok(Ok(map)) = result {
+            maps.push(map);
+        }
+    }
+    if maps.is_empty() {
+        maps.push((None, None, terminal::panes().await?));
+    }
+    tokio::task::spawn_blocking(move || {
+        let mut routes = HashMap::new();
+        let active = clients
+            .as_array()
+            .and_then(|cs| cs.iter().find(|c| c["focusHistoryID"] == 0))
+            .and_then(|c| c["address"].as_str());
+        let mut focused = None;
+        for (gui, socket, panes) in maps {
+            let joined = join_for_gui(&panes, &clients, gui, socket.as_deref());
+            let selected = joined
+                .iter()
+                .find(|(_, route)| {
+                    Some(route.address.as_str()) == active
+                        && panes.as_array().is_some_and(|ps| {
+                            ps.iter()
+                                .any(|p| p["pane_id"] == route.pane && p["is_active"] == true)
+                        })
+                })
+                .map(|(tty, _)| *tty);
+            if selected.is_some() {
+                focused = selected;
+            }
+            routes.extend(joined);
+        }
+        Map {
+            sampled,
+            routes,
+            focused,
+        }
+    })
+    .await
+    .map_err(io::Error::other)
 }
 
 pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> Option<ProcessKey> {
     let rows = &view.targets;
-    if rows.is_empty() { return None; }
+    if rows.is_empty() {
+        return None;
+    }
     let current = selected.and_then(|key| rows.iter().position(|t| t.key == key));
     let index = match command {
         "next" | "cycle" => current.map_or(0, |i| (i + 1) % rows.len()),
         "prev" => current.map_or(rows.len() - 1, |i| (i + rows.len() - 1) % rows.len()),
-        _ => return command.strip_prefix("focus ").and_then(|id| rows.iter().find(|t| {
-            id == format!("{}:{}", t.key.pid, t.key.starttime) || t.session.as_deref() == Some(id)
-        })).map(|t| t.key),
+        "attention" => {
+            return rows
+                .iter()
+                .find(|t| t.status == 3 && Some(t.key) != selected)
+                .or_else(|| rows.iter().find(|t| t.status == 3))
+                .map(|t| t.key);
+        }
+        _ => {
+            return command
+                .strip_prefix("focus ")
+                .and_then(|id| {
+                    rows.iter().find(|t| {
+                        id == format!("{}:{}", t.key.pid, t.key.starttime)
+                            || t.session.as_deref() == Some(id)
+                    })
+                })
+                .map(|t| t.key);
+        }
     };
     Some(rows[index].key)
 }
 
-async fn focus(key: ProcessKey, route: &Route) -> io::Result<()> {
-    let stat = procfs::process::Process::new(key.pid).and_then(|p| p.stat()).map_err(io::Error::other)?;
-    if stat.starttime != key.starttime || key.boot != crate::process::boot_id() { return Err(io::Error::other("process lifetime ended")); }
-    terminal::command("wezterm", &["cli", "--no-auto-start", "activate-pane", "--pane-id", &route.pane.to_string()]).await?;
-    terminal::command("hyprctl", &["dispatch", "focuswindow", &format!("address:{}", route.address)]).await?;
-    let panes = terminal::panes().await?;
-    let active = panes.as_array().is_some_and(|ps| ps.iter().any(|p| p["pane_id"] == route.pane && p["window_id"] == route.window && p["is_active"] == true));
-    let window: Value = serde_json::from_slice(&terminal::command("hyprctl", &["-j", "activewindow"]).await?).map_err(io::Error::other)?;
-    if !active || window["address"].as_str() != Some(&route.address) { return Err(io::Error::other("focus verification failed")); }
-    Ok(())
+async fn focus(
+    key: ProcessKey,
+    tty: i32,
+    route: &Route,
+    received: Instant,
+) -> io::Result<(u128, u128)> {
+    let stat = procfs::process::Process::new(key.pid)
+        .and_then(|p| p.stat())
+        .map_err(io::Error::other)?;
+    if stat.starttime != key.starttime
+        || stat.tty_nr != tty
+        || key.boot != crate::process::boot_id()
+    {
+        return Err(io::Error::other("process lifetime ended"));
+    }
+    terminal::wezterm(
+        route.socket.as_deref(),
+        &["activate-pane", "--pane-id", &route.pane.to_string()],
+    )
+    .await?;
+    crate::wm::focus(&route.address).await?;
+    let dispatched = received.elapsed().as_micros();
+    let panes = terminal::panes_for(route.socket.as_deref()).await?;
+    let active = panes.as_array().is_some_and(|ps| {
+        ps.iter().any(|p| {
+            p["pane_id"] == route.pane && p["window_id"] == route.window && p["is_active"] == true
+        })
+    });
+    let window: Value =
+        serde_json::from_slice(&terminal::command("hyprctl", &["-j", "activewindow"]).await?)
+            .map_err(io::Error::other)?;
+    if !active || window["address"].as_str() != Some(&route.address) {
+        return Err(io::Error::other("focus verification failed"));
+    }
+    Ok((dispatched, received.elapsed().as_micros()))
 }
 
-struct Request { text: String, reply: oneshot::Sender<String> }
+struct Request {
+    text: String,
+    reply: oneshot::Sender<String>,
+    received: Instant,
+}
 
 pub async fn serve(listener: UnixListener, mut views: watch::Receiver<Arc<LiveView>>) {
     let (tx, mut rx) = mpsc::channel::<Request>(256);
     tokio::spawn(async move {
         loop {
-            let Ok((stream, _)) = listener.accept().await else { return; };
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
             let tx = tx.clone();
             tokio::spawn(async move {
                 let (reader, mut writer) = stream.into_split();
                 let mut line = String::new();
                 let mut reader = BufReader::new(reader.take(1024));
-                if !matches!(tokio::time::timeout(Duration::from_secs(2), reader.read_line(&mut line)).await, Ok(Ok(1..))) { return; }
+                if !matches!(
+                    tokio::time::timeout(Duration::from_secs(2), reader.read_line(&mut line)).await,
+                    Ok(Ok(1..))
+                ) {
+                    return;
+                }
                 let (reply, response) = oneshot::channel();
-                if tx.send(Request { text: line.trim().into(), reply }).await.is_err() { return; }
-                if let Ok(result) = response.await { let _ = writer.write_all(result.as_bytes()).await; }
+                if tx
+                    .send(Request {
+                        text: line.trim().into(),
+                        reply,
+                        received: Instant::now(),
+                    })
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                if let Ok(result) = response.await {
+                    let _ = writer.write_all(result.as_bytes()).await;
+                }
             });
         }
     });
-    let (maps_tx, mut maps_rx) = watch::channel(Arc::new(HashMap::new()));
+    let (maps_tx, mut maps_rx) = watch::channel(Arc::new(Map {
+        sampled: Instant::now(),
+        routes: HashMap::new(),
+        focused: None,
+    }));
     tokio::spawn(async move {
         loop {
-            if let Ok(map) = refresh().await { maps_tx.send_replace(Arc::new(map)); }
+            if let Ok(map) = refresh().await {
+                maps_tx.send_replace(Arc::new(map));
+            }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
     });
     let mut map = maps_rx.borrow().clone();
-    let mut view = views.borrow_and_update().clone();
     let mut selected = None;
+    let mut samples = VecDeque::new();
+    let mut failures = 0u64;
+    let mut max_queue = 0;
+    let mut attention_only = false;
+    let mut last_completed = Instant::now();
     loop {
         tokio::select! {
-            Ok(()) = views.changed() => { view = views.borrow_and_update().clone(); },
-            Ok(()) = maps_rx.changed() => { map = maps_rx.borrow_and_update().clone(); },
+            Ok(()) = maps_rx.changed() => {
+                map = maps_rx.borrow_and_update().clone();
+                if map.sampled > last_completed {
+                    selected = map.focused.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
+                }
+            },
             Some(req) = rx.recv() => {
+                let view = views.borrow_and_update().clone();
+                max_queue = max_queue.max(rx.len());
+                if req.text == "metrics" {
+                    let received = crate::collector::RECEIVED.load(std::sync::atomic::Ordering::Relaxed);
+                    let dropped = crate::collector::DROPPED.load(std::sync::atomic::Ordering::Relaxed);
+                    let malformed = crate::collector::MALFORMED.load(std::sync::atomic::Ordering::Relaxed);
+                    let _ = req.reply.send(format!("{}\n", serde_json::json!({"samples": samples, "failures": failures,
+                        "max_queue": max_queue, "route_count": map.routes.len(),
+                        "routes": map.routes.iter().map(|(tty,r)| serde_json::json!({"tty": tty, "pane": r.pane, "window": r.window, "address": r.address})).collect::<Vec<_>>(),
+                        "received": received, "dropped": dropped, "malformed": malformed})));
+                    continue;
+                }
+                if req.text == "mode all" || req.text == "mode attention" {
+                    attention_only = req.text == "mode attention";
+                    let _ = req.reply.send("ok\n".into());
+                    continue;
+                }
                 if req.text == "list" {
                     let _ = req.reply.send(format!("{}\n", view.json()));
                     continue;
                 }
-                let Some(key) = choose(&view, selected, &req.text) else {
+                if req.text == "bar" {
+                    let attention = view.targets.iter().filter(|t| t.status == 3).count();
+                    let working = view.targets.iter().filter(|t| t.status == 1).count();
+                    let _ = req.reply.send(format!("{}\n", serde_json::json!({
+                        "text": format!("{} agents · {} working · {} attention", view.targets.len(), working, attention),
+                        "class": if attention > 0 { "attention" } else { "normal" },
+                        "tooltip": view.targets.iter().map(|t| format!("{} · {}", t.title, t.project)).collect::<Vec<_>>().join("\n")
+                    })));
+                    continue;
+                }
+                let filtered;
+                let candidates = if attention_only && matches!(req.text.as_str(), "next" | "prev" | "cycle") {
+                    filtered = LiveView { version: view.version, generated_at: view.generated_at,
+                        omitted: view.omitted,
+                        targets: view.targets.iter().filter(|t| t.status == 3).cloned().collect() };
+                    &filtered
+                } else { &view };
+                let Some(key) = choose(candidates, selected, &req.text) else {
                     let _ = req.reply.send("error: target unavailable or unknown command\n".into()); continue;
                 };
                 selected = Some(key);
                 let tty = view.targets.iter().find(|t| t.key == key).unwrap().tty;
-                if !map.contains_key(&tty) {
-                    if let Ok(new) = refresh().await { map = Arc::new(new); }
-                }
-                let result = match map.get(&tty) {
-                    Some(route) => focus(key, route).await,
+                let result = match map.routes.get(&tty).filter(|_| map.sampled.elapsed() < Duration::from_secs(5)) {
+                    Some(route) => focus(key, tty, route, req.received).await,
                     None => Err(io::Error::other("terminal/window route unavailable")),
                 };
-                let _ = req.reply.send(match result { Ok(()) => "ok\n".into(), Err(e) => format!("error: {e}\n") });
+                last_completed = Instant::now();
+                let _ = req.reply.send(match result {
+                    Ok((dispatch_us, verified_us)) => {
+                        if samples.len() == 128 { samples.pop_front(); }
+                        samples.push_back(serde_json::json!({"dispatch_us": dispatch_us, "verified_us": verified_us, "pid": key.pid}));
+                        "ok\n".into()
+                    },
+                    Err(e) => { failures += 1; format!("error: {e}\n") }
+                });
             }
         }
     }
@@ -123,6 +362,10 @@ pub async fn client(path: &Path, command: &str) -> io::Result<String> {
     let mut stream = UnixStream::connect(path).await?;
     stream.write_all(format!("{command}\n").as_bytes()).await?;
     let mut response = String::new();
-    tokio::time::timeout(Duration::from_secs(10), stream.read_to_string(&mut response)).await??;
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        stream.read_to_string(&mut response),
+    )
+    .await??;
     Ok(response)
 }

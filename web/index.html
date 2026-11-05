@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>switchboard</title>
+<style>
+:root{color-scheme:dark;font:15px system-ui;background:#11131b;color:#d9deee}body{max-width:1200px;margin:48px auto;padding:0 24px}header{display:flex;align-items:center;gap:24px}h1{font-size:24px;letter-spacing:-1px}input{background:#242838;color:inherit;border:1px solid #414960;border-radius:6px;padding:8px}#health{margin-left:auto;color:#a2acc8}.legend{display:flex;gap:18px;margin:24px 0;color:#a2acc8;font-size:13px}.legend span:before{content:'●';color:var(--c);padding-right:6px}.lane{display:grid;grid-template-columns:220px 1fr;align-items:center;padding:16px 0;border-top:1px solid #2d3244}.label{min-width:0;padding-right:16px}.label strong,.label small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.label small{color:#a2acc8;margin-top:4px}.track{height:28px;position:relative;background:#1c2030;border-radius:4px;overflow:hidden}.segment{position:absolute;height:100%;min-width:1px;opacity:.9}.axis{display:flex;justify-content:space-between;margin-left:220px;color:#7e89a8;font-size:12px}.empty{padding:60px 0;color:#a2acc8}footer{color:#7e89a8;font-size:13px;margin-top:28px}#totals{margin:16px 0;color:#a2acc8}@media(max-width:650px){body{margin:24px auto}.lane{grid-template-columns:130px 1fr}.axis{margin-left:130px}header{flex-wrap:wrap}.legend{flex-wrap:wrap}}
+</style>
+<header><h1>switchboard</h1><input type="date" id="day" aria-label="Timeline day"><span id="health">Connecting…</span></header>
+<div class="legend"><span style="--c:#67718c">Unknown</span><span style="--c:#8cbbf3">Working</span><span style="--c:#69c8ac">Idle</span><span style="--c:#ef8a79">Attention</span><span style="--c:#c0a0ea">Delegating</span></div>
+<div id="totals"></div><div class="axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div><main id="lanes"></main>
+<footer>Navigation: switchboard next · switchboard prev · switchboard attention</footer>
+<script>
+const colors=['#67718c','#8cbbf3','#69c8ac','#ef8a79','#c0a0ea','#737789'];
+const names=['Unknown','Working','Idle','Attention','Delegating','Suspended'];
+const day=document.querySelector('#day'), health=document.querySelector('#health');
+const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
+day.value=today();let data=null,etag='',request=0;
+function render(){
+ if(!data)return; const root=document.querySelector('#lanes');root.replaceChildren();
+ const width=data.window_end-data.t0,now=Math.min(Date.now(),data.window_end)-data.t0;
+ for(const lane of data.lanes){
+  const row=document.createElement('div');row.className='lane';
+  const label=document.createElement('div');label.className='label';
+  const title=document.createElement('strong');title.textContent=data.detail.sessions[lane.id]?.name||lane.agent;
+  const subtitle=document.createElement('small');subtitle.textContent=[lane.agent,lane.project,`pid ${lane.pid}`].filter(Boolean).join(' · ');
+  label.append(title,subtitle);const track=document.createElement('div');track.className='track';let offset=lane.start;
+  for(const [duration,status] of lane.segments){
+   const end=duration===null?now:offset+duration;
+   const block=document.createElement('div');block.className='segment';block.style.background=colors[status];
+   block.style.left=`${100*offset/width}%`;block.style.width=`${100*Math.max(0,end-offset)/width}%`;
+   block.title=`${names[status]} · ${new Date(data.t0+offset).toLocaleTimeString()} – ${duration===null?'ongoing':new Date(data.t0+end).toLocaleTimeString()}`;
+   track.append(block);offset=end;
+  }
+  row.append(label,track);root.append(row);
+  for(const child of lane.children){
+   const row=document.createElement('div');row.className='lane';row.style.padding='8px 0';
+   const label=document.createElement('small');label.textContent='↳ '+(child.type||child.id);label.style.color='#a2acc8';
+   const track=document.createElement('div');track.className='track';track.style.height='14px';
+   for(const [offset,duration,reason] of [...child.activity,...child.attention]){
+    const block=document.createElement('div');block.className='segment';
+    block.style.background=reason===undefined?colors[1]:colors[3];block.style.left=`${100*offset/width}%`;
+    block.style.width=`${100*Math.max(0,(duration===null?now-offset:duration))/width}%`;track.append(block);
+   }
+   row.append(label,track);root.append(row);
+  }
+ }
+ if(!data.lanes.length){const empty=document.createElement('p');empty.className='empty';empty.textContent='No sessions recorded for this day.';root.append(empty)}
+ document.querySelector('#totals').textContent=`${data.summary.sessions} sessions · ${data.totals.tok_in.toLocaleString()} input · ${data.totals.tok_out.toLocaleString()} output · ${data.totals.tok_cache_read.toLocaleString()} cache read tokens`;
+}
+async function poll(){
+ const serial=++request,selected=day.value;
+ try{const res=await fetch(`/api/timeline?day=${encodeURIComponent(selected)}`,{headers:etag?{'If-None-Match':etag}:{}});
+  if(serial!==request||selected!==day.value)return;
+  if(res.status!==304){if(!res.ok)throw Error(`HTTP ${res.status}`);data=await res.json();etag=res.headers.get('etag')||''}
+  health.textContent='Connected';render();
+ }catch(e){health.textContent=`Unavailable: ${e.message}`}
+}
+day.onchange=()=>{etag='';data=null;poll()};poll();setInterval(poll,3000);setInterval(render,1000);
+</script>
+</html>

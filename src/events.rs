@@ -8,7 +8,10 @@ pub struct Event {
 
 impl Event {
     pub fn now(kind: EventKind) -> Self {
-        Self { at: chrono::Utc::now().timestamp_millis(), kind }
+        Self {
+            at: chrono::Utc::now().timestamp_millis(),
+            kind,
+        }
     }
 }
 
@@ -19,6 +22,30 @@ pub enum EventKind {
     SessionStart { key: ProcessKey, session: String },
     Hook(Hook),
     Tick,
+    ChildObserved(ChildObservation),
+    Usage(Usage),
+}
+
+#[derive(Debug, Clone)]
+pub struct ChildObservation {
+    pub key: ProcessKey,
+    pub session: String,
+    pub id: String,
+    pub label: String,
+    pub start: i64,
+    pub last_activity: i64,
+    pub end: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Usage {
+    pub at: i64,
+    pub key: ProcessKey,
+    pub session: String,
+    pub message: String,
+    pub model: String,
+    pub tokens: [u64; 4],
+    pub cost_micros: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +57,7 @@ pub enum Action {
     RunFailed,
     AttentionRaise,
     AttentionClear,
+    Rescan,
 }
 
 #[derive(Debug, Clone)]

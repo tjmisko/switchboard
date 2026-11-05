@@ -1,4 +1,4 @@
-use crate::events::{Action, Hook};
+use crate::events::{Action, ChildObservation, Hook};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -17,56 +17,299 @@ pub struct Spans {
     edges: HashMap<(String, bool, Option<String>), (i64, bool)>,
     stopped: HashMap<String, i64>,
     pub idle: bool,
+    pub idle_since: Option<i64>,
+    pub settled: Vec<StatusSpan>,
+    pub hot: Vec<StatusSpan>,
+    pub children: HashMap<String, Child>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Child {
+    pub label: String,
+    pub last_activity: i64,
+    pub placeholder: bool,
+    pub ended: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusSpan {
+    pub start: i64,
+    pub end: Option<i64>,
+    pub status: u8,
 }
 
 impl Spans {
     pub fn status(&self) -> u8 {
-        if self.attention.iter().any(|s| s.end.is_none()) { 3 }
-        else if self.activity.iter().any(|s| s.end.is_none()) { 1 }
-        else if self.idle { 2 }
-        else { 0 }
+        if self.attention.iter().any(|s| s.end.is_none()) {
+            3
+        } else if self
+            .activity
+            .iter()
+            .any(|s| s.end.is_none() && s.writer.is_empty())
+        {
+            1
+        } else if self.activity.iter().any(|s| s.end.is_none()) {
+            4
+        } else if self.idle {
+            2
+        } else {
+            0
+        }
     }
 
     pub fn close(&mut self, at: i64) {
         for span in self.activity.iter_mut().chain(self.attention.iter_mut()) {
-            if span.end.is_none() { span.end = Some(at.max(span.start)); changed = true; }
+            if span.end.is_none() {
+                span.end = Some(at.max(span.start));
+            }
         }
     }
 
     pub fn apply(&mut self, hook: &Hook, at: i64) -> bool {
+        if !hook.writer.is_empty() && !self.children.contains_key(&hook.writer) {
+            if hook.action != Action::AttentionRaise || self.children.len() >= 128 {
+                return false;
+            }
+            self.children.insert(
+                hook.writer.clone(),
+                Child {
+                    label: String::new(),
+                    last_activity: at,
+                    placeholder: true,
+                    ended: false,
+                },
+            );
+        }
         let attention = matches!(hook.action, Action::AttentionRaise | Action::AttentionClear);
         let key = (hook.writer.clone(), attention, hook.correlation.clone());
-        let closing = matches!(hook.action, Action::RunEnd | Action::RunFailed | Action::AttentionClear);
-        if self.edges.get(&key).is_some_and(|(last, closed)| at < *last || (at == *last && *closed)) { return false; }
-        if !closing && self.stopped.get(&hook.writer).is_some_and(|last| at <= *last) { return false; }
+        let closing = matches!(
+            hook.action,
+            Action::RunEnd | Action::RunFailed | Action::AttentionClear
+        );
+        if self
+            .edges
+            .get(&key)
+            .is_some_and(|(last, closed)| at < *last || (at == *last && *closed))
+        {
+            return false;
+        }
+        if !closing
+            && self
+                .stopped
+                .get(&hook.writer)
+                .is_some_and(|last| at <= *last)
+        {
+            return false;
+        }
         let mut changed = false;
-        let spans = if attention { &mut self.attention } else { &mut self.activity };
+        let spans = if attention {
+            &mut self.attention
+        } else {
+            &mut self.activity
+        };
         match hook.action {
             Action::RunStart | Action::AttentionRaise => {
-                if !spans.iter().any(|s| s.end.is_none() && s.writer == hook.writer && s.correlation == hook.correlation) {
+                if !spans.iter().any(|s| {
+                    s.end.is_none() && s.writer == hook.writer && s.correlation == hook.correlation
+                }) {
                     changed = true;
-                    spans.push(Span { start: at, end: None, writer: hook.writer.clone(), correlation: hook.correlation.clone(), user_input: hook.user_input });
+                    spans.push(Span {
+                        start: at,
+                        end: None,
+                        writer: hook.writer.clone(),
+                        correlation: hook.correlation.clone(),
+                        user_input: hook.user_input,
+                    });
                 }
             }
             Action::RunEnd | Action::RunFailed => {
-                for span in spans.iter_mut().filter(|s| s.writer == hook.writer && s.end.is_none()) {
-                    if hook.correlation.is_none() || span.correlation == hook.correlation { span.end = Some(at.max(span.start)); changed = true; }
+                for span in spans
+                    .iter_mut()
+                    .filter(|s| s.writer == hook.writer && s.end.is_none())
+                {
+                    if hook.correlation.is_none() || span.correlation == hook.correlation {
+                        span.end = Some(at.max(span.start));
+                        changed = true;
+                    }
                 }
-                for span in self.attention.iter_mut().filter(|s| s.writer == hook.writer && s.end.is_none()) {
-                    if span.start <= at && (hook.correlation.is_none() || span.correlation == hook.correlation) { span.end = Some(at); changed = true; }
+                for span in self
+                    .attention
+                    .iter_mut()
+                    .filter(|s| s.writer == hook.writer && s.end.is_none())
+                {
+                    if span.start <= at
+                        && (hook.correlation.is_none() || span.correlation == hook.correlation)
+                    {
+                        span.end = Some(at);
+                        changed = true;
+                    }
                 }
-                changed |= !self.idle;
-                self.idle = true;
-                if hook.correlation.is_none() { self.stopped.insert(hook.writer.clone(), at); }
+                if hook.writer.is_empty() {
+                    changed |= !self.idle;
+                    self.idle = true;
+                    self.idle_since = Some(self.idle_since.map_or(at, |old| old.min(at)));
+                }
+                if hook.correlation.is_none() {
+                    self.stopped.insert(hook.writer.clone(), at);
+                }
             }
             Action::AttentionClear => {
-                for span in spans.iter_mut().filter(|s| s.writer == hook.writer && s.end.is_none()) {
-                    if hook.correlation.is_some() && span.correlation == hook.correlation { span.end = Some(at.max(span.start)); changed = true; }
+                for span in spans
+                    .iter_mut()
+                    .filter(|s| s.writer == hook.writer && s.end.is_none())
+                {
+                    if hook.correlation.is_some() && span.correlation == hook.correlation {
+                        span.end = Some(at.max(span.start));
+                        changed = true;
+                    }
                 }
             }
             _ => return false,
         }
         self.edges.insert(key, (at, closing));
         changed
+    }
+
+    pub fn observe(&mut self, record: ChildObservation) -> bool {
+        if self.children.len() >= 128 && !self.children.contains_key(&record.id) {
+            return false;
+        }
+        let old = self.children.get(&record.id);
+        if old.is_some_and(|c| {
+            !c.placeholder
+                && c.last_activity == record.last_activity
+                && c.label == record.label
+                && c.ended == record.end.is_some()
+        }) {
+            return false;
+        }
+        let reopen = old.is_none_or(|c| c.placeholder || record.last_activity > c.last_activity);
+        self.children.insert(
+            record.id.clone(),
+            Child {
+                label: record.label,
+                last_activity: record.last_activity,
+                placeholder: false,
+                ended: record.end.is_some(),
+            },
+        );
+        let span = self
+            .activity
+            .iter_mut()
+            .find(|s| s.writer == record.id && s.correlation.as_deref() == Some("artifact"));
+        if let Some(span) = span {
+            span.start = span.start.min(record.start);
+            if record.end.is_some() || reopen {
+                span.end = record.end;
+            }
+        } else {
+            self.activity.push(Span {
+                start: record.start,
+                end: record.end,
+                writer: record.id.clone(),
+                correlation: Some("artifact".into()),
+                user_input: false,
+            });
+        }
+        if let Some(end) = record.end {
+            for span in self
+                .attention
+                .iter_mut()
+                .filter(|s| s.writer == record.id && s.end.is_none())
+            {
+                span.end = Some(end.max(span.start));
+            }
+        }
+        true
+    }
+
+    pub fn expire(&mut self, at: i64) -> bool {
+        let mut changed = false;
+        for (id, child) in &self.children {
+            let stop = child.last_activity.saturating_add(120_000);
+            if at < stop {
+                continue;
+            }
+            for span in self
+                .activity
+                .iter_mut()
+                .filter(|s| &s.writer == id && s.end.is_none())
+            {
+                span.end = Some(stop.max(span.start));
+                changed = true;
+            }
+            if child.placeholder {
+                for span in self
+                    .attention
+                    .iter_mut()
+                    .filter(|s| &s.writer == id && s.end.is_none())
+                {
+                    span.end = Some(stop.max(span.start));
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    pub fn project(&mut self, start: i64, end: Option<i64>, horizon: i64) {
+        let mut points = vec![start];
+        if let Some(end) = end {
+            points.push(end);
+        }
+        if let Some(at) = self.idle_since {
+            points.push(at.max(start));
+        }
+        for span in self.activity.iter().chain(&self.attention) {
+            points.push(span.start.max(start));
+            if let Some(at) = span.end {
+                points.push(at.max(start));
+            }
+        }
+        points.sort_unstable();
+        points.dedup();
+        points.retain(|at| end.is_none_or(|end| *at <= end));
+        let mut runs: Vec<StatusSpan> = Vec::new();
+        for (i, at) in points.iter().copied().enumerate() {
+            if end == Some(at) {
+                break;
+            }
+            let contains = |s: &&Span| s.start <= at && s.end.is_none_or(|end| end > at);
+            let status = if self.attention.iter().any(|s| contains(&s)) {
+                3
+            } else if self
+                .activity
+                .iter()
+                .filter(contains)
+                .any(|s| s.writer.is_empty())
+            {
+                1
+            } else if self.activity.iter().any(|s| contains(&s)) {
+                4
+            } else if self.idle_since.is_some_and(|idle| idle <= at) {
+                2
+            } else {
+                0
+            };
+            let stop = points.get(i + 1).copied().or(end);
+            if let Some(last) = runs.last_mut().filter(|s| s.status == status) {
+                last.end = stop;
+            } else {
+                runs.push(StatusSpan {
+                    start: at,
+                    end: stop,
+                    status,
+                });
+            }
+        }
+        self.settled.clear();
+        self.hot.clear();
+        for run in runs {
+            if run.end.is_some_and(|end| end <= horizon) {
+                self.settled.push(run);
+            } else {
+                self.hot.push(run);
+            }
+        }
     }
 }

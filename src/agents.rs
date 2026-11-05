@@ -10,19 +10,28 @@ pub struct Agent {
     pub session: Option<String>,
     pub spans: crate::spans::Spans,
     pub previous: Vec<(String, crate::spans::Spans)>,
+    pub session_started_at: i64,
+    pub session_bound_at: i64,
 }
 
 impl Agent {
     pub fn new(process: Process, at: i64) -> Self {
         Self {
             title: process.harness.process_name().to_string(),
-            project: process.cwd.as_ref().and_then(|p| p.file_name()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+            project: process
+                .cwd
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             process,
             observed_at: at,
             ended_at: None,
             session: None,
             spans: Default::default(),
             previous: Vec::new(),
+            session_started_at: at,
+            session_bound_at: at,
         }
     }
 

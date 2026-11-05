@@ -1,0 +1,74 @@
+use switchboard::{
+    Harness, Process, Switchboard,
+    events::{Action, Event, EventKind, Hook},
+    view::{History, Window, envelope},
+};
+
+#[test]
+fn maintained_projection_clips_midnight_and_preserves_open_tails() {
+    let mut board = Switchboard::new();
+    let p = Process {
+        pid: 42,
+        ppid: 1,
+        tty: 1,
+        harness: Harness::Claude,
+        cwd: None,
+        state: procfs::process::ProcState::Sleeping,
+        starttime: 1,
+        boot: 1,
+    };
+    let key = p.process_key();
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(p),
+    });
+    let event = |at, action| Event {
+        at,
+        kind: EventKind::Hook(Hook {
+            key: Some(key),
+            session: "s".into(),
+            writer: "".into(),
+            correlation: None,
+            action,
+            user_input: false,
+            label: None,
+        }),
+    };
+    board.apply(event(10, Action::RunStart));
+    board.apply(event(20, Action::RunEnd));
+    board.apply(Event {
+        at: 200_000,
+        kind: EventKind::Tick,
+    });
+    let spans = &board.agents().next().unwrap().spans;
+    assert_eq!(spans.settled.len(), 2);
+    assert_eq!(spans.hot.len(), 1);
+    let window = Window {
+        day: "test".into(),
+        start: 15,
+        end: 30,
+    };
+    let data = envelope(
+        History {
+            version: 1,
+            generated_at: 20,
+            agents: board.agents().cloned().collect(),
+            usage: Vec::new(),
+        },
+        &window,
+    );
+    assert_eq!(data["lanes"][0]["start"], 0);
+    assert_eq!(
+        data["lanes"][0]["segments"],
+        serde_json::json!([[5, 1], [null, 2]])
+    );
+    assert_eq!(data["summary"]["by_status"]["1"], 5);
+    assert!(data["totals"]["cost_usd"].is_null());
+}
+
+#[test]
+fn local_windows_reject_bad_dates() {
+    assert!(Window::local("2026-11-05").is_some());
+    assert!(Window::local("2026-02-30").is_none());
+    assert!(Window::local("2026-11-05&other=1").is_none());
+}

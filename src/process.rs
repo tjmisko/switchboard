@@ -1,5 +1,5 @@
-use crate::events::{Event, EventKind};
 use crate::Harness;
+use crate::events::{Event, EventKind};
 use procfs::process::ProcState;
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::collections::HashSet;
@@ -47,19 +47,54 @@ pub struct ProcessKey {
 pub fn boot_id() -> u128 {
     static BOOT: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
     *BOOT.get_or_init(|| {
-        let value = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").expect("read boot identity");
+        let value =
+            std::fs::read_to_string("/proc/sys/kernel/random/boot_id").expect("read boot identity");
         u128::from_str_radix(&value.trim().replace('-', ""), 16).expect("parse boot identity")
     })
 }
 
 pub fn key_for_pid(pid: i32) -> Option<ProcessKey> {
-    Some(ProcessKey { pid, starttime: read_starttime(pid)?, boot: boot_id() })
+    Some(ProcessKey {
+        pid,
+        starttime: read_starttime(pid)?,
+        boot: boot_id(),
+    })
+}
+
+pub fn snapshot(key: ProcessKey) -> Option<Process> {
+    if key.boot != boot_id() {
+        return None;
+    }
+    let p = procfs::process::Process::new(key.pid).ok()?;
+    let stat = p.stat().ok()?;
+    if stat.starttime != key.starttime || stat.tty_nr == 0 {
+        return None;
+    }
+    let state = stat.state().ok()?;
+    if matches!(state, ProcState::Dead | ProcState::Zombie) {
+        return None;
+    }
+    Some(Process {
+        pid: key.pid,
+        starttime: key.starttime,
+        boot: key.boot,
+        ppid: stat.ppid,
+        tty: stat.tty_nr,
+        harness: Harness::from_str(&stat.comm).ok()?,
+        cwd: p.cwd().ok(),
+        state,
+    })
 }
 
 pub fn definitely_dead(key: ProcessKey) -> bool {
-    if key.boot != boot_id() { return true; }
+    if key.boot != boot_id() {
+        return true;
+    }
     match procfs::process::Process::new(key.pid).and_then(|p| p.stat()) {
-        Ok(stat) => stat.starttime != key.starttime || matches!(stat.state(), Ok(ProcState::Dead | ProcState::Zombie)),
+        Ok(stat) => {
+            stat.starttime != key.starttime
+                || matches!(stat.state(), Ok(ProcState::Dead | ProcState::Zombie))
+        }
         Err(procfs::ProcError::NotFound(_)) => true,
         _ => false,
     }
@@ -86,8 +121,15 @@ fn scan_harnesses() -> Option<Vec<Process>> {
         if matches!(state, ProcState::Zombie | ProcState::Dead) {
             continue;
         }
-        if stat.tty_nr == 0 { continue; }
-        if process.cmdline().ok().is_some_and(|args| args.iter().any(|arg| matches!(arg.as_str(), "app-server" | "--daemon" | "--daemonize"))) { continue; }
+        if stat.tty_nr == 0 {
+            continue;
+        }
+        if process.cmdline().ok().is_some_and(|args| {
+            args.iter()
+                .any(|arg| matches!(arg.as_str(), "app-server" | "--daemon" | "--daemonize"))
+        }) {
+            continue;
+        }
         out.push(Process {
             pid: stat.pid,
             ppid: stat.ppid,
@@ -101,6 +143,7 @@ fn scan_harnesses() -> Option<Vec<Process>> {
     }
     let keys: HashSet<_> = out.iter().map(|p| p.pid).collect();
     out.retain(|p| !keys.contains(&p.ppid));
+    out.sort_by_key(|p| (p.starttime, p.pid));
     Some(out)
 }
 
@@ -118,6 +161,9 @@ fn read_starttime(pid: i32) -> Option<u64> {
 /// # References
 /// - See `man 2 pidfd_open` for details.
 fn open_watch(key: ProcessKey) -> Option<AsyncFd<OwnedFd>> {
+    if key.boot != boot_id() {
+        return None;
+    }
     let pid = Pid::from_raw(key.pid)?;
     let fd = pidfd_open(pid, PidfdFlags::NONBLOCK).ok()?;
     // (starttime, pid) keys the process. Mismatch indicates
@@ -131,21 +177,34 @@ fn open_watch(key: ProcessKey) -> Option<AsyncFd<OwnedFd>> {
 }
 
 async fn watch_death(key: ProcessKey, pidfd: AsyncFd<OwnedFd>, deaths: mpsc::Sender<ProcessKey>) {
-    let _ = pidfd.readable().await;
-    let _ = deaths.send(key).await;
+    if pidfd.readable().await.is_ok() {
+        let _ = deaths.send(key).await;
+    }
 }
 
-pub async fn poll_processes(tx: mpsc::Sender<Event>, restored: Vec<ProcessKey>) {
+pub async fn poll_processes(
+    tx: mpsc::Sender<Event>,
+    restored: Vec<ProcessKey>,
+    views: tokio::sync::watch::Receiver<std::sync::Arc<crate::live::LiveView>>,
+) {
     let (deaths_tx, mut deaths_rx) = mpsc::channel::<ProcessKey>(64);
     let mut watched: HashSet<ProcessKey> = restored.into_iter().collect();
     for key in &watched {
-        if let Some(pidfd) = open_watch(*key) { tokio::spawn(watch_death(*key, pidfd, deaths_tx.clone())); }
+        if let Some(pidfd) = open_watch(*key) {
+            tokio::spawn(watch_death(*key, pidfd, deaths_tx.clone()));
+        }
     }
     let mut tick = tokio::time::interval(Duration::from_millis(500));
 
     loop {
         tokio::select! {
             _ = tick.tick() => {
+                let published = views.borrow().clone();
+                for target in &published.targets {
+                    if watched.insert(target.key) && let Some(pidfd) = open_watch(target.key) {
+                        tokio::spawn(watch_death(target.key, pidfd, deaths_tx.clone()));
+                    }
+                }
                 let keys: Vec<_> = watched.iter().copied().collect();
                 let dead = tokio::task::spawn_blocking(move || keys.into_iter().filter(|key| definitely_dead(*key)).collect::<Vec<_>>()).await.unwrap_or_default();
                 for key in dead {

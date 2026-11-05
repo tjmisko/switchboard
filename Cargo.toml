@@ -5,6 +5,7 @@ edition = "2024"
 default-run = "switchboard"
 
 [dependencies]
+flate2 = "1"
 serde_json = "1"
 chrono = "0.4.45"
 procfs = "0.18.0"

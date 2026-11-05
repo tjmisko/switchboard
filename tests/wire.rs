@@ -1,15 +1,42 @@
-use switchboard::{events::{Action, Event, EventKind, Hook}, process::{Process, ProcessKey}, wire, Harness};
+use switchboard::{
+    Harness,
+    events::{Action, Event, EventKind, Hook},
+    process::{Process, ProcessKey},
+    wire,
+};
 
 #[test]
 fn roundtrip_every_record_and_reject_bad_frames() {
-    let key = ProcessKey { pid: 42, starttime: 100, boot: 1 };
+    let key = ProcessKey {
+        pid: 42,
+        starttime: 100,
+        boot: 1,
+    };
     let kinds = vec![
-        EventKind::ProcessDetect(Process { pid: 42, ppid: 1, tty: 34816, harness: Harness::Claude, cwd: Some("/tmp/α".into()),
-            state: procfs::process::ProcState::Sleeping, starttime: 100, boot: 1 }),
+        EventKind::ProcessDetect(Process {
+            pid: 42,
+            ppid: 1,
+            tty: 34816,
+            harness: Harness::Claude,
+            cwd: Some("/tmp/α".into()),
+            state: procfs::process::ProcState::Sleeping,
+            starttime: 100,
+            boot: 1,
+        }),
         EventKind::ProcessDeath(key),
-        EventKind::SessionStart { key, session: "test".into() },
-        EventKind::Hook(Hook { key: Some(key), session: "test".into(), writer: "ap0a-scan-freshness-6899fae2bd311b32".into(), correlation: Some("call".into()),
-            action: Action::AttentionRaise, user_input: true, label: Some("test".into()) }),
+        EventKind::SessionStart {
+            key,
+            session: "test".into(),
+        },
+        EventKind::Hook(Hook {
+            key: Some(key),
+            session: "test".into(),
+            writer: "ap0a-scan-freshness-6899fae2bd311b32".into(),
+            correlation: Some("call".into()),
+            action: Action::AttentionRaise,
+            user_input: true,
+            label: Some("test".into()),
+        }),
         EventKind::Tick,
     ];
     for kind in kinds {
@@ -18,7 +45,9 @@ fn roundtrip_every_record_and_reject_bad_frames() {
         let decoded = wire::decode(&bytes).unwrap();
         assert_eq!(bytes, wire::encode(&decoded).unwrap());
         assert_eq!(format!("{event:?}"), format!("{decoded:?}"));
-        for n in 0..10 { assert!(wire::decode(&bytes[..n]).is_err()); }
+        for n in 0..10 {
+            assert!(wire::decode(&bytes[..n]).is_err());
+        }
         let mut bad = bytes.clone();
         bad[0] = 255;
         assert!(wire::decode(&bad).is_err());

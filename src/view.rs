@@ -1,0 +1,188 @@
+use crate::{agents::Agent, spans::Spans};
+use serde_json::{Value, json};
+
+#[derive(Clone, Debug)]
+pub struct Window {
+    pub day: String,
+    pub start: i64,
+    pub end: i64,
+}
+
+impl Window {
+    pub fn local(day: &str) -> Option<Self> {
+        use chrono::{Local, NaiveDate, TimeZone};
+        if day.len() != 10 {
+            return None;
+        }
+        let date = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+        let start = Local
+            .from_local_datetime(&date.and_hms_opt(0, 0, 0)?)
+            .earliest()?
+            .timestamp_millis();
+        let end = Local
+            .from_local_datetime(&date.succ_opt()?.and_hms_opt(0, 0, 0)?)
+            .earliest()?
+            .timestamp_millis();
+        Some(Self {
+            day: day.into(),
+            start,
+            end,
+        })
+    }
+}
+
+pub struct History {
+    pub version: u64,
+    pub generated_at: i64,
+    pub agents: Vec<Agent>,
+    pub usage: Vec<crate::events::Usage>,
+}
+
+pub fn envelope(history: History, window: &Window) -> Value {
+    let mut lanes = Vec::new();
+    let mut sessions = serde_json::Map::new();
+    let mut by_status = [0i64; 6];
+    let mut attention = Vec::new();
+    let mut fanout = 0;
+    let mut agent_detail = serde_json::Map::new();
+    let mut totals = [0u64; 4];
+    let mut cost = Some(0u64);
+    if history.usage.is_empty() {
+        cost = None;
+    }
+    let mut usage = std::collections::BTreeMap::<
+        String,
+        std::collections::BTreeMap<String, ([u64; 4], Option<u64>)>,
+    >::new();
+    for report in &history.usage {
+        for (sum, n) in totals.iter_mut().zip(report.tokens) {
+            *sum = sum.saturating_add(n);
+        }
+        cost = cost
+            .zip(report.cost_micros)
+            .map(|(a, b)| a.saturating_add(b));
+        let group = usage
+            .entry(report.session.clone())
+            .or_default()
+            .entry(report.model.clone())
+            .or_insert(([0; 4], Some(0)));
+        for (sum, n) in group.0.iter_mut().zip(report.tokens) {
+            *sum = sum.saturating_add(n);
+        }
+        group.1 = group
+            .1
+            .zip(report.cost_micros)
+            .map(|(a, b)| a.saturating_add(b));
+    }
+    for agent in &history.agents {
+        let id = agent.session.clone().unwrap_or_else(|| {
+            format!(
+                "pid:{}:{}:{:032x}",
+                agent.process.pid, agent.process.starttime, agent.process.boot
+            )
+        });
+        let episodes: Vec<(&str, &Spans)> = agent
+            .previous
+            .iter()
+            .map(|(id, spans)| (id.as_str(), spans))
+            .chain(std::iter::once((id.as_str(), &agent.spans)))
+            .collect();
+        for (id, spans) in episodes {
+            let runs: Vec<_> = spans
+                .settled
+                .iter()
+                .chain(&spans.hot)
+                .filter(|run| {
+                    run.start < window.end && run.end.is_none_or(|end| end > window.start)
+                })
+                .collect();
+            if runs.is_empty() {
+                continue;
+            }
+            let start = runs[0].start.max(window.start);
+            let end = runs.last().unwrap().end.map(|end| end.min(window.end));
+            let mut segments = Vec::new();
+            for run in runs {
+                let a = run.start.max(window.start);
+                let b = run.end.map(|end| end.min(window.end));
+                let dur = b.map(|end| (end - a).max(0));
+                if let Some(dur) = dur {
+                    by_status[run.status as usize] += dur;
+                    if run.status == 3 {
+                        attention.push((a, b.unwrap()));
+                        fanout += dur;
+                    }
+                }
+                segments.push(json!([dur, run.status]));
+            }
+            let reports: Vec<_> = usage.get(id).into_iter().flat_map(|models| models.iter()).map(|(model,(tokens,cost))|
+                json!({"model": model, "tokens": {"input": tokens[0], "output": tokens[1], "cache_read": tokens[2], "cache_create": tokens[3]}, "cost_usd": cost.map(|n| n as f64 / 1_000_000.)})).collect();
+            sessions.insert(id.into(), json!({"name": agent.title, "usage": reports}));
+            let mut children = Vec::new();
+            let mut ids: Vec<_> = spans.children.keys().collect();
+            ids.sort();
+            for id in ids {
+                let child = &spans.children[id];
+                let activity: Vec<_> = spans
+                    .activity
+                    .iter()
+                    .filter(|s| {
+                        s.writer == *id
+                            && s.start < window.end
+                            && s.end.is_none_or(|end| end > window.start)
+                    })
+                    .map(|s| {
+                        json!([
+                            s.start.max(window.start) - window.start,
+                            s.end
+                                .map(|end| end.min(window.end) - s.start.max(window.start))
+                        ])
+                    })
+                    .collect();
+                let attention: Vec<_> = spans
+                    .attention
+                    .iter()
+                    .filter(|s| {
+                        s.writer == *id
+                            && s.start < window.end
+                            && s.end.is_none_or(|end| end > window.start)
+                    })
+                    .map(|s| {
+                        json!([
+                            s.start.max(window.start) - window.start,
+                            s.end
+                                .map(|end| end.min(window.end) - s.start.max(window.start)),
+                            u8::from(s.user_input)
+                        ])
+                    })
+                    .collect();
+                if activity.is_empty() && attention.is_empty() {
+                    continue;
+                }
+                children.push(json!({"id": id, "type": child.label, "activity": activity, "attention": attention, "suspect": child.placeholder}));
+                agent_detail.insert(id.clone(), json!({"name": child.label}));
+            }
+            lanes.push(json!({"id": id, "pid": agent.process.pid, "starttime": agent.process.starttime,
+                "agent": agent.process.harness.process_name(), "source": "local", "project": agent.project,
+                "start": start - window.start, "end": end.map(|end| end - window.start),
+                "segments": segments, "children": children, "suspect": false }));
+        }
+    }
+    attention.sort_unstable();
+    let mut merged: Vec<(i64, i64)> = Vec::new();
+    for (a, b) in attention {
+        if let Some(last) = merged.last_mut().filter(|last| last.1 >= a) {
+            last.1 = last.1.max(b);
+        } else {
+            merged.push((a, b));
+        }
+    }
+    let union: i64 = merged.iter().map(|(a, b)| b - a).sum();
+    json!({"v": 1, "version": history.version, "window": window.day, "t0": window.start,
+        "window_end": window.end, "generated_at": history.generated_at, "summary": {
+            "from": 0, "to": window.end - window.start, "sessions": sessions.len(),
+            "by_status": {"0": by_status[0], "1": by_status[1], "2": by_status[2], "3": by_status[3], "4": by_status[4], "5": by_status[5]},
+            "attention_union": union, "attention_fanout": fanout, "suspect_lanes": 0, "suspect": 0 },
+        "lanes": lanes, "totals": {"tok_in": totals[0], "tok_out": totals[1], "tok_cache_read": totals[2], "tok_cache_create": totals[3], "cost_usd": cost.map(|n| n as f64 / 1_000_000.)},
+        "detail": {"sessions": sessions, "agents": agent_detail} })
+}

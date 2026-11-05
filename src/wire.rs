@@ -1,9 +1,19 @@
-use crate::{events::{Action, Event, EventKind, Hook}, harness::Harness, process::{Process, ProcessKey}};
-use std::{io, os::unix::ffi::{OsStrExt, OsStringExt}, path::PathBuf};
+use crate::{
+    events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
+    harness::Harness,
+    process::{Process, ProcessKey},
+};
+use std::{
+    io,
+    os::unix::ffi::{OsStrExt, OsStringExt},
+    path::PathBuf,
+};
 
 pub const MAX_RECORD: usize = 65536;
 
-fn invalid() -> io::Error { io::Error::new(io::ErrorKind::InvalidData, "invalid switchboard record") }
+fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "invalid switchboard record")
+}
 
 fn key(out: &mut Vec<u8>, key: ProcessKey) {
     out.extend(key.pid.to_le_bytes());
@@ -20,8 +30,15 @@ fn field(out: &mut Vec<u8>, tag: u8, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
-    let kind = match event.kind { EventKind::ProcessDetect(_) => 0, EventKind::ProcessDeath(_) => 1,
-        EventKind::SessionStart { .. } => 2, EventKind::Hook(_) => 3, EventKind::Tick => 4 };
+    let kind = match event.kind {
+        EventKind::ProcessDetect(_) => 0,
+        EventKind::ProcessDeath(_) => 1,
+        EventKind::SessionStart { .. } => 2,
+        EventKind::Hook(_) => 3,
+        EventKind::Tick => 4,
+        EventKind::ChildObserved(_) => 5,
+        EventKind::Usage(_) => 6,
+    };
     let mut out = vec![1, kind];
     out.extend(event.at.to_le_bytes());
     match &event.kind {
@@ -29,28 +46,90 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             key(&mut out, p.process_key());
             out.extend(p.ppid.to_le_bytes());
             out.extend(p.tty.to_le_bytes());
-            out.push(match p.harness { Harness::Claude => 0, Harness::Codex => 1, Harness::Pi => 2 });
+            out.push(match p.harness {
+                Harness::Claude => 0,
+                Harness::Codex => 1,
+                Harness::Pi => 2,
+            });
             use procfs::process::ProcState::*;
-            out.push(match p.state { Running => b'R', Sleeping => b'S', Waiting => b'D', Zombie => b'Z',
-                Stopped => b'T', Tracing => b't', Dead => b'X', Wakekill => b'K', Waking => b'W', Parked => b'P', Idle => b'I' });
-            if let Some(cwd) = &p.cwd { field(&mut out, 1, cwd.as_os_str().as_bytes())?; }
+            out.push(match p.state {
+                Running => b'R',
+                Sleeping => b'S',
+                Waiting => b'D',
+                Zombie => b'Z',
+                Stopped => b'T',
+                Tracing => b't',
+                Dead => b'X',
+                Wakekill => b'K',
+                Waking => b'W',
+                Parked => b'P',
+                Idle => b'I',
+            });
+            if let Some(cwd) = &p.cwd {
+                field(&mut out, 1, cwd.as_os_str().as_bytes())?;
+            }
         }
         EventKind::ProcessDeath(k) => key(&mut out, *k),
-        EventKind::SessionStart { key: k, session } => { key(&mut out, *k); field(&mut out, 2, session.as_bytes())?; }
+        EventKind::SessionStart { key: k, session } => {
+            key(&mut out, *k);
+            field(&mut out, 2, session.as_bytes())?;
+        }
         EventKind::Hook(h) => {
             out.push(u8::from(h.key.is_some()));
-            if let Some(k) = h.key { key(&mut out, k); }
-            out.push(match h.action { Action::SessionStart => 0, Action::SessionEnd => 1, Action::RunStart => 2,
-                Action::RunEnd => 3, Action::RunFailed => 4, Action::AttentionRaise => 5, Action::AttentionClear => 6 });
+            if let Some(k) = h.key {
+                key(&mut out, k);
+            }
+            out.push(match h.action {
+                Action::SessionStart => 0,
+                Action::SessionEnd => 1,
+                Action::RunStart => 2,
+                Action::RunEnd => 3,
+                Action::RunFailed => 4,
+                Action::AttentionRaise => 5,
+                Action::AttentionClear => 6,
+                Action::Rescan => 7,
+            });
             out.push(u8::from(h.user_input));
             field(&mut out, 2, h.session.as_bytes())?;
             field(&mut out, 3, h.writer.as_bytes())?;
-            if let Some(c) = &h.correlation { field(&mut out, 4, c.as_bytes())?; }
-            if let Some(label) = &h.label { field(&mut out, 5, label.as_bytes())?; }
+            if let Some(c) = &h.correlation {
+                field(&mut out, 4, c.as_bytes())?;
+            }
+            if let Some(label) = &h.label {
+                field(&mut out, 5, label.as_bytes())?;
+            }
         }
         EventKind::Tick => {}
+        EventKind::ChildObserved(c) => {
+            key(&mut out, c.key);
+            out.extend(c.start.to_le_bytes());
+            out.extend(c.last_activity.to_le_bytes());
+            out.push(u8::from(c.end.is_some()));
+            if let Some(end) = c.end {
+                out.extend(end.to_le_bytes());
+            }
+            field(&mut out, 2, c.session.as_bytes())?;
+            field(&mut out, 3, c.id.as_bytes())?;
+            field(&mut out, 5, c.label.as_bytes())?;
+        }
+        EventKind::Usage(u) => {
+            key(&mut out, u.key);
+            out.extend(u.at.to_le_bytes());
+            for n in u.tokens {
+                out.extend(n.to_le_bytes());
+            }
+            out.push(u8::from(u.cost_micros.is_some()));
+            if let Some(cost) = u.cost_micros {
+                out.extend(cost.to_le_bytes());
+            }
+            field(&mut out, 2, u.session.as_bytes())?;
+            field(&mut out, 6, u.model.as_bytes())?;
+            field(&mut out, 7, u.message.as_bytes())?;
+        }
     }
-    if out.len() > MAX_RECORD { return Err(invalid()); }
+    if out.len() > MAX_RECORD {
+        return Err(invalid());
+    }
     Ok(out)
 }
 
@@ -61,10 +140,18 @@ impl<'a> Reader<'a> {
         self.0 = &self.0[N..];
         Ok(bytes)
     }
-    fn byte(&mut self) -> io::Result<u8> { Ok(self.take::<1>()?[0]) }
+    fn byte(&mut self) -> io::Result<u8> {
+        Ok(self.take::<1>()?[0])
+    }
     fn key(&mut self) -> io::Result<ProcessKey> {
-        let key = ProcessKey { pid: i32::from_le_bytes(self.take()?), starttime: u64::from_le_bytes(self.take()?), boot: u128::from_le_bytes(self.take()?) };
-        if key.pid <= 0 || key.boot == 0 { return Err(invalid()); }
+        let key = ProcessKey {
+            pid: i32::from_le_bytes(self.take()?),
+            starttime: u64::from_le_bytes(self.take()?),
+            boot: u128::from_le_bytes(self.take()?),
+        };
+        if key.pid <= 0 || key.boot == 0 {
+            return Err(invalid());
+        }
         Ok(key)
     }
     fn fields(&mut self) -> io::Result<std::collections::HashMap<u8, &'a [u8]>> {
@@ -74,54 +161,198 @@ impl<'a> Reader<'a> {
             let len = u16::from_le_bytes(self.take()?) as usize;
             let value = self.0.get(..len).ok_or_else(invalid)?;
             self.0 = &self.0[len..];
-            if out.insert(tag, value).is_some() { return Err(invalid()); }
+            if out.insert(tag, value).is_some() {
+                return Err(invalid());
+            }
         }
         Ok(out)
     }
 }
 
 fn text(fields: &std::collections::HashMap<u8, &[u8]>, tag: u8) -> io::Result<Option<String>> {
-    fields.get(&tag).map(|b| std::str::from_utf8(b).map(str::to_owned).map_err(|_| invalid())).transpose()
+    fields
+        .get(&tag)
+        .map(|b| {
+            std::str::from_utf8(b)
+                .map(str::to_owned)
+                .map_err(|_| invalid())
+        })
+        .transpose()
 }
 
 pub fn decode(bytes: &[u8]) -> io::Result<Event> {
-    if bytes.len() > MAX_RECORD { return Err(invalid()); }
+    if bytes.len() > MAX_RECORD {
+        return Err(invalid());
+    }
     let mut r = Reader(bytes);
-    if r.byte()? != 1 { return Err(invalid()); }
+    if r.byte()? != 1 {
+        return Err(invalid());
+    }
     let kind = r.byte()?;
     let at = i64::from_le_bytes(r.take()?);
-    if at < 0 { return Err(invalid()); }
+    if at < 0 {
+        return Err(invalid());
+    }
     let kind = match kind {
         0 => {
             let k = r.key()?;
             let ppid = i32::from_le_bytes(r.take()?);
             let tty = i32::from_le_bytes(r.take()?);
-            let harness = match r.byte()? { 0 => Harness::Claude, 1 => Harness::Codex, 2 => Harness::Pi, _ => return Err(invalid()) };
-            let state = procfs::process::ProcState::from_char(r.byte()? as char).ok_or_else(invalid)?;
+            let harness = match r.byte()? {
+                0 => Harness::Claude,
+                1 => Harness::Codex,
+                2 => Harness::Pi,
+                _ => return Err(invalid()),
+            };
+            let state =
+                procfs::process::ProcState::from_char(r.byte()? as char).ok_or_else(invalid)?;
             let fields = r.fields()?;
-            let cwd = fields.get(&1).map(|b| PathBuf::from(std::ffi::OsString::from_vec(b.to_vec())));
-            EventKind::ProcessDetect(Process { pid: k.pid, starttime: k.starttime, boot: k.boot, ppid, tty, harness, state, cwd })
+            let cwd = fields
+                .get(&1)
+                .map(|b| PathBuf::from(std::ffi::OsString::from_vec(b.to_vec())));
+            EventKind::ProcessDetect(Process {
+                pid: k.pid,
+                starttime: k.starttime,
+                boot: k.boot,
+                ppid,
+                tty,
+                harness,
+                state,
+                cwd,
+            })
         }
-        1 => { let k = r.key()?; r.fields()?; EventKind::ProcessDeath(k) }
+        1 => {
+            let k = r.key()?;
+            r.fields()?;
+            EventKind::ProcessDeath(k)
+        }
         2 => {
             let key = r.key()?;
             let fields = r.fields()?;
-            EventKind::SessionStart { key, session: text(&fields, 2)?.filter(|s| !s.is_empty() && s.len() <= 256).ok_or_else(invalid)? }
+            EventKind::SessionStart {
+                key,
+                session: text(&fields, 2)?
+                    .filter(|s| !s.is_empty() && s.len() <= 256)
+                    .ok_or_else(invalid)?,
+            }
         }
         3 => {
-            let key = match r.byte()? { 0 => None, 1 => Some(r.key()?), _ => return Err(invalid()) };
-            let action = match r.byte()? { 0 => Action::SessionStart, 1 => Action::SessionEnd, 2 => Action::RunStart,
-                3 => Action::RunEnd, 4 => Action::RunFailed, 5 => Action::AttentionRaise, 6 => Action::AttentionClear, _ => return Err(invalid()) };
-            let user_input = match r.byte()? { 0 => false, 1 => true, _ => return Err(invalid()) };
+            let key = match r.byte()? {
+                0 => None,
+                1 => Some(r.key()?),
+                _ => return Err(invalid()),
+            };
+            let action = match r.byte()? {
+                0 => Action::SessionStart,
+                1 => Action::SessionEnd,
+                2 => Action::RunStart,
+                3 => Action::RunEnd,
+                4 => Action::RunFailed,
+                5 => Action::AttentionRaise,
+                6 => Action::AttentionClear,
+                7 => Action::Rescan,
+                _ => return Err(invalid()),
+            };
+            let user_input = match r.byte()? {
+                0 => false,
+                1 => true,
+                _ => return Err(invalid()),
+            };
             let fields = r.fields()?;
-            let session = text(&fields, 2)?.filter(|s| !s.is_empty() && s.len() <= 256).ok_or_else(invalid)?;
+            let session = text(&fields, 2)?
+                .filter(|s| !s.is_empty() && s.len() <= 256)
+                .ok_or_else(invalid)?;
             let writer = text(&fields, 3)?.unwrap_or_default();
             let correlation = text(&fields, 4)?;
             let label = text(&fields, 5)?;
-            if writer.len() > 256 || correlation.as_ref().is_some_and(|s| s.len() > 256) || label.as_ref().is_some_and(|s| s.len() > 256) { return Err(invalid()); }
-            EventKind::Hook(Hook { key, action, user_input, session, writer, correlation, label })
+            if writer.len() > 256
+                || correlation.as_ref().is_some_and(|s| s.len() > 256)
+                || label.as_ref().is_some_and(|s| s.len() > 256)
+            {
+                return Err(invalid());
+            }
+            EventKind::Hook(Hook {
+                key,
+                action,
+                user_input,
+                session,
+                writer,
+                correlation,
+                label,
+            })
         }
-        4 => { r.fields()?; EventKind::Tick }
+        4 => {
+            r.fields()?;
+            EventKind::Tick
+        }
+        5 => {
+            let key = r.key()?;
+            let start = i64::from_le_bytes(r.take()?);
+            let last_activity = i64::from_le_bytes(r.take()?);
+            let end = match r.byte()? {
+                0 => None,
+                1 => Some(i64::from_le_bytes(r.take()?)),
+                _ => return Err(invalid()),
+            };
+            if start < 0 || last_activity < start || end.is_some_and(|end| end < start) {
+                return Err(invalid());
+            }
+            let fields = r.fields()?;
+            let session = text(&fields, 2)?.ok_or_else(invalid)?;
+            let id = text(&fields, 3)?.ok_or_else(invalid)?;
+            let label = text(&fields, 5)?.unwrap_or_default();
+            if session.is_empty()
+                || session.len() > 256
+                || id.is_empty()
+                || id.len() > 256
+                || label.len() > 256
+            {
+                return Err(invalid());
+            }
+            EventKind::ChildObserved(ChildObservation {
+                key,
+                session,
+                id,
+                label,
+                start,
+                last_activity,
+                end,
+            })
+        }
+        6 => {
+            let key = r.key()?;
+            let at = i64::from_le_bytes(r.take()?);
+            let mut tokens = [0; 4];
+            for n in &mut tokens {
+                *n = u64::from_le_bytes(r.take()?);
+            }
+            let cost_micros = match r.byte()? {
+                0 => None,
+                1 => Some(u64::from_le_bytes(r.take()?)),
+                _ => return Err(invalid()),
+            };
+            let fields = r.fields()?;
+            let session = text(&fields, 2)?.ok_or_else(invalid)?;
+            let model = text(&fields, 6)?.ok_or_else(invalid)?;
+            let message = text(&fields, 7)?.ok_or_else(invalid)?;
+            if session.is_empty()
+                || session.len() > 256
+                || model.len() > 256
+                || message.is_empty()
+                || message.len() > 256
+            {
+                return Err(invalid());
+            }
+            EventKind::Usage(Usage {
+                at,
+                key,
+                session,
+                model,
+                message,
+                tokens,
+                cost_micros,
+            })
+        }
         _ => return Err(invalid()),
     };
     Ok(Event { at, kind })
