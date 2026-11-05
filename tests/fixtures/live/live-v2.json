@@ -1,0 +1,7 @@
+{"v":2,"version":7,"generated_at":1780000000000,"omitted":0,
+"capabilities":{"terminals":["wezterm"],"wm":"hyprland"},
+"publisher_pid":100,"publisher_started":20,"publisher_boot":"00000000000000000000000000000001",
+"targets":[
+{"pid":42,"starttime":100,"tty":34816,"boot":"00000000000000000000000000000001","title":"fix the parser","project":"demo","session":"s1","observed_at":1779999000000,"status":3,"status_name":"permission","status_since":1779999900000,"agent":"claude","children":2,"cwd":"/home/user/demo","workspace":2,"focused":true},
+{"pid":43,"starttime":101,"tty":34817,"boot":"00000000000000000000000000000001","title":"100% done:\tnow\u001b[2J","project":"other","session":null,"observed_at":1779999000000,"status":1,"status_name":"working","status_since":1779999900000,"agent":"codex","children":0,"cwd":"/home/user/other\tx","workspace":null,"focused":false}
+]}

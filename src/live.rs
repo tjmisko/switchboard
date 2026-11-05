@@ -62,18 +62,30 @@ impl LiveView {
     }
 
     pub fn json(&self) -> serde_json::Value {
-        serde_json::json!({"v": 1, "version": self.version, "generated_at": self.generated_at, "omitted": self.omitted,
+        serde_json::json!({"v": 2, "version": self.version, "generated_at": self.generated_at, "omitted": self.omitted,
             "targets": self.targets.iter().map(|t| serde_json::json!({
                 "pid": t.key.pid, "starttime": t.key.starttime, "tty": t.tty,
                 "boot": format!("{:032x}", t.key.boot),
                 "title": t.title, "project": t.project, "session": t.session,
                 "observed_at": t.observed_at,
                 "status": t.status,
+                "status_name": status_name(t.status),
                 "status_since": t.status_since,
                 "agent": t.harness.process_name(), "children": t.children,
                 "cwd": t.cwd,
                 "workspace": t.place.map(|p| p.workspace),
             })).collect::<Vec<_>>()})
+    }
+}
+
+pub fn status_name(status: u8) -> &'static str {
+    match status {
+        1 => "working",
+        2 => "idle",
+        3 => "permission",
+        4 => "delegating",
+        5 => "suspended",
+        _ => "unknown",
     }
 }
 
