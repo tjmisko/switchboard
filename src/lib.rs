@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod cli;
 pub mod collector;
 pub mod config;
 pub mod events;

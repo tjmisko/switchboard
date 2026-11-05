@@ -1,0 +1,80 @@
+use crate::{config, feed, nav, waybar};
+use std::io;
+
+const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | bar | metrics]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+
+pub async fn run(args: &[String]) -> io::Result<()> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["--help" | "-h", ..] => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        ["bar"] => bar(),
+        ["display"] | ["display", "status"] => {
+            println!("{}", waybar::mode()?);
+            Ok(())
+        }
+        ["display", "mode", mode] => {
+            println!("{}", waybar::set_mode(mode)?);
+            Ok(())
+        }
+        ["display", ..] => Err(io::Error::other(
+            "display status | display mode chips|circles|toggle",
+        )),
+        ["waybar", "refresh"] => refresh(),
+        ["waybar", "serve"] => waybar::run()
+            .await
+            .map_err(|error| io::Error::other(format!("Waybar publisher: {error}"))),
+        ["waybar", "slot", index] => slot(index),
+        ["waybar", "focus", index] => focus(index).await,
+        command => send(&command.join(" ")).await,
+    }
+}
+
+fn bar() -> io::Result<()> {
+    let bytes = std::fs::read(config::feed_path())?;
+    let view = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    println!("{}", feed::bar(&view));
+    Ok(())
+}
+
+fn refresh() -> io::Result<()> {
+    let stamp = chrono::Utc::now().timestamp_millis().to_string();
+    waybar::atomic(
+        &config::runtime_dir().join("waybar.refresh"),
+        stamp.as_bytes(),
+    )
+}
+
+fn slot(index: &str) -> io::Result<()> {
+    print!("{}", waybar::slot(parse_index(index)?)?);
+    Ok(())
+}
+
+async fn focus(index: &str) -> io::Result<()> {
+    let row: serde_json::Value =
+        serde_json::from_str(&waybar::slot(parse_index(index)?)?).unwrap_or_default();
+    let selector = row["selector"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("slot unavailable"))?;
+    let response = nav::client(&config::commands_socket(), &format!("focus {selector}")).await?;
+    if response != "ok\n" {
+        return Err(io::Error::other(response.trim_end().to_owned()));
+    }
+    print!("{response}");
+    Ok(())
+}
+
+async fn send(command: &str) -> io::Result<()> {
+    let response = nav::client(&config::commands_socket(), command).await?;
+    if response.starts_with("error:") {
+        return Err(io::Error::other(response.trim_end().to_owned()));
+    }
+    print!("{response}");
+    Ok(())
+}
+
+fn parse_index(index: &str) -> io::Result<usize> {
+    index.parse().map_err(io::Error::other)
+}

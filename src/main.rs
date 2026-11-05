@@ -9,104 +9,11 @@ const BOARD_STATE_TICK: u64 = 250;
 
 #[tokio::main]
 async fn main() {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    if args
-        .first()
-        .is_some_and(|arg| arg == "--help" || arg == "-h")
-    {
-        println!(
-            "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | bar | metrics]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788."
-        );
-        return;
-    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
     if !args.is_empty() {
-        if args.as_slice() == ["waybar", "refresh"] {
-            if let Err(error) = switchboard::waybar::atomic(
-                &config::runtime_dir().join("waybar.refresh"),
-                chrono::Utc::now().timestamp_millis().to_string().as_bytes(),
-            ) {
-                eprintln!("{error}");
-                std::process::exit(1);
-            }
-            return;
-        }
-        if args.first().is_some_and(|a| a == "display") {
-            let result = match args.get(1).map(String::as_str) {
-                Some("mode") if args.len() == 3 => switchboard::waybar::set_mode(&args[2]),
-                None | Some("status") => switchboard::waybar::mode(),
-                _ => Err(std::io::Error::other(
-                    "display status | display mode chips|circles|toggle",
-                )),
-            };
-            match result {
-                Ok(mode) => println!("{mode}"),
-                Err(error) => {
-                    eprintln!("{error}");
-                    std::process::exit(1);
-                }
-            }
-            return;
-        }
-        if args.as_slice() == ["waybar", "serve"] {
-            if let Err(error) = switchboard::waybar::run().await {
-                eprintln!("Waybar publisher: {error}");
-                std::process::exit(1);
-            }
-            return;
-        }
-        if args.len() == 3 && args[0] == "waybar" && matches!(args[1].as_str(), "slot" | "focus") {
-            let result = args[2]
-                .parse::<usize>()
-                .map_err(std::io::Error::other)
-                .and_then(switchboard::waybar::slot);
-            match result {
-                Ok(json) if args[1] == "slot" => print!("{json}"),
-                Ok(json) => {
-                    let row: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
-                    let Some(selector) = row["selector"].as_str() else {
-                        eprintln!("slot unavailable");
-                        std::process::exit(1);
-                    };
-                    match nav::client(&config::commands_socket(), &format!("focus {selector}"))
-                        .await
-                    {
-                        Ok(response) if response == "ok\n" => print!("{response}"),
-                        result => {
-                            eprintln!("{result:?}");
-                            std::process::exit(1);
-                        }
-                    }
-                }
-                Err(error) => {
-                    eprintln!("{error}");
-                    std::process::exit(1);
-                }
-            }
-            return;
-        }
-        if args.as_slice() == ["bar"] {
-            match std::fs::read(config::feed_path())
-                .and_then(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other))
-            {
-                Ok(view) => println!("{}", feed::bar(&view)),
-                Err(e) => {
-                    eprintln!("{e}");
-                    std::process::exit(1);
-                }
-            }
-            return;
-        }
-        match nav::client(&config::commands_socket(), &args.join(" ")).await {
-            Ok(response) => {
-                print!("{response}");
-                if response.starts_with("error:") {
-                    std::process::exit(1);
-                }
-            }
-            Err(e) => {
-                eprintln!("{e}");
-                std::process::exit(1);
-            }
+        if let Err(error) = switchboard::cli::run(&args).await {
+            eprintln!("{error}");
+            std::process::exit(1);
         }
         return;
     }
