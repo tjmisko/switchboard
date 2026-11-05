@@ -26,6 +26,7 @@ pub async fn watch_layout(changed: std::sync::Arc<tokio::sync::Notify>) {
                         | "moveworkspace"
                         | "moveworkspacev2"
                         | "renameworkspace"
+                        | "activewindowv2"
                 ) {
                     changed.notify_one();
                 }
