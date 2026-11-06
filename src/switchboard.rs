@@ -11,7 +11,6 @@ pub struct Switchboard {
     index: HashMap<ProcessKey, usize>,
     sessions: HashMap<String, ProcessKey>,
     horizon: i64,
-    usage: HashMap<(String, String), (i64, crate::events::Usage)>,
     places: HashMap<i32, crate::events::Place>,
     herdr: HashMap<i32, u8>,
     activity: Vec<(i64, bool)>,
@@ -288,27 +287,12 @@ impl Switchboard {
                 self.activity.push((event.at, active));
                 true
             }
-            EventKind::Usage(u) => {
-                let id = (u.session.clone(), u.message.clone());
-                if self
-                    .usage
-                    .get(&id)
-                    .is_some_and(|(at, old)| *at > event.at || *old == u)
-                {
-                    return false;
-                }
-                self.usage.insert(id, (event.at, u));
-                true
-            }
+            EventKind::Usage(_) => false,
         }
     }
 
     pub fn agents(&self) -> std::slice::Iter<'_, Agent> {
         self.agents.iter()
-    }
-
-    pub fn usage(&self) -> impl Iterator<Item = &crate::events::Usage> {
-        self.usage.values().map(|(_, report)| report)
     }
 
     pub fn activity(&self) -> &[(i64, bool)] {

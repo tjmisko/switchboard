@@ -128,8 +128,13 @@ async fn connection(
             })
             .await
             .map_err(io::Error::other)?;
-        let history = response.await.map_err(io::Error::other)?;
+        let mut history = response.await.map_err(io::Error::other)?;
         tokio::task::spawn_blocking(move || {
+            history.usage = crate::history::read_usage_file(
+                &crate::config::history_path(),
+                window.start,
+                window.end,
+            );
             let finished = crate::history::read_file(
                 &crate::config::history_path(),
                 window.start,

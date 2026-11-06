@@ -1,4 +1,7 @@
-use switchboard::{children::Closed, history};
+use switchboard::{
+    children::Closed,
+    history::{self, Record},
+};
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -110,7 +113,7 @@ fn should_keep_existing_rows_when_reopening_an_existing_database() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
 }
 
@@ -137,12 +140,12 @@ fn should_accept_records_without_waiting_when_the_writer_is_stalled() {
         .transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)
         .unwrap();
     let (sender, _writer) = history::spawn(path.clone(), RETRY).unwrap();
-    sender.send(vec![child("s", "first", "a", 0, 10)]).unwrap();
+    sender.send(Record::Closed(vec![child("s", "first", "a", 0, 10)])).unwrap();
     std::thread::sleep(Duration::from_millis(50));
     let started = Instant::now();
     for i in 0..1000 {
         sender
-            .send(vec![child("s", &i.to_string(), "a", i, i + 10)])
+            .send(Record::Closed(vec![child("s", &i.to_string(), "a", i, i + 10)]))
             .unwrap();
     }
     assert!(started.elapsed() < Duration::from_secs(1));
@@ -158,9 +161,9 @@ fn should_retry_a_failed_batch_and_write_it_when_the_database_can_be_written_aga
     std::fs::write(&blocker, "").unwrap();
     let path = blocker.join("history.sqlite");
     let (sender, _writer) = history::spawn(path.clone(), RETRY).unwrap();
-    sender.send(vec![child("s", "c", "first", 100, 200)]).unwrap();
+    sender.send(Record::Closed(vec![child("s", "c", "first", 100, 200)])).unwrap();
     std::thread::sleep(Duration::from_millis(50));
-    sender.send(vec![child("s", "c", "", 50, 300)]).unwrap();
+    sender.send(Record::Closed(vec![child("s", "c", "", 50, 300)])).unwrap();
     std::thread::sleep(Duration::from_millis(50));
     std::fs::remove_file(&blocker).unwrap();
     assert_eq!(
@@ -173,7 +176,7 @@ fn should_retry_a_failed_batch_and_write_it_when_the_database_can_be_written_aga
 fn should_write_what_is_queued_and_exit_when_the_channel_closes() {
     let path = db_path("close");
     let (sender, writer) = history::spawn(path.clone(), RETRY).unwrap();
-    sender.send(vec![child("s", "c", "a", 100, 200)]).unwrap();
+    sender.send(Record::Closed(vec![child("s", "c", "a", 100, 200)])).unwrap();
     drop(sender);
     writer.join().unwrap();
     let conn = history::open(&path).unwrap();

@@ -43,7 +43,9 @@ impl Log {
                     } else {
                         let mut bytes = vec![0; len];
                         file.read_exact(&mut bytes)?;
-                        board.apply(wire::decode(&bytes)?);
+                        if bytes[1] != wire::USAGE_KIND {
+                            board.apply(wire::decode(&bytes)?);
+                        }
                         offset += 4 + len as u64;
                         false
                     }
@@ -96,6 +98,7 @@ impl Log {
                 crate::events::EventKind::Placement(_)
                     | crate::events::EventKind::Named { .. }
                     | crate::events::EventKind::HerdrStatus(_)
+                    | crate::events::EventKind::Usage(_)
             )
         }) {
             let bytes = wire::encode(event)?;

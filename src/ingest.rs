@@ -20,7 +20,7 @@ pub async fn run(
     views: watch::Sender<Arc<LiveView>>,
     mut queries: mpsc::Receiver<Query>,
     rescan: Arc<tokio::sync::Notify>,
-    history: std::sync::mpsc::Sender<Vec<crate::children::Closed>>,
+    history: std::sync::mpsc::Sender<crate::history::Record>,
 ) -> io::Result<()> {
     let mut reconciliation = Vec::new();
     for agent in board.agents().filter(|a| a.ended_at.is_none()) {
@@ -47,8 +47,7 @@ pub async fn run(
             event = rx.recv() => match event { Some(event) => event, None => return Ok(()) },
             Some(query) = queries.recv() => {
                 let agents = board.agents().filter(|a| a.observed_at < query.window.end && a.ended_at.is_none_or(|end| end > query.window.start)).cloned().collect();
-                let usage = board.usage().filter(|u| u.at >= query.window.start && u.at < query.window.end).cloned().collect();
-                let _ = query.reply.send(crate::view::History { version, generated_at, agents, usage, activity: board.activity().to_vec() });
+                let _ = query.reply.send(crate::view::History { version, generated_at, agents, usage: Vec::new(), activity: board.activity().to_vec() });
                 continue;
             }
         };
@@ -94,6 +93,18 @@ pub async fn run(
             if batch.is_empty() {
                 break;
             }
+            let (reports, batch): (Vec<_>, Vec<_>) = batch
+                .into_iter()
+                .partition(|event| matches!(event.kind, EventKind::Usage(_)));
+            for event in reports {
+                if let EventKind::Usage(usage) = event.kind {
+                    let _ = history.send(crate::history::Record::Usage { at: event.at, usage });
+                }
+            }
+            if batch.is_empty() {
+                tokio::task::yield_now().await;
+                continue;
+            }
             let result = tokio::task::spawn_blocking(move || {
                 let result = log.append(&batch);
                 (log, batch, result)
@@ -107,7 +118,6 @@ pub async fn run(
             let mut at = 0;
             for event in result.1 {
                 at = at.max(event.at);
-                let usage_only = matches!(event.kind, EventKind::Usage(_));
                 if matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::Rescan)
                     || matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::RunEnd
                     && h.writer.is_empty()
@@ -119,11 +129,11 @@ pub async fn run(
                 }
                 let changed = board.apply(event);
                 dirty |= changed;
-                live_dirty |= changed && !usage_only;
+                live_dirty |= changed;
             }
             let closed = board.take_closed();
             if !closed.is_empty() {
-                let _ = history.send(closed);
+                let _ = history.send(crate::history::Record::Closed(closed));
             }
             if dirty {
                 version += 1;

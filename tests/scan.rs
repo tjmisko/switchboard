@@ -59,16 +59,20 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
     }
     let events = scanner.scan(&dir, &view.targets, 100);
     assert_eq!(events.len(), 3);
+    let mut reports = Vec::new();
     for event in events {
         let bytes = switchboard::wire::encode(&event).unwrap();
         assert_eq!(
             format!("{event:?}"),
             format!("{:?}", switchboard::wire::decode(&bytes).unwrap())
         );
+        if let EventKind::Usage(u) = &event.kind {
+            reports.push((event.at, u.clone()));
+        }
         board.apply(event);
     }
-    assert_eq!(board.usage().count(), 2);
-    assert_eq!(board.usage().map(|u| u.tokens[0]).sum::<u64>(), 20);
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports.iter().map(|(_, u)| u.tokens[0]).sum::<u64>(), 20);
     assert_eq!(board.agents().next().unwrap().spans.status(), 4);
     assert!(scanner.scan(&dir, &view.targets, 200).is_empty());
     let last = board.agents().next().unwrap().spans.children["child"].last_activity;
