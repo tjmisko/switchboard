@@ -547,6 +547,14 @@ impl Spans {
             if at < stop {
                 continue;
             }
+            let call_open = self.pending.get(id).is_some_and(|calls| {
+                calls
+                    .iter()
+                    .any(|(_, _, started)| at - started < 30 * 60_000)
+            });
+            if call_open {
+                continue;
+            }
             for span in self
                 .activity
                 .iter_mut()
