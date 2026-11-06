@@ -32,7 +32,7 @@ async fn watch_hyprland(
             while let Ok(Some(line)) = lines.next_line().await {
                 let (name, payload) = line.split_once(">>").unwrap_or((line.as_str(), ""));
                 if name == "activewindowv2" {
-                    active.send_replace(active_address(payload));
+                    active.send_replace(event_address(payload));
                     continue;
                 }
                 if matches!(
@@ -54,7 +54,7 @@ async fn watch_hyprland(
     }
 }
 
-pub fn active_address(payload: &str) -> Option<String> {
+pub fn event_address(payload: &str) -> Option<String> {
     let payload = payload.trim();
     if payload.is_empty() {
         return None;
