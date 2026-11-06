@@ -115,6 +115,15 @@ fn should_write_a_child_with_the_observed_end_when_the_observation_carries_one()
 }
 
 #[test]
+fn should_write_a_child_again_when_a_later_observation_extends_its_end() {
+    let mut board = board();
+    observe(&mut board, "a", 1_000, 5_000, Some(4_000));
+    assert_eq!(board.take_closed(), vec![child("a", 1_000, 4_000)]);
+    observe(&mut board, "a", 1_000, 6_000, Some(7_000));
+    assert_eq!(board.take_closed(), vec![child("a", 1_000, 7_000)]);
+}
+
+#[test]
 fn should_write_open_children_at_their_own_expiry_when_the_parent_session_rolls_over() {
     let mut board = board();
     observe(&mut board, "a", 1_000, 5_000, None);

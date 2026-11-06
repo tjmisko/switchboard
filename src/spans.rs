@@ -521,8 +521,16 @@ impl Spans {
             .find(|s| s.writer == record.id && s.correlation.as_deref() == Some("artifact"));
         if let Some(span) = span {
             span.start = span.start.min(record.start);
+            let previous_end = span.end;
             if record.end.is_some() || reopen {
                 span.end = record.end;
+            }
+            if let (Some(old_end), Some(end)) = (previous_end, record.end) {
+                if old_end != end {
+                    let label = self.children[&record.id].label.clone();
+                    self.closed
+                        .push((record.id.clone(), label, span.start, end));
+                }
             }
         } else {
             if let Some(end) = record.end {
@@ -550,17 +558,24 @@ impl Spans {
         true
     }
 
-    fn open_children(&self) -> Vec<usize> {
+    fn open_children(&self) -> Vec<(usize, String)> {
         self.activity
             .iter()
             .enumerate()
             .filter(|(_, s)| !s.writer.is_empty() && s.end.is_none())
-            .map(|(i, _)| i)
+            .map(|(i, s)| {
+                let label = self
+                    .children
+                    .get(&s.writer)
+                    .map(|c| c.label.clone())
+                    .unwrap_or_default();
+                (i, label)
+            })
             .collect()
     }
 
-    fn record_closed(&mut self, before: Vec<usize>) {
-        for i in before {
+    fn record_closed(&mut self, before: Vec<(usize, String)>) {
+        for (i, known) in before {
             let span = &self.activity[i];
             let Some(end) = span.end else {
                 continue;
@@ -569,7 +584,7 @@ impl Spans {
                 .children
                 .get(&span.writer)
                 .map(|c| c.label.clone())
-                .unwrap_or_default();
+                .unwrap_or(known);
             self.closed
                 .push((span.writer.clone(), label, span.start, end));
         }
