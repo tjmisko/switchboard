@@ -17,6 +17,7 @@ use tokio::sync::{Notify, mpsc, watch};
 #[derive(Default)]
 pub struct Scanner {
     stamps: HashMap<(crate::process::ProcessKey, PathBuf), (u64, SystemTime)>,
+    titles: HashMap<crate::process::ProcessKey, String>,
     runs: HashMap<(crate::process::ProcessKey, String), Run>,
     dead: HashMap<(crate::process::ProcessKey, String), (Option<SystemTime>, Option<SystemTime>)>,
 }
@@ -136,6 +137,10 @@ fn lines(path: &Path) -> Vec<Value> {
             continue;
         }
         if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
+            if value["type"] == "ai-title" {
+                out.push(serde_json::json!({"aiTitle": value["aiTitle"], "sessionId": value["sessionId"]}));
+                continue;
+            }
             out.push(serde_json::json!({"timestamp": value["timestamp"], "message": {
                 "id": value["message"]["id"], "model": value["message"]["model"],
                 "usage": value["message"]["usage"], "stop_reason": value["message"]["stop_reason"]
@@ -215,6 +220,9 @@ fn session_name(path: &Path, root: &Target) -> Option<String> {
     {
         return None;
     }
+    if record["nameSource"] == "derived" {
+        return None;
+    }
     let name: String = record["name"].as_str()?.trim().chars().take(128).collect();
     (!name.is_empty()).then_some(name)
 }
@@ -245,7 +253,9 @@ impl Scanner {
         let mut out = Vec::new();
         for root in roots.iter().filter(|r| r.harness == Harness::Claude) {
             let path = dir.join(format!("{}.json", root.key.pid));
-            let Some(name) = session_name(&path, root) else {
+            let Some(name) =
+                session_name(&path, root).or_else(|| self.titles.get(&root.key).cloned())
+            else {
                 continue;
             };
             out.push(Event {
@@ -408,6 +418,18 @@ impl Scanner {
             let transcript = project.join(format!("{session}.jsonl"));
             if self.changed(root.key, &transcript) {
                 for value in lines(&transcript) {
+                    if value["sessionId"].as_str() == Some(session)
+                        && let Some(title) = value["aiTitle"].as_str()
+                    {
+                        let title: String = title.trim().chars().take(128).collect();
+                        if !title.is_empty() {
+                            if self.titles.len() >= 1024 {
+                                self.titles.clear();
+                            }
+                            self.titles.insert(root.key, title);
+                        }
+                        continue;
+                    }
                     if let Some(event) = usage(&value, root, "", at) {
                         out.push(event);
                     }
@@ -531,9 +553,9 @@ pub async fn run(
             let at = chrono::Utc::now().timestamp_millis();
             let mut events = scanner.workflows(&path, &roots, at);
             if full {
+                events.extend(scanner.scan(&path, &roots, at));
                 events.extend(scanner.names(&sessions, &roots, at));
                 events.extend(scanner.codex_names(&codex, &roots, at));
-                events.extend(scanner.scan(&path, &roots, at));
             }
             (scanner, events)
         })

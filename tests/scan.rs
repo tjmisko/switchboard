@@ -289,3 +289,56 @@ fn should_title_pi_session_when_hook_carries_session_name() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+fn claude_title(tag: &str, record: Option<&str>, transcript: Option<&str>) -> String {
+    let (dir, mut board) = named_board(tag);
+    if let Some(record) = record {
+        std::fs::write(dir.join("42.json"), record).unwrap();
+    }
+    if let Some(transcript) = transcript {
+        std::fs::create_dir_all(dir.join("-tmp-project")).unwrap();
+        std::fs::write(dir.join("-tmp-project/session.jsonl"), transcript).unwrap();
+    }
+    let view = LiveView::new(&board, 1, 2);
+    let mut scanner = Scanner::default();
+    let mut events = scanner.scan(&dir, &view.targets, 100);
+    events.extend(scanner.names(&dir, &view.targets, 100));
+    for event in events {
+        board.apply(event);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    board.agents().next().unwrap().title.clone()
+}
+
+const TITLES: &str = "{\"type\":\"ai-title\",\"aiTitle\":\"First guess\",\"sessionId\":\"session\"}\n{\"type\":\"ai-title\",\"aiTitle\":\" Remote cargo tool \",\"sessionId\":\"session\"}\n";
+
+#[test]
+fn should_use_latest_ai_title_when_session_name_is_derived() {
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"session","name":"project-5b","nameSource":"derived"}"#;
+    assert_eq!(claude_title("ai-derived", Some(record), Some(TITLES)), "Remote cargo tool");
+}
+
+#[test]
+fn should_prefer_user_name_over_ai_title_when_session_was_renamed() {
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"session","name":"my-name","nameSource":"user"}"#;
+    assert_eq!(claude_title("ai-user", Some(record), Some(TITLES)), "my-name");
+}
+
+#[test]
+fn should_use_ai_title_when_session_file_is_missing() {
+    assert_eq!(claude_title("ai-nofile", None, Some(TITLES)), "Remote cargo tool");
+}
+
+#[test]
+fn should_ignore_ai_title_when_it_names_another_session() {
+    let other = "{\"type\":\"ai-title\",\"aiTitle\":\"Other\",\"sessionId\":\"other\"}\n";
+    assert_eq!(claude_title("ai-other", None, Some(other)), "claude");
+}
+
+#[test]
+fn should_keep_default_title_when_name_is_derived_and_no_ai_title_exists() {
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"session","name":"project-5b","nameSource":"derived"}"#;
+    let blank = "{\"type\":\"ai-title\",\"aiTitle\":\"   \",\"sessionId\":\"session\"}\n{\"type\":\"ai-title\",\"aiTitle\":5,\"sessionId\":\"session\"}\n";
+    assert_eq!(claude_title("ai-none", Some(record), None), "claude");
+    assert_eq!(claude_title("ai-blank", Some(record), Some(blank)), "claude");
+}
