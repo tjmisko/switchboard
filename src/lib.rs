@@ -15,6 +15,7 @@ pub mod herdr;
 pub mod history;
 pub mod hook;
 pub mod ingest;
+pub mod journal;
 pub mod limit;
 pub mod live;
 pub mod log;

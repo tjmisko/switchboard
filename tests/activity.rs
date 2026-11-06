@@ -153,11 +153,20 @@ fn should_fail_quietly_when_no_daemon_listens() {
 }
 
 #[test]
-fn should_restore_edges_when_the_log_is_replayed() {
+fn should_store_edges_in_sqlite_when_an_old_log_is_imported() {
     let dir = std::env::temp_dir().join(format!("switchboard-activity-log-{}", std::process::id()));
-    let (mut log, _) = switchboard::log::Log::recover(&dir).unwrap();
-    log.append(&[edge(10, true), edge(20, false)]).unwrap();
-    let (_, board) = switchboard::log::Log::recover(&dir).unwrap();
-    assert_eq!(board.activity(), &[(10, true), (20, false)]);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut bytes = Vec::new();
+    for event in [edge(10, true), edge(20, false)] {
+        let record = wire::encode(&event).unwrap();
+        bytes.extend((record.len() as u32).to_le_bytes());
+        bytes.extend(record);
+    }
+    std::fs::write(dir.join("2026-11-01.sblog"), bytes).unwrap();
+    let mut conn = switchboard::history::open(&dir.join("history.sqlite")).unwrap();
+    switchboard::log::import(&mut conn, &dir, 30, &mut |_| true).unwrap();
+    let stored = switchboard::history::read_stored(&conn, 0, 30).unwrap();
+    assert_eq!(stored.activity, vec![(10, true), (20, false)]);
     std::fs::remove_dir_all(&dir).unwrap();
 }

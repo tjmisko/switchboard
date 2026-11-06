@@ -1,12 +1,15 @@
 use crate::{
     events::{Event, EventKind},
+    history::Record,
+    journal,
     live::LiveView,
-    log::Log,
     process,
     switchboard::Switchboard,
 };
 use std::{io, sync::Arc};
 use tokio::sync::{mpsc, oneshot, watch};
+
+const ENDED_GRACE_MS: i64 = 60_000;
 
 pub struct Query {
     pub window: crate::view::Window,
@@ -14,13 +17,12 @@ pub struct Query {
 }
 
 pub async fn run(
-    mut log: Log,
     mut board: Switchboard,
     mut rx: mpsc::Receiver<Event>,
     views: watch::Sender<Arc<LiveView>>,
     mut queries: mpsc::Receiver<Query>,
     rescan: Arc<tokio::sync::Notify>,
-    history: std::sync::mpsc::Sender<crate::history::Record>,
+    history: std::sync::mpsc::Sender<Record>,
 ) -> io::Result<()> {
     let mut reconciliation = Vec::new();
     for agent in board.agents().filter(|a| a.ended_at.is_none()) {
@@ -29,12 +31,7 @@ pub async fn run(
             reconciliation.push(Event::now(EventKind::ProcessDeath(key)));
         }
     }
-    if !reconciliation.is_empty() {
-        log.append(&reconciliation)?;
-    }
-    for event in reconciliation {
-        board.apply(event);
-    }
+    apply(&mut board, reconciliation, &history, &rescan);
     let mut version = 1;
     let mut generated_at = chrono::Utc::now().timestamp_millis();
     views.send_replace(Arc::new(LiveView::new(
@@ -98,63 +95,69 @@ pub async fn run(
                 .partition(|event| matches!(event.kind, EventKind::Usage(_)));
             for event in reports {
                 if let EventKind::Usage(usage) = event.kind {
-                    let _ = history.send(crate::history::Record::Usage { at: event.at, usage });
+                    let _ = history.send(Record::Usage { at: event.at, usage });
                 }
             }
             if batch.is_empty() {
                 tokio::task::yield_now().await;
                 continue;
             }
-            let result = tokio::task::spawn_blocking(move || {
-                let result = log.append(&batch);
-                (log, batch, result)
-            })
-            .await
-            .map_err(io::Error::other)?;
-            log = result.0;
-            result.2?;
-            let mut dirty = false;
-            let mut live_dirty = false;
-            let mut at = 0;
-            for event in result.1 {
-                at = at.max(event.at);
-                if matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::Rescan)
-                    || matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::RunEnd
-                    && h.writer.is_empty()
-                    && h.key.is_some_and(|key| board.agents().any(|a| {
-                        a.process.process_key() == key && a.process.harness == crate::Harness::Claude
-                    })))
-                {
-                    rescan.notify_one();
-                }
-                let changed = board.apply(event);
-                dirty |= changed;
-                live_dirty |= changed;
-            }
-            let closed = board.take_closed();
-            if !closed.is_empty() {
-                let _ = history.send(crate::history::Record::Closed(closed));
-            }
-            let settled = board.take_settled();
-            if !settled.is_empty() {
-                let _ = history.send(crate::history::Record::Settled(settled));
-            }
+            let (dirty, at) = apply(&mut board, batch, &history, &rescan);
             if dirty {
                 version += 1;
                 generated_at = at;
-                if live_dirty {
-                    let next = Arc::new(LiveView::new(&board, version, at));
-                    let changed = {
-                        let old = views.borrow();
-                        old.targets != next.targets || old.omitted != next.omitted
-                    };
-                    if changed {
-                        views.send_replace(next);
-                    }
+                let next = Arc::new(LiveView::new(&board, version, at));
+                let changed = {
+                    let old = views.borrow();
+                    old.targets != next.targets || old.omitted != next.omitted
+                };
+                if changed {
+                    views.send_replace(next);
                 }
             }
             tokio::task::yield_now().await;
         }
         tokio::task::yield_now().await;
     }
+}
+
+fn apply(
+    board: &mut Switchboard,
+    batch: Vec<Event>,
+    history: &std::sync::mpsc::Sender<Record>,
+    rescan: &tokio::sync::Notify,
+) -> (bool, i64) {
+    let mut dirty = false;
+    let mut at = 0;
+    let mut entries = Vec::new();
+    for event in batch {
+        at = at.max(event.at);
+        if matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::Rescan)
+            || matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::RunEnd
+            && h.writer.is_empty()
+            && h.key.is_some_and(|key| board.agents().any(|a| {
+                a.process.process_key() == key && a.process.harness == crate::Harness::Claude
+            })))
+        {
+            rescan.notify_one();
+        }
+        if journal::kept(&event.kind) {
+            entries.push((board.owner(&event), event.clone()));
+        }
+        dirty |= board.apply(event);
+    }
+    if !entries.is_empty() {
+        let _ = history.send(Record::Journal(entries));
+    }
+    let closed = board.take_closed();
+    if !closed.is_empty() {
+        let _ = history.send(Record::Closed(closed));
+    }
+    let settled = board.take_settled();
+    if !settled.is_empty() {
+        let _ = history.send(Record::Settled(settled));
+    }
+    // Ended agents stay a minute so the writer can flush their rows before they leave memory.
+    board.prune(chrono::Utc::now().timestamp_millis() - ENDED_GRACE_MS);
+    (dirty, at)
 }

@@ -1,7 +1,6 @@
 use switchboard::{
     children::Closed,
-    history,
-    log::Log,
+    history, journal,
     events::{Action, ChildObservation, Event, EventKind, Hook},
     Harness, Process, Switchboard,
 };
@@ -128,18 +127,23 @@ fn should_write_open_children_at_their_own_expiry_when_the_parent_session_rolls_
 }
 
 #[tokio::test]
-async fn should_write_nothing_when_the_log_is_replayed_at_startup() {
-    let dir = temp("replay");
-    let (mut log, _) = Log::recover(&dir).unwrap();
+async fn should_write_no_children_again_when_the_journal_is_replayed_at_startup() {
+    let path = temp("replay").join("history.sqlite");
     let events = [
         Event { at: 1, kind: EventKind::ProcessDetect(process()) },
         hook("session", Action::RunStart, 2),
         Event { at: 3, kind: EventKind::ChildObserved(observation("a", 1_000, 5_000, None)) },
         Event { at: 5_000 + EXPIRY, kind: EventKind::Tick },
     ];
-    log.append(&events).unwrap();
-    drop(log);
-    let (log, board) = Log::recover(&dir).unwrap();
+    let mut running = Switchboard::new();
+    let mut entries = Vec::new();
+    for event in events {
+        entries.push((running.owner(&event), event.clone()));
+        running.apply(event);
+    }
+    let mut conn = history::open(&path).unwrap();
+    journal::write(&mut conn, &entries).unwrap();
+    let board = journal::replay(journal::read_live(&conn).unwrap());
     let agent = board.agents().next().unwrap();
     assert!(agent.spans.activity.iter().any(|s| s.writer == "a" && s.end.is_some()));
     let (events, inbox) = tokio::sync::mpsc::channel(8);
@@ -148,7 +152,7 @@ async fn should_write_nothing_when_the_log_is_replayed_at_startup() {
     let (history, written) = std::sync::mpsc::channel();
     events.send(Event::now(EventKind::Tick)).await.unwrap();
     drop(events);
-    switchboard::ingest::run(log, board, inbox, views, query_inbox, Default::default(), history)
+    switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), history)
         .await
         .unwrap();
     while let Ok(record) = written.try_recv() {

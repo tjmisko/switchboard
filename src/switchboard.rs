@@ -17,6 +17,7 @@ pub struct Switchboard {
     activity: Vec<(i64, bool)>,
     activity_new: Vec<(i64, bool)>,
     dirty: HashSet<ProcessKey>,
+    deferred: bool,
 }
 
 impl Switchboard {
@@ -45,7 +46,7 @@ impl Switchboard {
         if changed && affected.is_some() {
             changed |= self.sync_herdr(affected, at);
         }
-        if changed {
+        if changed && !self.deferred {
             for agent in self
                 .agents
                 .iter_mut()
@@ -227,6 +228,9 @@ impl Switchboard {
                 let mut changed = false;
                 for agent in &mut self.agents {
                     changed |= agent.spans.expire(event.at);
+                    if self.deferred {
+                        continue;
+                    }
                     agent
                         .spans
                         .project(agent.session_started_at, agent.ended_at, self.horizon);
@@ -377,6 +381,57 @@ impl Switchboard {
 
     pub fn contains(&self, key: ProcessKey) -> bool {
         self.index.contains_key(&key)
+    }
+
+    pub fn defer_projection(&mut self, deferred: bool) {
+        self.deferred = deferred;
+        if deferred {
+            return;
+        }
+        for agent in &mut self.agents {
+            agent
+                .spans
+                .project(agent.session_started_at, agent.ended_at, self.horizon);
+        }
+    }
+
+    pub fn owner(&self, event: &Event) -> Option<ProcessKey> {
+        match &event.kind {
+            EventKind::ProcessDetect(p) => Some(p.process_key()),
+            EventKind::ProcessDeath(k) | EventKind::SessionStart { key: k, .. } => Some(*k),
+            EventKind::ChildObserved(c) => Some(c.key),
+            EventKind::Named { key, .. } => Some(*key),
+            EventKind::Hook(h) => h
+                .key
+                .filter(|key| {
+                    self.index
+                        .get(key)
+                        .is_some_and(|i| self.agents[*i].ended_at.is_none())
+                })
+                .or_else(|| self.sessions.get(&h.session).copied())
+                .or(h.key),
+            _ => None,
+        }
+    }
+
+    pub fn prune(&mut self, ended_before: i64) -> usize {
+        let before = self.agents.len();
+        self.agents
+            .retain(|a| a.ended_at.is_none_or(|end| end >= ended_before));
+        let removed = before - self.agents.len();
+        if removed == 0 {
+            return 0;
+        }
+        self.index = self
+            .agents
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.process.process_key(), i))
+            .collect();
+        let index = &self.index;
+        self.sessions.retain(|_, key| index.contains_key(key));
+        self.dirty.retain(|key| index.contains_key(key));
+        removed
     }
 }
 

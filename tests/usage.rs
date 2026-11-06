@@ -2,12 +2,10 @@ use switchboard::{
     Harness, Process, Switchboard,
     events::{Action, Event, EventKind, Hook, Usage},
     history::{self, Record},
-    log::Log,
     process::ProcessKey,
     view::{History, Window},
 };
 use std::{
-    io::Write,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -120,19 +118,17 @@ fn should_migrate_an_older_database_when_the_usage_table_is_missing() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
 }
 
 #[tokio::test]
 async fn should_not_grow_the_log_or_the_board_when_usage_events_arrive() {
-    let dir = temp("ingest");
-    let (log, board) = Log::recover(&dir).unwrap();
+    let board = Switchboard::new();
     let (events, inbox) = tokio::sync::mpsc::channel(8);
     let (views, _live) = tokio::sync::watch::channel(Default::default());
     let (queries, query_inbox) = tokio::sync::mpsc::channel(1);
     let (history, written) = std::sync::mpsc::channel();
     let task = tokio::spawn(switchboard::ingest::run(
-        log,
         board,
         inbox,
         views,
@@ -152,11 +148,6 @@ async fn should_not_grow_the_log_or_the_board_when_usage_events_arrive() {
     assert!(answer.await.unwrap().usage.is_empty());
     drop(events);
     task.await.unwrap().unwrap();
-    let logged: u64 = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().metadata().unwrap().len())
-        .sum();
-    assert_eq!(logged, 0);
     let records: Vec<_> = written.try_iter().collect();
     assert_eq!(records.len(), 3);
     assert!(records.iter().all(|r| matches!(r, Record::Usage { .. })));
@@ -235,35 +226,6 @@ fn should_report_no_usage_when_the_history_database_does_not_exist() {
     let data = draw(&lane_board("s", window.start), &window, &path);
     assert_eq!(data["totals"]["tok_in"], 0);
     assert!(data["totals"]["cost_usd"].is_null());
-}
-
-fn frame(bytes: &[u8]) -> Vec<u8> {
-    let mut out = (bytes.len() as u32).to_le_bytes().to_vec();
-    out.extend(bytes);
-    out
-}
-
-#[test]
-fn should_skip_usage_frames_in_an_old_log_without_decoding_them() {
-    let dir = temp("old-log");
-    let (mut log, _) = Log::recover(&dir).unwrap();
-    let detect = Event {
-        at: 1,
-        kind: EventKind::ProcessDetect(process()),
-    };
-    log.append(std::slice::from_ref(&detect)).unwrap();
-    drop(log);
-    let path = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
-    let valid = switchboard::wire::encode(&usage_event(2, report("s", "m", 2, 1))).unwrap();
-    let mut undecodable = vec![1, 6];
-    undecodable.extend(2i64.to_le_bytes());
-    undecodable.extend([0xff; 3]);
-    let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
-    file.write_all(&frame(&valid)).unwrap();
-    file.write_all(&frame(&undecodable)).unwrap();
-    drop(file);
-    let (_, board) = Log::recover(&dir).unwrap();
-    assert_eq!(board.agents().count(), 1);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 use crate::{
     children::Closed,
-    events::Usage,
+    events::{Event, Usage},
+    journal,
     process::ProcessKey,
     stored::{AgentRow, ClosedAttention, RunRow, Settled, Stored},
 };
@@ -9,7 +10,7 @@ use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -18,10 +19,14 @@ pub enum Record {
     Closed(Vec<Closed>),
     Usage { at: i64, usage: Usage },
     Settled(Settled),
+    Journal(Vec<journal::Entry>),
+    Import(PathBuf),
 }
 
 const RETRY_CAP: Duration = Duration::from_secs(60);
 const ZONE_CHECK: Duration = Duration::from_secs(60);
+const RETENTION_CHECK: Duration = Duration::from_secs(60 * 60);
+const BATCH: Duration = Duration::from_secs(1);
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if let Some(parent) = path.parent() {
@@ -29,6 +34,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     }
     let conn = Connection::open(path)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS children (
             session TEXT NOT NULL,
@@ -102,7 +108,20 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             active INTEGER NOT NULL,
             UNIQUE (at, active)
         );
-        PRAGMA user_version = 4;",
+        CREATE TABLE IF NOT EXISTS events (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            at INTEGER NOT NULL,
+            kind INTEGER NOT NULL,
+            key BLOB,
+            bytes BLOB NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS events_key ON events (key, seq);
+        CREATE INDEX IF NOT EXISTS events_at ON events (at);
+        CREATE TABLE IF NOT EXISTS live (
+            key BLOB PRIMARY KEY,
+            since INTEGER NOT NULL
+        );
+        PRAGMA user_version = 5;",
     )?;
     Ok(conn)
 }
@@ -525,36 +544,121 @@ pub fn spawn(path: PathBuf, retry: Duration) -> io::Result<(Sender<Record>, Join
     let (sender, receiver) = mpsc::channel();
     let thread = std::thread::Builder::new()
         .name("switchboard-history".into())
-        .spawn(move || run(&path, receiver, retry))?;
+        .spawn(move || run(&path, receiver, retry, None))?;
     Ok((sender, thread))
 }
 
-fn run(path: &Path, receiver: Receiver<Record>, retry: Duration) {
-    lower_priority();
+pub type Started = (Sender<Record>, Receiver<Vec<Event>>, JoinHandle<()>);
+
+pub fn start(path: PathBuf, retry: Duration) -> io::Result<Started> {
+    let (sender, receiver) = mpsc::channel();
+    let (replay, journal) = mpsc::channel();
+    let thread = std::thread::Builder::new()
+        .name("switchboard-history".into())
+        .spawn(move || run(&path, receiver, retry, Some(replay)))?;
+    Ok((sender, journal, thread))
+}
+
+fn recover(path: &Path, conn: &mut Option<Connection>) -> Vec<Event> {
+    let result = match conn.take() {
+        Some(db) => Ok(db),
+        None => open(path),
+    }
+    .and_then(|db| journal::read_live(&db).map(|events| (db, events)));
+    match result {
+        Ok((db, events)) => {
+            *conn = Some(db);
+            events
+        }
+        Err(error) => {
+            eprintln!("switchboard: journal unreadable: {error}");
+            Vec::new()
+        }
+    }
+}
+
+fn retain(path: &Path, conn: &mut Option<Connection>) {
+    let now = chrono::Utc::now().timestamp_millis();
+    let result = match conn.take() {
+        Some(db) => Ok(db),
+        None => open(path),
+    }
+    .and_then(|db| journal::retain(&db, now).map(|_| db));
+    match result {
+        Ok(db) => *conn = Some(db),
+        Err(error) => eprintln!("switchboard: event retention failed: {error}"),
+    }
+}
+
+fn take(record: Record, pending: &mut Pending, imports: &mut Vec<PathBuf>) {
+    match record {
+        Record::Import(dir) => imports.push(dir),
+        record => pending.merge(record),
+    }
+}
+
+fn run(
+    path: &Path,
+    receiver: Receiver<Record>,
+    retry: Duration,
+    replay: Option<Sender<Vec<Event>>>,
+) {
     let mut conn = None;
+    // Startup replay is read before the priority drops so navigation comes up fast.
+    if let Some(replay) = replay {
+        let _ = replay.send(recover(path, &mut conn));
+    }
+    lower_priority();
     let mut pending = Pending::default();
+    let mut imports: Vec<PathBuf> = Vec::new();
     let mut delay = retry;
     let mut zone_checked = Instant::now();
+    let mut retained = Instant::now();
     check_zone(path, &mut conn);
+    retain(path, &mut conn);
     loop {
         if zone_checked.elapsed() >= ZONE_CHECK {
             zone_checked = Instant::now();
             check_zone(path, &mut conn);
         }
+        if retained.elapsed() >= RETENTION_CHECK {
+            retained = Instant::now();
+            retain(path, &mut conn);
+        }
+        if let Some(dir) = imports.pop() {
+            if !import(path, &mut conn, &dir, &receiver, &mut pending, &mut imports) {
+                return;
+            }
+            continue;
+        }
         if pending.is_empty() {
             let wait = ZONE_CHECK.saturating_sub(zone_checked.elapsed());
             match receiver.recv_timeout(wait) {
-                Ok(record) => pending.merge(record),
+                Ok(record) => take(record, &mut pending, &mut imports),
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
-        while let Ok(record) = receiver.try_recv() {
-            pending.merge(record);
+        // Records arriving within a second share one transaction.
+        let batch_end = Instant::now() + BATCH;
+        loop {
+            let left = batch_end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match receiver.recv_timeout(left) {
+                Ok(record) => take(record, &mut pending, &mut imports),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    if let Err(error) = flush(path, &mut conn, &mut pending) {
+                        eprintln!("switchboard: child history lost at shutdown: {error}");
+                    }
+                    return;
+                }
+            }
         }
-        match flush(path, &mut conn, &pending) {
+        match flush(path, &mut conn, &mut pending) {
             Ok(()) => {
-                pending = Pending::default();
                 delay = retry;
                 continue;
             }
@@ -568,10 +672,10 @@ fn run(path: &Path, receiver: Receiver<Record>, retry: Duration) {
                 break;
             }
             match receiver.recv_timeout(left) {
-                Ok(record) => pending.merge(record),
+                Ok(record) => take(record, &mut pending, &mut imports),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
-                    if let Err(error) = flush(path, &mut conn, &pending) {
+                    if let Err(error) = flush(path, &mut conn, &mut pending) {
                         eprintln!("switchboard: child history lost at shutdown: {error}");
                     }
                     return;
@@ -579,6 +683,58 @@ fn run(path: &Path, receiver: Receiver<Record>, retry: Duration) {
             }
         }
     }
+}
+
+fn import(
+    path: &Path,
+    conn: &mut Option<Connection>,
+    dir: &Path,
+    receiver: &Receiver<Record>,
+    pending: &mut Pending,
+    imports: &mut Vec<PathBuf>,
+) -> bool {
+    let mut db = match conn.take() {
+        Some(db) => db,
+        None => match open(path) {
+            Ok(db) => db,
+            Err(error) => {
+                eprintln!("switchboard: log import skipped: {error}");
+                return true;
+            }
+        },
+    };
+    let started = Instant::now();
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut connected = true;
+    // Live writes are flushed between import chunks so they are never held behind it.
+    let result = crate::log::import(&mut db, dir, now, &mut |db| {
+        loop {
+            match receiver.try_recv() {
+                Ok(record) => take(record, pending, imports),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    connected = false;
+                    break;
+                }
+            }
+        }
+        if let Err(error) = flush_into(db, pending) {
+            eprintln!("switchboard: child history write failed: {error}");
+        }
+        connected
+    });
+    *conn = Some(db);
+    match result {
+        Ok(done) if done.finished && done.frames > 0 => eprintln!(
+            "switchboard: imported {} log frames in {} ms",
+            done.frames,
+            started.elapsed().as_millis()
+        ),
+        Ok(done) if done.finished => {}
+        Ok(_) => eprintln!("switchboard: log import interrupted; it resumes on the next start"),
+        Err(error) => eprintln!("switchboard: log import failed: {error}"),
+    }
+    connected
 }
 
 #[derive(Default)]
@@ -589,6 +745,7 @@ struct Pending {
     runs: HashMap<(ProcessKey, String, i64), RunRow>,
     attention: HashMap<(String, String, i64), ClosedAttention>,
     activity: Vec<(i64, bool)>,
+    journal: Vec<journal::Entry>,
 }
 
 impl Pending {
@@ -599,6 +756,7 @@ impl Pending {
             && self.runs.is_empty()
             && self.attention.is_empty()
             && self.activity.is_empty()
+            && self.journal.is_empty()
     }
 
     fn merge(&mut self, record: Record) {
@@ -606,6 +764,8 @@ impl Pending {
             Record::Closed(batch) => self.merge_children(batch),
             Record::Usage { at, usage } => self.merge_usage(at, usage),
             Record::Settled(settled) => self.merge_settled(settled),
+            Record::Journal(entries) => self.journal.extend(entries),
+            Record::Import(_) => {}
         }
     }
 
@@ -661,7 +821,7 @@ impl Pending {
     }
 }
 
-fn flush(path: &Path, conn: &mut Option<Connection>, pending: &Pending) -> rusqlite::Result<()> {
+fn flush(path: &Path, conn: &mut Option<Connection>, pending: &mut Pending) -> rusqlite::Result<()> {
     if pending.is_empty() {
         return Ok(());
     }
@@ -669,18 +829,30 @@ fn flush(path: &Path, conn: &mut Option<Connection>, pending: &Pending) -> rusql
         Some(db) => db,
         None => open(path)?,
     };
+    flush_into(&mut db, pending)?;
+    *conn = Some(db);
+    Ok(())
+}
+
+fn flush_into(db: &mut Connection, pending: &mut Pending) -> rusqlite::Result<()> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    // Journal rows are not idempotent, so they leave pending as soon as they commit.
+    journal::write(db, &pending.journal)?;
+    pending.journal.clear();
     let closed: Vec<_> = pending.children.values().cloned().collect();
-    write(&mut db, &closed)?;
+    write(db, &closed)?;
     let reports: Vec<_> = pending.usage.values().cloned().collect();
-    write_usage(&mut db, &reports)?;
+    write_usage(db, &reports)?;
     let settled = Settled {
         agents: pending.agents.values().cloned().collect(),
         runs: pending.runs.values().cloned().collect(),
         attention: pending.attention.values().cloned().collect(),
         activity: pending.activity.clone(),
     };
-    write_settled(&mut db, &settled)?;
-    *conn = Some(db);
+    write_settled(db, &settled)?;
+    *pending = Pending::default();
     Ok(())
 }
 

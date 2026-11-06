@@ -83,18 +83,23 @@ with tempfile.TemporaryDirectory(prefix="switchboard-smoke-") as tmp:
         assert any(t["pid"] == row_pid for t in json.loads(response)["targets"])
         bar = json.loads(subprocess.check_output([str(DAEMON), "bar"], env=env))
         assert "agents" in bar["text"]
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         path = "/api/timeline?day=" + time.strftime("%Y-%m-%d")
-        conn.request("GET", path, headers={"Accept-Encoding": "gzip"})
-        response = conn.getresponse()
-        assert response.status == 200
-        etag = response.getheader("ETag")
-        timeline = json.loads(gzip.decompress(response.read()))
+
+        # Usage is read from SQLite, which the history thread writes about a second behind.
+        def timeline_with_usage():
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", path, headers={"Accept-Encoding": "gzip"})
+            response = conn.getresponse()
+            assert response.status == 200
+            etag = response.getheader("ETag")
+            timeline = json.loads(gzip.decompress(response.read()))
+            conn.close()
+            return (etag, timeline) if timeline["totals"]["tok_in"] == 20 else None
+
+        etag, timeline = wait_for(timeline_with_usage)
         assert any(t["pid"] == child for t in timeline["lanes"])
         assert any(t["children"] for t in timeline["lanes"] if t["pid"] == child)
-        assert timeline["totals"]["tok_in"] == 20
         assert timeline["totals"]["cost_usd"] is None
-        conn.close()
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         conn.request("GET", path, headers={"If-None-Match": etag})
         response = conn.getresponse()

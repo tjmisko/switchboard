@@ -1,117 +1,168 @@
-use crate::{events::Event, switchboard::Switchboard, wire};
+use crate::{
+    events::{Event, EventKind},
+    history, journal,
+    switchboard::Switchboard,
+    wire,
+};
+use rusqlite::Connection;
 use std::{
-    fs::{File, OpenOptions},
-    io::{self, Read, Seek, SeekFrom, Write},
+    fs::File,
+    io::{self, BufReader, Read},
     path::{Path, PathBuf},
 };
 
-pub struct Log {
-    dir: PathBuf,
-    day: String,
-    file: Option<File>,
+const CHUNK: usize = 20_000;
+
+pub fn segments(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut paths: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|s| s == "sblog"))
+        .collect();
+    paths.sort();
+    Ok(paths)
 }
 
-impl Log {
-    pub fn recover(dir: &Path) -> io::Result<(Self, Switchboard)> {
-        std::fs::create_dir_all(dir)?;
-        let mut paths: Vec<_> = std::fs::read_dir(dir)?
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|s| s == "sblog"))
-            .collect();
-        paths.sort();
-        let mut board = Switchboard::new();
-        for (i, path) in paths.iter().enumerate() {
-            let mut file = OpenOptions::new().read(true).write(true).open(path)?;
-            let size = file.metadata()?.len();
-            let mut offset = 0;
-            while offset < size {
-                let mut prefix = [0; 4];
-                let partial = if size - offset < 4 {
-                    true
-                } else {
-                    file.read_exact(&mut prefix)?;
-                    let len = u32::from_le_bytes(prefix) as usize;
-                    if !(10..=wire::MAX_RECORD).contains(&len) {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "corrupt log length",
-                        ));
-                    }
-                    if size - offset - 4 < len as u64 {
-                        true
-                    } else {
-                        let mut bytes = vec![0; len];
-                        file.read_exact(&mut bytes)?;
-                        if bytes[1] != wire::USAGE_KIND {
-                            board.apply(wire::decode(&bytes)?);
-                        }
-                        offset += 4 + len as u64;
-                        false
-                    }
-                };
-                if partial {
-                    if i + 1 != paths.len() {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "incomplete non-final log segment",
-                        ));
-                    }
-                    file.set_len(offset)?;
-                    file.seek(SeekFrom::Start(offset))?;
-                    file.sync_data()?;
-                    break;
-                }
-            }
-        }
-        board.take_closed();
-        board.take_settled();
-        let day = paths
-            .last()
-            .and_then(|p| p.file_stem())
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        Ok((
-            Self {
-                dir: dir.into(),
-                day,
-                file: None,
-            },
-            board,
-        ))
+pub struct Frames {
+    file: BufReader<File>,
+}
+
+impl Frames {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            file: BufReader::with_capacity(1 << 20, File::open(path)?),
+        })
     }
 
-    pub fn append(&mut self, events: &[Event]) -> io::Result<()> {
-        if events.is_empty() {
-            return Ok(());
+    pub fn next_frame(&mut self) -> io::Result<Option<Vec<u8>>> {
+        let mut prefix = [0; 4];
+        if !fill(&mut self.file, &mut prefix)? {
+            return Ok(None);
         }
-        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-        let day = today.max(self.day.clone());
-        if self.day != day || self.file.is_none() {
-            let path = self.dir.join(format!("{day}.sblog"));
-            self.file = Some(OpenOptions::new().create(true).append(true).open(path)?);
-            self.day = day;
+        let len = u32::from_le_bytes(prefix) as usize;
+        if !(10..=wire::MAX_RECORD).contains(&len) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "corrupt log length",
+            ));
         }
-        let mut batch = Vec::new();
-        for event in events.iter().filter(|e| {
-            !matches!(
-                e.kind,
-                crate::events::EventKind::Placement(_)
-                    | crate::events::EventKind::Named { .. }
-                    | crate::events::EventKind::HerdrStatus(_)
-                    | crate::events::EventKind::Usage(_)
-            )
-        }) {
-            let bytes = wire::encode(event)?;
-            batch.extend((bytes.len() as u32).to_le_bytes());
-            batch.extend(bytes);
+        let mut bytes = vec![0; len];
+        if !fill(&mut self.file, &mut bytes)? {
+            return Ok(None);
         }
-        if batch.is_empty() {
-            return Ok(());
-        }
-        let file = self.file.as_mut().unwrap();
-        file.write_all(&batch)?;
-        file.sync_data()?;
-        File::open(&self.dir)?.sync_all()
+        Ok(Some(bytes))
     }
+}
+
+fn fill(file: &mut impl Read, buf: &mut [u8]) -> io::Result<bool> {
+    let mut read = 0;
+    while read < buf.len() {
+        match file.read(&mut buf[read..]) {
+            Ok(0) => return Ok(false),
+            Ok(n) => read += n,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(true)
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Imported {
+    pub frames: u64,
+    pub events: u64,
+    pub skipped: u64,
+    pub finished: bool,
+}
+
+pub fn import(
+    conn: &mut Connection,
+    dir: &Path,
+    now: i64,
+    between: &mut dyn FnMut(&mut Connection) -> bool,
+) -> io::Result<Imported> {
+    let paths = segments(dir)?;
+    let mut out = Imported::default();
+    if paths.is_empty() {
+        out.finished = true;
+        return Ok(out);
+    }
+    let mut board = Switchboard::new();
+    board.defer_projection(true);
+    let mut raw = Vec::new();
+    let mut seq = journal::IMPORT_BASE;
+    let mut since_chunk = 0;
+    for path in &paths {
+        let mut frames = Frames::open(path)?;
+        loop {
+            let bytes = match frames.next_frame() {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => break,
+                Err(error) => {
+                    eprintln!("switchboard: import stopped in {}: {error}", path.display());
+                    break;
+                }
+            };
+            seq += 1;
+            out.frames += 1;
+            since_chunk += 1;
+            if bytes[1] != wire::USAGE_KIND {
+                match wire::decode(&bytes) {
+                    Ok(event) => {
+                        if journal::kept(&event.kind)
+                            && event.at >= now.saturating_sub(journal::RETAIN_MS)
+                        {
+                            raw.push((seq, (board.owner(&event), event.clone())));
+                        }
+                        board.apply(event);
+                        out.events += 1;
+                    }
+                    Err(_) => out.skipped += 1,
+                }
+            }
+            if since_chunk < CHUNK {
+                continue;
+            }
+            since_chunk = 0;
+            commit(conn, &mut board, &mut raw)?;
+            if !between(conn) {
+                return Ok(out);
+            }
+        }
+    }
+    board.apply(Event {
+        at: now,
+        kind: EventKind::Tick,
+    });
+    commit(conn, &mut board, &mut raw)?;
+    let archive = dir.join("archive");
+    std::fs::create_dir_all(&archive)?;
+    for path in &paths {
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        std::fs::rename(path, archive.join(name))?;
+    }
+    out.finished = true;
+    Ok(out)
+}
+
+fn commit(
+    conn: &mut Connection,
+    board: &mut Switchboard,
+    raw: &mut Vec<(i64, journal::Entry)>,
+) -> io::Result<()> {
+    journal::write_imported(conn, raw).map_err(io::Error::other)?;
+    raw.clear();
+    board.defer_projection(false);
+    board.defer_projection(true);
+    history::write(conn, &board.take_closed()).map_err(io::Error::other)?;
+    history::write_settled(conn, &board.take_settled()).map_err(io::Error::other)?;
+    board.prune(i64::MAX);
+    Ok(())
 }

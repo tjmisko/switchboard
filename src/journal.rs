@@ -1,0 +1,156 @@
+use crate::{
+    events::{Event, EventKind},
+    process::ProcessKey,
+    switchboard::Switchboard,
+    wire,
+};
+use rusqlite::{Connection, params};
+
+pub const RETAIN_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+pub const IMPORT_BASE: i64 = i64::MIN / 2;
+const TICK_KIND: u8 = 4;
+
+pub type Entry = (Option<ProcessKey>, Event);
+
+pub fn kept(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::ProcessDetect(_)
+            | EventKind::ProcessDeath(_)
+            | EventKind::SessionStart { .. }
+            | EventKind::Hook(_)
+            | EventKind::Tick
+            | EventKind::ChildObserved(_)
+    )
+}
+
+pub fn key_blob(key: ProcessKey) -> Vec<u8> {
+    let mut out = Vec::with_capacity(28);
+    out.extend(key.pid.to_le_bytes());
+    out.extend(key.starttime.to_le_bytes());
+    out.extend(key.boot.to_le_bytes());
+    out
+}
+
+pub fn write(conn: &mut Connection, entries: &[Entry]) -> rusqlite::Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    {
+        let mut insert = tx.prepare_cached(
+            "INSERT INTO events (at, kind, key, bytes) VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        let mut live = tx.prepare_cached(
+            "INSERT OR IGNORE INTO live (key, since) VALUES (?1, last_insert_rowid())",
+        )?;
+        let mut dead = tx.prepare_cached("DELETE FROM live WHERE key = ?1")?;
+        for (key, event) in entries {
+            let bytes = match wire::encode(event) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    eprintln!("switchboard: event not journaled: {error}");
+                    continue;
+                }
+            };
+            let key = key.map(key_blob);
+            insert.execute(params![event.at, bytes[1], key, bytes])?;
+            match &event.kind {
+                EventKind::ProcessDetect(p) => {
+                    live.execute(params![key_blob(p.process_key())])?;
+                }
+                EventKind::ProcessDeath(k) => {
+                    dead.execute(params![key_blob(*k)])?;
+                }
+                _ => {}
+            }
+        }
+    }
+    tx.commit()
+}
+
+pub fn write_imported(conn: &mut Connection, entries: &[(i64, Entry)]) -> rusqlite::Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    {
+        let mut insert = tx.prepare_cached(
+            "INSERT OR IGNORE INTO events (seq, at, kind, key, bytes) VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for (seq, (key, event)) in entries {
+            let Ok(bytes) = wire::encode(event) else {
+                continue;
+            };
+            insert.execute(params![seq, event.at, bytes[1], key.map(key_blob), bytes])?;
+        }
+    }
+    tx.commit()
+}
+
+pub fn read_live(conn: &Connection) -> rusqlite::Result<Vec<Event>> {
+    let live: Vec<(Vec<u8>, i64)> = conn
+        .prepare_cached("SELECT key, since FROM live")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let Some(first) = live.iter().map(|(_, since)| *since).min() else {
+        return Ok(Vec::new());
+    };
+    let row = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?));
+    let mut rows = Vec::new();
+    let mut select =
+        conn.prepare_cached("SELECT seq, bytes FROM events WHERE key = ?1 AND seq >= ?2")?;
+    for (key, since) in &live {
+        for found in select.query_map(params![key, since], row)? {
+            rows.push(found?);
+        }
+    }
+    let ticks = conn
+        .prepare_cached(
+            "SELECT seq, bytes FROM events WHERE key IS NULL AND seq >= ?1 AND kind = ?2",
+        )?
+        .query_map(params![first, TICK_KIND], row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.extend(ticks);
+    rows.sort_unstable_by_key(|(seq, _)| *seq);
+    let mut events: Vec<Event> = Vec::with_capacity(rows.len());
+    for (seq, bytes) in rows {
+        let event = match wire::decode(&bytes) {
+            Ok(event) => event,
+            Err(error) => {
+                eprintln!("switchboard: journal row {seq} skipped: {error}");
+                continue;
+            }
+        };
+        // Back-to-back ticks expire and settle the same as the last one alone.
+        if matches!(event.kind, EventKind::Tick)
+            && events.last().is_some_and(|e| matches!(e.kind, EventKind::Tick))
+        {
+            events.pop();
+        }
+        events.push(event);
+    }
+    Ok(events)
+}
+
+pub fn replay(events: Vec<Event>) -> Switchboard {
+    let mut board = Switchboard::new();
+    board.defer_projection(true);
+    for event in events {
+        board.apply(event);
+    }
+    board.defer_projection(false);
+    board.take_closed();
+    board.take_settled();
+    board
+}
+
+pub fn retain(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
+    conn.execute(
+        "DELETE FROM events WHERE at < ?1
+            AND (key IS NULL OR key NOT IN (SELECT key FROM live))
+            AND NOT (key IS NULL AND kind = ?2
+                AND seq >= (SELECT coalesce(min(since), ?3) FROM live))",
+        params![now.saturating_sub(RETAIN_MS), TICK_KIND, i64::MAX],
+    )
+}
