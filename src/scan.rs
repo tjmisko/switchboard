@@ -28,7 +28,8 @@ pub struct Scanner {
     dead: HashMap<(crate::process::ProcessKey, String), (Option<SystemTime>, Option<SystemTime>)>,
 }
 
-const CHILD_EXPIRY_MS: i64 = 120_000;
+const RUN_STALL_MS: i64 = 30 * 60_000;
+const RUN_HEARTBEAT_MS: i64 = 60_000;
 
 struct Run {
     start: i64,
@@ -100,6 +101,15 @@ fn newest_agent_transcript(dir: &Path) -> Option<SystemTime> {
         })
         .filter_map(|e| modified(&e.path()))
         .max()
+}
+
+pub fn run_activity(real: i64, reported: Option<i64>, at: i64) -> i64 {
+    let reported = reported.unwrap_or(real).max(real);
+    let quiet = at - real;
+    if quiet <= RUN_HEARTBEAT_MS || quiet > RUN_STALL_MS || at - reported < RUN_HEARTBEAT_MS {
+        return reported;
+    }
+    at
 }
 
 fn records(path: &Path) -> Vec<Value> {
@@ -328,12 +338,13 @@ impl Scanner {
                 let Some(activity) = journal.into_iter().chain(newest).max().or(floor) else {
                     continue;
                 };
-                let last_activity = millis(activity);
+                let real = millis(activity);
                 let known = self.runs.get(&id);
+                let last_activity = run_activity(real, known.map(|r| r.last_activity), at);
                 if known.is_some_and(|r| r.last_activity == last_activity) {
                     continue;
                 }
-                if known.is_none() && at - last_activity > CHILD_EXPIRY_MS {
+                if known.is_none() && at - real > RUN_STALL_MS {
                     if self.dead.len() >= 8192 {
                         self.dead.clear();
                     }
