@@ -128,3 +128,90 @@ fn should_hold_one_red_through_pretooluse_permissionrequest_and_clear_it_at_post
  {
     hold_one_red_through_prompt("ExitPlanMode");
 }
+
+fn root_tool_hook(action: Action, correlation: &str) -> Hook {
+    prompt_hook(action, Some(correlation), "Bash", false)
+}
+
+fn root_stop_hook() -> Hook {
+    Hook {
+        tool: None,
+        ..prompt_hook(Action::RunEnd, None, "", false)
+    }
+}
+
+fn open_root_runs(spans: &Spans) -> usize {
+    spans
+        .activity
+        .iter()
+        .filter(|s| s.writer.is_empty() && s.end.is_none())
+        .count()
+}
+
+#[test]
+fn should_show_the_root_working_when_a_tool_starts_after_its_last_stop_without_a_new_prompt() {
+    let mut spans = Spans::default();
+    spans.apply(&root_stop_hook(), 100);
+    assert_ne!(spans.status(), 1);
+    assert!(spans.apply(&root_tool_hook(Action::ToolStart, "t1"), 200));
+    assert_eq!(open_root_runs(&spans), 1);
+    assert_eq!(spans.status(), 1);
+}
+
+#[test]
+fn should_end_that_run_at_the_following_stop() {
+    let mut spans = Spans::default();
+    spans.apply(&root_stop_hook(), 100);
+    spans.apply(&root_tool_hook(Action::ToolStart, "t1"), 200);
+    assert_eq!(open_root_runs(&spans), 1);
+    spans.apply(&root_stop_hook(), 300);
+    assert_eq!(open_root_runs(&spans), 0);
+    let run = spans.activity.iter().find(|s| s.writer.is_empty()).unwrap();
+    assert_eq!(run.end, Some(300));
+    assert_ne!(spans.status(), 1);
+}
+
+#[test]
+fn should_clear_a_stale_root_red_when_the_root_starts_another_tool() {
+    let mut spans = Spans::default();
+    spans.apply(&root_tool_hook(Action::ToolStart, "t1"), 100);
+    spans.apply(&root_tool_hook(Action::AttentionRaise, "t1"), 150);
+    assert_eq!(spans.status(), 3);
+    assert!(spans.apply(&root_tool_hook(Action::ToolStart, "t2"), 200));
+    assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 0);
+    assert_eq!(spans.status(), 1);
+}
+
+#[test]
+fn should_not_reopen_a_run_for_a_child_tool_start() {
+    let mut spans = Spans::default();
+    spans.apply(&root_stop_hook(), 100);
+    let child = Hook {
+        writer: "child".into(),
+        ..root_tool_hook(Action::ToolStart, "t1")
+    };
+    assert!(!spans.apply(&child, 200));
+    assert!(spans.activity.is_empty());
+    assert_ne!(spans.status(), 1);
+}
+
+#[test]
+fn should_show_the_root_working_when_a_clear_arrives_after_its_last_stop() {
+    let mut spans = Spans::default();
+    spans.apply(&root_stop_hook(), 100);
+    assert!(spans.apply(&root_tool_hook(Action::AttentionClear, "t1"), 200));
+    assert_eq!(spans.status(), 1);
+}
+
+#[test]
+fn should_not_reopen_a_run_when_a_tool_less_clear_arrives_after_the_stop() {
+    let mut spans = Spans::default();
+    spans.apply(&root_stop_hook(), 100);
+    let clear = Hook {
+        tool: None,
+        ..root_tool_hook(Action::AttentionClear, "pi-dialog")
+    };
+    spans.apply(&clear, 200);
+    assert_eq!(open_root_runs(&spans), 0);
+    assert_ne!(spans.status(), 1);
+}

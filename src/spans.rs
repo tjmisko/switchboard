@@ -196,6 +196,7 @@ impl Spans {
             }
             return changed;
         }
+        let mut resumed = false;
         match hook.action {
             Action::ToolStart => {
                 let (Some(tool), Some(id)) = (&hook.tool, &hook.correlation) else {
@@ -209,7 +210,19 @@ impl Spans {
                     calls.remove(0);
                 }
                 calls.push((tool.clone(), id.clone(), at));
-                return false;
+                if !hook.writer.is_empty() {
+                    return false;
+                }
+                let mut changed = false;
+                for span in self
+                    .attention
+                    .iter_mut()
+                    .filter(|s| s.writer.is_empty() && s.end.is_none() && s.start <= at)
+                {
+                    span.end = Some(at);
+                    changed = true;
+                }
+                return self.resume_root(at) || changed;
             }
             Action::AttentionRaise if hook.user_input && hook.correlation.is_some() => {
                 if let (Some(tool), Some(id)) = (&hook.tool, &hook.correlation)
@@ -230,6 +243,10 @@ impl Spans {
                 {
                     calls.retain(|(_, call, _)| call != id);
                 }
+                resumed = hook.writer.is_empty()
+                    && hook.tool.is_some()
+                    && self.stopped.contains_key("")
+                    && self.resume_root(at);
             }
             Action::RunEnd | Action::RunFailed if hook.correlation.is_none() => {
                 self.pending.remove(&hook.writer);
@@ -287,7 +304,7 @@ impl Spans {
         {
             return false;
         }
-        let mut changed = false;
+        let mut changed = resumed;
         let spans = if attention {
             &mut self.attention
         } else {
@@ -359,6 +376,30 @@ impl Spans {
         }
         self.edges.insert(key, (at, closing));
         changed
+    }
+
+    fn resume_root(&mut self, at: i64) -> bool {
+        if self.stopped.get("").is_some_and(|last| at <= *last) {
+            return false;
+        }
+        if self
+            .activity
+            .iter()
+            .any(|s| s.writer.is_empty() && s.end.is_none())
+        {
+            return false;
+        }
+        self.activity.push(Span {
+            start: at,
+            end: None,
+            writer: String::new(),
+            correlation: None,
+            user_input: false,
+        });
+        for span in self.limits.iter_mut().filter(|s| s.end.is_none()) {
+            span.end = Some(at.max(span.start));
+        }
+        true
     }
 
     pub fn heartbeat(&mut self, writer: &str, at: i64) -> bool {
