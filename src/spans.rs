@@ -161,9 +161,15 @@ impl Spans {
             .chain(self.attention.iter_mut())
             .chain(self.limits.iter_mut())
         {
-            if span.end.is_none() {
-                span.end = Some(at.max(span.start));
+            if span.end.is_some() {
+                continue;
             }
+            let stop = self
+                .children
+                .get(&span.writer)
+                .filter(|_| !span.writer.is_empty())
+                .map_or(at, |c| at.min(c.last_activity.saturating_add(120_000)));
+            span.end = Some(stop.max(span.start));
         }
     }
 
@@ -403,7 +409,13 @@ impl Spans {
         }) {
             return false;
         }
-        let reopen = old.is_none_or(|c| c.placeholder || record.last_activity > c.last_activity);
+        let covered = self.activity.iter().any(|s| {
+            s.writer == record.id
+                && s.correlation.as_deref() == Some("artifact")
+                && s.end.is_some_and(|end| end >= record.last_activity)
+        });
+        let reopen = !covered
+            && old.is_none_or(|c| c.placeholder || record.last_activity > c.last_activity);
         self.children.insert(
             record.id.clone(),
             Child {

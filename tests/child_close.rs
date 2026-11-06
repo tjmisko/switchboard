@@ -1,0 +1,170 @@
+use switchboard::{
+    events::{Action, ChildObservation, Event, EventKind, Hook},
+    spans::Spans,
+    Harness, Process, Switchboard,
+};
+
+const EXPIRY: i64 = 120_000;
+
+fn observation(id: &str, start: i64, last_activity: i64, end: Option<i64>) -> ChildObservation {
+    let p = process();
+    ChildObservation {
+        key: p.process_key(),
+        session: "session".into(),
+        id: id.into(),
+        label: "workflow-subagent".into(),
+        start,
+        last_activity,
+        end,
+    }
+}
+
+fn artifact_end(spans: &Spans, id: &str) -> Option<i64> {
+    spans
+        .activity
+        .iter()
+        .find(|s| s.writer == id && s.correlation.as_deref() == Some("artifact"))
+        .expect("artifact span")
+        .end
+}
+
+fn process() -> Process {
+    Process {
+        pid: 42,
+        ppid: 1,
+        tty: 1,
+        harness: Harness::Claude,
+        cwd: Some("/tmp/project".into()),
+        state: procfs::process::ProcState::Sleeping,
+        starttime: 1,
+        boot: 1,
+    }
+}
+
+fn hook(session: &str, action: Action, at: i64) -> Event {
+    Event {
+        at,
+        kind: EventKind::Hook(Hook {
+            key: Some(process().process_key()),
+            session: session.into(),
+            writer: "".into(),
+            correlation: None,
+            action,
+            user_input: false,
+            label: None,
+            tool: None,
+        }),
+    }
+}
+
+fn board() -> Switchboard {
+    let mut board = Switchboard::new();
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(process()),
+    });
+    board.apply(hook("session", Action::RunStart, 2));
+    board
+}
+
+#[test]
+fn should_close_an_open_child_span_at_its_expiry_when_the_parent_closes_long_after() {
+    let mut spans = Spans::default();
+    spans.observe(observation("a", 1_000, 5_000, None));
+    spans.close(10_000_000);
+    assert_eq!(artifact_end(&spans, "a"), Some(5_000 + EXPIRY));
+}
+
+#[test]
+fn should_close_an_open_child_span_at_the_parent_close_when_that_comes_before_expiry() {
+    let mut spans = Spans::default();
+    spans.observe(observation("a", 1_000, 5_000, None));
+    spans.close(6_000);
+    assert_eq!(artifact_end(&spans, "a"), Some(6_000));
+}
+
+#[test]
+fn should_close_the_root_span_at_the_parent_close_when_children_are_present() {
+    let mut spans = Spans::default();
+    spans.observe(observation("a", 1_000, 5_000, None));
+    spans.activity.push(switchboard::spans::Span {
+        start: 2_000,
+        end: None,
+        writer: "".into(),
+        correlation: None,
+        user_input: false,
+    });
+    spans.close(10_000_000);
+    let root = spans.activity.iter().find(|s| s.writer.is_empty()).unwrap();
+    assert_eq!(root.end, Some(10_000_000));
+}
+
+#[test]
+fn should_not_reopen_an_expired_child_span_when_the_same_unfinished_observation_repeats() {
+    let mut spans = Spans::default();
+    spans.observe(observation("a", 1_000, 5_000, None));
+    spans.expire(5_000 + EXPIRY);
+    spans.expire(5_000 + 2 * EXPIRY);
+    assert!(!spans.children.contains_key("a"));
+    spans.observe(observation("a", 1_000, 5_000, None));
+    assert_eq!(artifact_end(&spans, "a"), Some(5_000 + EXPIRY));
+}
+
+#[test]
+fn should_not_reopen_a_finished_child_span_when_a_stale_unfinished_observation_repeats() {
+    let mut spans = Spans::default();
+    spans.observe(observation("a", 1_000, 5_000, Some(5_000)));
+    spans.expire(5_000 + EXPIRY);
+    spans.observe(observation("a", 1_000, 5_000, None));
+    assert_eq!(artifact_end(&spans, "a"), Some(5_000));
+}
+
+#[test]
+fn should_reopen_an_expired_child_span_when_the_child_shows_activity_after_its_close() {
+    let mut spans = Spans::default();
+    spans.observe(observation("a", 1_000, 5_000, None));
+    spans.expire(5_000 + EXPIRY);
+    spans.observe(observation("a", 1_000, 5_000 + EXPIRY + 1, None));
+    assert_eq!(artifact_end(&spans, "a"), None);
+}
+
+#[test]
+fn should_keep_each_child_end_when_a_restart_re_observes_children_just_before_session_rollover() {
+    let mut board = board();
+    let rescan = 10_000_000;
+    let ids = [("a", 1_000, 5_000), ("b", 6_000, 9_000), ("c", 10_000, 20_000)];
+    for (id, start, last) in ids {
+        board.apply(Event {
+            at: 3,
+            kind: EventKind::ChildObserved(observation(id, start, last, None)),
+        });
+    }
+    board.apply(Event {
+        at: rescan - 1_000,
+        kind: EventKind::Tick,
+    });
+    for (id, start, last) in ids {
+        board.apply(Event {
+            at: rescan,
+            kind: EventKind::ChildObserved(observation(id, start, last, None)),
+        });
+    }
+    board.apply(hook("next", Action::SessionStart, rescan + 13_000));
+    let agent = board.agents().next().unwrap();
+    let (_, old) = agent.previous.last().expect("archived episode");
+    for (id, _, last) in ids {
+        assert_eq!(artifact_end(old, id), Some(last + EXPIRY), "{id}");
+    }
+}
+
+#[test]
+fn should_close_open_children_at_their_expiry_when_the_session_ends() {
+    let mut board = board();
+    board.apply(Event {
+        at: 3,
+        kind: EventKind::ChildObserved(observation("a", 1_000, 5_000, None)),
+    });
+    board.apply(hook("session", Action::SessionEnd, 10_000_000));
+    let agent = board.agents().next().unwrap();
+    assert_eq!(artifact_end(&agent.spans, "a"), Some(5_000 + EXPIRY));
+}
