@@ -3,7 +3,7 @@ use switchboard::{
     live::{LiveView, Target},
     nav,
     process::{ProcessKey, boot_id},
-    remote,
+    remote::{self, Link, Msg},
 };
 use std::{
     io::{BufRead, BufReader},
@@ -258,6 +258,14 @@ struct Daemon {
 }
 
 fn daemon(rt: &tokio::runtime::Runtime, session: &Session, agents: &[&Agent]) -> Daemon {
+    let link = {
+        let _enter = rt.enter();
+        remote::start(Vec::new()).0
+    };
+    daemon_with_link(rt, session, agents, link)
+}
+
+fn daemon_with_link(rt: &tokio::runtime::Runtime, session: &Session, agents: &[&Agent], link: Link) -> Daemon {
     let socket = session.dir.join("nav.sock");
     let listener = {
         let _enter = rt.enter();
@@ -273,10 +281,6 @@ fn daemon(rt: &tokio::runtime::Runtime, session: &Session, agents: &[&Agent]) ->
     let (focused_tx, focused) = watch::channel(None);
     let (events, _unused) = mpsc::channel(64);
     let (queries, _unused_queries) = mpsc::channel(8);
-    let link = {
-        let _enter = rt.enter();
-        remote::start(Vec::new()).0
-    };
     rt.spawn(nav::serve(listener, views_rx, focused_tx, events.downgrade(), queries, link));
     Daemon {
         socket,
@@ -518,19 +522,38 @@ fn should_reply_in_command_order_when_an_instant_error_follows_a_slow_success() 
 }
 
 #[test]
-fn should_reply_to_pane_bind_from_the_task_when_the_hub_has_no_such_session() {
+fn should_answer_other_commands_when_a_pane_bind_is_waiting_on_the_hub() {
     let mut session = Session::new("bind");
     let first = session.agent();
     desktop(&session, &[&first], "0");
     let rt = runtime();
     let _compositor = compositor(&rt, &session, clients(&[&first]));
-    let daemon = daemon(&rt, &session, &[&first]);
+    let (hub, mut inbox) = mpsc::channel(64);
+    let (_view_tx, view) = watch::channel(Arc::new(Default::default()));
+    rt.spawn(async move {
+        while let Some(message) = inbox.recv().await {
+            let Msg::Bind { reply, .. } = message else {
+                continue;
+            };
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let _ = reply.send(Ok(()));
+        }
+    });
+    let daemon = daemon_with_link(&rt, &session, &[&first], Link { hub, view });
     rt.block_on(async {
         wait_for_routes(&daemon.socket, 1).await;
-        let reply = nav::client(&daemon.socket, "pane-bind box:x 4242 0 10").await.unwrap();
-        assert!(reply.starts_with("error:"), "{reply}");
+        let socket = daemon.socket.clone();
+        let bind = tokio::spawn(async move { nav::client(&socket, "pane-bind box:x 4242 0 10").await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let started = Instant::now();
         let metrics = nav::client(&daemon.socket, "metrics").await.unwrap();
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "the loop should answer while pane-bind waits"
+        );
         assert!(serde_json::from_str::<serde_json::Value>(&metrics).is_ok());
+        assert!(!bind.is_finished(), "pane-bind should still be waiting on the hub");
+        assert_eq!(bind.await.unwrap().unwrap(), "ok\n");
     });
     rt.shutdown_background();
 }
