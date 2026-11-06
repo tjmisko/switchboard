@@ -329,6 +329,17 @@ impl Spans {
                         }
                     }
                 }
+                if hook.action == Action::RunStart && hook.writer.is_empty() {
+                    // A new prompt supersedes any root dialog left open by Esc.
+                    for span in self
+                        .attention
+                        .iter_mut()
+                        .filter(|s| s.writer.is_empty() && s.end.is_none() && s.start <= at)
+                    {
+                        span.end = Some(at);
+                        changed = true;
+                    }
+                }
             }
             Action::RunEnd | Action::RunFailed => {
                 for span in spans

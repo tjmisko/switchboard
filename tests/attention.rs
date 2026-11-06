@@ -215,3 +215,26 @@ fn should_not_reopen_a_run_when_a_tool_less_clear_arrives_after_the_stop() {
     assert_eq!(open_root_runs(&spans), 0);
     assert_ne!(spans.status(), 1);
 }
+
+#[test]
+fn should_clear_a_root_permission_red_when_the_user_submits_a_new_prompt() {
+    let mut spans = Spans::default();
+    spans.apply(&root_tool_hook(Action::AttentionRaise, "t1"), 100);
+    assert_eq!(spans.status(), 3);
+    assert!(spans.apply(&prompt_hook(Action::RunStart, None, "", true), 200));
+    assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 0);
+    assert_eq!(spans.status(), 1);
+}
+
+#[test]
+fn should_keep_a_child_permission_red_when_the_root_submits_a_new_prompt() {
+    let mut spans = Spans::default();
+    let child = Hook {
+        writer: "child".into(),
+        ..root_tool_hook(Action::AttentionRaise, "t1")
+    };
+    spans.apply(&child, 100);
+    spans.apply(&prompt_hook(Action::RunStart, None, "", true), 200);
+    assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 1);
+    assert_eq!(spans.status(), 3);
+}
