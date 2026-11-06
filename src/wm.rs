@@ -147,6 +147,10 @@ impl Wm {
         Wm::None
     }
 
+    pub fn reports_focus(self) -> bool {
+        self == Wm::Hyprland
+    }
+
     pub fn available(self) -> bool {
         match self {
             Wm::Hyprland => event_socket().is_some_and(|path| path.exists()),

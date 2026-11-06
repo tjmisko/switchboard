@@ -271,3 +271,48 @@ fn should_clear_the_selection_when_the_compositor_reports_no_active_window() {
     let current = tty_of(&routes, "0x100");
     assert_eq!(route_for_address(&routes, None, Some(current)), None);
 }
+
+fn pending(address: &str, received: std::time::Instant) -> switchboard::nav::Pending {
+    switchboard::nav::Pending::new(address.into(), 42, 1500, received)
+}
+
+#[test]
+fn should_record_a_verified_sample_when_the_confirmation_arrives_before_the_deadline() {
+    let start = std::time::Instant::now();
+    let mut c = switchboard::nav::Confirmations::default();
+    c.begin(pending("0x1", start));
+    assert!(!c.confirm("0x2", start));
+    assert!(c.confirm("0x1", start + std::time::Duration::from_millis(20)));
+    assert_eq!(c.samples.len(), 1);
+    assert_eq!(c.samples[0]["verified_us"], 20_000);
+    assert_eq!(c.samples[0]["dispatch_us"], 1500);
+    assert_eq!(c.failures, 0);
+    assert!(c.deadline().is_none());
+}
+
+#[test]
+fn should_count_a_failure_when_the_deadline_passes_without_confirmation() {
+    let start = std::time::Instant::now();
+    let mut c = switchboard::nav::Confirmations::default();
+    c.begin(pending("0x1", start));
+    assert!(c.expire(start + std::time::Duration::from_millis(499)).is_none());
+    let expired = c.expire(start + std::time::Duration::from_millis(500)).unwrap();
+    assert_eq!(expired.address, "0x1");
+    assert_eq!(c.failures, 1);
+    assert!(c.samples[0]["verified_us"].is_null());
+    assert!(!c.confirm("0x1", start + std::time::Duration::from_millis(600)));
+}
+
+#[test]
+fn should_mark_a_pending_confirmation_superseded_when_a_new_command_arrives() {
+    let start = std::time::Instant::now();
+    let mut c = switchboard::nav::Confirmations::default();
+    c.begin(pending("0x1", start));
+    c.begin(pending("0x2", start));
+    assert_eq!(c.superseded, 1);
+    assert_eq!(c.failures, 0);
+    assert!(c.samples[0]["verified_us"].is_null());
+    assert!(!c.confirm("0x1", start));
+    assert!(c.confirm("0x2", start));
+    assert_eq!(c.samples.len(), 2);
+}
