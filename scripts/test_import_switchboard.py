@@ -46,8 +46,8 @@ def transition(seconds, old, new, session="s1", pid=10, dur=None, **extra):
     return rec(seconds, "transition", **fields, **extra)
 
 
-def build(records, cutoff=None, owned=()):
-    return imp.build_import(records, cutoff, set(owned))
+def build(records, cutoff=None, owned=(), native_child_sessions=()):
+    return imp.build_import(records, cutoff, set(owned), set(native_child_sessions))
 
 
 def run_spans(data):
@@ -198,14 +198,97 @@ class Children(TempDirCase):
         self.assertLessEqual(child["start"], child["end"])
         self.assertEqual(child["start"], ms(20))
 
-    def test_should_merge_with_existing_row_when_upserting(self):
+    def spawn(self, seconds, agent_id="x", session="s"):
+        return rec(seconds, "subagent_spawn", session_id=session, pid=1, agent_id=agent_id, agent_type="t")
+
+    def stop(self, seconds, agent_id="x", session="s"):
+        return rec(seconds, "subagent_stop", session_id=session, pid=1, agent_id=agent_id)
+
+    def state(self, seconds, lifecycle, agent_id="x", session="s", parent="s"):
+        fields = {"session_id": session, "pid": 1, "thread_id": agent_id, "to_lifecycle": lifecycle}
+        if parent:
+            fields["parent_thread_id"] = parent
+        return rec(seconds, "agent_state", **fields)
+
+    def only_child(self, records, **kwargs):
+        return build(records, **kwargs)["children"][0]
+
+    def test_should_end_at_first_terminal_state_when_late_stop_present(self):
+        records = [self.spawn(0), self.state(0, "running"), self.state(600, "completed"),
+                   self.state(900, "completed"), self.stop(5000)]
+        child = self.only_child(records)
+        self.assertEqual((child["end"], child["end_source"]), (ms(600), "a"))
+
+    def test_should_ignore_terminal_state_when_no_parent_thread(self):
+        records = [self.spawn(0), self.state(0, "running"), self.state(600, "completed", parent=""), self.stop(900)]
+        child = self.only_child(records)
+        self.assertEqual((child["end"], child["end_source"]), (ms(600), "b"))
+
+    def test_should_ignore_terminal_state_when_before_start(self):
+        records = [self.state(5, "completed"), self.spawn(100), self.stop(900)]
+        child = self.only_child(records)
+        self.assertEqual((child["end"], child["end_source"]), (ms(900), "c"))
+
+    def test_should_end_at_last_state_when_no_terminal_state(self):
+        records = [self.spawn(0), self.state(10, "running"), self.state(300, "running"), self.stop(5000)]
+        child = self.only_child(records)
+        self.assertEqual((child["end"], child["end_source"]), (ms(300), "b"))
+
+    def test_should_end_at_latest_stop_when_no_states(self):
+        records = [self.spawn(0), self.stop(100), self.stop(200)]
+        child = self.only_child(records)
+        self.assertEqual((child["end"], child["end_source"]), (ms(200), "c"))
+
+    def test_should_end_at_parent_last_seen_when_no_states_or_stop(self):
+        records = [self.spawn(0), rec(400, "usage_sample", session_id="s", pid=1)]
+        child = self.only_child(records)
+        self.assertEqual((child["end"], child["end_source"]), (ms(400), "d"))
+
+    def test_should_cap_to_thirty_minutes_when_evidence_beyond_three_hours(self):
+        records = [self.spawn(0), self.state(3 * 3600 + 1, "completed")]
+        data = build(records)
+        self.assertEqual(data["children"][0]["end"], ms(1800))
+        self.assertEqual(data["children_capped"], 1)
+
+    def test_should_not_cap_when_evidence_exactly_three_hours(self):
+        records = [self.spawn(0), self.state(3 * 3600, "completed")]
+        data = build(records)
+        self.assertEqual(data["children"][0]["end"], ms(3 * 3600))
+        self.assertEqual(data["children_capped"], 0)
+
+    def test_should_end_near_spawn_when_only_running_state_and_late_stop(self):
+        records = [self.spawn(0), self.state(0, "running"), self.stop(6 * 86400)]
+        child = self.only_child(records)
+        self.assertEqual((child["start"], child["end"], child["end_source"]), (ms(0), ms(0), "b"))
+
+    def test_should_skip_children_when_session_has_native_rows(self):
         conn = self.new_conn()
-        conn.execute("INSERT INTO children VALUES ('s', 'x', 'kept', ?, ?)", (ms(15), ms(100)))
+        conn.execute("INSERT INTO children VALUES ('s', 'native', 'n', 1, 2)")
         conn.commit()
-        records = [rec(10, "subagent_spawn", session_id="s", pid=1, agent_id="x"),
-                   rec(30, "subagent_stop", session_id="s", pid=1, agent_id="x")]
-        imp.write_import(conn, build(records))
-        self.assertEqual(conn.execute("SELECT * FROM children").fetchall(), [("s", "x", "kept", ms(10), ms(100))])
+        before = conn.execute("SELECT * FROM children").fetchall()
+        records = [self.spawn(0), self.stop(10), self.spawn(0, agent_id="y", session="free"),
+                   self.stop(10, agent_id="y", session="free")]
+        data = build(records, native_child_sessions=imp.native_child_sessions(conn))
+        self.assertEqual(data["children_skipped"], 1)
+        imp.write_import(conn, data)
+        rows = conn.execute("SELECT * FROM children ORDER BY session").fetchall()
+        self.assertEqual([r for r in rows if r[0] == "s"], before)
+        self.assertEqual([r[0] for r in rows], ["free", "s"])
+
+    def test_should_rewrite_only_imported_rows_when_rerun_after_native_added(self):
+        conn = self.new_conn()
+        records = [self.spawn(0), self.stop(10), self.spawn(0, agent_id="y", session="other"),
+                   self.stop(10, agent_id="y", session="other")]
+        imp.write_import(conn, build(records, native_child_sessions=imp.native_child_sessions(conn)))
+        self.assertEqual(conn.execute("SELECT count(*) FROM children").fetchone()[0], 2)
+        conn.execute("INSERT INTO children VALUES ('s', 'late-native', 'n', 1, 2)")
+        conn.commit()
+        native = imp.native_child_sessions(conn)
+        self.assertEqual(native, {"s"})
+        imp.write_import(conn, build(records, native_child_sessions=native))
+        rows = conn.execute("SELECT session, id FROM children ORDER BY session, id").fetchall()
+        self.assertEqual(rows, [("other", "y"), ("s", "late-native")])
+        self.assertEqual(conn.execute("SELECT session, id FROM go_import_children").fetchall(), [("other", "y")])
 
 
 class Usage(unittest.TestCase):
