@@ -1,6 +1,15 @@
 use crate::children::Closed;
 use rusqlite::{Connection, params};
-use std::path::Path;
+use std::{
+    collections::HashMap,
+    io,
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+const RETRY_CAP: Duration = Duration::from_secs(60);
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if let Some(parent) = path.parent() {
@@ -73,3 +82,97 @@ pub fn read(
         })?
         .collect()
 }
+
+pub fn spawn(path: PathBuf, retry: Duration) -> io::Result<(Sender<Vec<Closed>>, JoinHandle<()>)> {
+    let (sender, receiver) = mpsc::channel();
+    let thread = std::thread::Builder::new()
+        .name("switchboard-history".into())
+        .spawn(move || run(&path, receiver, retry))?;
+    Ok((sender, thread))
+}
+
+fn run(path: &Path, receiver: Receiver<Vec<Closed>>, retry: Duration) {
+    lower_priority();
+    let mut conn = None;
+    let mut pending = HashMap::new();
+    let mut delay = retry;
+    loop {
+        if pending.is_empty() {
+            let Ok(batch) = receiver.recv() else {
+                return;
+            };
+            merge(&mut pending, batch);
+        }
+        while let Ok(batch) = receiver.try_recv() {
+            merge(&mut pending, batch);
+        }
+        match flush(path, &mut conn, &pending) {
+            Ok(()) => {
+                pending.clear();
+                delay = retry;
+                continue;
+            }
+            Err(error) => eprintln!("switchboard: child history write failed: {error}"),
+        }
+        let deadline = Instant::now() + delay;
+        delay = (delay * 2).min(RETRY_CAP);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match receiver.recv_timeout(left) {
+                Ok(batch) => merge(&mut pending, batch),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    if let Err(error) = flush(path, &mut conn, &pending) {
+                        eprintln!("switchboard: child history lost at shutdown: {error}");
+                    }
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn merge(pending: &mut HashMap<(String, String), Closed>, batch: Vec<Closed>) {
+    for child in batch {
+        let Some(old) = pending.get_mut(&(child.session.clone(), child.id.clone())) else {
+            pending.insert((child.session.clone(), child.id.clone()), child);
+            continue;
+        };
+        old.start = old.start.min(child.start);
+        old.end = old.end.max(child.end);
+        if !child.label.is_empty() {
+            old.label = child.label;
+        }
+    }
+}
+
+fn flush(
+    path: &Path,
+    conn: &mut Option<Connection>,
+    pending: &HashMap<(String, String), Closed>,
+) -> rusqlite::Result<()> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let mut db = match conn.take() {
+        Some(db) => db,
+        None => open(path)?,
+    };
+    let closed: Vec<_> = pending.values().cloned().collect();
+    write(&mut db, &closed)?;
+    *conn = Some(db);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn lower_priority() {
+    if let Err(error) = rustix::process::setpriority_process(Some(rustix::thread::gettid()), 19) {
+        eprintln!("switchboard: history writer priority unchanged: {error}");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn lower_priority() {}

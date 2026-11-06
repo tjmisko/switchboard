@@ -20,6 +20,7 @@ pub async fn run(
     views: watch::Sender<Arc<LiveView>>,
     mut queries: mpsc::Receiver<Query>,
     rescan: Arc<tokio::sync::Notify>,
+    history: std::sync::mpsc::Sender<Vec<crate::children::Closed>>,
 ) -> io::Result<()> {
     let mut reconciliation = Vec::new();
     for agent in board.agents().filter(|a| a.ended_at.is_none()) {
@@ -121,10 +122,8 @@ pub async fn run(
                 live_dirty |= changed && !usage_only;
             }
             let closed = board.take_closed();
-            if !closed.is_empty()
-                && let Err(error) = crate::children::append(&crate::config::children_dir(), &closed)
-            {
-                eprintln!("switchboard: child history write failed: {error}");
+            if !closed.is_empty() {
+                let _ = history.send(closed);
             }
             if dirty {
                 version += 1;

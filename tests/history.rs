@@ -1,5 +1,8 @@
 use switchboard::{children::Closed, history};
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 fn db_path(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("switchboard-history-{}-{name}", std::process::id()));
@@ -109,4 +112,97 @@ fn should_keep_existing_rows_when_reopening_an_existing_database() {
         .unwrap();
     assert_eq!(version, 1);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
+}
+
+const RETRY: Duration = Duration::from_millis(10);
+
+fn wait_for_rows(path: &Path, count: usize) -> Vec<Closed> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let rows = history::open(path)
+            .and_then(|conn| history::read(&conn, 0, i64::MAX))
+            .unwrap_or_default();
+        if rows.len() >= count || Instant::now() > deadline {
+            return rows;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn should_accept_records_without_waiting_when_the_writer_is_stalled() {
+    let path = db_path("stalled");
+    let mut lock = history::open(&path).unwrap();
+    let held = lock
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)
+        .unwrap();
+    let (sender, _writer) = history::spawn(path.clone(), RETRY).unwrap();
+    sender.send(vec![child("s", "first", "a", 0, 10)]).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    let started = Instant::now();
+    for i in 0..1000 {
+        sender
+            .send(vec![child("s", &i.to_string(), "a", i, i + 10)])
+            .unwrap();
+    }
+    assert!(started.elapsed() < Duration::from_secs(1));
+    held.commit().unwrap();
+    drop(lock);
+    assert_eq!(wait_for_rows(&path, 1001).len(), 1001);
+}
+
+#[test]
+fn should_retry_a_failed_batch_and_write_it_when_the_database_can_be_written_again() {
+    let dir = db_path("retry").parent().unwrap().to_path_buf();
+    let blocker = dir.join("blocked");
+    std::fs::write(&blocker, "").unwrap();
+    let path = blocker.join("history.sqlite");
+    let (sender, _writer) = history::spawn(path.clone(), RETRY).unwrap();
+    sender.send(vec![child("s", "c", "first", 100, 200)]).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    sender.send(vec![child("s", "c", "", 50, 300)]).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    std::fs::remove_file(&blocker).unwrap();
+    assert_eq!(
+        wait_for_rows(&path, 1),
+        vec![child("s", "c", "first", 50, 300)]
+    );
+}
+
+#[test]
+fn should_write_what_is_queued_and_exit_when_the_channel_closes() {
+    let path = db_path("close");
+    let (sender, writer) = history::spawn(path.clone(), RETRY).unwrap();
+    sender.send(vec![child("s", "c", "a", 100, 200)]).unwrap();
+    drop(sender);
+    writer.join().unwrap();
+    let conn = history::open(&path).unwrap();
+    assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn should_run_the_writer_at_nice_19_when_on_linux() {
+    let (_sender, _writer) = history::spawn(db_path("nice"), RETRY).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let nices: Vec<i64> = std::fs::read_dir("/proc/self/task")
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|task| {
+                std::fs::read_to_string(task.path().join("comm"))
+                    .is_ok_and(|comm| comm.trim() == "switchboard-history")
+            })
+            .filter_map(|task| {
+                let stat = std::fs::read_to_string(task.path().join("stat")).ok()?;
+                let fields: Vec<_> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+                fields.get(16)?.parse().ok()
+            })
+            .collect();
+        if !nices.is_empty() && nices.iter().all(|nice| *nice == 19) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "writer nice values: {nices:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

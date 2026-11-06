@@ -137,8 +137,8 @@ fn should_write_open_children_at_their_own_expiry_when_the_parent_session_rolls_
     );
 }
 
-#[test]
-fn should_write_nothing_when_the_log_is_replayed_at_startup() {
+#[tokio::test]
+async fn should_write_nothing_when_the_log_is_replayed_at_startup() {
     let dir = temp("replay");
     let (mut log, _) = Log::recover(&dir).unwrap();
     let events = [
@@ -149,10 +149,19 @@ fn should_write_nothing_when_the_log_is_replayed_at_startup() {
     ];
     log.append(&events).unwrap();
     drop(log);
-    let (_, mut board) = Log::recover(&dir).unwrap();
-    assert!(board.take_closed().is_empty());
+    let (log, board) = Log::recover(&dir).unwrap();
     let agent = board.agents().next().unwrap();
     assert!(agent.spans.activity.iter().any(|s| s.writer == "a" && s.end.is_some()));
+    let (events, inbox) = tokio::sync::mpsc::channel(8);
+    let (views, _live) = tokio::sync::watch::channel(Default::default());
+    let (_queries, query_inbox) = tokio::sync::mpsc::channel(1);
+    let (history, written) = std::sync::mpsc::channel();
+    events.send(Event::now(EventKind::Tick)).await.unwrap();
+    drop(events);
+    switchboard::ingest::run(log, board, inbox, views, query_inbox, Default::default(), history)
+        .await
+        .unwrap();
+    assert!(written.try_recv().is_err());
 }
 
 fn history(board: &Switchboard, generated_at: i64) -> switchboard::view::History {
