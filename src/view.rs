@@ -14,6 +14,9 @@ pub struct Window {
     pub end: i64,
 }
 
+const STORED_SUSPECT_REASON: &str = "End time estimated from incomplete history";
+const OVERLONG_SUSPECT_REASON: &str = "Ran over 3 hours outside a workflow";
+
 const MAX_WINDOW_MS: i64 = 4 * 24 * 60 * 60 * 1000;
 
 impl Window {
@@ -387,7 +390,14 @@ fn build(
                 if activity.is_empty() && attention.is_empty() {
                     continue;
                 }
-                children.push(json!({"id": id, "type": child.label, "activity": activity, "attention": attention, "suspect": child.placeholder}));
+                let overlong = spans.activity.iter().any(|s| {
+                    s.writer == *id && s.end.is_some_and(|end| crate::children::overlong(id, s.start, end))
+                });
+                let mut entry = json!({"id": id, "type": child.label, "activity": activity, "attention": attention, "suspect": child.placeholder || overlong});
+                if overlong {
+                    entry["suspect_reason"] = json!(OVERLONG_SUSPECT_REASON);
+                }
+                children.push(entry);
                 agent_detail.insert(id.clone(), json!({"name": child.label}));
             }
             for record in finished.iter().filter(|record| record.session == id) {
@@ -405,7 +415,14 @@ fn build(
                 ]);
                 let existing = children.iter_mut().find(|child| child["id"] == record.id.as_str());
                 let Some(existing) = existing else {
-                    children.push(json!({"id": record.id, "type": record.label, "activity": [bar], "attention": [], "suspect": false}));
+                    let overlong = crate::children::overlong(&record.id, record.start, record.end);
+                    let mut child = json!({"id": record.id, "type": record.label, "activity": [bar], "attention": [], "suspect": record.suspect || overlong});
+                    if record.suspect {
+                        child["suspect_reason"] = json!(STORED_SUSPECT_REASON);
+                    } else if overlong {
+                        child["suspect_reason"] = json!(OVERLONG_SUSPECT_REASON);
+                    }
+                    children.push(child);
                     agent_detail.insert(record.id.clone(), json!({"name": record.label}));
                     continue;
                 };
@@ -414,6 +431,14 @@ fn build(
                     continue;
                 }
                 activity.push(bar);
+                let overlong = crate::children::overlong(&record.id, record.start, record.end);
+                if overlong && existing["suspect"] == false {
+                    existing["suspect"] = json!(true);
+                    existing["suspect_reason"] = json!(OVERLONG_SUSPECT_REASON);
+                } else if existing["suspect"] == true && !record.suspect && !overlong {
+                    existing["suspect"] = json!(false);
+                    existing.as_object_mut().unwrap().remove("suspect_reason");
+                }
             }
             for record in finished_attention.iter().filter(|record| record.session == id) {
                 let in_memory = spans.attention.iter().any(|s| {

@@ -42,6 +42,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             label TEXT NOT NULL,
             start INTEGER NOT NULL,
             end INTEGER NOT NULL,
+            suspect INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (session, id)
         );
         CREATE INDEX IF NOT EXISTS children_start ON children (start);
@@ -126,10 +127,41 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             taker BLOB NOT NULL,
             since INTEGER NOT NULL,
             PRIMARY KEY (victim, taker)
-        );
-        PRAGMA user_version = 5;",
+        );",
     )?;
+    migrate(&conn)?;
     Ok(conn)
+}
+
+const SCHEMA_VERSION: i64 = 6;
+
+fn has_suspect_column(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT count(*) FROM pragma_table_info('children') WHERE name = 'suspect'",
+        [],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|n| n > 0)
+}
+
+fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version >= SCHEMA_VERSION {
+        return Ok(());
+    }
+    if !has_suspect_column(conn)? {
+        conn.execute_batch("ALTER TABLE children ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0")?;
+    }
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+}
+
+// Start and end of a child span when a second record for it arrives.
+pub fn merge_span(old: (i64, i64, bool), new: (i64, i64, bool)) -> (i64, i64, bool) {
+    match (old.2, new.2) {
+        (true, false) => new,
+        (false, true) => old,
+        (suspect, _) => (old.0.min(new.0), old.1.max(new.1), suspect),
+    }
 }
 
 pub fn write(conn: &mut Connection, closed: &[Closed]) -> rusqlite::Result<()> {
@@ -139,11 +171,18 @@ pub fn write(conn: &mut Connection, closed: &[Closed]) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
     {
         let mut upsert = tx.prepare_cached(
-            "INSERT INTO children (session, id, label, start, end)
-            VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO children (session, id, label, start, end, suspect)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
             ON CONFLICT (session, id) DO UPDATE SET
-                start = min(start, excluded.start),
-                end = max(end, excluded.end),
+                start = CASE
+                    WHEN suspect = 1 AND excluded.suspect = 0 THEN excluded.start
+                    WHEN suspect = 0 AND excluded.suspect = 1 THEN start
+                    ELSE min(start, excluded.start) END,
+                end = CASE
+                    WHEN suspect = 1 AND excluded.suspect = 0 THEN excluded.end
+                    WHEN suspect = 0 AND excluded.suspect = 1 THEN end
+                    ELSE max(end, excluded.end) END,
+                suspect = suspect AND excluded.suspect,
                 label = CASE WHEN excluded.label = '' THEN label ELSE excluded.label END",
         )?;
         for child in closed {
@@ -152,7 +191,8 @@ pub fn write(conn: &mut Connection, closed: &[Closed]) -> rusqlite::Result<()> {
                 child.id,
                 child.label,
                 child.start,
-                child.end
+                child.end,
+                child.suspect
             ])?;
         }
     }
@@ -523,11 +563,12 @@ pub fn read(
     window_start: i64,
     window_end: i64,
 ) -> rusqlite::Result<Vec<Closed>> {
-    let mut select = conn.prepare_cached(
-        "SELECT session, id, label, start, end FROM children
+    let suspect = if has_suspect_column(conn)? { "suspect" } else { "0" };
+    let mut select = conn.prepare_cached(&format!(
+        "SELECT session, id, label, start, end, {suspect} FROM children
         WHERE start < ?2 AND end > ?1
-        ORDER BY start, session, id",
-    )?;
+        ORDER BY start, session, id"
+    ))?;
     select
         .query_map(params![window_start, window_end], |row| {
             Ok(Closed {
@@ -536,6 +577,7 @@ pub fn read(
                 label: row.get(2)?,
                 start: row.get(3)?,
                 end: row.get(4)?,
+                suspect: row.get(5)?,
             })
         })?
         .collect()
@@ -839,8 +881,10 @@ impl Pending {
                     .insert((child.session.clone(), child.id.clone()), child);
                 continue;
             };
-            old.start = old.start.min(child.start);
-            old.end = old.end.max(child.end);
+            (old.start, old.end, old.suspect) = merge_span(
+                (old.start, old.end, old.suspect),
+                (child.start, child.end, child.suspect),
+            );
             if !child.label.is_empty() {
                 old.label = child.label;
             }
@@ -897,3 +941,50 @@ fn lower_priority() {
 
 #[cfg(not(target_os = "linux"))]
 fn lower_priority() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(start: i64, end: i64, suspect: bool) -> Closed {
+        Closed {
+            session: "s".into(),
+            id: "c".into(),
+            label: "a".into(),
+            start,
+            end,
+            suspect,
+        }
+    }
+
+    #[test]
+    fn should_merge_spans_by_the_same_truth_table_when_stored_in_sql_and_in_the_pending_batch() {
+        // (existing, incoming, expected)
+        let cases = [
+            (span(100, 200, false), span(50, 300, false), span(50, 300, false)),
+            (span(100, 200, false), span(150, 160, false), span(100, 200, false)),
+            (span(100, 200, true), span(150, 160, false), span(150, 160, false)),
+            (span(100, 200, true), span(50, 300, false), span(50, 300, false)),
+            (span(100, 200, false), span(50, 300, true), span(100, 200, false)),
+            (span(100, 200, true), span(50, 300, true), span(50, 300, true)),
+            (span(100, 200, true), span(150, 160, true), span(100, 200, true)),
+        ];
+        for (n, (existing, incoming, expected)) in cases.into_iter().enumerate() {
+            let mut conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(
+                "CREATE TABLE children (session TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL,
+                start INTEGER NOT NULL, end INTEGER NOT NULL, suspect INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (session, id))",
+            )
+            .unwrap();
+            write(&mut conn, std::slice::from_ref(&existing)).unwrap();
+            write(&mut conn, std::slice::from_ref(&incoming)).unwrap();
+            assert_eq!(read(&conn, 0, 1000).unwrap(), vec![expected.clone()], "sql case {n}");
+            let mut pending = Pending::default();
+            pending.merge_children(vec![existing]);
+            pending.merge_children(vec![incoming]);
+            let merged: Vec<_> = pending.children.into_values().collect();
+            assert_eq!(merged, vec![expected], "pending case {n}");
+        }
+    }
+}

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS children (
     label TEXT NOT NULL,
     start INTEGER NOT NULL,
     end INTEGER NOT NULL,
+    suspect INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (session, id)
 );
 CREATE INDEX IF NOT EXISTS children_start ON children (start);
@@ -108,23 +109,30 @@ CREATE TABLE IF NOT EXISTS live (
     key BLOB PRIMARY KEY,
     since INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS go_import_children (
+    session TEXT NOT NULL,
+    id TEXT NOT NULL,
+    PRIMARY KEY (session, id)
+);
 CREATE TABLE IF NOT EXISTS takeovers (
     victim BLOB NOT NULL,
     taker BLOB NOT NULL,
     since INTEGER NOT NULL,
     PRIMARY KEY (victim, taker)
 );
-PRAGMA user_version = 5;
 """
 
-CHILD_UPSERT = """
-INSERT INTO children (session, id, label, start, end)
-VALUES (:session, :id, :label, :start, :end)
-ON CONFLICT (session, id) DO UPDATE SET
-    start = min(start, excluded.start),
-    end = max(end, excluded.end),
-    label = CASE WHEN excluded.label = '' THEN label ELSE excluded.label END
+SCHEMA_VERSION = 6
+
+CHILD_INSERT = """
+INSERT OR IGNORE INTO children (session, id, label, start, end, suspect)
+VALUES (:session, :id, :label, :start, :end, :suspect)
 """
+
+TERMINAL_LIFECYCLES = ("completed", "interrupted", "not_found")
+CHILD_CAP_MS = 3 * 3600 * 1000
+CHILD_CAPPED_LENGTH_MS = 30 * 60 * 1000
+CHILD_GUESSED_SUSPECT_MS = 30 * 60 * 1000
 
 
 def parse_ts(text):
@@ -324,15 +332,38 @@ def build_runs(records, starttimes, agents):
     return runs
 
 
-def build_children(records, lanes):
+def child_end(start, states, stops, parent_last):
+    terminal = [ms for ms, lifecycle, has_parent in states
+                if ms >= start and has_parent and lifecycle in TERMINAL_LIFECYCLES]
+    if terminal:
+        return min(terminal), "a"
+    later = [ms for ms, _, _ in states if ms >= start]
+    if later:
+        return max(later), "b"
+    if stops:
+        return max(stops), "c"
+    return parent_last, "d"
+
+
+def build_children(records, lanes, native_sessions=()):
     session_last = defaultdict(int)
     for (_, session), lane in lanes.items():
         session_last[session] = max(session_last[session], lane["last"])
     spawns = defaultdict(list)
     stops = defaultdict(list)
+    states = defaultdict(list)
     labels = {}
     for record in records:
-        if record["type"] not in ("subagent_spawn", "subagent_stop") or not has_session(record):
+        if not has_session(record):
+            continue
+        if record["type"] == "agent_state":
+            thread = record.get("thread_id")
+            if isinstance(thread, str) and thread != "":
+                states[(record["session_id"], thread)].append(
+                    (record["_ms"], record.get("to_lifecycle"), bool(record.get("parent_thread_id")))
+                )
+            continue
+        if record["type"] not in ("subagent_spawn", "subagent_stop"):
             continue
         agent_id = record.get("agent_id")
         if not isinstance(agent_id, str) or agent_id == "":
@@ -345,14 +376,26 @@ def build_children(records, lanes):
         if record.get("agent_type"):
             labels[key] = record["agent_type"]
     children = []
+    skipped = 0
+    capped = 0
     for key in sorted(set(spawns) | set(stops)):
+        if key[0] in native_sessions:
+            skipped += 1
+            continue
         start = min(spawns[key] or stops[key])
-        end = max(stops[key]) if stops[key] else session_last[key[0]]
+        end, source = child_end(start, states[key], stops[key], session_last[key[0]])
+        end = max(end, start)
+        was_capped = end - start > CHILD_CAP_MS
+        if was_capped:
+            end = start + CHILD_CAPPED_LENGTH_MS
+            capped += 1
+        guessed_long = source != "a" and end - start > CHILD_GUESSED_SUSPECT_MS
         children.append({
             "session": key[0], "id": key[1], "label": labels.get(key, ""),
-            "start": start, "end": max(end, start),
+            "start": start, "end": end, "end_source": source,
+            "suspect": int(was_capped or guessed_long),
         })
-    return children
+    return children, skipped, capped
 
 
 def usage_message(record):
@@ -439,17 +482,22 @@ def build_tz_changes(records, cutoff):
     return changes
 
 
-def build_import(records, cutoff, owned_sessions):
+def build_import(records, cutoff, owned_sessions, native_child_sessions=()):
     ordered = sorted(records, key=lambda r: r["_ms"])
     lanes = collect_lanes(ordered)
     starttimes = assign_starttimes(lanes)
     agents = build_agents(lanes, starttimes, cutoff)
     usage, skipped = build_usage(ordered, starttimes, owned_sessions)
+    children, children_skipped, children_capped = build_children(
+        ordered, lanes, set(native_child_sessions)
+    )
     return {
         "cutoff": cutoff,
         "agents": agents,
         "runs": build_runs(ordered, starttimes, agents),
-        "children": build_children(ordered, lanes),
+        "children": children,
+        "children_skipped": children_skipped,
+        "children_capped": children_capped,
         "usage": usage,
         "usage_sessions_skipped": skipped,
         "edges": build_edges(ordered, cutoff),
@@ -459,11 +507,20 @@ def build_import(records, cutoff, owned_sessions):
 
 def create_schema(conn):
     conn.executescript(SCHEMA)
+    columns = [row[1] for row in conn.execute("PRAGMA table_info(children)")]
+    if "suspect" not in columns:
+        conn.execute("ALTER TABLE children ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0")
+    if conn.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 def write_import(conn, data):
     create_schema(conn)
     with conn:
+        conn.execute(
+            "DELETE FROM children WHERE (session, id) IN (SELECT session, id FROM go_import_children)"
+        )
+        conn.execute("DELETE FROM go_import_children")
         for table in ("agents", "runs", "usage"):
             conn.execute(f"DELETE FROM {table} WHERE boot = ?", (SENTINEL_BOOT,))
         conn.executemany(
@@ -480,7 +537,12 @@ def write_import(conn, data):
             " :boot, :model, :input, :output, :cache_read, :cache_create, :cost_micros)",
             [{**row, "boot": SENTINEL_BOOT} for row in data["usage"]],
         )
-        conn.executemany(CHILD_UPSERT, data["children"])
+        for child in data["children"]:
+            inserted = conn.execute(CHILD_INSERT, child)
+            if inserted.rowcount == 1:
+                conn.execute(
+                    "INSERT INTO go_import_children VALUES (?, ?)", (child["session"], child["id"])
+                )
         conn.executemany("INSERT OR IGNORE INTO activity_edges VALUES (?, ?)", data["edges"])
         for change in data["tz_changes"]:
             exists = conn.execute(
@@ -526,12 +588,35 @@ def report(data):
             f" in={int(month['input'])} out={int(month['output'])}"
             f" cache_read={int(month['cache_read'])} cache_create={int(month['cache_create'])}"
         )
+    sources = defaultdict(int)
+    for child in data["children"]:
+        sources[child["end_source"]] += 1
+    suspect = sum(child["suspect"] for child in data["children"])
+    lines.append(
+        "children end sources " + " ".join(f"{name}={sources[name]}" for name in "abcd")
+        + f" capped={data['children_capped']} suspect={suspect}"
+        + f" skipped_switchboard_owned={data['children_skipped']}"
+    )
     lines.append(
         f"totals agents={len(data['agents'])} runs={len(data['runs'])}"
         f" children={len(data['children'])} usage={len(data['usage'])}"
         f" edges={len(data['edges'])} tz_changes={len(data['tz_changes'])}"
     )
     return lines
+
+
+def native_child_sessions(conn):
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT session FROM children"
+            " WHERE (session, id) NOT IN (SELECT session, id FROM go_import_children)"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        try:
+            rows = conn.execute("SELECT DISTINCT session FROM children").fetchall()
+        except sqlite3.OperationalError:
+            return set()
+    return {row[0] for row in rows}
 
 
 def existing_cutoff(conn):
@@ -586,11 +671,13 @@ def main(argv=None):
     conn = open_database(args.db, args.dry_run)
     cutoff = args.cutoff_ms
     owned = set()
+    native_children = set()
     if conn is not None:
         if cutoff is None:
             cutoff = existing_cutoff(conn)
         owned = owned_usage_sessions(conn)
-    data = build_import(records, cutoff, owned)
+        native_children = native_child_sessions(conn)
+    data = build_import(records, cutoff, owned, native_children)
     if not args.dry_run:
         write_import(conn, data)
     if conn is not None:

@@ -67,3 +67,19 @@ test("attention-only children stay visible without becoming work", () => {
   assert.equal(data.summary.attention_fanout, 1000 * 1e6);
   assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 1000);
 });
+
+test("suspect children carry their reason and stay out of work totals", () => {
+  const raw = fixture();
+  Object.assign(raw.lanes[0].children[0], { suspect: true, suspect_reason: "End time estimated from incomplete history" });
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  const child = data.lanes[0].subagents[0];
+  assert.equal(child.suspect, true);
+  assert.equal(child.suspect_reason, "End time estimated from incomplete history");
+  assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 1000);
+});
+
+test("confirmed children report no suspect reason", () => {
+  const data = adaptSwitchboardTimeline(fixture(), Date.parse("2026-11-05T00:00:04Z"));
+  assert.equal(data.lanes[0].subagents[0].suspect, false);
+  assert.equal(data.lanes[0].subagents[0].suspect_reason, "");
+});
