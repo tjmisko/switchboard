@@ -407,11 +407,16 @@ impl Confirmations {
         self.push(serde_json::json!({"dispatch_us": dispatch_us, "verified_us": verified_us, "pid": pid}));
     }
 
-    pub fn begin(&mut self, next: Pending) {
-        if let Some(old) = self.pending.replace(next) {
+    pub fn begin(&mut self, next: Pending, active: Option<&str>, now: Instant) {
+        if let Some(old) = self.pending.take() {
             self.superseded += 1;
             self.record(old.dispatch_us, None, old.pid);
         }
+        if active == Some(next.address.as_str()) {
+            self.record(next.dispatch_us, Some(now.duration_since(next.received).as_micros()), next.pid);
+            return;
+        }
+        self.pending = Some(next);
     }
 
     pub fn confirm(&mut self, address: &str, now: Instant) -> bool {
@@ -748,7 +753,8 @@ pub async fn serve(
                         focused.send_if_modified(|old| { let changed = *old != now_focused; *old = now_focused; changed });
                         match address {
                             Some(address) if Wm::detect().reports_focus() => {
-                                confirmations.begin(Pending::new(address, pid, dispatch_us, req.received));
+                                let active = active_rx.borrow().clone();
+                                confirmations.begin(Pending::new(address, pid, dispatch_us, req.received), active.as_deref(), Instant::now());
                             }
                             _ => confirmations.record(dispatch_us, Some(dispatch_us), pid),
                         }

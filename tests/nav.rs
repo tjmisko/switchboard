@@ -280,7 +280,7 @@ fn pending(address: &str, received: std::time::Instant) -> switchboard::nav::Pen
 fn should_record_a_verified_sample_when_the_confirmation_arrives_before_the_deadline() {
     let start = std::time::Instant::now();
     let mut c = switchboard::nav::Confirmations::default();
-    c.begin(pending("0x1", start));
+    c.begin(pending("0x1", start), None, start);
     assert!(!c.confirm("0x2", start));
     assert!(c.confirm("0x1", start + std::time::Duration::from_millis(20)));
     assert_eq!(c.samples.len(), 1);
@@ -294,7 +294,7 @@ fn should_record_a_verified_sample_when_the_confirmation_arrives_before_the_dead
 fn should_count_a_failure_when_the_deadline_passes_without_confirmation() {
     let start = std::time::Instant::now();
     let mut c = switchboard::nav::Confirmations::default();
-    c.begin(pending("0x1", start));
+    c.begin(pending("0x1", start), None, start);
     assert!(c.expire(start + std::time::Duration::from_millis(499)).is_none());
     let expired = c.expire(start + std::time::Duration::from_millis(500)).unwrap();
     assert_eq!(expired.address, "0x1");
@@ -307,12 +307,25 @@ fn should_count_a_failure_when_the_deadline_passes_without_confirmation() {
 fn should_mark_a_pending_confirmation_superseded_when_a_new_command_arrives() {
     let start = std::time::Instant::now();
     let mut c = switchboard::nav::Confirmations::default();
-    c.begin(pending("0x1", start));
-    c.begin(pending("0x2", start));
+    c.begin(pending("0x1", start), None, start);
+    c.begin(pending("0x2", start), None, start);
     assert_eq!(c.superseded, 1);
     assert_eq!(c.failures, 0);
     assert!(c.samples[0]["verified_us"].is_null());
     assert!(!c.confirm("0x1", start));
     assert!(c.confirm("0x2", start));
     assert_eq!(c.samples.len(), 2);
+}
+
+#[test]
+fn should_record_a_verified_sample_immediately_when_the_target_window_is_already_active() {
+    let start = std::time::Instant::now();
+    let mut c = switchboard::nav::Confirmations::default();
+    c.begin(pending("0x1", start), Some("0x1"), start + std::time::Duration::from_millis(3));
+    assert!(c.deadline().is_none());
+    assert_eq!(c.samples.len(), 1);
+    assert_eq!(c.samples[0]["verified_us"], 3_000);
+    assert_eq!(c.failures, 0);
+    assert!(c.expire(start + std::time::Duration::from_millis(600)).is_none());
+    assert_eq!(c.failures, 0);
 }
