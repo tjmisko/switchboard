@@ -1,5 +1,5 @@
 use switchboard::{
-    nav::{Route, join},
+    nav::{Route, join, publish_refresh, route_for_command, route_for_address},
     terminal::parse_wezterm_panes,
     wm::parse_hyprland_windows,
 };
@@ -212,4 +212,150 @@ fn should_find_the_tty_when_pane_state_names_a_routed_pane() {
     assert_eq!(pane_tty(&routes, &state(200, 0, 3)), None);
     assert_eq!(pane_tty(&routes, &state(100, 1, 3)), None);
     assert_eq!(pane_tty(&routes, &state(100, 0, 4)), None);
+}
+
+fn two_window_routes(
+    second_window_address: &str,
+    focused_pane: Option<u64>,
+) -> std::collections::HashMap<i32, Route> {
+    let panes = json!([
+        {"tty_name":"/dev/null", "pane_id":3, "window_id":1},
+        {"tty_name":"/dev/zero", "pane_id":4, "window_id":2}
+    ]);
+    let clients = json!([
+        {"pid":100, "mapped":true, "title":"terminal [sbw:100:1]", "address":"0x100"},
+        {"pid":100, "mapped":true, "title":"terminal [sbw:100:2]", "address":second_window_address}
+    ]);
+    joined(panes, clients, Some(100), None, focused_pane)
+}
+
+fn tty_of(routes: &std::collections::HashMap<i32, Route>, address: &str) -> i32 {
+    *routes
+        .iter()
+        .find(|(_, r)| r.window.address == address)
+        .unwrap()
+        .0
+}
+
+#[test]
+fn should_select_the_session_in_a_focused_window_when_the_compositor_reports_its_address() {
+    let routes = two_window_routes("0x200", None);
+    let expected = tty_of(&routes, "0x200");
+    assert_eq!(route_for_address(&routes, Some("0x200"), None), Some(expected));
+}
+
+#[test]
+fn should_leave_the_selection_unchanged_when_the_address_matches_no_route() {
+    let routes = two_window_routes("0x200", None);
+    let current = tty_of(&routes, "0x100");
+    assert_eq!(route_for_address(&routes, Some("0x999"), Some(current)), Some(current));
+    assert_eq!(route_for_address(&routes, Some("0x999"), None), None);
+}
+
+#[test]
+fn should_prefer_the_pane_last_known_focused_when_several_routes_share_a_window() {
+    for focused in [3, 4] {
+        let routes = two_window_routes("0x100", Some(focused));
+        let expected = routes
+            .iter()
+            .find(|(_, r)| r.pane().focused)
+            .map(|(tty, _)| *tty)
+            .unwrap();
+        assert_eq!(route_for_address(&routes, Some("0x100"), None), Some(expected));
+    }
+}
+
+#[test]
+fn should_clear_the_selection_when_the_compositor_reports_no_active_window() {
+    let routes = two_window_routes("0x200", None);
+    let current = tty_of(&routes, "0x100");
+    assert_eq!(route_for_address(&routes, None, Some(current)), None);
+}
+
+fn pending(address: &str, received: std::time::Instant) -> switchboard::nav::Pending {
+    switchboard::nav::Pending::new(address.into(), 42, 1500, received)
+}
+
+#[test]
+fn should_record_a_verified_sample_when_the_confirmation_arrives_before_the_deadline() {
+    let start = std::time::Instant::now();
+    let mut c = switchboard::nav::Confirmations::default();
+    c.begin(pending("0x1", start), None, start);
+    assert!(!c.confirm("0x2", start));
+    assert!(c.confirm("0x1", start + std::time::Duration::from_millis(20)));
+    assert_eq!(c.samples.len(), 1);
+    assert_eq!(c.samples[0]["verified_us"], 20_000);
+    assert_eq!(c.samples[0]["dispatch_us"], 1500);
+    assert_eq!(c.failures, 0);
+    assert!(c.deadline().is_none());
+}
+
+#[test]
+fn should_count_a_failure_when_the_deadline_passes_without_confirmation() {
+    let start = std::time::Instant::now();
+    let mut c = switchboard::nav::Confirmations::default();
+    c.begin(pending("0x1", start), None, start);
+    assert!(c.expire(start + std::time::Duration::from_millis(499)).is_none());
+    let expired = c.expire(start + std::time::Duration::from_millis(500)).unwrap();
+    assert_eq!(expired.address, "0x1");
+    assert_eq!(c.failures, 1);
+    assert!(c.samples[0]["verified_us"].is_null());
+    assert!(!c.confirm("0x1", start + std::time::Duration::from_millis(600)));
+}
+
+#[test]
+fn should_mark_a_pending_confirmation_superseded_when_a_new_command_arrives() {
+    let start = std::time::Instant::now();
+    let mut c = switchboard::nav::Confirmations::default();
+    c.begin(pending("0x1", start), None, start);
+    c.begin(pending("0x2", start), None, start);
+    assert_eq!(c.superseded, 1);
+    assert_eq!(c.failures, 0);
+    assert!(c.samples[0]["verified_us"].is_null());
+    assert!(!c.confirm("0x1", start));
+    assert!(c.confirm("0x2", start));
+    assert_eq!(c.samples.len(), 2);
+}
+
+#[test]
+fn should_record_a_verified_sample_immediately_when_the_target_window_is_already_active() {
+    let start = std::time::Instant::now();
+    let mut c = switchboard::nav::Confirmations::default();
+    c.begin(pending("0x1", start), Some("0x1"), start + std::time::Duration::from_millis(3));
+    assert!(c.deadline().is_none());
+    assert_eq!(c.samples.len(), 1);
+    assert_eq!(c.samples[0]["verified_us"], 3_000);
+    assert_eq!(c.failures, 0);
+    assert!(c.expire(start + std::time::Duration::from_millis(600)).is_none());
+    assert_eq!(c.failures, 0);
+}
+
+fn one_route() -> std::collections::HashMap<i32, Route> {
+    let panes = json!([{"tty_name":"/dev/null", "pane_id":0, "window_id":0}]);
+    let clients = json!([{"pid":100, "mapped":true, "title":"terminal [sbw:100:0]", "address":"0x100"}]);
+    joined(panes, clients, Some(100), Some("/tmp/gui-sock-100"), None)
+}
+
+#[test]
+fn should_focus_with_the_last_good_route_when_the_refresh_is_stale() {
+    let routes = one_route();
+    let tty = *routes.keys().next().unwrap();
+    let now = std::time::Instant::now();
+    let sampled = now;
+    let later = now + std::time::Duration::from_secs(30);
+    let (route, stale) = route_for_command(&routes, tty, sampled, later).unwrap();
+    assert_eq!(route.window.address, "0x100");
+    assert!(stale);
+    let (_, stale) = route_for_command(&routes, tty, sampled, now).unwrap();
+    assert!(!stale);
+    assert!(route_for_command(&routes, tty + 1, sampled, later).is_none());
+}
+
+#[test]
+fn should_keep_the_previous_map_when_a_refresh_fails() {
+    let (tx, rx) = tokio::sync::watch::channel(std::sync::Arc::new(1));
+    assert!(publish_refresh(&tx, Err(std::io::Error::other("timeout"))).is_none());
+    assert_eq!(**rx.borrow(), 1);
+    assert!(publish_refresh(&tx, Ok(2)).is_some());
+    assert_eq!(**rx.borrow(), 2);
 }

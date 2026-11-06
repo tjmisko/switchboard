@@ -60,8 +60,7 @@ pub fn parse_windows(snapshot: &Value) -> Vec<Window> {
             pid,
             class: class
                 .split('\0')
-                .filter(|c| !c.is_empty())
-                .next_back()
+                .rfind(|c| !c.is_empty())
                 .unwrap_or("")
                 .into(),
             title: window["title"].as_str().unwrap_or("").into(),
@@ -238,7 +237,10 @@ fn watch_blocking(changed: &tokio::sync::Notify) -> io::Result<()> {
     }
 }
 
-pub async fn watch_layout(changed: Arc<tokio::sync::Notify>) {
+pub async fn watch_layout(
+    changed: Arc<tokio::sync::Notify>,
+    _active: tokio::sync::watch::Sender<Option<String>>,
+) {
     let (done, finished) = tokio::sync::oneshot::channel::<()>();
     std::thread::spawn(move || {
         loop {
