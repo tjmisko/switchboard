@@ -525,12 +525,12 @@ impl Spans {
             if record.end.is_some() || reopen {
                 span.end = record.end;
             }
-            if let (Some(old_end), Some(end)) = (previous_end, record.end) {
-                if old_end != end {
-                    let label = self.children[&record.id].label.clone();
-                    self.closed
-                        .push((record.id.clone(), label, span.start, end));
-                }
+            if let (Some(old_end), Some(end)) = (previous_end, record.end)
+                && old_end != end
+            {
+                let label = self.children[&record.id].label.clone();
+                self.closed
+                    .push((record.id.clone(), label, span.start, end));
             }
         } else {
             if let Some(end) = record.end {

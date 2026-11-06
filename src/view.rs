@@ -12,7 +12,7 @@ const MAX_WINDOW_MS: i64 = 4 * 24 * 60 * 60 * 1000;
 
 impl Window {
     pub fn utc(start: i64, end: i64) -> Option<Self> {
-        if start >= end || end - start > MAX_WINDOW_MS {
+        if start < 0 || start >= end || end - start > MAX_WINDOW_MS {
             return None;
         }
         Some(Self {

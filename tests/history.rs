@@ -257,6 +257,7 @@ fn should_reject_a_window_that_is_empty_reversed_or_too_long() {
         "start=5&end=5",
         "start=9&end=5",
         "start=0&end=999999999999",
+        "start=-9223372036854775808&end=1",
         "start=x&end=5",
         "start=5",
         "",
