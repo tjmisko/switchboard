@@ -433,6 +433,44 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_compositor_events_land_
 }
 
 #[test]
+fn should_keep_the_next_cursor_on_the_latest_target_when_pane_state_lands_mid_burst() {
+    let mut session = Session::new("panestate");
+    let first = session.agent();
+    let second = session.agent();
+    let third = session.agent();
+    desktop(&session, &[&first, &second, &third], "0.5");
+    let rt = runtime();
+    let compositor = compositor(&rt, &session, clients(&[&first, &second, &third]));
+    let mut daemon = daemon(&rt, &session, &[&first, &second, &third]);
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 3).await;
+        compositor.activate(0);
+        tokio::time::timeout(Duration::from_secs(5), daemon.focused.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut replies = Vec::new();
+        for _ in 0..3 {
+            let socket = daemon.socket.clone();
+            replies.push(tokio::spawn(async move { nav::client(&socket, "next").await }));
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+        assert_eq!(nav::client(&daemon.socket, "pane-state 4242 1 11 true").await.unwrap(), "ok\n");
+        for reply in replies {
+            assert_eq!(reply.await.unwrap().unwrap(), "ok\n");
+        }
+        assert_eq!(nav::client(&daemon.socket, "next").await.unwrap(), "ok\n");
+    });
+    let activations: Vec<_> = session
+        .log("activate.log")
+        .iter()
+        .map(|l| l.rsplit(' ').next().unwrap().to_string())
+        .collect();
+    assert_eq!(activations, ["11", "12", "10", "11"]);
+    rt.shutdown_background();
+}
+
+#[test]
 fn should_reply_in_command_order_when_an_instant_error_follows_a_slow_success() {
     let mut session = Session::new("order");
     let first = session.agent();

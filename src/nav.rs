@@ -779,10 +779,16 @@ pub async fn serve(
                             _ => None,
                         };
                         if let Some(next) = next {
-                            selected = next;
                             last_completed = Instant::now();
-                            focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
+                            focused.send_if_modified(|old| { let changed = *old != next; *old = next; changed });
+                            if in_flight == 0 {
+                                selected = next;
+                            }
                         }
+                    }
+                    if in_flight > 0 {
+                        let _ = req.reply.send("ok\n".into());
+                        continue;
                     }
                     let bound = remote_bound(&link, (state.gui, state.window, state.pane));
                     if state.focused {
