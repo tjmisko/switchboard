@@ -159,16 +159,24 @@ fn should_end_the_run_when_a_tool_is_interrupted() {
     let hooks = hooks_of(hook::parse_all(&fail, "PostToolUseFailure", None, 30));
     let actions: Vec<_> = hooks.iter().map(|h| h.action.clone()).collect();
     assert_eq!(actions, vec![Action::AttentionClear, Action::RunEnd]);
+    assert_eq!(hooks[1].correlation, None);
+    assert_eq!(hooks[1].writer, "");
     let mut spans = Spans::default();
     let mut feed = |event: &str, payload: &serde_json::Value, at| {
         for h in hooks_of(hook::parse_all(payload, event, None, at)) {
             spans.apply(&h, at);
         }
     };
-    feed("RunStart", &pre, 5);
+    let prompt = json!({"session_id":"s"});
+    feed("UserPromptSubmit", &prompt, 5);
     feed("PreToolUse", &pre, 10);
     feed("PermissionRequest", &pre, 20);
     feed("PostToolUseFailure", &fail, 30);
     assert!(spans.attention.iter().all(|s| s.end.is_some()));
     assert_eq!(spans.status(), 2);
+    let sub = json!({"session_id":"s", "agent_id":"a1", "tool_use_id":"c2", "is_interrupt":true});
+    let hooks = hooks_of(hook::parse_all(&sub, "PostToolUseFailure", None, 40));
+    assert_eq!(hooks[1].action, Action::RunEnd);
+    assert_eq!(hooks[1].correlation, None);
+    assert_eq!(hooks[1].writer, "");
 }

@@ -79,8 +79,15 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
 pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> Vec<Event> {
     let mut events: Vec<Event> = parse(payload, event, key, at).into_iter().collect();
     let interrupted = payload.get("is_interrupt").and_then(Value::as_bool) == Some(true);
-    if event == "PostToolUseFailure" && interrupted {
-        events.extend(parse(payload, "RunEnd", key, at));
+    if event == "PostToolUseFailure"
+        && interrupted
+        && let Some(mut end) = parse(payload, "RunEnd", key, at)
+    {
+        if let EventKind::Hook(hook) = &mut end.kind {
+            hook.correlation = None;
+            hook.writer = String::new();
+        }
+        events.push(end);
     }
     events
 }
