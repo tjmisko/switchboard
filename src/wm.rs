@@ -101,7 +101,12 @@ impl Wm {
             Wm::Hyprland => {
                 let clients = crate::terminal::command("hyprctl", &["-j", "clients"]).await?;
                 let clients = serde_json::from_slice(&clients).map_err(io::Error::other)?;
-                Ok(parse_hyprland_windows(&clients))
+                let mut windows = parse_hyprland_windows(&clients);
+                TILED
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .freeze(&clients, &mut windows);
+                Ok(windows)
             }
             Wm::X11 => crate::x11::windows().await,
             Wm::I3 => Ok(parse_i3_windows(&i3_tree().await?)),
@@ -133,6 +138,37 @@ impl Wm {
             Wm::X11 => crate::x11::focus(address).await,
             Wm::I3 => focus_i3(address).await,
             Wm::None => Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported")),
+        }
+    }
+}
+
+static TILED: std::sync::LazyLock<std::sync::Mutex<Tiled>> =
+    std::sync::LazyLock::new(Default::default);
+
+#[derive(Default)]
+pub struct Tiled {
+    at: std::collections::HashMap<String, (i64, i64)>,
+}
+
+impl Tiled {
+    pub fn freeze(&mut self, clients: &Value, windows: &mut [Window]) {
+        let fullscreen: std::collections::HashSet<&str> = clients
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["fullscreen"].as_i64().is_some_and(|f| f != 0))
+            .filter_map(|c| c["address"].as_str())
+            .collect();
+        self.at
+            .retain(|address, _| windows.iter().any(|w| w.address == *address));
+        for window in windows {
+            if !fullscreen.contains(window.address.as_str()) {
+                self.at.insert(window.address.clone(), window.at);
+                continue;
+            }
+            if let Some(at) = self.at.get(&window.address) {
+                window.at = *at;
+            }
         }
     }
 }
