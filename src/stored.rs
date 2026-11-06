@@ -34,6 +34,7 @@ pub struct ClosedAttention {
 pub struct Settled {
     pub agents: Vec<AgentRow>,
     pub runs: Vec<RunRow>,
+    pub revised: Vec<(ProcessKey, String, i64)>,
     pub attention: Vec<ClosedAttention>,
     pub activity: Vec<(i64, bool)>,
 }
@@ -42,6 +43,7 @@ impl Settled {
     pub fn is_empty(&self) -> bool {
         self.agents.is_empty()
             && self.runs.is_empty()
+            && self.revised.is_empty()
             && self.attention.is_empty()
             && self.activity.is_empty()
     }

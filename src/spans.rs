@@ -28,7 +28,7 @@ pub struct Spans {
     seen: HashSet<u64>,
     pub closed: Vec<(String, String, i64, i64)>,
     pub closed_attention: Vec<(String, i64, i64, bool, bool)>,
-    pub runs_sent: usize,
+    pub runs_sent: Vec<StatusSpan>,
 }
 
 #[derive(Debug, Clone)]

@@ -342,16 +342,16 @@ impl Switchboard {
         let mut out = Settled::default();
         for agent in &mut self.agents {
             let key = agent.process.process_key();
-            let before = out.runs.len();
+            let before = out.runs.len() + out.revised.len();
             for (session, spans) in &mut agent.previous {
-                drain_runs(&mut out.runs, key, session, spans, true);
+                drain_runs(&mut out, key, session, spans, true);
             }
             let ended = agent.ended_at.is_some();
             if ended || agent.session.is_some() {
                 let session = agent.session.clone().unwrap_or_default();
-                drain_runs(&mut out.runs, key, &session, &mut agent.spans, ended);
+                drain_runs(&mut out, key, &session, &mut agent.spans, ended);
             }
-            if out.runs.len() != before {
+            if out.runs.len() + out.revised.len() != before {
                 self.dirty.insert(key);
             }
             for (session, spans) in &mut agent.previous {
@@ -436,7 +436,7 @@ impl Switchboard {
 }
 
 fn drain_runs(
-    out: &mut Vec<RunRow>,
+    out: &mut Settled,
     key: ProcessKey,
     session: &str,
     spans: &mut crate::spans::Spans,
@@ -447,13 +447,28 @@ fn drain_runs(
     } else {
         spans.settled.len()
     };
-    let sent = spans.runs_sent.min(total);
-    spans.runs_sent = total;
-    for run in spans.settled.iter().chain(&spans.hot).take(total).skip(sent) {
+    let runs = spans
+        .settled
+        .iter()
+        .chain(&spans.hot)
+        .take(total)
+        .filter(|run| run.end.is_some());
+    let same = spans
+        .runs_sent
+        .iter()
+        .zip(runs.clone())
+        .take_while(|(sent, run)| sent == run)
+        .count();
+    if let Some(stale) = spans.runs_sent.get(same) {
+        out.revised.push((key, session.into(), stale.start));
+    }
+    spans.runs_sent.truncate(same);
+    for run in runs.skip(same) {
+        spans.runs_sent.push(run.clone());
         let Some(end) = run.end else {
             continue;
         };
-        out.push(RunRow {
+        out.runs.push(RunRow {
             key,
             session: session.into(),
             start: run.start,

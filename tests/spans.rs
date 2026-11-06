@@ -378,3 +378,84 @@ fn should_not_send_settled_rows_for_events_that_change_nothing() {
     assert!(!board.take_settled().is_empty());
     assert!(board.take_settled().is_empty());
 }
+
+fn backdated() -> Vec<Event> {
+    vec![
+        detect(42, 1, 0),
+        root(42, "s1", Action::RunStart, 1_000),
+        root(42, "s1", Action::RunEnd, 3_000),
+        Event { at: T + 200_000, kind: EventKind::Tick },
+        Event {
+            at: T + 200_500,
+            kind: EventKind::ChildObserved(ChildObservation {
+                key: key(42),
+                session: "s1".into(),
+                id: "late".into(),
+                label: "worker".into(),
+                start: T + 200,
+                last_activity: T + 600,
+                end: Some(T + 600),
+            }),
+        },
+        Event { at: T + 300_000, kind: EventKind::ProcessDeath(key(42)) },
+        Event { at: T + 400_000, kind: EventKind::Tick },
+    ]
+}
+
+fn stored_runs(conn: &rusqlite::Connection) -> Vec<(i64, i64, u8)> {
+    conn.prepare("SELECT start, end, status FROM runs ORDER BY start")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+fn assert_no_overlap(runs: &[(i64, i64, u8)]) {
+    assert!(runs.len() > 3, "{runs:?}");
+    for pair in runs.windows(2) {
+        assert!(pair[0].1 <= pair[1].0, "overlapping runs {runs:?}");
+    }
+}
+
+#[test]
+fn should_replace_sent_runs_when_a_backdated_child_reshapes_them() {
+    let window = Window::utc(T, T + 3_600_000).unwrap();
+    let now = T + 500_000;
+    let mut board = Switchboard::new();
+    let (_, mut conn) = store("backdated");
+    for event in backdated() {
+        board.apply(event);
+        persist(&mut board, &mut conn);
+    }
+    let runs_only = |mut data: serde_json::Value| {
+        data["detail"]["agents"] = serde_json::Value::Null;
+        for lane in data["lanes"].as_array_mut().unwrap() {
+            lane["children"] = serde_json::Value::Null;
+        }
+        data
+    };
+    let full = runs_only(full_envelope(&board, &window, now));
+    board.prune(i64::MAX);
+    assert_eq!(board.agents().count(), 0);
+    assert_no_overlap(&stored_runs(&conn));
+    assert_eq!(runs_only(stored_envelope(&board, &conn, &window, now)), full);
+}
+
+#[test]
+fn should_replace_sent_runs_when_revisions_are_merged_in_the_history_thread() {
+    let path = temp("backdated-thread").join("history.sqlite");
+    let (sender, thread) = history::spawn(path.clone(), Duration::from_millis(10)).unwrap();
+    let mut board = Switchboard::new();
+    for event in backdated() {
+        board.apply(event);
+        sender.send(Record::Settled(board.take_settled())).unwrap();
+    }
+    drop(sender);
+    thread.join().unwrap();
+    let conn = history::open(&path).unwrap();
+    let expected = board_of(backdated()).take_settled().runs;
+    let expected: Vec<_> = expected.iter().map(|r| (r.start, r.end, r.status)).collect();
+    assert_no_overlap(&stored_runs(&conn));
+    assert_eq!(stored_runs(&conn), expected);
+}

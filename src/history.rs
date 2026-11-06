@@ -239,6 +239,19 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
                 row.ended_at,
             ])?;
         }
+        let mut revise = tx.prepare_cached(
+            "DELETE FROM runs WHERE pid = ?1 AND starttime = ?2 AND boot = ?3
+                AND session = ?4 AND start >= ?5",
+        )?;
+        for (key, session, from) in &settled.revised {
+            revise.execute(params![
+                key.pid,
+                sql_count(key.starttime),
+                boot_blob(*key),
+                session,
+                from,
+            ])?;
+        }
         let mut run = tx.prepare_cached(
             "INSERT INTO runs (pid, starttime, boot, session, start, end, status)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -743,6 +756,7 @@ struct Pending {
     usage: HashMap<(String, String), (i64, Usage)>,
     agents: HashMap<ProcessKey, AgentRow>,
     runs: HashMap<(ProcessKey, String, i64), RunRow>,
+    revised: HashMap<(ProcessKey, String), i64>,
     attention: HashMap<(String, String, i64), ClosedAttention>,
     activity: Vec<(i64, bool)>,
     journal: Vec<journal::Entry>,
@@ -754,6 +768,7 @@ impl Pending {
             && self.usage.is_empty()
             && self.agents.is_empty()
             && self.runs.is_empty()
+            && self.revised.is_empty()
             && self.attention.is_empty()
             && self.activity.is_empty()
             && self.journal.is_empty()
@@ -772,6 +787,12 @@ impl Pending {
     fn merge_settled(&mut self, settled: Settled) {
         for row in settled.agents {
             self.agents.insert(row.key, row);
+        }
+        for (key, session, from) in settled.revised {
+            self.runs
+                .retain(|(k, s, start), _| *k != key || *s != session || *start < from);
+            let at = self.revised.entry((key, session)).or_insert(from);
+            *at = (*at).min(from);
         }
         for row in settled.runs {
             self.runs
@@ -848,6 +869,11 @@ fn flush_into(db: &mut Connection, pending: &mut Pending) -> rusqlite::Result<()
     let settled = Settled {
         agents: pending.agents.values().cloned().collect(),
         runs: pending.runs.values().cloned().collect(),
+        revised: pending
+            .revised
+            .iter()
+            .map(|((key, session), from)| (*key, session.clone(), *from))
+            .collect(),
         attention: pending.attention.values().cloned().collect(),
         activity: pending.activity.clone(),
     };
