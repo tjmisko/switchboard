@@ -27,6 +27,8 @@ pub struct Spans {
     pub children: HashMap<String, Child>,
     seen: HashSet<u64>,
     pub closed: Vec<(String, String, i64, i64)>,
+    pub closed_attention: Vec<(String, i64, i64, bool, bool)>,
+    pub runs_sent: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -155,9 +157,10 @@ impl Spans {
 
     pub fn close(&mut self, at: i64) {
         let before = self.open_children();
+        let waiting = self.open_attention();
         self.close_raw(at);
         self.record_closed(before);
-        
+        self.record_attention(waiting);
     }
 
     fn close_raw(&mut self, at: i64) {
@@ -184,8 +187,10 @@ impl Spans {
 
     pub fn apply(&mut self, hook: &Hook, at: i64) -> bool {
         let before = self.open_children();
+        let waiting = self.open_attention();
         let changed = self.apply_raw(hook, at);
         self.record_closed(before);
+        self.record_attention(waiting);
         changed
     }
 
@@ -462,8 +467,10 @@ impl Spans {
 
     pub fn observe(&mut self, record: ChildObservation) -> bool {
         let before = self.open_children();
+        let waiting = self.open_attention();
         let changed = self.observe_raw(record);
         self.record_closed(before);
+        self.record_attention(waiting);
         changed
     }
 
@@ -590,6 +597,35 @@ impl Spans {
         }
     }
 
+    fn open_attention(&self) -> Vec<usize> {
+        self.attention
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.writer.is_empty() && s.end.is_none())
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn record_attention(&mut self, before: Vec<usize>) {
+        for i in before {
+            let span = &self.attention[i];
+            let Some(end) = span.end else {
+                continue;
+            };
+            let placeholder = self
+                .children
+                .get(&span.writer)
+                .is_some_and(|c| c.placeholder);
+            self.closed_attention.push((
+                span.writer.clone(),
+                span.start,
+                end,
+                span.user_input,
+                placeholder,
+            ));
+        }
+    }
+
     fn saw(&mut self, id: &str) {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::hash::DefaultHasher::new();
@@ -613,8 +649,10 @@ impl Spans {
 
     pub fn expire(&mut self, at: i64) -> bool {
         let before = self.open_children();
+        let waiting = self.open_attention();
         let changed = self.expire_raw(at);
         self.record_closed(before);
+        self.record_attention(waiting);
         changed
     }
 

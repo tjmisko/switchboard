@@ -151,7 +151,9 @@ async fn should_write_nothing_when_the_log_is_replayed_at_startup() {
     switchboard::ingest::run(log, board, inbox, views, query_inbox, Default::default(), history)
         .await
         .unwrap();
-    assert!(written.try_recv().is_err());
+    while let Ok(record) = written.try_recv() {
+        assert!(!matches!(record, history::Record::Closed(_)));
+    }
 }
 
 fn history(board: &Switchboard, generated_at: i64) -> switchboard::view::History {

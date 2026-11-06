@@ -24,6 +24,7 @@ pub mod process;
 pub mod remote;
 pub mod scan;
 pub mod spans;
+pub mod stored;
 pub mod stream;
 pub mod switchboard;
 pub mod terminal;

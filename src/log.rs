@@ -65,6 +65,7 @@ impl Log {
             }
         }
         board.take_closed();
+        board.take_settled();
         let day = paths
             .last()
             .and_then(|p| p.file_stem())

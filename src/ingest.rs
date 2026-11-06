@@ -135,6 +135,10 @@ pub async fn run(
             if !closed.is_empty() {
                 let _ = history.send(crate::history::Record::Closed(closed));
             }
+            let settled = board.take_settled();
+            if !settled.is_empty() {
+                let _ = history.send(crate::history::Record::Settled(settled));
+            }
             if dirty {
                 version += 1;
                 generated_at = at;

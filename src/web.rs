@@ -135,12 +135,12 @@ async fn connection(
                 window.start,
                 window.end,
             );
-            let finished = crate::history::read_file(
+            let stored = crate::history::read_stored_file(
                 &crate::config::history_path(),
                 window.start,
                 window.end,
             );
-            view::envelope_with(history, &window, &finished)
+            view::envelope_stored(history, &window, &stored)
                 .to_string()
                 .into_bytes()
         })

@@ -1,4 +1,10 @@
-use crate::{agents::Agent, children::Closed, spans::Spans};
+use crate::{
+    agents::Agent,
+    children::Closed,
+    process::ProcessKey,
+    spans::{Spans, StatusSpan},
+    stored::{ClosedAttention, RunRow, Stored},
+};
 use serde_json::{Value, json};
 
 #[derive(Clone, Debug)]
@@ -103,6 +109,169 @@ pub fn envelope(history: History, window: &Window) -> Value {
 }
 
 pub fn envelope_with(history: History, window: &Window, finished: &[Closed]) -> Value {
+    build(history, window, finished, &[])
+}
+
+pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Value {
+    let History {
+        version,
+        generated_at,
+        agents,
+        usage,
+        activity,
+    } = history;
+    let first = activity.first().map(|edge| edge.0);
+    let mut edges: Vec<_> = stored
+        .activity
+        .iter()
+        .copied()
+        .filter(|edge| first.is_none_or(|first| edge.0 < first))
+        .collect();
+    edges.extend(activity);
+    let history = History {
+        version,
+        generated_at,
+        agents: merge_stored(agents, stored),
+        usage,
+        activity: edges,
+    };
+    build(history, window, &stored.children, &stored.attention)
+}
+
+fn pid_id(agent: &Agent) -> String {
+    format!(
+        "pid:{}:{}:{:032x}",
+        agent.process.pid, agent.process.starttime, agent.process.boot
+    )
+}
+
+fn merge_runs(spans: &mut Spans, runs: &[&RunRow]) {
+    let keep: Vec<StatusSpan> = runs
+        .iter()
+        .filter(|run| {
+            !spans
+                .settled
+                .iter()
+                .chain(&spans.hot)
+                .any(|have| have.start < run.end && run.start < have.end.unwrap_or(i64::MAX))
+        })
+        .map(|run| StatusSpan {
+            start: run.start,
+            end: Some(run.end),
+            status: run.status,
+        })
+        .collect();
+    if keep.is_empty() {
+        return;
+    }
+    let mut all = std::mem::take(&mut spans.settled);
+    all.append(&mut spans.hot);
+    all.extend(keep);
+    all.sort_by_key(|run| run.start);
+    spans.settled = all;
+}
+
+type Episodes<'a> = Vec<(String, Vec<&'a RunRow>)>;
+
+fn ghost(row: &crate::stored::AgentRow, episodes: &Episodes) -> Agent {
+    let process = crate::Process {
+        pid: row.key.pid,
+        ppid: 0,
+        tty: 0,
+        harness: row.harness.parse().unwrap_or(crate::Harness::Claude),
+        cwd: None,
+        state: procfs::process::ProcState::Sleeping,
+        starttime: row.key.starttime,
+        boot: row.key.boot,
+    };
+    let mut agent = Agent::new(process, row.observed_at);
+    agent.title = row.title.clone();
+    agent.project = row.project.clone();
+    agent.ended_at = row.ended_at;
+    agent.session = row.session.clone();
+    let mut ordered: Vec<_> = episodes.iter().collect();
+    ordered.sort_by_key(|(session, runs)| (session.is_empty(), runs[0].start));
+    for (session, runs) in ordered {
+        let mut spans = Spans::default();
+        merge_runs(&mut spans, runs);
+        let current = if session.is_empty() {
+            row.session.is_none()
+        } else {
+            row.session.as_ref() == Some(session)
+        };
+        if current {
+            agent.spans = spans;
+        } else if !session.is_empty() {
+            agent.previous.push((session.clone(), spans));
+        }
+    }
+    agent
+}
+
+fn merge_stored(mut agents: Vec<Agent>, stored: &Stored) -> Vec<Agent> {
+    let mut by_agent: Vec<(ProcessKey, Episodes)> = Vec::new();
+    for run in &stored.runs {
+        let at = match by_agent.iter().position(|(key, _)| *key == run.key) {
+            Some(at) => at,
+            None => {
+                by_agent.push((run.key, Vec::new()));
+                by_agent.len() - 1
+            }
+        };
+        let episodes = &mut by_agent[at].1;
+        match episodes.iter_mut().find(|(session, _)| *session == run.session) {
+            Some((_, runs)) => runs.push(run),
+            None => episodes.push((run.session.clone(), vec![run])),
+        }
+    }
+    let mut added = false;
+    for (key, episodes) in &by_agent {
+        let Some(agent) = agents.iter_mut().find(|a| a.process.process_key() == *key) else {
+            let Some(row) = stored.agents.iter().find(|row| row.key == *key) else {
+                continue;
+            };
+            agents.push(ghost(row, episodes));
+            added = true;
+            continue;
+        };
+        let current = agent.session.clone().unwrap_or_else(|| pid_id(agent));
+        let mut inserted = false;
+        for (session, runs) in episodes {
+            let id = if session.is_empty() {
+                pid_id(agent)
+            } else {
+                session.clone()
+            };
+            if id == current {
+                merge_runs(&mut agent.spans, runs);
+            } else if let Some((_, spans)) = agent.previous.iter_mut().find(|(have, _)| *have == id)
+            {
+                merge_runs(spans, runs);
+            } else if !session.is_empty() {
+                let mut spans = Spans::default();
+                merge_runs(&mut spans, runs);
+                agent.previous.push((id, spans));
+                inserted = true;
+            }
+        }
+        if inserted {
+            agent
+                .previous
+                .sort_by_key(|(_, spans)| spans.settled.first().map_or(i64::MAX, |run| run.start));
+        }
+    }
+    if added {
+        agents.sort_by_key(|a| (a.observed_at, a.process.pid, a.process.starttime));
+    }
+    agents
+}
+
+fn build(
+    history: History,
+    window: &Window,
+    finished: &[Closed],
+    finished_attention: &[ClosedAttention],
+) -> Value {
     let mut lanes = Vec::new();
     let mut sessions = serde_json::Map::new();
     let mut by_status = [0i64; 7];
@@ -139,12 +308,7 @@ pub fn envelope_with(history: History, window: &Window, finished: &[Closed]) -> 
             .map(|(a, b)| a.saturating_add(b));
     }
     for agent in &history.agents {
-        let id = agent.session.clone().unwrap_or_else(|| {
-            format!(
-                "pid:{}:{}:{:032x}",
-                agent.process.pid, agent.process.starttime, agent.process.boot
-            )
-        });
+        let id = agent.session.clone().unwrap_or_else(|| pid_id(agent));
         let episodes: Vec<(&str, &Spans)> = agent
             .previous
             .iter()
@@ -251,6 +415,34 @@ pub fn envelope_with(history: History, window: &Window, finished: &[Closed]) -> 
                 }
                 activity.push(bar);
             }
+            for record in finished_attention.iter().filter(|record| record.session == id) {
+                let in_memory = spans.attention.iter().any(|s| {
+                    s.writer == record.id
+                        && s.start < record.end
+                        && s.end.is_none_or(|end| end > record.start)
+                });
+                if in_memory {
+                    continue;
+                }
+                let bar = json!([
+                    record.start.max(window.start) - window.start,
+                    record.end.min(window.end) - record.start.max(window.start),
+                    u8::from(record.user_input)
+                ]);
+                let existing = children.iter_mut().find(|child| child["id"] == record.id.as_str());
+                let Some(existing) = existing else {
+                    let label = finished
+                        .iter()
+                        .find(|c| c.session == id && c.id == record.id)
+                        .map(|c| c.label.clone())
+                        .unwrap_or_default();
+                    children.push(json!({"id": record.id, "type": label, "activity": [], "attention": [bar], "suspect": record.placeholder}));
+                    agent_detail.insert(record.id.clone(), json!({"name": label}));
+                    continue;
+                };
+                existing["attention"].as_array_mut().unwrap().push(bar);
+            }
+            children.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
             lanes.push(json!({"id": id, "pid": agent.process.pid, "starttime": agent.process.starttime,
                 "agent": agent.process.harness.process_name(), "source": "local", "project": agent.project,
                 "start": start - window.start, "end": end.map(|end| end - window.start),
