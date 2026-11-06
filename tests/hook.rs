@@ -176,3 +176,15 @@ fn should_still_find_a_root_through_sh_and_bash_wrappers() {
     let key = hook::pick_root(chain.into_iter(), Harness::Claude).unwrap();
     assert_eq!(key.pid, 10);
 }
+
+#[test]
+fn should_not_bind_a_detached_inner_claudes_hook_to_the_outer_claude() {
+    let chain = vec![
+        ancestor(40, "switchboard-hook", 0, false),
+        ancestor(30, "claude", 0, false),
+        ancestor(20, "bash", 1, false),
+        ancestor(10, "claude", 1, false),
+    ];
+    let key = hook::pick_root(chain.into_iter(), Harness::Claude).unwrap();
+    assert_eq!(key.pid, 30);
+}

@@ -126,9 +126,6 @@ pub fn pick_root(
         if ancestor.app_server {
             return None;
         }
-        if ancestor.tty_nr == 0 {
-            continue;
-        }
         let Ok(found) = Harness::from_str(&ancestor.comm) else {
             continue;
         };
