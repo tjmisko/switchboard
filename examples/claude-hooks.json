@@ -5,6 +5,7 @@
     "PreToolUse": [{"hooks": [{"type": "command", "command": "switchboard-hook claude PreToolUse", "timeout": 2}]}],
     "PermissionRequest": [{"hooks": [{"type": "command", "command": "switchboard-hook claude AttentionRaise", "timeout": 2}]}],
     "PostToolUse": [{"hooks": [{"type": "command", "command": "switchboard-hook claude AttentionClear", "timeout": 2}]}],
+    "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "switchboard-hook claude PostToolUseFailure", "timeout": 2}]}],
     "Stop": [{"hooks": [{"type": "command", "command": "switchboard-hook claude RunEnd", "timeout": 2}]}],
     "StopFailure": [{"hooks": [{"type": "command", "command": "switchboard-hook claude RunFailed", "timeout": 2}]}],
     "SubagentStart": [{"hooks": [{"type": "command", "command": "switchboard-hook claude ChildSpawn", "timeout": 2}]}],

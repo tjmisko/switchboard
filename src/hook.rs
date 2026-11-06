@@ -41,7 +41,9 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         "PermissionRequest" | "AttentionRaise" => Action::AttentionRaise,
         "PreToolUse" if user_input => Action::AttentionRaise,
         "PreToolUse" | "ToolStart" => Action::ToolStart,
-        "PostToolUse" | "AttentionClear" | "PermissionResolved" => Action::AttentionClear,
+        "PostToolUse" | "PostToolUseFailure" | "AttentionClear" | "PermissionResolved" => {
+            Action::AttentionClear
+        }
         "ChildActivity" => Action::RunStart,
         "ChildSpawn" | "ChildStop" | "SubagentStart" | "SubagentStop" => Action::Rescan,
         _ => return None,
@@ -72,6 +74,15 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
             tool,
         }),
     })
+}
+
+pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> Vec<Event> {
+    let mut events: Vec<Event> = parse(payload, event, key, at).into_iter().collect();
+    let interrupted = payload.get("is_interrupt").and_then(Value::as_bool) == Some(true);
+    if event == "PostToolUseFailure" && interrupted {
+        events.extend(parse(payload, "RunEnd", key, at));
+    }
+    events
 }
 
 fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> Option<Event> {
@@ -163,20 +174,20 @@ pub fn main() {
         let cwd = payload.get("cwd")?.as_str()?;
         root_by_cwd(harness, std::path::Path::new(cwd))
     });
-    let Some(record) = parse(
-        &payload,
-        &args[1],
-        key,
-        chrono::Utc::now().timestamp_millis(),
-    ) else {
-        return;
-    };
-    let Ok(bytes) = wire::encode(&record) else {
-        return;
-    };
     let Ok(socket) = UnixDatagram::unbound() else {
         return;
     };
     let _ = socket.set_nonblocking(true);
-    let _ = socket.send_to(&bytes, crate::config::hooks_socket());
+    let events = parse_all(
+        &payload,
+        &args[1],
+        key,
+        chrono::Utc::now().timestamp_millis(),
+    );
+    for record in events {
+        let Ok(bytes) = wire::encode(&record) else {
+            continue;
+        };
+        let _ = socket.send_to(&bytes, crate::config::hooks_socket());
+    }
 }
