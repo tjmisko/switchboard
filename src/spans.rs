@@ -343,7 +343,18 @@ impl Spans {
 
     pub fn observe(&mut self, record: ChildObservation) -> bool {
         if self.children.len() >= 128 && !self.children.contains_key(&record.id) {
-            return false;
+            let stale = self
+                .children
+                .iter()
+                .filter(|(_, c)| {
+                    c.ended || c.last_activity.saturating_add(120_000) <= record.last_activity
+                })
+                .min_by_key(|(_, c)| c.last_activity)
+                .map(|(id, _)| id.clone());
+            let Some(stale) = stale else {
+                return false;
+            };
+            self.children.remove(&stale);
         }
         let old = self.children.get(&record.id);
         if old.is_some_and(|c| {
