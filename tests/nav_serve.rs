@@ -381,6 +381,7 @@ fn should_keep_the_final_focus_on_the_last_command_when_commands_arrive_during_a
             .collect();
         let expected = [first.key.pid, second.key.pid, first.key.pid].map(i64::from);
         assert_eq!(pids, expected);
+        assert_eq!(metrics["max_queue"], 3);
     });
     let activations: Vec<_> = session
         .log("activate.log")

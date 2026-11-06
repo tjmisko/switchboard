@@ -755,7 +755,6 @@ pub async fn serve(
             },
             Some(req) = rx.recv() => {
                 let view = views.borrow_and_update().clone();
-                max_queue = max_queue.max(rx.len());
                 if req.text == "metrics" {
                     let received = crate::collector::RECEIVED.load(std::sync::atomic::Ordering::Relaxed);
                     let dropped = crate::collector::DROPPED.load(std::sync::atomic::Ordering::Relaxed);
@@ -892,6 +891,7 @@ pub async fn serve(
                 let done = done_tx.clone();
                 let reply = req.reply;
                 in_flight += 1;
+                max_queue = max_queue.max(in_flight);
                 tokio::spawn(async move {
                     if let Some(wait) = wait {
                         let _ = wait.await;
