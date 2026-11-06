@@ -38,7 +38,7 @@ fn label(row: &serde_json::Value, names: &serde_json::Value) -> String {
     let text = match (project.is_empty(), task.is_empty()) {
         (_, true) => project,
         (true, false) => task,
-        (false, false) => format!("{project} \u{b7} {task}"),
+        (false, false) => format!("{project} {task}"),
     };
     text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }

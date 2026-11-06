@@ -28,15 +28,18 @@ fn should_report_wm_and_terminals_when_capabilities_are_probed() {
 fn should_emit_one_clickable_cell_per_session_when_rendering_polybar() {
     let out = feed::polybar(&fixture(), &json!({}));
     assert_eq!(out.matches("%{A1:").count(), 2);
-    assert!(out.contains("%{F#f38ba8}\u{25cf}%{F-} demo \u{b7} fix the parser"));
+    assert!(out.contains("%{F#f38ba8}\u{25cf}%{F-} demo Fix The Parser"));
     assert!(out.contains("%{u#fab387}%{+u}"));
     assert!(out.contains("switchboard focus boot\\:00000000000000000000000000000001\\:pid\\:42\\:start\\:100:}"));
 }
 
 #[test]
 fn should_escape_percent_when_title_contains_polybar_syntax() {
-    let out = feed::polybar(&fixture(), &json!({}));
-    assert!(out.contains("100%% done: now "));
+    let mut view = fixture();
+    view["targets"][1]["project"] = json!("100% done");
+    view["targets"][1]["cwd"] = json!("");
+    let out = feed::polybar(&view, &json!({}));
+    assert!(out.contains("100%% done Now 2j"));
     assert!(!out.contains('\x1b'));
     assert!(!out.contains('\t'));
     assert!(!out.contains("100% done"));
@@ -55,7 +58,7 @@ fn should_print_four_tab_fields_per_session_when_picking() {
     assert_eq!(lines.len(), 2);
     assert!(lines.iter().all(|f| f.len() == 4));
     assert_eq!(lines[0][0], "boot:00000000000000000000000000000001:pid:42:start:100");
-    assert_eq!(lines[0][1], "demo \u{b7} fix the parser");
+    assert_eq!(lines[0][1], "demo Fix The Parser");
     assert_eq!(lines[0][2], "2");
     assert_eq!(lines[0][3], "/home/user/demo");
     assert_eq!(lines[1][2], "");
@@ -75,4 +78,17 @@ fn should_strip_control_characters_when_watching_hostile_titles() {
     let body = utils::watch_body(&fixture(), &json!({}));
     assert!(!body.contains('\x1b'));
     assert!(!body.contains('\t'));
+}
+
+#[test]
+fn should_title_case_task_and_drop_project_prefix_when_naming_sessions() {
+    use switchboard::waybar::task_title;
+    assert_eq!(task_title("widgets-1f", &["Widgets"]), "1f");
+    assert_eq!(task_title("switchboard-fix-focus", &["switchboard"]), "Fix Focus");
+    assert_eq!(task_title("Digest downloads", &["Downloads"]), "Digest Downloads");
+    assert_eq!(task_title("one two three four five six", &[]), "One Two Three Four Five");
+    assert_eq!(task_title("my-app-thing", &["my", "my-app"]), "Thing");
+    assert_eq!(task_title("switchboard", &["switchboard"]), "");
+    assert_eq!(task_title("ÉCOLE été", &[]), "École Été");
+    assert_eq!(task_title("--- ::: ", &[]), "");
 }
