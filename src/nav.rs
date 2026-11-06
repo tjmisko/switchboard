@@ -700,6 +700,7 @@ pub async fn serve(
     let mut selected_remote: Option<RemoteKey> = None;
     let mut confirmations = Confirmations::default();
     let mut max_queue = 0;
+    let mut in_flight = 0usize;
     let mut stale_route = 0u64;
     let mut attention_only = false;
     let mut last_completed = Instant::now();
@@ -715,7 +716,7 @@ pub async fn serve(
             },
             Ok(()) = maps_rx.changed() => {
                 map = maps_rx.borrow_and_update().clone();
-                if map.sampled > last_completed {
+                if in_flight == 0 && map.sampled > last_completed {
                     selected = map.focused.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
                     focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
                     selected_remote = match selected {
@@ -738,9 +739,13 @@ pub async fn serve(
                 next.focused = tty;
                 map = Arc::new(next);
                 maps_tx.send_replace(map.clone());
-                selected = tty.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
+                let observed = tty.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
                 last_completed = Instant::now();
-                focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
+                focused.send_if_modified(|old| { let changed = *old != observed; *old = observed; changed });
+                if in_flight > 0 {
+                    continue;
+                }
+                selected = observed;
                 selected_remote = match selected {
                     Some(_) => None,
                     None => tty
@@ -886,6 +891,7 @@ pub async fn serve(
                 let wait = last_gate.replace(queued);
                 let done = done_tx.clone();
                 let reply = req.reply;
+                in_flight += 1;
                 tokio::spawn(async move {
                     if let Some(wait) = wait {
                         let _ = wait.await;
@@ -896,6 +902,7 @@ pub async fn serve(
                 });
             },
             Some(done) = done_rx.recv() => {
+                in_flight -= 1;
                 last_completed = Instant::now();
                 let Done { reply, result, address, pid, local, received } = done;
                 let _ = reply.send(match result {
