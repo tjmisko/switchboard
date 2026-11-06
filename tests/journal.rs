@@ -643,6 +643,28 @@ fn should_keep_history_rows_forever_when_raw_events_expire() {
 }
 
 #[test]
+fn should_keep_events_at_the_cutoff_and_delete_the_rest_when_retention_runs_twice() {
+    let (_, conn) = store("retain-cutoff");
+    put(&conn, NOW - journal::RETAIN_MS - 1, 4, None);
+    put(&conn, NOW - journal::RETAIN_MS, 4, None);
+    assert_eq!(journal::retain(&conn, NOW).unwrap(), 1);
+    assert_eq!(journal::retain(&conn, NOW).unwrap(), 0);
+    assert_eq!(count(&conn, "SELECT count(*) FROM events"), 1);
+}
+
+#[test]
+fn should_delete_old_events_when_the_agent_is_no_longer_live() {
+    let (_, mut conn) = store("retain-released");
+    let events = vec![
+        Event { at: NOW - 16 * DAY, kind: EventKind::ProcessDetect(process(42, 1)) },
+        Event { at: NOW - 16 * DAY + 1, kind: EventKind::ProcessDeath(key(42)) },
+    ];
+    journal::write(&mut conn, &run(events).entries).unwrap();
+    assert_eq!(count(&conn, "SELECT count(*) FROM live"), 0);
+    assert_eq!(journal::retain(&conn, NOW).unwrap(), 2);
+}
+
+#[test]
 fn should_add_the_journal_tables_when_a_version_4_database_is_opened() {
     let path = temp("migrate").join("history.sqlite");
     let old = Connection::open(&path).unwrap();
