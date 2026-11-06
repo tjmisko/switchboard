@@ -742,3 +742,66 @@ fn should_count_each_child_once_when_evicted_children_are_observed_again() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(counts(&board).1, 200);
 }
+
+fn detected_board(tag: &str) -> (std::path::PathBuf, Switchboard) {
+    let dir = std::env::temp_dir().join(format!("switchboard-link-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = Process {
+        pid: 42,
+        ppid: 1,
+        tty: 1,
+        harness: Harness::Claude,
+        cwd: Some("/tmp/project".into()),
+        state: procfs::process::ProcState::Sleeping,
+        starttime: 7,
+        boot: 1,
+    };
+    let mut board = Switchboard::new();
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(p),
+    });
+    (dir, board)
+}
+
+fn linked_session(tag: &str, record: &str) -> Option<String> {
+    let (dir, mut board) = detected_board(tag);
+    std::fs::write(dir.join("42.json"), record).unwrap();
+    let view = LiveView::new(&board, 1, 2);
+    for event in Scanner::default().links(&dir, &view.targets, 100) {
+        assert!(matches!(event.kind, EventKind::SessionStart { .. }));
+        board.apply(event);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    board.agents().next().unwrap().session.clone()
+}
+
+#[test]
+fn should_link_session_from_file_when_pid_and_proc_start_match() {
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"session"}"#;
+    assert_eq!(linked_session("match", record).as_deref(), Some("session"));
+}
+
+#[test]
+fn should_not_link_session_from_file_when_proc_start_differs() {
+    let record = r#"{"pid":42,"procStart":"8","sessionId":"session"}"#;
+    assert_eq!(linked_session("reused", record), None);
+}
+
+#[test]
+fn should_not_replace_linked_session_when_session_file_names_another() {
+    let (dir, mut board) = named_board("keep");
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"other"}"#;
+    std::fs::write(dir.join("42.json"), record).unwrap();
+    let view = LiveView::new(&board, 1, 2);
+    let events = Scanner::default().links(&dir, &view.targets, 100);
+    assert!(events.is_empty());
+    for event in events {
+        board.apply(event);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        board.agents().next().unwrap().session.as_deref(),
+        Some("session")
+    );
+}

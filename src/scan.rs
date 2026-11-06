@@ -170,6 +170,20 @@ fn session_name(path: &Path, root: &Target) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+fn session_link(path: &Path, root: &Target) -> Option<String> {
+    let bytes = std::fs::read(path).ok().filter(|b| b.len() <= 65536)?;
+    let record: Value = serde_json::from_slice(&bytes).ok()?;
+    if record["pid"].as_i64() != Some(root.key.pid as i64)
+        || record["procStart"].as_str() != Some(&root.key.starttime.to_string())
+    {
+        return None;
+    }
+    record["sessionId"]
+        .as_str()
+        .filter(|id| safe_id(id))
+        .map(str::to_owned)
+}
+
 impl Scanner {
     pub fn with_markers(mut self, dir: PathBuf) -> Self {
         self.markers = Some(dir);
@@ -242,6 +256,24 @@ impl Scanner {
             });
         }
         out
+    }
+
+    pub fn links(&self, dir: &Path, roots: &[Target], at: i64) -> Vec<Event> {
+        roots
+            .iter()
+            .filter(|r| r.harness == Harness::Claude && r.session.is_none())
+            .filter_map(|root| {
+                let path = dir.join(format!("{}.json", root.key.pid));
+                let session = session_link(&path, root)?;
+                Some(Event {
+                    at,
+                    kind: EventKind::SessionStart {
+                        key: root.key,
+                        session,
+                    },
+                })
+            })
+            .collect()
     }
 
     pub fn codex_names(&self, index: &Path, roots: &[Target], at: i64) -> Vec<Event> {
@@ -528,6 +560,7 @@ pub async fn run(
             let at = chrono::Utc::now().timestamp_millis();
             let mut events = scanner.workflows(&path, &roots, at);
             if full {
+                events.extend(scanner.links(&sessions, &roots, at));
                 events.extend(scanner.scan(&path, &roots, at));
                 events.extend(scanner.names(&sessions, &roots, at));
                 events.extend(scanner.codex_names(&codex, &roots, at));
