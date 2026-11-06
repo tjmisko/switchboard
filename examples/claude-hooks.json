@@ -2,7 +2,7 @@
   "hooks": {
     "SessionStart": [{"hooks": [{"type": "command", "command": "switchboard-hook claude SessionStart", "timeout": 2}]}],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "switchboard-hook claude RunStart", "timeout": 2}]}],
-    "PreToolUse": [{"matcher": "AskUserQuestion|ExitPlanMode", "hooks": [{"type": "command", "command": "switchboard-hook claude PreToolUse", "timeout": 2}]}],
+    "PreToolUse": [{"hooks": [{"type": "command", "command": "switchboard-hook claude PreToolUse", "timeout": 2}]}],
     "PermissionRequest": [{"hooks": [{"type": "command", "command": "switchboard-hook claude AttentionRaise", "timeout": 2}]}],
     "PostToolUse": [{"hooks": [{"type": "command", "command": "switchboard-hook claude AttentionClear", "timeout": 2}]}],
     "Stop": [{"hooks": [{"type": "command", "command": "switchboard-hook claude RunEnd", "timeout": 2}]}],

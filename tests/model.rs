@@ -202,6 +202,17 @@ fn should_clear_permission_when_the_adopted_call_completes() {
 }
 
 #[test]
+fn should_clear_a_bash_permission_red_when_its_post_tool_use_arrives() {
+    let mut spans = Spans::default();
+    spans.apply(&hook("", Action::RunStart, None), 1);
+    spans.apply(&tool("", Action::ToolStart, Some("bash1"), "Bash"), 10);
+    spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 12);
+    assert_eq!(spans.status(), 3);
+    assert!(spans.apply(&tool("", Action::AttentionClear, Some("bash1"), "Bash"), 30));
+    assert_ne!(spans.status(), 3);
+}
+
+#[test]
 fn should_keep_permission_when_a_sibling_call_completes() {
     let mut spans = Spans::default();
     spans.apply(&tool("", Action::ToolStart, Some("x"), "Bash"), 10);
