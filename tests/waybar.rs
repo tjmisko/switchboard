@@ -4,7 +4,7 @@ use serde_json::json;
 #[test]
 fn native_frame_preserves_stable_identity_status_focus_and_escaping() {
     let view = json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
-        "title":"task <&>\n[display]", "project":"project", "agent":"claude", "cwd":"/tmp/project",
+        "title":"task <&>\n[display]", "project":"pro <&>\n[display]", "agent":"claude", "cwd":"/tmp/elsewhere",
         "status":3, "focused":true, "tty":1, "observed_at":0, "children":2}]});
     let owner = ProcessKey {
         pid: 100,
@@ -28,7 +28,8 @@ fn native_frame_preserves_stable_identity_status_focus_and_escaping() {
         out.frame["sessions"][0]["classes"],
         json!(["permission", "focused"])
     );
-    assert!(out.ini.contains("task\\s&lt;&amp;&gt;\\n[display]"));
+    assert!(out.ini.contains("pro\\s&lt;&amp;&gt;\\n[display]"));
+    assert!(out.ini.contains("Task\\sDisplay"));
     assert_eq!(out.ini.matches("\n[display]\n").count(), 0);
     assert_eq!(out.slots.len(), 10);
     assert_eq!(out.slots[1]["class"], json!(["empty"]));

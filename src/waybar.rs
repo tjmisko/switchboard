@@ -132,11 +132,43 @@ pub fn display_name(row: &Value, names: &Value) -> (String, String, String) {
         .unwrap_or_else(|| project.to_owned());
     let title = row["title"].as_str().unwrap_or_default();
     let task = if title == row["agent"].as_str().unwrap_or_default() || title == project {
-        ""
+        String::new()
     } else {
-        title
+        task_title(title, &[&short, &full, project])
     };
-    (short, full, task.into())
+    (short, full, task)
+}
+
+fn title_words(s: &str) -> Vec<&str> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+pub fn task_title(name: &str, projects: &[&str]) -> String {
+    let mut words = title_words(name);
+    let mut prefixes: Vec<Vec<&str>> = projects.iter().map(|p| title_words(p)).collect();
+    prefixes.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    if let Some(prefix) = prefixes.iter().find(|p| {
+        !p.is_empty()
+            && p.len() <= words.len()
+            && p.iter().zip(&words).all(|(a, b)| a.to_lowercase() == b.to_lowercase())
+    }) {
+        words.drain(..prefix.len());
+    }
+    words
+        .iter()
+        .take(5)
+        .map(|w| {
+            let lower = w.to_lowercase();
+            let mut chars = lower.chars();
+            chars
+                .next()
+                .map(|c| c.to_uppercase().chain(chars).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn selector(row: &Value) -> String {
@@ -241,7 +273,7 @@ pub fn presentation(
             } else if project.is_empty() {
                 task.clone()
             } else {
-                format!("{project} · {task}")
+                format!("{project} {task}")
             };
             let since = row["status_since"]
                 .as_i64()
@@ -270,7 +302,7 @@ pub fn presentation(
                 "classes": classes, "focused": row["focused"] == true, "navigable": row["navigable"].as_bool().unwrap_or_else(|| row["tty"].as_i64().is_some_and(|tty| tty != 0)),
                 "focus_selector": select, "tooltip": format!("{label}\n{status}"), "tooltip_markup": tooltip}));
             let fitted: String = task.chars().take(36).collect();
-            slots.push(json!({"text": format!("<span size='90%'><b>{}</b>{}</span>", escape(&project), if fitted.is_empty() { String::new() } else { format!(" · {}{}", escape(&fitted), if fitted != task { "…" } else { "" }) }),
+            slots.push(json!({"text": format!("<span size='90%'><b>{}</b>{}</span>", escape(&project), if fitted.is_empty() { String::new() } else { format!(" {}{}", escape(&fitted), if fitted != task { "…" } else { "" }) }),
                 "tooltip": tooltip, "class": classes, "alt": classes[0], "selector": select}));
         }
     }
