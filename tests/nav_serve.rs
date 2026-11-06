@@ -179,12 +179,16 @@ fn desktop(session: &Session, agents: &[&Agent], activate_seconds: &str) {
 }
 
 fn clients(agents: &[&Agent]) -> String {
+    clients_focusing(agents, None)
+}
+
+fn clients_focusing(agents: &[&Agent], focused: Option<usize>) -> String {
     let clients: Vec<_> = (0..agents.len())
         .map(|i| {
             serde_json::json!({
                 "address": format!("0x{}", i + 1), "pid": 4242, "mapped": true,
                 "class": "org.wezfurlong.wezterm", "title": format!("t [sbw:4242:{i}]"),
-                "workspace": {"id": 1}, "at": [0, 0], "focusHistoryID": 5,
+                "workspace": {"id": 1}, "at": [0, 0], "focusHistoryID": if focused == Some(i) { 0 } else { 5 },
             })
         })
         .collect();
@@ -193,9 +197,14 @@ fn clients(agents: &[&Agent]) -> String {
 
 struct Compositor {
     events: mpsc::UnboundedSender<String>,
+    clients: Arc<Mutex<String>>,
 }
 
 impl Compositor {
+    fn set_clients(&self, clients: String) {
+        *self.clients.lock().unwrap() = clients;
+    }
+
     fn activate(&self, window: usize) {
         self.events
             .send(format!("activewindowv2>>{}\n", window + 1))
@@ -214,6 +223,8 @@ fn compositor(rt: &tokio::runtime::Runtime, session: &Session, clients: String) 
         )
     };
     let focus_log = session.dir.join("focus.log");
+    let clients = Arc::new(Mutex::new(clients));
+    let served = clients.clone();
     rt.spawn(async move {
         loop {
             let Ok((mut stream, _)) = requests.accept().await else {
@@ -225,7 +236,8 @@ fn compositor(rt: &tokio::runtime::Runtime, session: &Session, clients: String) 
             };
             let request = String::from_utf8_lossy(&buf[..n]).to_string();
             if request == "j/clients" {
-                let _ = stream.write_all(clients.as_bytes()).await;
+                let body = served.lock().unwrap().clone();
+                let _ = stream.write_all(body.as_bytes()).await;
                 continue;
             }
             if let Some(address) = request.split("address:").nth(1) {
@@ -247,7 +259,7 @@ fn compositor(rt: &tokio::runtime::Runtime, session: &Session, clients: String) 
             let _ = stream.write_all(line.as_bytes()).await;
         }
     });
-    Compositor { events: tx }
+    Compositor { events: tx, clients }
 }
 
 struct Daemon {
@@ -471,6 +483,48 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_pane_state_lands_mid_bu
         .map(|l| l.rsplit(' ').next().unwrap().to_string())
         .collect();
     assert_eq!(activations, ["11", "12", "10", "11"]);
+    rt.shutdown_background();
+}
+
+#[test]
+fn should_keep_the_next_cursor_on_the_latest_target_when_a_map_refresh_lands_mid_burst() {
+    let mut session = Session::new("refresh");
+    let first = session.agent();
+    let second = session.agent();
+    let third = session.agent();
+    let all = [&first, &second, &third];
+    desktop(&session, &all, "0.6");
+    let rt = runtime();
+    let compositor = compositor(&rt, &session, clients_focusing(&all, Some(0)));
+    let mut daemon = daemon(&rt, &session, &all);
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 3).await;
+        compositor.activate(0);
+        tokio::time::timeout(Duration::from_secs(5), daemon.focused.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(*daemon.focused.borrow(), Some(first.key));
+        let mut replies = Vec::new();
+        for _ in 0..6 {
+            let socket = daemon.socket.clone();
+            replies.push(tokio::spawn(async move { nav::client(&socket, "next").await }));
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+        compositor.set_clients(clients_focusing(&all, Some(1)));
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert!(replies.iter().any(|r| !r.is_finished()), "the burst should still be running");
+        for reply in replies {
+            assert_eq!(reply.await.unwrap().unwrap(), "ok\n");
+        }
+        assert_eq!(nav::client(&daemon.socket, "next").await.unwrap(), "ok\n");
+    });
+    let activations: Vec<_> = session
+        .log("activate.log")
+        .iter()
+        .map(|l| l.rsplit(' ').next().unwrap().to_string())
+        .collect();
+    assert_eq!(activations, ["11", "12", "10", "11", "12", "10", "11"]);
     rt.shutdown_background();
 }
 
