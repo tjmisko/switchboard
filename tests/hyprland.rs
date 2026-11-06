@@ -95,6 +95,15 @@ fn serve(
     path: &Path,
     replies: Vec<&'static [u8]>,
 ) -> std::sync::Arc<Mutex<Vec<String>>> {
+    serve_with(rt, path, replies, false)
+}
+
+fn serve_with(
+    rt: &tokio::runtime::Runtime,
+    path: &Path,
+    replies: Vec<&'static [u8]>,
+    hang: bool,
+) -> std::sync::Arc<Mutex<Vec<String>>> {
     let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
     let listener = {
         let _enter = rt.enter();
@@ -114,6 +123,10 @@ fn serve(
             log.lock()
                 .unwrap()
                 .push(String::from_utf8_lossy(&buf[..n]).into());
+            if hang {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                continue;
+            }
             let _ = stream.write_all(replies.next().unwrap_or(b"")).await;
         }
     });
@@ -252,4 +265,41 @@ fn should_fall_back_to_scanning_when_the_environment_names_a_missing_instance() 
     std::fs::write(live.join(".socket.sock"), b"").unwrap();
     env.set("HYPRLAND_INSTANCE_SIGNATURE", "gone");
     assert_eq!(hyprland_instance().as_deref(), Some(live.as_path()));
+}
+
+#[test]
+fn should_time_out_when_the_compositor_hangs() {
+    let env = Env::new();
+    let dir = env.instance("sig", std::process::id() as i32);
+    env.set("HYPRLAND_INSTANCE_SIGNATURE", "sig");
+    let rt = runtime();
+    serve_with(&rt, &dir.join(".socket.sock"), vec![], true);
+    let start = std::time::Instant::now();
+    assert!(rt.block_on(Wm::Hyprland.focus("0xabc")).is_err());
+    assert!(rt.block_on(Wm::Hyprland.windows()).is_err());
+    assert!(start.elapsed() < std::time::Duration::from_secs(4));
+}
+
+#[test]
+fn should_fail_when_the_reply_is_not_json() {
+    let env = Env::new();
+    let dir = env.instance("sig", std::process::id() as i32);
+    env.set("HYPRLAND_INSTANCE_SIGNATURE", "sig");
+    let rt = runtime();
+    serve(
+        &rt,
+        &dir.join(".socket.sock"),
+        vec![b"this is \\u not { json", b"nor this"],
+    );
+    assert!(rt.block_on(Wm::Hyprland.windows()).is_err());
+    assert!(rt.block_on(Wm::Hyprland.active_address()).is_err());
+}
+
+#[test]
+fn should_fail_when_no_instance_exists() {
+    let _env = Env::new();
+    let rt = runtime();
+    assert!(rt.block_on(Wm::Hyprland.windows()).is_err());
+    assert!(rt.block_on(Wm::Hyprland.focus("0xabc")).is_err());
+    assert!(!Wm::Hyprland.available());
 }
