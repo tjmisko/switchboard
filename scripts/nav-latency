@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import socket
+import sys
+
+
+def socket_path():
+    runtime = os.environ.get("SWITCHBOARD_RUNTIME_DIR")
+    if not runtime:
+        runtime = os.path.join(os.environ["XDG_RUNTIME_DIR"], "switchboard")
+    return os.path.join(runtime, "commands.sock")
+
+
+def fetch_metrics(path):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(10)
+        s.connect(path)
+        s.sendall(b"metrics\n")
+        chunks = []
+        while True:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    return json.loads(b"".join(chunks))
+
+
+def percentile(sorted_values, p):
+    if not sorted_values:
+        return None
+    rank = max(1, -(-len(sorted_values) * p // 100))
+    return sorted_values[int(rank) - 1]
+
+
+def stats(values):
+    values = sorted(values)
+    return {
+        "count": len(values),
+        "p50": percentile(values, 50),
+        "p95": percentile(values, 95),
+        "p99": percentile(values, 99),
+        "max": values[-1] if values else None,
+    }
+
+
+def summarize(metrics):
+    samples = metrics.get("samples", [])
+    dispatch = [s["dispatch_us"] for s in samples if s.get("dispatch_us") is not None]
+    verified = [s["verified_us"] for s in samples if s.get("verified_us") is not None]
+    return {
+        "samples": len(samples),
+        "dispatch_us": stats(dispatch),
+        "verified_us": stats(verified),
+        "unconfirmed": len(samples) - len(verified),
+        "failures": metrics.get("failures"),
+        "superseded": metrics.get("superseded"),
+        "stale_route": metrics.get("stale_route"),
+    }
+
+
+def print_stats(name, st):
+    def fmt(v):
+        return "-" if v is None else str(v)
+    print(f"{name}: n={st['count']} p50={fmt(st['p50'])} p95={fmt(st['p95'])} p99={fmt(st['p99'])} max={fmt(st['max'])}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Summarize navigation latency from the running daemon (read-only).")
+    parser.add_argument("--json", action="store_true", help="print the summary as one JSON object")
+    args = parser.parse_args()
+    path = socket_path()
+    try:
+        metrics = fetch_metrics(path)
+    except (OSError, ValueError) as e:
+        print(f"nav-latency: cannot read metrics from {path}: {e}", file=sys.stderr)
+        return 1
+    summary = summarize(metrics)
+    if args.json:
+        print(json.dumps(summary))
+        return 0
+    if summary["samples"] == 0:
+        print("no samples")
+    print(f"samples: {summary['samples']}")
+    print_stats("dispatch_us", summary["dispatch_us"])
+    print_stats("verified_us (confirmed only)", summary["verified_us"])
+    print(f"unconfirmed: {summary['unconfirmed']}")
+    print(f"failures: {summary['failures']} superseded: {summary['superseded']} stale_route: {summary['stale_route']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
