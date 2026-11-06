@@ -1,8 +1,8 @@
 use switchboard::{
-    Harness, Process, Switchboard,
     events::{Action, ChildObservation, Event, EventKind, Hook},
     live::{LiveView, Target},
     scan::Scanner,
+    Harness, Process, Switchboard,
 };
 use std::{
     path::{Path, PathBuf},
@@ -140,8 +140,8 @@ fn should_report_the_run_as_a_live_child_when_the_run_dir_has_agent_transcripts_
 }
 
 #[test]
-fn should_report_the_run_ended_at_the_snapshot_mtime_when_a_completed_snapshot_is_newer_than_the_journal_and_every_agent_transcript()
- {
+fn should_report_the_run_ended_at_the_snapshot_mtime_when_a_completed_snapshot_is_newer_than_the_journal_and_every_agent_transcript(
+) {
     let f = Fixture::new("completed");
     f.journal(RUN, "{}\n", 10);
     f.agent(RUN, "a", 20);
@@ -167,8 +167,8 @@ fn should_keep_the_run_live_when_a_killed_snapshot_is_older_than_the_journal() {
 }
 
 #[test]
-fn should_report_the_run_ended_when_a_snapshot_is_newer_than_the_journal_but_older_than_the_newest_agent_transcript()
- {
+fn should_report_the_run_ended_when_a_snapshot_is_newer_than_the_journal_but_older_than_the_newest_agent_transcript(
+) {
     let f = Fixture::new("agentnewer");
     f.journal(RUN, "{}\n", 10);
     f.agent(RUN, "a", 20);
@@ -208,8 +208,8 @@ fn should_emit_nothing_on_a_second_probe_when_nothing_changed() {
 }
 
 #[test]
-fn should_find_the_live_run_in_a_session_with_more_than_128_historical_agent_metas_across_several_terminal_runs()
- {
+fn should_find_the_live_run_in_a_session_with_more_than_128_historical_agent_metas_across_several_terminal_runs(
+) {
     let f = Fixture::new("many");
     for run in 0..4 {
         let id = format!("wf_old{run}");
@@ -232,8 +232,8 @@ fn should_find_the_live_run_in_a_session_with_more_than_128_historical_agent_met
 }
 
 #[test]
-fn should_set_root_status_to_4_after_the_observation_is_applied_and_to_2_after_a_tick_120s_past_last_activity()
- {
+fn should_set_root_status_to_4_after_the_observation_is_applied_and_to_2_after_a_tick_120s_past_last_activity(
+) {
     let mut f = Fixture::new("status");
     f.journal(RUN, "{}\n", 10);
     f.agent(RUN, "a", 20);
@@ -262,8 +262,8 @@ impl Fixture {
 }
 
 #[test]
-fn should_resolve_the_label_from_the_script_name_and_fall_back_to_workflow_when_the_script_is_absent()
- {
+fn should_resolve_the_label_from_the_script_name_and_fall_back_to_workflow_when_the_script_is_absent(
+) {
     let f = Fixture::new("label");
     f.journal(RUN, "{}\n", 10);
     f.journal("wf_y", "{}\n", 10);
@@ -314,8 +314,8 @@ fn should_skip_a_run_without_a_snapshot_when_its_newest_activity_is_older_than_1
 }
 
 #[test]
-fn should_report_a_run_without_a_snapshot_as_live_when_an_agent_transcript_is_fresh_even_though_the_journal_is_old()
- {
+fn should_report_a_run_without_a_snapshot_as_live_when_an_agent_transcript_is_fresh_even_though_the_journal_is_old(
+) {
     let f = Fixture::new("fresh");
     f.journal(RUN, "{}\n", 10);
     f.agent(RUN, "a", 1000);
@@ -354,4 +354,40 @@ fn should_strip_control_characters_from_the_label_when_the_script_name_contains_
     let found = f.probe(&mut Scanner::default());
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].label, "de31mep_re-view");
+}
+
+#[test]
+fn should_admit_the_live_run_when_the_children_map_is_full_of_stale_children() {
+    let mut f = Fixture::new("cap");
+    let key = f.targets[0].key;
+    for n in 0..128 {
+        f.board.apply(Event {
+            at: ms(5),
+            kind: EventKind::ChildObserved(ChildObservation {
+                key,
+                session: "session".into(),
+                id: format!("a{n}"),
+                label: "workflow-subagent".into(),
+                start: ms(1),
+                last_activity: ms(5),
+                end: None,
+            }),
+        });
+    }
+    assert_eq!(f.board.agents().next().unwrap().spans.children.len(), 128);
+    f.journal(RUN, "{}\n", 400);
+    f.agent(RUN, "a", 410);
+    let events = f.probe_events();
+    assert_eq!(events.len(), 1);
+    for event in events {
+        assert!(f.board.apply(event));
+    }
+    let spans = &f.board.agents().next().unwrap().spans;
+    assert_eq!(spans.children.len(), 128);
+    assert!(spans.children.contains_key(RUN));
+    f.board.apply(Event {
+        at: ms(411),
+        kind: EventKind::Tick,
+    });
+    assert_eq!(f.board.agents().next().unwrap().spans.status(), 4);
 }
