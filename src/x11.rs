@@ -60,8 +60,7 @@ pub fn parse_windows(snapshot: &Value) -> Vec<Window> {
             pid,
             class: class
                 .split('\0')
-                .filter(|c| !c.is_empty())
-                .next_back()
+                .rfind(|c| !c.is_empty())
                 .unwrap_or("")
                 .into(),
             title: window["title"].as_str().unwrap_or("").into(),
