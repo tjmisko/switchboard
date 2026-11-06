@@ -518,6 +518,7 @@ pub async fn serve(
                 }
             },
             Ok(()) = active_rx.changed() => {
+                map = maps_rx.borrow_and_update().clone();
                 let address = active_rx.borrow_and_update().clone();
                 let current = selected.and_then(|k| views.borrow().targets.iter().find(|t| t.key == k).map(|t| t.tty));
                 let tty = route_for_address(&map.routes, address.as_deref(), current);
