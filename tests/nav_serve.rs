@@ -430,3 +430,37 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_compositor_events_land_
     assert_eq!(activations, ["11", "12", "10", "11"]);
     rt.shutdown_background();
 }
+
+#[test]
+fn should_reply_in_command_order_when_an_instant_error_follows_a_slow_success() {
+    let mut session = Session::new("order");
+    let first = session.agent();
+    let unrouted = session.agent();
+    desktop(&session, &[&first], "0.5");
+    let rt = runtime();
+    let _compositor = compositor(&rt, &session, clients(&[&first]));
+    let daemon = daemon(&rt, &session, &[&first, &unrouted]);
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 1).await;
+        let mut replies = Vec::new();
+        for agent in [&first, &unrouted, &first, &unrouted] {
+            let socket = daemon.socket.clone();
+            let command = focus_command(agent);
+            replies.push(tokio::spawn(async move {
+                let reply = nav::client(&socket, &command).await.unwrap();
+                (reply, Instant::now())
+            }));
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+        let mut finished = Vec::new();
+        for reply in replies {
+            finished.push(reply.await.unwrap());
+        }
+        let ok = |i: usize| finished[i].0 == "ok\n";
+        assert!(ok(0) && ok(2));
+        assert!(finished[1].0.starts_with("error:") && finished[3].0.starts_with("error:"));
+        let slack = Duration::from_millis(5);
+        assert!(finished.windows(2).all(|w| w[0].1 <= w[1].1 + slack), "replies arrived out of order");
+    });
+    rt.shutdown_background();
+}

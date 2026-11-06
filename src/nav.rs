@@ -897,8 +897,8 @@ pub async fn serve(
                         let _ = wait.await;
                     }
                     let result = work.await;
-                    let _ = release.send(());
                     let _ = done.send(Done { reply, result, address, pid, local, received });
+                    let _ = release.send(());
                 });
             },
             Some(done) = done_rx.recv() => {
