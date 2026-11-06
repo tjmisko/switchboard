@@ -111,26 +111,60 @@ fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
     })
 }
 
-fn root(harness: Harness) -> Option<ProcessKey> {
-    let mut pid = std::process::id() as i32;
-    let mut found = None;
-    for _ in 0..32 {
-        let Ok(stat) = procfs::process::Process::new(pid).and_then(|p| p.stat()) else {
-            break;
+pub struct Ancestor {
+    pub key: ProcessKey,
+    pub comm: String,
+    pub tty_nr: i32,
+    pub app_server: bool,
+}
+
+pub fn pick_root(
+    ancestors: impl Iterator<Item = Ancestor>,
+    harness: Harness,
+) -> Option<ProcessKey> {
+    for ancestor in ancestors {
+        if ancestor.app_server {
+            return None;
+        }
+        let Ok(found) = Harness::from_str(&ancestor.comm) else {
+            continue;
         };
-        if stat.tty_nr != 0 && Harness::from_str(&stat.comm).ok() == Some(harness) {
-            found = Some(ProcessKey {
+        return (found == harness).then_some(ancestor.key);
+    }
+    None
+}
+
+fn ancestors() -> impl Iterator<Item = Ancestor> {
+    let mut pid = std::process::id() as i32;
+    let mut steps = 0;
+    std::iter::from_fn(move || {
+        if steps >= 32 || pid <= 1 {
+            return None;
+        }
+        steps += 1;
+        let process = procfs::process::Process::new(pid).ok()?;
+        let stat = process.stat().ok()?;
+        let app_server = Harness::from_str(&stat.comm).is_ok()
+            && process
+                .cmdline()
+                .is_ok_and(|args| args.iter().any(|arg| arg == "app-server"));
+        let ancestor = Ancestor {
+            key: ProcessKey {
                 pid,
                 starttime: stat.starttime,
                 boot: process::boot_id(),
-            });
-        }
-        if stat.ppid <= 1 || stat.ppid == pid {
-            break;
-        }
-        pid = stat.ppid;
-    }
-    found
+            },
+            comm: stat.comm,
+            tty_nr: stat.tty_nr,
+            app_server,
+        };
+        pid = if stat.ppid == pid { 0 } else { stat.ppid };
+        Some(ancestor)
+    })
+}
+
+fn root(harness: Harness) -> Option<ProcessKey> {
+    pick_root(ancestors(), harness)
 }
 
 fn root_by_cwd(harness: Harness, cwd: &std::path::Path) -> Option<ProcessKey> {
