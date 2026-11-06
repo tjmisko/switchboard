@@ -214,13 +214,3 @@ async fn should_fail_cleanly_when_the_store_is_gone() {
     drop(rx);
     assert_eq!(explain::run(&closed, "1").await, "error: store unavailable\n");
 }
-
-#[test]
-fn should_note_the_pane_title_hint_when_a_run_end_is_a_hint() {
-    let mut end = hook("", Action::RunEnd, None);
-    assert_eq!(switchboard::explain::hook_note(&end), None);
-    end.hint = true;
-    assert_eq!(switchboard::explain::hook_note(&end), Some("pane title idle hint"));
-    end.action = Action::RunStart;
-    assert_eq!(switchboard::explain::hook_note(&end), None);
-}

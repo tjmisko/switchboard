@@ -1,6 +1,5 @@
 use crate::{
     agents::Agent,
-    events::{Action, Hook},
     ingest::Query,
     live::status_name,
     spans::Evidence,
@@ -74,10 +73,6 @@ pub fn report(agent: &Agent, now: i64) -> String {
         }
     }
     out
-}
-
-pub fn hook_note(hook: &Hook) -> Option<&'static str> {
-    (hook.hint && hook.action == Action::RunEnd).then_some("pane title idle hint")
 }
 
 pub fn pick(history: &History, pid: i32) -> Option<&Agent> {
