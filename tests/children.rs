@@ -145,3 +145,132 @@ fn should_write_nothing_when_the_log_is_replayed_at_startup() {
     let agent = board.agents().next().unwrap();
     assert!(agent.spans.activity.iter().any(|s| s.writer == "a" && s.end.is_some()));
 }
+
+fn history(board: &Switchboard, generated_at: i64) -> switchboard::view::History {
+    switchboard::view::History {
+        version: 1,
+        generated_at,
+        agents: board.agents().cloned().collect(),
+        usage: Vec::new(),
+        activity: Vec::new(),
+    }
+}
+
+fn lane_board(at: i64) -> Switchboard {
+    let mut board = Switchboard::new();
+    board.apply(Event { at, kind: EventKind::ProcessDetect(process()) });
+    board.apply(hook("session", Action::RunStart, at + 1));
+    board
+}
+
+fn day(name: &str) -> switchboard::view::Window {
+    switchboard::view::Window::local(name).unwrap()
+}
+
+fn draw(
+    board: &Switchboard,
+    window: &switchboard::view::Window,
+    dir: &std::path::Path,
+    now: i64,
+) -> serde_json::Value {
+    let finished = children::read(dir, window.start, window.end);
+    switchboard::view::envelope_with(history(board, now), window, &finished)
+}
+
+#[test]
+fn should_draw_a_reopened_child_as_one_bar_spanning_both_when_it_closes_again() {
+    let window = day("2026-11-05");
+    let dir = temp("reopen");
+    let t = window.start;
+    children::append(&dir, &[child("a", t + 1_000, t + 2_000), child("a", t + 5_000, t + 9_000)]).unwrap();
+    let data = draw(&lane_board(t), &window, &dir, t + 10_000);
+    let kids = data["lanes"][0]["children"].as_array().unwrap();
+    assert_eq!(kids.len(), 1);
+    assert_eq!(kids[0]["activity"], serde_json::json!([[1_000, 8_000]]));
+}
+
+#[test]
+fn should_draw_a_child_on_both_days_when_it_crosses_midnight() {
+    let first = day("2026-11-05");
+    let second = day("2026-11-06");
+    let dir = temp("midnight");
+    children::append(&dir, &[child("a", first.end - 1_000, first.end + 2_000)]).unwrap();
+    let one = draw(&lane_board(first.start), &first, &dir, first.end);
+    assert_eq!(one["lanes"][0]["children"][0]["activity"], serde_json::json!([[first.end - first.start - 1_000, 1_000]]));
+    let two = draw(&lane_board(second.start), &second, &dir, second.start + 10_000);
+    assert_eq!(two["lanes"][0]["children"][0]["activity"], serde_json::json!([[0, 2_000]]));
+}
+
+#[test]
+fn should_draw_children_of_a_live_session_when_they_finished_hours_ago() {
+    let window = day("2026-11-06");
+    let dir = temp("hours");
+    let t = window.start;
+    let hour = 3_600_000;
+    children::append(&dir, &[child("a", t + hour, t + hour + 60_000)]).unwrap();
+    let data = draw(&lane_board(t), &window, &dir, t + 6 * hour);
+    let kids = data["lanes"][0]["children"].as_array().unwrap();
+    assert_eq!(kids.len(), 1);
+    assert_eq!(kids[0]["id"], "a");
+    assert_eq!(kids[0]["activity"], serde_json::json!([[hour, 60_000]]));
+}
+
+#[test]
+fn should_draw_a_running_child_from_memory_when_it_has_no_record_on_disk() {
+    let window = day("2026-11-06");
+    let dir = temp("running");
+    let t = window.start;
+    let mut board = lane_board(t);
+    observe(&mut board, "a", t + 1_000, t + 5_000, None);
+    let data = draw(&board, &window, &dir, t + 6_000);
+    let kids = data["lanes"][0]["children"].as_array().unwrap();
+    assert_eq!(kids.len(), 1);
+    assert_eq!(kids[0]["id"], "a");
+    assert!(kids[0]["activity"][0][1].is_null());
+}
+
+#[test]
+fn should_prefer_memory_when_a_child_is_open_and_also_on_disk() {
+    let window = day("2026-11-06");
+    let dir = temp("memory-wins");
+    let t = window.start;
+    children::append(&dir, &[child("a", t + 1_000, t + 2_000)]).unwrap();
+    let mut board = lane_board(t);
+    observe(&mut board, "a", t + 1_000, t + 5_000, None);
+    let data = draw(&board, &window, &dir, t + 6_000);
+    let kids = data["lanes"][0]["children"].as_array().unwrap();
+    assert_eq!(kids.len(), 1);
+    assert_eq!(kids[0]["activity"], serde_json::json!([[1_000, null]]));
+}
+
+#[test]
+fn should_skip_corrupt_and_truncated_lines_when_reading_the_day_file() {
+    let window = day("2026-11-06");
+    let dir = temp("corrupt");
+    let t = window.start;
+    children::append(&dir, &[child("a", t + 1_000, t + 2_000)]).unwrap();
+    let path = dir.join(format!("{}.jsonl", children::day_of(t + 1_000)));
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str("not json\n{\"session\":\"session\",\"id\":\"b\",\"label\":\"x\",\"start\":");
+    text.push('\n');
+    text.push_str("{\"session\":\"session\",\"id\":\"c\"\n");
+    std::fs::write(&path, text).unwrap();
+    children::append(&dir, &[child("d", t + 3_000, t + 4_000)]).unwrap();
+    let data = draw(&lane_board(t), &window, &dir, t + 10_000);
+    let ids: Vec<_> = data["lanes"][0]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|kid| kid["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, vec!["a", "d"]);
+}
+
+#[test]
+fn should_return_lanes_without_children_when_the_day_has_no_child_file() {
+    let window = day("2026-11-06");
+    let dir = temp("missing").join("absent");
+    let data = draw(&lane_board(window.start), &window, &dir, window.start + 10_000);
+    assert_eq!(data["lanes"].as_array().unwrap().len(), 1);
+    assert!(data["lanes"][0]["children"].as_array().unwrap().is_empty());
+}

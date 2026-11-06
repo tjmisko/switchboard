@@ -1,4 +1,4 @@
-use crate::{agents::Agent, spans::Spans};
+use crate::{agents::Agent, children::Closed, spans::Spans};
 use serde_json::{Value, json};
 
 #[derive(Clone, Debug)]
@@ -66,6 +66,10 @@ pub fn activity_spans(edges: &[(i64, bool)], window: &Window, now: i64) -> Vec<V
 }
 
 pub fn envelope(history: History, window: &Window) -> Value {
+    envelope_with(history, window, &[])
+}
+
+pub fn envelope_with(history: History, window: &Window, finished: &[Closed]) -> Value {
     let mut lanes = Vec::new();
     let mut sessions = serde_json::Map::new();
     let mut by_status = [0i64; 7];
@@ -188,6 +192,23 @@ pub fn envelope(history: History, window: &Window) -> Value {
                 }
                 children.push(json!({"id": id, "type": child.label, "activity": activity, "attention": attention, "suspect": child.placeholder}));
                 agent_detail.insert(id.clone(), json!({"name": child.label}));
+            }
+            for record in finished.iter().filter(|record| record.session == id) {
+                let bar = json!([
+                    record.start.max(window.start) - window.start,
+                    record.end.min(window.end) - record.start.max(window.start)
+                ]);
+                let existing = children.iter_mut().find(|child| child["id"] == record.id.as_str());
+                let Some(existing) = existing else {
+                    children.push(json!({"id": record.id, "type": record.label, "activity": [bar], "attention": [], "suspect": false}));
+                    agent_detail.insert(record.id.clone(), json!({"name": record.label}));
+                    continue;
+                };
+                let activity = existing["activity"].as_array_mut().unwrap();
+                if activity.iter().any(|span| span[1].is_null()) {
+                    continue;
+                }
+                activity.push(bar);
             }
             lanes.push(json!({"id": id, "pid": agent.process.pid, "starttime": agent.process.starttime,
                 "agent": agent.process.harness.process_name(), "source": "local", "project": agent.project,

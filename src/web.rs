@@ -127,7 +127,14 @@ async fn connection(
             .map_err(io::Error::other)?;
         let history = response.await.map_err(io::Error::other)?;
         tokio::task::spawn_blocking(move || {
-            view::envelope(history, &window).to_string().into_bytes()
+            let finished = crate::children::read(
+                &crate::config::children_dir(),
+                window.start,
+                window.end,
+            );
+            view::envelope_with(history, &window, &finished)
+                .to_string()
+                .into_bytes()
         })
         .await
         .map_err(io::Error::other)?
