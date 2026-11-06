@@ -789,14 +789,12 @@ fn should_not_link_session_from_file_when_proc_start_differs() {
 }
 
 #[test]
-fn should_not_replace_linked_session_when_session_file_names_another() {
+fn should_not_replace_linked_session_when_session_file_is_older_than_the_binding() {
     let (dir, mut board) = named_board("keep");
-    let record = r#"{"pid":42,"procStart":"7","sessionId":"other"}"#;
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"other","updatedAt":1}"#;
     std::fs::write(dir.join("42.json"), record).unwrap();
     let view = LiveView::new(&board, 1, 2);
-    let events = Scanner::default().links(&dir, &view.targets, 100);
-    assert!(events.is_empty());
-    for event in events {
+    for event in Scanner::default().links(&dir, &view.targets, 100) {
         board.apply(event);
     }
     std::fs::remove_dir_all(&dir).unwrap();
@@ -804,4 +802,46 @@ fn should_not_replace_linked_session_when_session_file_names_another() {
         board.agents().next().unwrap().session.as_deref(),
         Some("session")
     );
+}
+
+#[test]
+fn should_roll_over_to_the_new_session_when_session_file_changes_after_clear() {
+    let (dir, mut board) = named_board("clear");
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"cleared","updatedAt":50}"#;
+    std::fs::write(dir.join("42.json"), record).unwrap();
+    let view = LiveView::new(&board, 1, 2);
+    for event in Scanner::default().links(&dir, &view.targets, 100) {
+        assert_eq!(event.at, 50);
+        board.apply(event);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    let agent = board.agents().next().unwrap();
+    assert_eq!(agent.session.as_deref(), Some("cleared"));
+    assert_eq!(agent.previous.len(), 1);
+    assert_eq!(agent.previous[0].0, "session");
+}
+
+#[test]
+fn should_emit_no_link_when_session_file_matches_the_linked_session() {
+    let (dir, board) = named_board("same");
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"session","updatedAt":50}"#;
+    std::fs::write(dir.join("42.json"), record).unwrap();
+    let view = LiveView::new(&board, 1, 2);
+    let events = Scanner::default().links(&dir, &view.targets, 100);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(events.is_empty());
+}
+
+#[test]
+fn should_emit_a_rejected_link_once_when_the_stale_file_is_unchanged() {
+    let (dir, board) = named_board("stale-once");
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"other","updatedAt":1}"#;
+    std::fs::write(dir.join("42.json"), record).unwrap();
+    let view = LiveView::new(&board, 1, 2);
+    let mut scanner = Scanner::default();
+    let first = scanner.links(&dir, &view.targets, 100);
+    let second = scanner.links(&dir, &view.targets, 200);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(first.len(), 1);
+    assert!(second.is_empty());
 }

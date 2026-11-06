@@ -26,6 +26,7 @@ pub struct Scanner {
     titles: HashMap<crate::process::ProcessKey, String>,
     runs: HashMap<(crate::process::ProcessKey, String), Run>,
     dead: HashMap<(crate::process::ProcessKey, String), (Option<SystemTime>, Option<SystemTime>)>,
+    links: HashMap<crate::process::ProcessKey, (String, i64)>,
 }
 
 const RUN_STALL_MS: i64 = 30 * 60_000;
@@ -170,7 +171,7 @@ fn session_name(path: &Path, root: &Target) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-fn session_link(path: &Path, root: &Target) -> Option<String> {
+fn session_link(path: &Path, root: &Target) -> Option<(String, Option<i64>)> {
     let bytes = std::fs::read(path).ok().filter(|b| b.len() <= 65536)?;
     let record: Value = serde_json::from_slice(&bytes).ok()?;
     if record["pid"].as_i64() != Some(root.key.pid as i64)
@@ -178,10 +179,11 @@ fn session_link(path: &Path, root: &Target) -> Option<String> {
     {
         return None;
     }
-    record["sessionId"]
+    let session = record["sessionId"]
         .as_str()
-        .filter(|id| safe_id(id))
-        .map(str::to_owned)
+        .filter(|id| safe_id(id))?
+        .to_owned();
+    Some((session, record["updatedAt"].as_i64()))
 }
 
 impl Scanner {
@@ -258,22 +260,32 @@ impl Scanner {
         out
     }
 
-    pub fn links(&self, dir: &Path, roots: &[Target], at: i64) -> Vec<Event> {
-        roots
-            .iter()
-            .filter(|r| r.harness == Harness::Claude && r.session.is_none())
-            .filter_map(|root| {
-                let path = dir.join(format!("{}.json", root.key.pid));
-                let session = session_link(&path, root)?;
-                Some(Event {
-                    at,
-                    kind: EventKind::SessionStart {
-                        key: root.key,
-                        session,
-                    },
-                })
-            })
-            .collect()
+    pub fn links(&mut self, dir: &Path, roots: &[Target], at: i64) -> Vec<Event> {
+        self.links.retain(|key, _| roots.iter().any(|r| r.key == *key));
+        let mut out = Vec::new();
+        for root in roots.iter().filter(|r| r.harness == Harness::Claude) {
+            let path = dir.join(format!("{}.json", root.key.pid));
+            let Some((session, updated)) = session_link(&path, root) else {
+                continue;
+            };
+            if root.session.as_ref() == Some(&session) {
+                continue;
+            }
+            // The file's own write time, so a stale file loses to a newer hook binding.
+            let at = updated.map_or(at, |u| u.min(at));
+            if self.links.get(&root.key) == Some(&(session.clone(), at)) {
+                continue;
+            }
+            self.links.insert(root.key, (session.clone(), at));
+            out.push(Event {
+                at,
+                kind: EventKind::SessionStart {
+                    key: root.key,
+                    session,
+                },
+            });
+        }
+        out
     }
 
     pub fn codex_names(&self, index: &Path, roots: &[Target], at: i64) -> Vec<Event> {
