@@ -1,4 +1,11 @@
-use switchboard::{Harness, live::Target, nav::attention_target, process::ProcessKey};
+use switchboard::{
+    Harness,
+    events::{Action, Hook},
+    live::Target,
+    nav::attention_target,
+    process::ProcessKey,
+    spans::Spans,
+};
 
 fn key(pid: i32) -> ProcessKey {
     ProcessKey { pid, starttime: 1, boot: 1 }
@@ -85,4 +92,39 @@ fn should_start_from_the_left_when_the_focused_row_is_gone() {
 #[test]
 fn should_return_nothing_when_the_only_ringed_row_is_focused() {
     assert_eq!(attention_target(&rows(&[3, 0]), Some(key(1))), None);
+}
+
+fn prompt_hook(action: Action, correlation: Option<&str>, tool: &str, user_input: bool) -> Hook {
+    Hook {
+        key: None,
+        session: "s".into(),
+        writer: String::new(),
+        correlation: correlation.map(String::from),
+        action,
+        user_input,
+        label: None,
+        tool: Some(tool.into()),
+    }
+}
+
+fn hold_one_red_through_prompt(tool: &str) {
+    let mut spans = Spans::default();
+    spans.apply(&prompt_hook(Action::AttentionRaise, Some("c1"), tool, true), 100);
+    spans.apply(&prompt_hook(Action::AttentionRaise, None, tool, false), 200);
+    assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 1);
+    assert_eq!(spans.status(), 3);
+    spans.apply(&prompt_hook(Action::AttentionClear, Some("c1"), tool, false), 300);
+    assert_ne!(spans.status(), 3);
+}
+
+#[test]
+fn should_hold_one_red_through_pretooluse_permissionrequest_and_clear_it_at_posttooluse_for_askuserquestion()
+ {
+    hold_one_red_through_prompt("AskUserQuestion");
+}
+
+#[test]
+fn should_hold_one_red_through_pretooluse_permissionrequest_and_clear_it_at_posttooluse_for_exitplanmode()
+ {
+    hold_one_red_through_prompt("ExitPlanMode");
 }

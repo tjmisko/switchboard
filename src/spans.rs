@@ -211,6 +211,17 @@ impl Spans {
                 calls.push((tool.clone(), id.clone(), at));
                 return false;
             }
+            Action::AttentionRaise if hook.user_input && hook.correlation.is_some() => {
+                if let (Some(tool), Some(id)) = (&hook.tool, &hook.correlation)
+                    && (self.pending.len() < 256 || self.pending.contains_key(&hook.writer))
+                {
+                    let calls = self.pending.entry(hook.writer.clone()).or_default();
+                    if calls.len() >= 32 {
+                        calls.remove(0);
+                    }
+                    calls.push((tool.clone(), id.clone(), at));
+                }
+            }
             Action::AttentionClear => {
                 if let (Some(calls), Some(id)) =
                     (self.pending.get_mut(&hook.writer), &hook.correlation)
