@@ -283,8 +283,21 @@ fn should_give_two_parallel_bash_prompts_their_own_spans_and_clear_each_by_its_o
     spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 3);
     spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 4);
     assert_eq!(spans.status(), 3);
-    spans.apply(&tool("", Action::AttentionClear, Some("a"), "Bash"), 5);
+    assert!(spans.apply(&tool("", Action::AttentionClear, Some("a"), "Bash"), 5));
     assert_eq!(spans.status(), 3);
+    let correlations: Vec<_> = spans
+        .attention
+        .iter()
+        .map(|s| s.correlation.as_deref())
+        .collect();
+    assert_eq!(correlations, vec![Some("a"), Some("b")]);
+    let open: Vec<_> = spans
+        .attention
+        .iter()
+        .filter(|s| s.end.is_none())
+        .map(|s| s.correlation.as_deref())
+        .collect();
+    assert_eq!(open, vec![Some("b")]);
     spans.apply(&tool("", Action::AttentionClear, Some("b"), "Bash"), 6);
     assert_ne!(spans.status(), 3);
 }
