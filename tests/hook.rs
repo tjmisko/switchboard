@@ -120,6 +120,69 @@ fn should_bound_tool_name_when_provider_sends_a_huge_one() {
     assert_eq!(h.tool.unwrap().len(), 64);
 }
 
+fn hooks_of(events: Vec<switchboard::events::Event>) -> Vec<switchboard::events::Hook> {
+    events
+        .into_iter()
+        .map(|e| match e.kind {
+            EventKind::Hook(h) => h,
+            _ => panic!(),
+        })
+        .collect()
+}
+
+#[test]
+fn should_clear_a_permission_red_when_the_call_fails() {
+    use switchboard::spans::Spans;
+    let payload =
+        json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1", "is_interrupt":false});
+    let hooks = hooks_of(hook::parse_all(&payload, "PostToolUseFailure", None, 30));
+    assert_eq!(hooks.len(), 1);
+    assert_eq!(hooks[0].action, Action::AttentionClear);
+    assert_eq!(hooks[0].correlation.as_deref(), Some("c1"));
+    let pre = json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1"});
+    let mut spans = Spans::default();
+    let mut feed = |event: &str, payload: &serde_json::Value, at| {
+        for h in hooks_of(hook::parse_all(payload, event, None, at)) {
+            spans.apply(&h, at);
+        }
+    };
+    feed("PreToolUse", &pre, 10);
+    feed("PermissionRequest", &pre, 20);
+    feed("PostToolUseFailure", &payload, 30);
+    assert!(spans.attention.iter().all(|s| s.end.is_some()));
+}
+
+#[test]
+fn should_end_the_run_when_a_tool_is_interrupted() {
+    use switchboard::spans::Spans;
+    let pre = json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1"});
+    let fail =
+        json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1", "is_interrupt":true});
+    let hooks = hooks_of(hook::parse_all(&fail, "PostToolUseFailure", None, 30));
+    let actions: Vec<_> = hooks.iter().map(|h| h.action.clone()).collect();
+    assert_eq!(actions, vec![Action::AttentionClear, Action::RunEnd]);
+    assert_eq!(hooks[1].correlation, None);
+    assert_eq!(hooks[1].writer, "");
+    let mut spans = Spans::default();
+    let mut feed = |event: &str, payload: &serde_json::Value, at| {
+        for h in hooks_of(hook::parse_all(payload, event, None, at)) {
+            spans.apply(&h, at);
+        }
+    };
+    let prompt = json!({"session_id":"s"});
+    feed("UserPromptSubmit", &prompt, 5);
+    feed("PreToolUse", &pre, 10);
+    feed("PermissionRequest", &pre, 20);
+    feed("PostToolUseFailure", &fail, 30);
+    assert!(spans.attention.iter().all(|s| s.end.is_some()));
+    assert_eq!(spans.status(), 2);
+    let sub = json!({"session_id":"s", "agent_id":"a1", "tool_use_id":"c2", "is_interrupt":true});
+    let hooks = hooks_of(hook::parse_all(&sub, "PostToolUseFailure", None, 40));
+    assert_eq!(hooks[1].action, Action::RunEnd);
+    assert_eq!(hooks[1].correlation, None);
+    assert_eq!(hooks[1].writer, "");
+}
+
 fn ancestor(pid: i32, comm: &str, tty_nr: i32, app_server: bool) -> Ancestor {
     Ancestor {
         key: ProcessKey {

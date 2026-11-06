@@ -177,8 +177,11 @@ impl Switchboard {
                     return false;
                 };
                 let needs_binding = agent.session.is_none()
-                    || (hook.action == Action::SessionStart
-                        && agent.session.as_deref() != Some(&hook.session));
+                    || (agent.session.as_deref() != Some(&hook.session)
+                        && (hook.action == Action::SessionStart
+                            || (hook.action == Action::RunStart
+                                && hook.writer.is_empty()
+                                && event.at > agent.session_bound_at)));
                 if !needs_binding && agent.session.as_deref() != Some(&hook.session) {
                     return false;
                 }
