@@ -117,6 +117,16 @@ struct Map {
     herdr: HashMap<i32, u8>,
 }
 
+fn last_good_scan(result: io::Result<crate::herdr::Scan>) -> Option<crate::herdr::Scan> {
+    static LAST: std::sync::LazyLock<std::sync::Mutex<crate::terminal::LastGood<crate::herdr::Scan>>> =
+        std::sync::LazyLock::new(|| {
+            std::sync::Mutex::new(crate::terminal::LastGood::new(Duration::from_secs(10)))
+        });
+    LAST.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take("herdr", result, Instant::now())
+}
+
 async fn refresh() -> io::Result<Map> {
     let sampled = Instant::now();
     let windows = Wm::detect().windows().await?;
@@ -134,13 +144,14 @@ async fn refresh() -> io::Result<Map> {
         }
     }
     if Terminal::Tmux.available()
-        && let Ok(tmux) = Terminal::Tmux.panes(&windows).await
+        && let Some(tmux) =
+            crate::terminal::last_good_panes("tmux", Terminal::Tmux.panes(&windows).await)
     {
         panes.extend(tmux);
     }
     let mut herdr = HashMap::new();
     if Terminal::Herdr.available()
-        && let Ok(scan) = crate::herdr::scan().await
+        && let Some(scan) = last_good_scan(crate::herdr::scan().await)
     {
         panes.extend(scan.panes);
         herdr = scan.status;

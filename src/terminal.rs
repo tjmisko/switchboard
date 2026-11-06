@@ -81,6 +81,41 @@ pub enum WindowHint {
     HostTty(i32),
 }
 
+pub struct LastGood<T> {
+    held: std::collections::HashMap<String, (std::time::Instant, T)>,
+    ttl: Duration,
+}
+
+impl<T: Clone> LastGood<T> {
+    pub fn new(ttl: Duration) -> Self {
+        Self {
+            held: std::collections::HashMap::new(),
+            ttl,
+        }
+    }
+
+    pub fn take(&mut self, key: &str, result: io::Result<T>, now: std::time::Instant) -> Option<T> {
+        self.held.retain(|_, (at, _)| now.duration_since(*at) < self.ttl);
+        match result {
+            Ok(value) => {
+                self.held.insert(key.into(), (now, value.clone()));
+                Some(value)
+            }
+            Err(_) => self.held.get(key).map(|(_, value)| value.clone()),
+        }
+    }
+}
+
+static LAST_PANES: std::sync::LazyLock<std::sync::Mutex<LastGood<Vec<Pane>>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(LastGood::new(Duration::from_secs(10))));
+
+pub fn last_good_panes(key: &str, result: io::Result<Vec<Pane>>) -> Option<Vec<Pane>> {
+    LAST_PANES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take(key, result, std::time::Instant::now())
+}
+
 #[derive(Clone, Debug)]
 pub struct Pane {
     pub tty: i32,
@@ -319,13 +354,15 @@ async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
                         .find(|c| c["pid"].as_i64() == Some(pid))?["focused_pane_id"]
                         .as_u64()
                 });
-            list.map(|list| parse_wezterm_panes(&list, Some(pid), socket.as_deref(), focused_pane))
+            let panes =
+                list.map(|list| parse_wezterm_panes(&list, Some(pid), socket.as_deref(), focused_pane));
+            last_good_panes(&format!("wezterm:{pid}"), panes)
         });
     }
     let mut out = Vec::new();
     let mut any = false;
     while let Some(result) = tasks.join_next().await {
-        if let Ok(Ok(panes)) = result {
+        if let Ok(Some(panes)) = result {
             any = true;
             out.extend(panes);
         }
