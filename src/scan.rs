@@ -1,11 +1,14 @@
 use crate::{
-    events::{ChildObservation, Event, EventKind, Usage},
+    backfill::{self, BackfillRequest},
+    events::{ChildObservation, Event, EventKind},
     harness::Harness,
     live::{LiveView, Target},
+    process::ProcessKey,
+    transcript::{agent_label, agent_transcripts, epoch, lines, safe_id, usage},
 };
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -16,7 +19,10 @@ use tokio::sync::{Notify, mpsc, watch};
 
 #[derive(Default)]
 pub struct Scanner {
-    stamps: HashMap<(crate::process::ProcessKey, PathBuf), (u64, SystemTime)>,
+    cursors: HashMap<(crate::process::ProcessKey, PathBuf), u64>,
+    sessions: HashMap<crate::process::ProcessKey, String>,
+    markers: Option<PathBuf>,
+    backfills: Vec<BackfillRequest>,
     titles: HashMap<crate::process::ProcessKey, String>,
     runs: HashMap<(crate::process::ProcessKey, String), Run>,
     dead: HashMap<(crate::process::ProcessKey, String), (Option<SystemTime>, Option<SystemTime>)>,
@@ -96,60 +102,6 @@ fn newest_agent_transcript(dir: &Path) -> Option<SystemTime> {
         .max()
 }
 
-fn safe_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 256
-        && id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-}
-
-fn epoch(value: &Value) -> Option<i64> {
-    value.as_i64().or_else(|| {
-        chrono::DateTime::parse_from_rfc3339(value.as_str()?)
-            .ok()
-            .map(|t| t.timestamp_millis())
-    })
-}
-
-fn lines(path: &Path) -> Vec<Value> {
-    let Ok(file) = File::open(path) else {
-        return Vec::new();
-    };
-    if !file
-        .metadata()
-        .is_ok_and(|m| m.is_file() && m.len() <= 64 * 1024 * 1024)
-    {
-        return Vec::new();
-    }
-    let mut reader = BufReader::new(file);
-    let mut out = Vec::new();
-    let mut bytes = Vec::new();
-    loop {
-        bytes.clear();
-        let Ok(n) = reader.read_until(b'\n', &mut bytes) else {
-            break;
-        };
-        if n == 0 || bytes.last() != Some(&b'\n') {
-            break;
-        }
-        if bytes.len() > 1024 * 1024 {
-            continue;
-        }
-        if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
-            if value["type"] == "ai-title" {
-                out.push(serde_json::json!({"aiTitle": value["aiTitle"], "sessionId": value["sessionId"]}));
-                continue;
-            }
-            out.push(serde_json::json!({"timestamp": value["timestamp"], "message": {
-                "id": value["message"]["id"], "model": value["message"]["model"],
-                "usage": value["message"]["usage"], "stop_reason": value["message"]["stop_reason"]
-            }}));
-        }
-    }
-    out
-}
-
 fn records(path: &Path) -> Vec<Value> {
     let Ok(file) = File::open(path) else {
         return Vec::new();
@@ -175,36 +127,17 @@ fn records(path: &Path) -> Vec<Value> {
     out
 }
 
-fn usage(value: &Value, root: &Target, prefix: &str, at: i64) -> Option<Event> {
-    let message = value.get("message")?;
-    let id = message.get("id")?.as_str()?;
-    let model = message
-        .get("model")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let usage = message.get("usage")?;
-    if id.is_empty() || id.len() + prefix.len() > 255 || model.len() > 256 {
+fn ai_title(value: &Value, session: &str) -> Option<String> {
+    if value["sessionId"].as_str() != Some(session) {
         return None;
     }
-    let tokens = [
-        "input_tokens",
-        "output_tokens",
-        "cache_read_input_tokens",
-        "cache_creation_input_tokens",
-    ]
-    .map(|k| usage[k].as_u64().unwrap_or(0));
-    Some(Event {
-        at,
-        kind: EventKind::Usage(Usage {
-            key: root.key,
-            session: root.session.clone()?,
-            at: epoch(&value["timestamp"])?,
-            message: format!("{prefix}{id}"),
-            model: model.into(),
-            tokens,
-            cost_micros: None,
-        }),
-    })
+    let title: String = value["aiTitle"]
+        .as_str()?
+        .trim()
+        .chars()
+        .take(128)
+        .collect();
+    (!title.is_empty()).then_some(title)
 }
 
 fn session_name(path: &Path, root: &Target) -> Option<String> {
@@ -228,25 +161,57 @@ fn session_name(path: &Path, root: &Target) -> Option<String> {
 }
 
 impl Scanner {
-    fn changed(&mut self, key: crate::process::ProcessKey, path: &Path) -> bool {
+    pub fn with_markers(mut self, dir: PathBuf) -> Self {
+        self.markers = Some(dir);
+        self
+    }
+
+    pub fn take_backfills(&mut self) -> Vec<BackfillRequest> {
+        std::mem::take(&mut self.backfills)
+    }
+
+    fn remember_title(&mut self, key: ProcessKey, title: String) {
+        if self.titles.len() >= 1024 {
+            self.titles.clear();
+        }
+        self.titles.insert(key, title);
+    }
+
+    fn read_new(
+        &mut self,
+        key: ProcessKey,
+        path: &Path,
+        first: bool,
+        tracked: &mut HashSet<(ProcessKey, PathBuf)>,
+    ) -> Vec<Value> {
+        let id = (key, path.to_path_buf());
+        tracked.insert(id.clone());
         let Ok(meta) = std::fs::symlink_metadata(path) else {
-            return false;
+            return Vec::new();
         };
-        if !meta.is_file() || meta.len() > 64 * 1024 * 1024 {
-            return false;
+        if !meta.is_file() {
+            return Vec::new();
         }
-        let Ok(time) = meta.modified() else {
-            return false;
+        let from = match self.cursors.get(&id) {
+            Some(cursor) => *cursor,
+            None if first => meta.len(),
+            None => 0,
         };
-        let stamp = (meta.len(), time);
-        if self.stamps.get(&(key, path.into())) == Some(&stamp) {
-            return false;
-        }
-        if self.stamps.len() >= 8192 {
-            self.stamps.clear();
-        }
-        self.stamps.insert((key, path.into()), stamp);
-        true
+        let mut values = Vec::new();
+        let end = lines(path, from, |value| values.push(value));
+        self.cursors.insert(id, end);
+        values
+    }
+
+    fn wants_full_backfill(&self, session: &str, transcript: &Path, session_dir: &Path) -> bool {
+        let Some(markers) = &self.markers else {
+            return true;
+        };
+        backfill::full_needed(
+            backfill::read_marker(markers, session),
+            modified(transcript).map(millis),
+            modified(session_dir).map(millis),
+        )
     }
 
     pub fn names(&self, dir: &Path, roots: &[Target], at: i64) -> Vec<Event> {
@@ -333,6 +298,12 @@ impl Scanner {
                     let Some(open) = self.runs.remove(&id) else {
                         continue;
                     };
+                    self.backfills.push(BackfillRequest {
+                        key: root.key,
+                        session: session.clone(),
+                        dir: session_dir.clone(),
+                        run: Some(run_dir.clone()),
+                    });
                     out.push(Event {
                         at,
                         kind: EventKind::ChildObserved(ChildObservation {
@@ -408,114 +379,106 @@ impl Scanner {
 
     pub fn scan(&mut self, base: &Path, roots: &[Target], at: i64) -> Vec<Event> {
         let mut out = Vec::new();
+        let mut tracked = HashSet::new();
+        let mut seen = HashSet::new();
+        let mut resolved = HashSet::new();
         for root in roots.iter().filter(|r| r.harness == Harness::Claude) {
             let Some(session) = root.session.as_ref().filter(|id| safe_id(id)) else {
                 continue;
             };
+            seen.insert(root.key);
             let Some(project) = project_dir(base, root, session) else {
                 continue;
             };
+            resolved.insert(root.key);
+            let first = self.sessions.get(&root.key) != Some(session);
+            if first {
+                self.sessions.insert(root.key, session.clone());
+            }
+            let session_dir = project.join(session);
             let transcript = project.join(format!("{session}.jsonl"));
-            if self.changed(root.key, &transcript) {
-                for value in lines(&transcript) {
-                    if value["sessionId"].as_str() == Some(session)
-                        && let Some(title) = value["aiTitle"].as_str()
-                    {
-                        let title: String = title.trim().chars().take(128).collect();
-                        if !title.is_empty() {
-                            if self.titles.len() >= 1024 {
-                                self.titles.clear();
-                            }
-                            self.titles.insert(root.key, title);
-                        }
-                        continue;
+            if first {
+                let mut latest = None;
+                let end = lines(&transcript, 0, |value| {
+                    if let Some(title) = ai_title(&value, session) {
+                        latest = Some(title);
                     }
-                    if let Some(event) = usage(&value, root, "", at) {
+                });
+                self.cursors.insert((root.key, transcript.clone()), end);
+                if let Some(title) = latest {
+                    self.remember_title(root.key, title);
+                }
+            }
+            for value in self.read_new(root.key, &transcript, first, &mut tracked) {
+                if let Some(title) = ai_title(&value, session) {
+                    self.remember_title(root.key, title);
+                    continue;
+                }
+                if let Some(event) = usage(&value, root.key, session, "", at) {
+                    out.push(event);
+                }
+            }
+            let subagents = session_dir.join("subagents");
+            for (id, data) in agent_transcripts(&subagents) {
+                let values = self.read_new(root.key, &data, first, &mut tracked);
+                let mut times = values.iter().filter_map(|v| epoch(&v["timestamp"]));
+                let Some(oldest) = times.next() else {
+                    continue;
+                };
+                let (start, last_activity) =
+                    times.fold((oldest, oldest), |(a, b), t| (a.min(t), b.max(t)));
+                let end = values
+                    .last()
+                    .and_then(|v| v["message"]["stop_reason"].as_str())
+                    .filter(|s| matches!(*s, "end_turn" | "stop_sequence"))
+                    .map(|_| last_activity);
+                out.push(Event {
+                    at,
+                    kind: EventKind::ChildObserved(ChildObservation {
+                        key: root.key,
+                        session: session.clone(),
+                        label: agent_label(&subagents, &id),
+                        id: id.clone(),
+                        start,
+                        last_activity,
+                        end,
+                    }),
+                });
+                for value in &values {
+                    if let Some(event) = usage(value, root.key, session, &format!("{id}:"), at) {
                         out.push(event);
                     }
                 }
             }
-            let mut dirs = vec![(project.join(session).join("subagents"), 0)];
-            let mut count = 0;
-            while let Some((dir, depth)) = dirs.pop() {
-                let Ok(entries) = std::fs::read_dir(dir) else {
-                    continue;
-                };
-                for entry in entries.take(512).filter_map(Result::ok) {
-                    let Ok(kind) = entry.file_type() else {
-                        continue;
-                    };
-                    if kind.is_dir() && depth < 2 {
-                        dirs.push((entry.path(), depth + 1));
-                        continue;
-                    }
-                    let name = entry.file_name();
-                    let Some(name) = name.to_str() else {
-                        continue;
-                    };
-                    let Some(id) = name
-                        .strip_prefix("agent-")
-                        .and_then(|s| s.strip_suffix(".meta.json"))
-                        .filter(|id| safe_id(id))
-                    else {
-                        continue;
-                    };
-                    if !kind.is_file() || count >= 128 {
-                        continue;
-                    }
-                    count += 1;
-                    let meta = entry.path();
-                    let data = meta.with_file_name(format!("agent-{id}.jsonl"));
-                    let changed_meta = self.changed(root.key, &meta);
-                    let changed_data = self.changed(root.key, &data);
-                    if !changed_meta && !changed_data {
-                        continue;
-                    }
-                    let meta_bytes = std::fs::read(&meta).unwrap_or_default();
-                    if meta_bytes.len() > 65536 {
-                        continue;
-                    }
-                    let Ok(metadata) = serde_json::from_slice::<Value>(&meta_bytes) else {
-                        continue;
-                    };
-                    let values = lines(&data);
-                    let mut times = values.iter().filter_map(|v| epoch(&v["timestamp"]));
-                    let Some(first) = times.next() else {
-                        continue;
-                    };
-                    let (start, last_activity) =
-                        times.fold((first, first), |(a, b), t| (a.min(t), b.max(t)));
-                    let label = metadata["agentType"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .chars()
-                        .take(128)
-                        .collect();
-                    let end = values
-                        .last()
-                        .and_then(|v| v["message"]["stop_reason"].as_str())
-                        .filter(|s| matches!(*s, "end_turn" | "stop_sequence"))
-                        .map(|_| last_activity);
-                    out.push(Event {
-                        at,
-                        kind: EventKind::ChildObserved(ChildObservation {
-                            key: root.key,
-                            session: session.clone(),
-                            id: id.into(),
-                            label,
-                            start,
-                            last_activity,
-                            end,
-                        }),
-                    });
-                    for value in &values {
-                        if let Some(event) = usage(value, root, &format!("{id}:"), at) {
+            let live_runs: Vec<String> = self
+                .runs
+                .keys()
+                .filter(|(key, _)| *key == root.key)
+                .map(|(_, run)| run.clone())
+                .collect();
+            for run in live_runs {
+                for (id, data) in agent_transcripts(&subagents.join("workflows").join(run)) {
+                    for value in self.read_new(root.key, &data, first, &mut tracked) {
+                        if let Some(event) = usage(&value, root.key, session, &format!("{id}:"), at)
+                        {
                             out.push(event);
                         }
                     }
                 }
             }
+            if first && self.wants_full_backfill(session, &transcript, &session_dir) {
+                self.backfills.push(BackfillRequest {
+                    key: root.key,
+                    session: session.clone(),
+                    dir: session_dir,
+                    run: None,
+                });
+            }
         }
+        self.cursors.retain(|id, _| {
+            tracked.contains(id) || (seen.contains(&id.0) && !resolved.contains(&id.0))
+        });
+        self.sessions.retain(|key, _| seen.contains(key));
         out
     }
 }
@@ -524,6 +487,7 @@ pub async fn run(
     mut views: watch::Receiver<Arc<LiveView>>,
     tx: mpsc::Sender<Event>,
     rescan: Arc<Notify>,
+    backfills: mpsc::UnboundedSender<BackfillRequest>,
 ) {
     let base = std::env::var_os("SWITCHBOARD_CLAUDE_PROJECTS")
         .map(PathBuf::from)
@@ -541,7 +505,7 @@ pub async fn run(
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
                 .join(".codex/session_index.jsonl")
         });
-    let mut scanner = Scanner::default();
+    let mut scanner = Scanner::default().with_markers(backfill::marker_dir());
     let mut full = true;
     let mut quiet_ticks = 0;
     loop {
@@ -564,6 +528,9 @@ pub async fn run(
             return;
         };
         scanner = next;
+        for request in scanner.take_backfills() {
+            let _ = backfills.send(request);
+        }
         for event in events {
             if tx.send(event).await.is_err() {
                 return;

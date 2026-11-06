@@ -1,0 +1,327 @@
+use switchboard::{
+    backfill::{BackfillRequest, emit, full_needed, pause_after},
+    events::{ChildObservation, Event, EventKind, Usage},
+    process::ProcessKey,
+    spans::Spans,
+};
+use std::path::{Path, PathBuf};
+
+const KEY: ProcessKey = ProcessKey {
+    pid: 42,
+    starttime: 7,
+    boot: 1,
+};
+
+fn row(id: &str, time: &str) -> String {
+    format!(
+        "{{\"timestamp\":\"{time}\",\"message\":{{\"id\":\"{id}\",\"model\":\"test\",\"usage\":{{\"input_tokens\":10,\"output_tokens\":2}},\"stop_reason\":\"end_turn\"}}}}\n"
+    )
+}
+
+fn write(path: &Path, body: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, body).unwrap();
+}
+
+struct Tree {
+    root: PathBuf,
+    session: PathBuf,
+}
+
+impl Tree {
+    fn new(tag: &str) -> Self {
+        let root =
+            std::env::temp_dir().join(format!("switchboard-backfill-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let session = root.join("-tmp-project/session");
+        write(
+            &root.join("-tmp-project/session.jsonl"),
+            &row("r1", "2026-11-05T12:00:00Z"),
+        );
+        let subagents = session.join("subagents");
+        write(
+            &subagents.join("agent-a.meta.json"),
+            "{\"agentType\":\"Explore\"}",
+        );
+        write(
+            &subagents.join("agent-a.jsonl"),
+            &(row("a1", "2026-11-05T12:00:00Z") + &row("a2", "2026-11-05T12:00:30Z")),
+        );
+        for (run, agent) in [("wf_1", "b"), ("wf_2", "c")] {
+            let dir = subagents.join("workflows").join(run);
+            write(
+                &dir.join(format!("agent-{agent}.meta.json")),
+                "{\"agentType\":\"worker\"}",
+            );
+            write(
+                &dir.join(format!("agent-{agent}.jsonl")),
+                &row(&format!("{agent}1"), "2026-11-05T12:01:00Z"),
+            );
+        }
+        Self { root, session }
+    }
+
+    fn request(&self, run: Option<&str>) -> BackfillRequest {
+        BackfillRequest {
+            key: KEY,
+            session: "session".into(),
+            dir: self.session.clone(),
+            run: run.map(|r| self.session.join("subagents/workflows").join(r)),
+        }
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn collect(request: &BackfillRequest) -> Vec<Event> {
+    let mut events = Vec::new();
+    emit(request, &mut |e| events.push(e));
+    events
+}
+
+fn messages(events: &[Event]) -> Vec<String> {
+    let mut out: Vec<String> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::Usage(Usage { message, .. }) => Some(message.clone()),
+            _ => None,
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn children(events: &[Event]) -> Vec<ChildObservation> {
+    let mut out: Vec<ChildObservation> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::ChildObserved(c) => Some(c.clone()),
+            _ => None,
+        })
+        .collect();
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+#[test]
+fn should_emit_keyed_usage_for_root_flat_and_workflow_agents_when_backfilling_a_session_dir() {
+    let tree = Tree::new("whole");
+    let events = collect(&tree.request(None));
+    assert_eq!(messages(&events), ["a:a1", "a:a2", "b:b1", "c:c1", "r1"]);
+    for event in &events {
+        if let EventKind::Usage(u) = &event.kind {
+            assert_eq!(u.key, KEY);
+            assert_eq!(u.session, "session");
+        }
+    }
+}
+
+#[test]
+fn should_emit_only_that_runs_agents_when_a_run_dir_is_given() {
+    let tree = Tree::new("run");
+    let events = collect(&tree.request(Some("wf_1")));
+    assert_eq!(messages(&events), ["b:b1"]);
+    assert_eq!(children(&events).len(), 1);
+}
+
+#[test]
+fn should_emit_every_child_closed_at_its_last_activity_when_backfilling() {
+    let tree = Tree::new("closed");
+    let found = children(&collect(&tree.request(None)));
+    let ids: Vec<_> = found.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b", "c"]);
+    for child in &found {
+        assert_eq!(child.end, Some(child.last_activity));
+        assert_eq!(child.key, KEY);
+    }
+    assert_eq!(found[0].label, "Explore");
+    assert_eq!(found[1].label, "worker");
+    assert_eq!(found[0].last_activity - found[0].start, 30_000);
+}
+
+#[test]
+fn should_skip_unusable_lines_when_backfilling() {
+    let tree = Tree::new("junk");
+    let transcript = tree.root.join("-tmp-project/session.jsonl");
+    let body = format!("not json\n{}{{\"half", row("r2", "2026-11-05T12:00:00Z"));
+    write(&transcript, &body);
+    let events = collect(&tree.request(Some("wf_2")));
+    assert_eq!(messages(&events), ["c:c1"]);
+    assert_eq!(
+        messages(&collect(&tree.request(None))),
+        ["a:a1", "a:a2", "b:b1", "c:c1", "r2"]
+    );
+}
+
+#[test]
+fn should_round_trip_a_request_through_its_arguments() {
+    let tree = Tree::new("args");
+    for request in [tree.request(None), tree.request(Some("wf_1"))] {
+        let args = request.args();
+        assert_eq!(args[0], "backfill");
+        assert_eq!(BackfillRequest::parse(&args[1..]).unwrap(), request);
+    }
+}
+
+#[test]
+fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
+    let words = |s: &[&str]| s.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+    assert!(
+        BackfillRequest::parse(&words(&[
+            "--pid",
+            "1",
+            "--start",
+            "1",
+            "--boot",
+            "1",
+            "--session",
+            "s"
+        ]))
+        .is_err()
+    );
+    assert!(
+        BackfillRequest::parse(&words(&[
+            "--pid",
+            "1",
+            "--start",
+            "1",
+            "--session",
+            "s",
+            "/d"
+        ]))
+        .is_err()
+    );
+    assert!(
+        BackfillRequest::parse(&words(&[
+            "--pid",
+            "x",
+            "--start",
+            "1",
+            "--boot",
+            "1",
+            "--session",
+            "s",
+            "/d"
+        ]))
+        .is_err()
+    );
+    assert!(
+        BackfillRequest::parse(&words(&[
+            "--pid",
+            "1",
+            "--start",
+            "1",
+            "--boot",
+            "1",
+            "--session",
+            "s",
+            "/a",
+            "/b",
+            "/c"
+        ]))
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn should_accept_a_child_observed_datagram_and_reject_other_kinds_in_the_collector() {
+    let (server, client) = tokio::net::UnixDatagram::pair().unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    tokio::spawn(switchboard::collector::run(server, tx));
+    let tick = Event::now(EventKind::Tick);
+    let death = Event::now(EventKind::ProcessDeath(KEY));
+    let child = Event::now(EventKind::ChildObserved(ChildObservation {
+        key: KEY,
+        session: "session".into(),
+        id: "a".into(),
+        label: "x".into(),
+        start: 1,
+        last_activity: 2,
+        end: Some(2),
+    }));
+    for event in [&tick, &death, &child] {
+        client
+            .send(&switchboard::wire::encode(event).unwrap())
+            .await
+            .unwrap();
+    }
+    let got = rx.recv().await.unwrap();
+    assert!(matches!(got.kind, EventKind::ChildObserved(c) if c.id == "a"));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn should_pause_after_every_batch_of_sends() {
+    assert_eq!(pause_after(0), None);
+    let pauses: Vec<u64> = (1..=200).filter(|n| pause_after(*n).is_some()).collect();
+    assert_eq!(pauses, [64, 128, 192]);
+}
+
+#[test]
+fn should_need_a_full_backfill_unless_the_marker_is_at_or_after_both_mtimes() {
+    assert!(full_needed(None, Some(1), Some(1)));
+    assert!(!full_needed(Some(10), Some(10), Some(5)));
+    assert!(full_needed(Some(10), Some(11), Some(5)));
+    assert!(full_needed(Some(10), Some(5), Some(11)));
+    assert!(!full_needed(Some(10), None, None));
+}
+
+fn observed(id: &str, start: i64, last: i64, end: Option<i64>) -> ChildObservation {
+    ChildObservation {
+        key: KEY,
+        session: "session".into(),
+        id: id.into(),
+        label: "x".into(),
+        start,
+        last_activity: last,
+        end,
+    }
+}
+
+#[test]
+fn should_prune_a_child_from_the_working_set_once_its_span_has_been_closed_past_the_window() {
+    let mut spans = Spans::default();
+    spans.observe(observed("done", 10, 20, Some(20)));
+    spans.observe(observed("live", 10, 100_000, None));
+    spans.expire(100_000);
+    assert!(spans.children.contains_key("done"));
+    spans.expire(120_020);
+    assert!(!spans.children.contains_key("done"));
+    assert!(spans.children.contains_key("live"));
+    let span = spans.activity.iter().find(|s| s.writer == "done").unwrap();
+    assert_eq!((span.start, span.end), (10, Some(20)));
+}
+
+#[test]
+fn should_keep_a_child_in_the_working_set_while_it_has_an_open_attention_span() {
+    let mut spans = Spans::default();
+    spans.observe(observed("asking", 10, 20, Some(20)));
+    let raise = switchboard::events::Hook {
+        key: Some(KEY),
+        session: "session".into(),
+        writer: "asking".into(),
+        correlation: Some("call".into()),
+        action: switchboard::events::Action::AttentionRaise,
+        user_input: false,
+        label: None,
+        tool: None,
+    };
+    assert!(spans.apply(&raise, 30));
+    spans.expire(1_000_000);
+    assert!(spans.children.contains_key("asking"));
+}
+
+#[test]
+fn should_ignore_a_stale_backfill_record_when_a_live_child_has_newer_activity() {
+    let mut spans = Spans::default();
+    spans.observe(observed("kid", 10, 200, None));
+    assert!(!spans.observe(observed("kid", 10, 100, Some(100))));
+    assert!(!spans.children["kid"].ended);
+    assert_eq!(spans.children["kid"].last_activity, 200);
+    let span = spans.activity.iter().find(|s| s.writer == "kid").unwrap();
+    assert_eq!(span.end, None);
+}

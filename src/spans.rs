@@ -1,5 +1,5 @@
 use crate::events::{Action, ChildObservation, Hook};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
@@ -342,6 +342,13 @@ impl Spans {
     }
 
     pub fn observe(&mut self, record: ChildObservation) -> bool {
+        if self
+            .children
+            .get(&record.id)
+            .is_some_and(|c| !c.placeholder && record.last_activity < c.last_activity)
+        {
+            return false;
+        }
         if self.children.len() >= 128 && !self.children.contains_key(&record.id) {
             let stale = self
                 .children
@@ -431,7 +438,33 @@ impl Spans {
                 }
             }
         }
-        changed
+        let mut writers: HashMap<&str, (bool, Option<i64>)> = HashMap::new();
+        for span in &self.activity {
+            let entry = writers.entry(span.writer.as_str()).or_default();
+            entry.0 |= span.end.is_none();
+            entry.1 = entry.1.max(span.end);
+        }
+        let waiting: HashSet<&str> = self
+            .attention
+            .iter()
+            .filter(|s| s.end.is_none())
+            .map(|s| s.writer.as_str())
+            .collect();
+        let before = self.children.len();
+        self.children.retain(|id, child| {
+            if waiting.contains(id.as_str()) {
+                return true;
+            }
+            let (open, latest) = writers.get(id.as_str()).copied().unwrap_or_default();
+            if open {
+                return true;
+            }
+            latest
+                .unwrap_or(child.last_activity)
+                .saturating_add(120_000)
+                > at
+        });
+        changed || self.children.len() != before
     }
 
     pub fn project(&mut self, start: i64, end: Option<i64>, horizon: i64) {

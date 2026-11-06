@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod backfill;
 pub mod announce;
 pub mod cli;
 pub mod codex;
@@ -24,6 +25,7 @@ pub mod spans;
 pub mod stream;
 pub mod switchboard;
 pub mod terminal;
+pub mod transcript;
 pub mod utils;
 pub mod view;
 pub mod waybar;

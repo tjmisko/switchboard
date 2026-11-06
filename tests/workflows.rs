@@ -391,3 +391,22 @@ fn should_admit_the_live_run_when_the_children_map_is_full_of_stale_children() {
     });
     assert_eq!(f.board.agents().next().unwrap().spans.status(), 4);
 }
+
+#[test]
+fn should_request_a_run_backfill_when_the_probe_reports_the_run_terminal() {
+    let f = Fixture::new("backfill-request");
+    f.journal(RUN, "{}\n", 10);
+    f.agent(RUN, "a", 20);
+    let mut scanner = Scanner::default();
+    assert_eq!(f.probe(&mut scanner).len(), 1);
+    assert!(scanner.take_backfills().is_empty());
+    f.finish(RUN, "completed", 40);
+    assert_eq!(f.probe(&mut scanner).len(), 1);
+    let requests = scanner.take_backfills();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].run, Some(f.run_dir(RUN)));
+    assert_eq!(requests[0].dir, f.session);
+    assert_eq!(requests[0].session, "session");
+    assert!(f.probe(&mut scanner).is_empty());
+    assert!(scanner.take_backfills().is_empty());
+}
