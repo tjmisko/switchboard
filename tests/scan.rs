@@ -661,3 +661,68 @@ fn should_not_revive_run_when_it_has_been_silent_past_the_stall_cap() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_ne!(board.agents().next().unwrap().spans.status(), 4);
 }
+
+fn child(key: switchboard::process::ProcessKey, id: &str, last: i64, end: Option<i64>) -> Event {
+    Event {
+        at: last,
+        kind: EventKind::ChildObserved(switchboard::events::ChildObservation {
+            key,
+            session: "session".into(),
+            id: id.into(),
+            label: "agent".into(),
+            start: last,
+            last_activity: last,
+            end,
+        }),
+    }
+}
+
+fn counts(board: &Switchboard) -> (usize, u64) {
+    let view = LiveView::new(board, 1, 2);
+    (view.targets[0].children, view.targets[0].children_seen)
+}
+
+#[test]
+fn should_count_only_running_children_when_some_have_finished() {
+    let (dir, mut board) = named_board("count-live");
+    let key = board.agents().next().unwrap().process.process_key();
+    board.apply(child(key, "a", 1_000, None));
+    board.apply(child(key, "b", 1_000, Some(2_000)));
+    board.apply(child(key, "c", 1_000, None));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(counts(&board), (2, 3));
+}
+
+#[test]
+fn should_not_count_seen_twice_when_child_is_observed_again() {
+    let (dir, mut board) = named_board("count-again");
+    let key = board.agents().next().unwrap().process.process_key();
+    board.apply(child(key, "a", 1_000, None));
+    board.apply(child(key, "a", 5_000, None));
+    board.apply(child(key, "a", 6_000, Some(6_000)));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(counts(&board), (0, 1));
+}
+
+#[test]
+fn should_keep_counting_past_the_child_cap_when_many_children_roll_through() {
+    let (dir, mut board) = named_board("count-many");
+    let key = board.agents().next().unwrap().process.process_key();
+    for i in 0..300i64 {
+        let at = 1_000 + i * 200_000;
+        board.apply(child(key, &format!("agent-{i}"), at, Some(at + 1)));
+    }
+    board.apply(child(key, "last", 1_000 + 300 * 200_000, None));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(counts(&board), (1, 301));
+}
+
+#[test]
+fn should_stop_counting_child_as_running_when_it_goes_quiet() {
+    let (dir, mut board) = named_board("count-quiet");
+    let key = board.agents().next().unwrap().process.process_key();
+    board.apply(child(key, "a", 1_000, None));
+    board.apply(Event { at: 200_000, kind: EventKind::Tick });
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(counts(&board), (0, 1));
+}

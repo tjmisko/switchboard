@@ -347,6 +347,7 @@ fn target(pid: i32, place: Option<Place>) -> Target {
         harness: Harness::Claude,
         cwd: None,
         children: 0,
+        children_seen: 0,
         place,
     }
 }

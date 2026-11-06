@@ -14,6 +14,7 @@ pub struct Target {
     pub harness: crate::harness::Harness,
     pub cwd: Option<std::path::PathBuf>,
     pub children: usize,
+    pub children_seen: u64,
     pub place: Option<crate::events::Place>,
 }
 
@@ -46,7 +47,8 @@ impl LiveView {
                     .map_or(a.observed_at, |s| s.start),
                 harness: a.process.harness,
                 cwd: a.process.cwd.clone(),
-                children: a.spans.children.len(),
+                children: a.spans.live_children(),
+                children_seen: a.spans.seen,
                 place: board.place(a.process.tty),
             })
             .collect();
@@ -71,7 +73,7 @@ impl LiveView {
                 "status": t.status,
                 "status_name": status_name(t.status),
                 "status_since": t.status_since,
-                "agent": t.harness.process_name(), "children": t.children,
+                "agent": t.harness.process_name(), "children": t.children, "children_seen": t.children_seen,
                 "cwd": t.cwd,
                 "workspace": t.place.map(|p| p.workspace),
             })).collect::<Vec<_>>()})
