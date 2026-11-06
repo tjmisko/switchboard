@@ -359,3 +359,83 @@ fn should_keep_the_previous_map_when_a_refresh_fails() {
     assert!(publish_refresh(&tx, Ok(2)).is_some());
     assert_eq!(**rx.borrow(), 2);
 }
+
+mod idle_hint {
+    use switchboard::nav::{IdleHints, idle_hint};
+    use std::time::{Duration, Instant};
+
+    const WORKING: u8 = 1;
+    const SECS: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn should_ignore_spinner_frames_and_empty_titles() {
+        for title in ["◐ task", "◓ task", "◑ task", "◒ task", "✢ x", "✶ x", "✻ x", "✽ x", "· x", "", "   "] {
+            assert!(!idle_hint(title), "{title:?}");
+        }
+        assert!(idle_hint("✳ task"));
+        assert!(idle_hint("  ✳ task"));
+    }
+
+    #[test]
+    fn should_not_act_on_one_idle_sample() {
+        let mut hints = IdleHints::default();
+        let t0 = Instant::now();
+        assert!(!hints.observe(7, true, WORKING, 0, t0, 100_000));
+    }
+
+    #[test]
+    fn should_end_a_working_run_after_15_s_of_the_idle_title() {
+        let mut hints = IdleHints::default();
+        let t0 = Instant::now();
+        assert!(!hints.observe(7, true, WORKING, 0, t0, 100_000));
+        assert!(!hints.observe(7, true, WORKING, 0, t0 + 14 * SECS, 114_000));
+        assert!(hints.observe(7, true, WORKING, 0, t0 + 15 * SECS, 115_000));
+    }
+
+    #[test]
+    fn should_not_act_when_the_run_is_younger_than_15_s() {
+        let mut hints = IdleHints::default();
+        let t0 = Instant::now();
+        hints.observe(7, true, WORKING, 110_000, t0, 111_000);
+        assert!(!hints.observe(7, true, WORKING, 110_000, t0 + 15 * SECS, 124_000));
+        assert!(hints.observe(7, true, WORKING, 110_000, t0 + 16 * SECS, 125_000));
+    }
+
+    #[test]
+    fn should_not_act_while_a_permission_is_open() {
+        let mut hints = IdleHints::default();
+        let t0 = Instant::now();
+        hints.observe(7, true, 3, 0, t0, 100_000);
+        assert!(!hints.observe(7, true, 3, 0, t0 + 30 * SECS, 130_000));
+        assert!(!hints.observe(7, true, 4, 0, t0 + 31 * SECS, 131_000));
+    }
+
+    #[test]
+    fn should_not_repeat_the_hint_for_the_same_status_since() {
+        let mut hints = IdleHints::default();
+        let t0 = Instant::now();
+        hints.observe(7, true, WORKING, 0, t0, 100_000);
+        assert!(hints.observe(7, true, WORKING, 0, t0 + 15 * SECS, 115_000));
+        assert!(!hints.observe(7, true, WORKING, 0, t0 + 17 * SECS, 117_000));
+        assert!(hints.observe(7, true, WORKING, 100_000, t0 + 40 * SECS, 140_000));
+    }
+
+    #[test]
+    fn should_restart_the_clock_when_a_spinner_frame_interrupts_the_idle_title() {
+        let mut hints = IdleHints::default();
+        let t0 = Instant::now();
+        hints.observe(7, true, WORKING, 0, t0, 100_000);
+        hints.observe(7, false, WORKING, 0, t0 + 10 * SECS, 110_000);
+        assert!(!hints.observe(7, true, WORKING, 0, t0 + 16 * SECS, 116_000));
+        assert!(hints.observe(7, true, WORKING, 0, t0 + 31 * SECS, 131_000));
+    }
+
+    #[test]
+    fn should_forget_a_tty_when_its_route_is_gone() {
+        let mut hints = IdleHints::default();
+        let t0 = Instant::now();
+        hints.observe(7, true, WORKING, 0, t0, 100_000);
+        hints.retain(|_| false);
+        assert!(!hints.observe(7, true, WORKING, 0, t0 + 20 * SECS, 120_000));
+    }
+}

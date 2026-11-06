@@ -86,4 +86,5 @@ pub struct Hook {
     pub user_input: bool,
     pub label: Option<String>,
     pub tool: Option<String>,
+    pub hint: bool,
 }

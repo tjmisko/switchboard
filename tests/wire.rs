@@ -37,6 +37,7 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             user_input: true,
             label: Some("test".into()),
             tool: None,
+            hint: false,
         }),
         EventKind::Hook(Hook {
             key: None,
@@ -47,6 +48,7 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             user_input: false,
             label: None,
             tool: Some("Bash".into()),
+            hint: false,
         }),
         EventKind::Tick,
     ];
@@ -67,4 +69,41 @@ fn roundtrip_every_record_and_reject_bad_frames() {
         assert!(wire::decode(&bad).is_err());
     }
     assert!(wire::decode(&vec![0; wire::MAX_RECORD + 1]).is_err());
+}
+
+fn hint_hook(hint: bool) -> Event {
+    Event {
+        at: 5,
+        kind: EventKind::Hook(Hook {
+            key: None,
+            session: "s".into(),
+            writer: String::new(),
+            correlation: None,
+            action: Action::RunEnd,
+            user_input: false,
+            label: None,
+            tool: None,
+            hint,
+        }),
+    }
+}
+
+#[test]
+fn should_decode_hint_false_when_the_record_has_no_hint_tag() {
+    let plain = wire::encode(&hint_hook(false)).unwrap();
+    let hinted = wire::encode(&hint_hook(true)).unwrap();
+    assert_eq!(hinted.len(), plain.len() + 4);
+    let EventKind::Hook(old) = wire::decode(&plain).unwrap().kind else {
+        panic!("not a hook");
+    };
+    assert!(!old.hint);
+}
+
+#[test]
+fn should_roundtrip_the_hint_flag_when_it_is_set() {
+    let bytes = wire::encode(&hint_hook(true)).unwrap();
+    let EventKind::Hook(h) = wire::decode(&bytes).unwrap().kind else {
+        panic!("not a hook");
+    };
+    assert!(h.hint);
 }

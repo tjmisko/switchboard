@@ -105,6 +105,9 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             if let Some(tool) = &h.tool {
                 field(&mut out, 6, tool.as_bytes())?;
             }
+            if h.hint {
+                field(&mut out, 7, &[1])?;
+            }
         }
         EventKind::Tick | EventKind::Placement(_) | EventKind::Named { .. } | EventKind::HerdrStatus(_) => {}
         EventKind::Activity { active } => out.push(u8::from(*active)),
@@ -276,6 +279,11 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let correlation = text(&fields, 4)?;
             let label = text(&fields, 5)?;
             let tool = text(&fields, 6)?;
+            let hint = match fields.get(&7) {
+                None => false,
+                Some([1]) => true,
+                Some(_) => return Err(invalid()),
+            };
             if writer.len() > 256
                 || correlation.as_ref().is_some_and(|s| s.len() > 256)
                 || label.as_ref().is_some_and(|s| s.len() > 256)
@@ -292,6 +300,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 correlation,
                 label,
                 tool,
+                hint,
             })
         }
         4 => {

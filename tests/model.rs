@@ -28,6 +28,7 @@ fn hook(writer: &str, action: Action, correlation: Option<&str>) -> Hook {
         user_input: false,
         label: None,
         tool: None,
+        hint: false,
     }
 }
 
@@ -186,6 +187,7 @@ fn inferred_child_expiry_keeps_observed_attention() {
 fn tool(writer: &str, action: Action, call: Option<&str>, name: &str) -> Hook {
     Hook {
         tool: Some(name.into()),
+        hint: false,
         ..hook(writer, action, call)
     }
 }
