@@ -1,5 +1,5 @@
 use switchboard::{
-    collector, config, federation,
+    backfill, collector, config, federation,
     events::{Event, EventKind},
     feed, ingest,
     live::LiveView,
@@ -116,6 +116,7 @@ fn spawn_sources(
         .filter(|a| a.ended_at.is_none())
         .map(|a| a.process.process_key())
         .collect();
+    let (backfills, requests) = mpsc::unbounded_channel();
     vec![
         tokio::spawn(collector::run(hooks, events.clone())).abort_handle(),
         tokio::spawn(process::poll_processes(
@@ -125,7 +126,14 @@ fn spawn_sources(
         ))
         .abort_handle(),
         tokio::spawn(wm::poll_window_manager(events.clone())).abort_handle(),
-        tokio::spawn(scan::run(live.clone(), events.clone(), rescan.clone())).abort_handle(),
+        tokio::spawn(scan::run(
+            live.clone(),
+            events.clone(),
+            rescan.clone(),
+            backfills,
+        ))
+        .abort_handle(),
+        tokio::spawn(backfill::supervise(requests, backfill::marker_dir())).abort_handle(),
         tokio::spawn(switchboard::codex::run(live.clone(), events.clone())).abort_handle(),
         tokio::spawn(clock(events.clone())).abort_handle(),
         tokio::spawn(switchboard::announce::run(live.clone())).abort_handle(),

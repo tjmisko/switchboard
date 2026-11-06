@@ -10,6 +10,7 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             println!("{USAGE}");
             Ok(())
         }
+        ["backfill", ..] => crate::backfill::run(&args[1..]),
         ["bar"] => bar(),
         ["bar", "polybar"] => {
             println!("{}", feed::polybar(&read_view()?, &waybar::projects()));

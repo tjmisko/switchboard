@@ -50,6 +50,12 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
     std::fs::write(children.join("agent-child.jsonl"), row).unwrap();
     let view = LiveView::new(&board, 1, 2);
     let mut scanner = Scanner::default();
+    assert!(scanner.scan(&dir, &view.targets, 50).is_empty());
+    for path in [project.join("session.jsonl"), children.join("agent-child.jsonl")] {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(row.as_bytes()).unwrap();
+    }
     let events = scanner.scan(&dir, &view.targets, 100);
     assert_eq!(events.len(), 3);
     for event in events {
@@ -341,4 +347,250 @@ fn should_keep_default_title_when_name_is_derived_and_no_ai_title_exists() {
     let blank = "{\"type\":\"ai-title\",\"aiTitle\":\"   \",\"sessionId\":\"session\"}\n{\"type\":\"ai-title\",\"aiTitle\":5,\"sessionId\":\"session\"}\n";
     assert_eq!(claude_title("ai-none", Some(record), None), "claude");
     assert_eq!(claude_title("ai-blank", Some(record), Some(blank)), "claude");
+}
+
+fn row(id: &str, time: &str) -> String {
+    format!(
+        "{{\"timestamp\":\"{time}\",\"message\":{{\"id\":\"{id}\",\"model\":\"test\",\"usage\":{{\"input_tokens\":10,\"output_tokens\":2}},\"stop_reason\":null}}}}\n"
+    )
+}
+
+fn append(path: &std::path::Path, text: &str) {
+    use std::io::Write;
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    file.write_all(text.as_bytes()).unwrap();
+}
+
+fn usage_ids(events: &[Event]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::Usage(u) => Some(u.message.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+#[test]
+fn should_read_only_the_appended_lines_when_a_tracked_transcript_grows() {
+    let (dir, board) = named_board("cursor-grow");
+    let transcript = dir.join("-tmp-project/session.jsonl");
+    append(&transcript, &row("m1", "2026-11-05T12:00:00Z"));
+    let targets = LiveView::new(&board, 1, 2).targets;
+    let mut scanner = Scanner::default();
+    assert!(scanner.scan(&dir, &targets, 100).is_empty());
+    append(&transcript, &row("m2", "2026-11-05T12:00:01Z"));
+    assert_eq!(usage_ids(&scanner.scan(&dir, &targets, 200)), ["m2"]);
+    assert!(scanner.scan(&dir, &targets, 300).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn should_wait_for_the_newline_when_the_appended_line_is_incomplete() {
+    let (dir, board) = named_board("cursor-partial");
+    let transcript = dir.join("-tmp-project/session.jsonl");
+    append(&transcript, &row("m1", "2026-11-05T12:00:00Z"));
+    let targets = LiveView::new(&board, 1, 2).targets;
+    let mut scanner = Scanner::default();
+    scanner.scan(&dir, &targets, 100);
+    let whole = row("m2", "2026-11-05T12:00:01Z");
+    let (head, tail) = whole.split_at(20);
+    append(&transcript, head);
+    assert!(scanner.scan(&dir, &targets, 200).is_empty());
+    append(&transcript, tail);
+    assert_eq!(usage_ids(&scanner.scan(&dir, &targets, 300)), ["m2"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn should_restart_from_zero_when_a_tracked_transcript_shrinks() {
+    let (dir, board) = named_board("cursor-shrink");
+    let transcript = dir.join("-tmp-project/session.jsonl");
+    append(&transcript, &row("m1", "2026-11-05T12:00:00Z"));
+    append(&transcript, &row("m2", "2026-11-05T12:00:01Z"));
+    let targets = LiveView::new(&board, 1, 2).targets;
+    let mut scanner = Scanner::default();
+    scanner.scan(&dir, &targets, 100);
+    append(&transcript, &row("m3", "2026-11-05T12:00:02Z"));
+    assert_eq!(usage_ids(&scanner.scan(&dir, &targets, 200)), ["m3"]);
+    std::fs::write(&transcript, row("m4", "2026-11-05T12:00:03Z")).unwrap();
+    assert_eq!(usage_ids(&scanner.scan(&dir, &targets, 300)), ["m4"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn should_start_files_at_their_current_length_when_the_session_is_first_seen() {
+    let (dir, board) = named_board("first-sight");
+    let session = dir.join("-tmp-project/session");
+    let transcript = dir.join("-tmp-project/session.jsonl");
+    let flat = session.join("subagents/agent-a.jsonl");
+    let run = session.join("subagents/workflows/wf_x");
+    append(&transcript, &row("m1", "2026-11-05T12:00:00Z"));
+    append(&flat, &row("a1", "2026-11-05T12:00:00Z"));
+    append(&run.join("journal.jsonl"), "{}\n");
+    append(&run.join("agent-w.jsonl"), &row("w1", "2026-11-05T12:00:00Z"));
+    let targets = LiveView::new(&board, 1, 2).targets;
+    let mut scanner = Scanner::default();
+    scanner.workflows(&dir, &targets, now_ms());
+    assert!(scanner.scan(&dir, &targets, 100).is_empty());
+    append(&run.join("agent-w.jsonl"), &row("w2", "2026-11-05T12:00:01Z"));
+    assert_eq!(usage_ids(&scanner.scan(&dir, &targets, 200)), ["w:w2"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn should_start_a_file_at_zero_when_it_appears_under_a_live_run() {
+    let (dir, board) = named_board("live-run-file");
+    let session = dir.join("-tmp-project/session");
+    let run = session.join("subagents/workflows/wf_x");
+    append(&dir.join("-tmp-project/session.jsonl"), &row("m1", "2026-11-05T12:00:00Z"));
+    let targets = LiveView::new(&board, 1, 2).targets;
+    let mut scanner = Scanner::default();
+    assert!(scanner.scan(&dir, &targets, 100).is_empty());
+    append(&run.join("journal.jsonl"), "{}\n");
+    append(&run.join("agent-w.jsonl"), &row("w1", "2026-11-05T12:00:00Z"));
+    assert_eq!(scanner.workflows(&dir, &targets, now_ms()).len(), 1);
+    assert_eq!(usage_ids(&scanner.scan(&dir, &targets, 200)), ["w:w1"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn should_not_walk_subagents_workflows_when_scanning_a_session_with_many_workflow_agents() {
+    let (dir, board) = named_board("no-walk");
+    let run = dir.join("-tmp-project/session/subagents/workflows/wf_x");
+    append(&dir.join("-tmp-project/session.jsonl"), &row("m1", "2026-11-05T12:00:00Z"));
+    for n in 0..300 {
+        append(&run.join(format!("agent-{n}.meta.json")), "{\"agentType\":\"x\"}");
+        append(&run.join(format!("agent-{n}.jsonl")), &row("w", "2026-11-05T12:00:00Z"));
+    }
+    let targets = LiveView::new(&board, 1, 2).targets;
+    let mut scanner = Scanner::default();
+    assert!(scanner.scan(&dir, &targets, 100).is_empty());
+    assert!(scanner.scan(&dir, &targets, 200).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn should_request_a_full_backfill_on_first_sight_only_once() {
+    let (dir, board) = named_board("backfill-first");
+    append(&dir.join("-tmp-project/session.jsonl"), &row("m1", "2026-11-05T12:00:00Z"));
+    let targets = LiveView::new(&board, 1, 2).targets;
+    let mut scanner = Scanner::default().with_markers(dir.join("markers"));
+    scanner.scan(&dir, &targets, 100);
+    let requests = scanner.take_backfills();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].session, "session");
+    assert_eq!(requests[0].dir, dir.join("-tmp-project/session"));
+    assert_eq!(requests[0].run, None);
+    scanner.scan(&dir, &targets, 200);
+    assert!(scanner.take_backfills().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn should_skip_the_full_backfill_when_the_marker_is_newer_than_the_transcript_and_session_dir() {
+    let (dir, board) = named_board("backfill-marker");
+    append(&dir.join("-tmp-project/session.jsonl"), &row("m1", "2026-11-05T12:00:00Z"));
+    std::fs::create_dir_all(dir.join("-tmp-project/session")).unwrap();
+    let targets = LiveView::new(&board, 1, 2).targets;
+    let markers = dir.join("markers");
+    std::fs::create_dir_all(&markers).unwrap();
+    std::fs::write(markers.join("session"), (now_ms() + 60_000).to_string()).unwrap();
+    let mut scanner = Scanner::default().with_markers(markers.clone());
+    scanner.scan(&dir, &targets, 100);
+    assert!(scanner.take_backfills().is_empty());
+    std::fs::write(markers.join("session"), "1").unwrap();
+    let mut scanner = Scanner::default().with_markers(markers);
+    scanner.scan(&dir, &targets, 100);
+    assert_eq!(scanner.take_backfills().len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn should_produce_the_same_usage_as_backfill_when_both_read_the_same_transcripts() {
+    let (dir, board) = named_board("same-keys");
+    let session = dir.join("-tmp-project/session");
+    let transcript = dir.join("-tmp-project/session.jsonl");
+    let flat = session.join("subagents/agent-a.jsonl");
+    append(&transcript, "");
+    append(&flat, "");
+    append(&session.join("subagents/agent-a.meta.json"), "{\"agentType\":\"x\"}");
+    let targets = LiveView::new(&board, 1, 2).targets;
+    let mut scanner = Scanner::default();
+    scanner.scan(&dir, &targets, 100);
+    append(&transcript, &row("m1", "2026-11-05T12:00:00Z"));
+    append(&transcript, &row("m2", "2026-11-05T12:00:01Z"));
+    append(&flat, &row("a1", "2026-11-05T12:00:02Z"));
+    let mut live: Vec<_> = scanner
+        .scan(&dir, &targets, 200)
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::Usage(u) => Some(u),
+            _ => None,
+        })
+        .collect();
+    let request = switchboard::backfill::BackfillRequest {
+        key: targets[0].key,
+        session: "session".into(),
+        dir: session,
+        run: None,
+    };
+    let mut backfilled = Vec::new();
+    switchboard::backfill::emit(&request, &mut |e| {
+        if let EventKind::Usage(u) = e.kind {
+            backfilled.push(u);
+        }
+    });
+    live.sort_by(|a, b| a.message.cmp(&b.message));
+    backfilled.sort_by(|a, b| a.message.cmp(&b.message));
+    assert_eq!(live.len(), 3);
+    assert_eq!(live, backfilled);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn should_title_the_session_at_first_sight_when_the_ai_title_is_older_than_a_megabyte() {
+    let (dir, mut board) = named_board("long-title");
+    let transcript = dir.join("-tmp-project/session.jsonl");
+    append(&transcript, TITLES);
+    let filler = row("m", "2026-11-05T12:00:00Z");
+    append(&transcript, &filler.repeat(2 * 1024 * 1024 / filler.len() + 1));
+    let view = LiveView::new(&board, 1, 2);
+    let mut scanner = Scanner::default();
+    let mut events = scanner.scan(&dir, &view.targets, 100);
+    assert!(usage_ids(&events).is_empty());
+    events.extend(scanner.names(&dir, &view.targets, 100));
+    for event in events {
+        board.apply(event);
+    }
+    assert_eq!(board.agents().next().unwrap().title, "Remote cargo tool");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn should_keep_cursors_and_skip_a_second_backfill_when_the_project_dir_is_briefly_missing() {
+    let (dir, board) = named_board("transient");
+    let project = dir.join("-tmp-project");
+    let away = std::env::temp_dir().join(format!("switchboard-away-{}", std::process::id()));
+    append(&project.join("session.jsonl"), &row("m1", "2026-11-05T12:00:00Z"));
+    let targets = LiveView::new(&board, 1, 2).targets;
+    let mut scanner = Scanner::default();
+    scanner.scan(&dir, &targets, 100);
+    assert_eq!(scanner.take_backfills().len(), 1);
+    std::fs::rename(&project, &away).unwrap();
+    assert!(scanner.scan(&dir, &targets, 200).is_empty());
+    std::fs::rename(&away, &project).unwrap();
+    append(&project.join("session.jsonl"), &row("m2", "2026-11-05T12:00:01Z"));
+    assert_eq!(usage_ids(&scanner.scan(&dir, &targets, 300)), ["m2"]);
+    assert!(scanner.take_backfills().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
