@@ -272,7 +272,21 @@ fn should_bound_pending_calls_when_tools_never_complete() {
     }
     spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 2000);
     assert!(!spans.apply(&tool("", Action::AttentionClear, Some("0"), "Bash"), 2001));
-    assert!(spans.apply(&tool("", Action::AttentionClear, Some("999"), "Bash"), 2002));
+    assert!(spans.apply(&tool("", Action::AttentionClear, Some("968"), "Bash"), 2002));
+}
+
+#[test]
+fn should_give_two_parallel_bash_prompts_their_own_spans_and_clear_each_by_its_own_id() {
+    let mut spans = Spans::default();
+    spans.apply(&tool("", Action::ToolStart, Some("a"), "Bash"), 1);
+    spans.apply(&tool("", Action::ToolStart, Some("b"), "Bash"), 2);
+    spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 3);
+    spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 4);
+    assert_eq!(spans.status(), 3);
+    spans.apply(&tool("", Action::AttentionClear, Some("a"), "Bash"), 5);
+    assert_eq!(spans.status(), 3);
+    spans.apply(&tool("", Action::AttentionClear, Some("b"), "Bash"), 6);
+    assert_ne!(spans.status(), 3);
 }
 
 #[test]

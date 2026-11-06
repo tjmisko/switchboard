@@ -216,10 +216,12 @@ impl Spans {
                     && (self.pending.len() < 256 || self.pending.contains_key(&hook.writer))
                 {
                     let calls = self.pending.entry(hook.writer.clone()).or_default();
-                    if calls.len() >= 32 {
-                        calls.remove(0);
+                    if !calls.iter().any(|(t, c, _)| t == tool && c == id) {
+                        if calls.len() >= 32 {
+                            calls.remove(0);
+                        }
+                        calls.push((tool.clone(), id.clone(), at));
                     }
-                    calls.push((tool.clone(), id.clone(), at));
                 }
             }
             Action::AttentionClear => {
@@ -233,12 +235,11 @@ impl Spans {
                 self.pending.remove(&hook.writer);
             }
             Action::AttentionRaise if hook.correlation.is_none() => {
-                let adopted = self.pending.get(&hook.writer).and_then(|calls| {
-                    calls
+                let adopted = self.pending.get_mut(&hook.writer).and_then(|calls| {
+                    let i = calls
                         .iter()
-                        .rev()
-                        .find(|(tool, _, start)| Some(tool) == hook.tool.as_ref() && *start <= at)
-                        .map(|(_, id, _)| id.clone())
+                        .position(|(tool, _, start)| Some(tool) == hook.tool.as_ref() && *start <= at)?;
+                    Some(calls.remove(i).1)
                 });
                 if let Some(id) = adopted {
                     let hook = Hook {
