@@ -106,16 +106,19 @@ async fn connection(
                 .await;
             }
         }
-    } else if path.starts_with("/api/timeline?day=") {
-        let Some(window) = Window::local(path.trim_start_matches("/api/timeline?day=")) else {
-            return respond(
-                &mut stream,
-                "400 Bad Request",
-                "text/plain",
-                b"day must be YYYY-MM-DD",
-                "",
-            )
-            .await;
+    } else if let Some(query) = path.strip_prefix("/api/timeline?") {
+        let window = match Window::from_query(query) {
+            Ok(window) => window,
+            Err(message) => {
+                return respond(
+                    &mut stream,
+                    "400 Bad Request",
+                    "text/plain",
+                    message.as_bytes(),
+                    "",
+                )
+                .await;
+            }
         };
         let (reply, response) = oneshot::channel();
         queries

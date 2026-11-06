@@ -10,6 +10,7 @@ use std::{
 };
 
 const RETRY_CAP: Duration = Duration::from_secs(60);
+const ZONE_CHECK: Duration = Duration::from_secs(60);
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if let Some(parent) = path.parent() {
@@ -28,7 +29,12 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         );
         CREATE INDEX IF NOT EXISTS children_start ON children (start);
         CREATE INDEX IF NOT EXISTS children_end ON children (end);
-        PRAGMA user_version = 1;",
+        CREATE TABLE IF NOT EXISTS tz_changes (
+            at INTEGER NOT NULL,
+            offset_seconds INTEGER NOT NULL,
+            name TEXT NOT NULL
+        );
+        PRAGMA user_version = 2;",
     )?;
     Ok(conn)
 }
@@ -58,6 +64,61 @@ pub fn write(conn: &mut Connection, closed: &[Closed]) -> rusqlite::Result<()> {
         }
     }
     tx.commit()
+}
+
+pub fn record_zone(
+    conn: &Connection,
+    at: i64,
+    offset_seconds: i64,
+    name: &str,
+) -> rusqlite::Result<bool> {
+    let last: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT offset_seconds, name FROM tz_changes ORDER BY at DESC, rowid DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map(Some)
+        .or_else(|error| match error {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            error => Err(error),
+        })?;
+    if last == Some((offset_seconds, name.to_string())) {
+        return Ok(false);
+    }
+    conn.execute(
+        "INSERT INTO tz_changes (at, offset_seconds, name) VALUES (?1, ?2, ?3)",
+        params![at, offset_seconds, name],
+    )?;
+    Ok(true)
+}
+
+pub fn zone_name() -> String {
+    if let Ok(name) = std::env::var("TZ") {
+        return name;
+    }
+    let Ok(target) = std::fs::read_link("/etc/localtime") else {
+        return String::new();
+    };
+    let target = target.to_string_lossy();
+    match target.split_once("zoneinfo/") {
+        Some((_, name)) => name.to_string(),
+        None => String::new(),
+    }
+}
+
+fn check_zone(path: &Path, conn: &mut Option<Connection>) {
+    let now = chrono::Local::now();
+    let offset = i64::from(now.offset().local_minus_utc());
+    let result = match conn.take() {
+        Some(db) => Ok(db),
+        None => open(path),
+    }
+    .and_then(|db| record_zone(&db, now.timestamp_millis(), offset, &zone_name()).map(|_| db));
+    match result {
+        Ok(db) => *conn = Some(db),
+        Err(error) => eprintln!("switchboard: time zone record failed: {error}"),
+    }
 }
 
 pub fn read(
@@ -114,12 +175,20 @@ fn run(path: &Path, receiver: Receiver<Vec<Closed>>, retry: Duration) {
     let mut conn = None;
     let mut pending = HashMap::new();
     let mut delay = retry;
+    let mut zone_checked = Instant::now();
+    check_zone(path, &mut conn);
     loop {
+        if zone_checked.elapsed() >= ZONE_CHECK {
+            zone_checked = Instant::now();
+            check_zone(path, &mut conn);
+        }
         if pending.is_empty() {
-            let Ok(batch) = receiver.recv() else {
-                return;
-            };
-            merge(&mut pending, batch);
+            let wait = ZONE_CHECK.saturating_sub(zone_checked.elapsed());
+            match receiver.recv_timeout(wait) {
+                Ok(batch) => merge(&mut pending, batch),
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
         }
         while let Ok(batch) = receiver.try_recv() {
             merge(&mut pending, batch);

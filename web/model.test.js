@@ -2711,3 +2711,18 @@ test("laneFlagKey should still distinguish lanes when the session has no id", ()
   assert.ok(a.startsWith("session__"));
   assert.notEqual(a, b);
 });
+
+test("localDayBoundsMs should give 25 and 23 hours on New York DST days when the zone is set", () => {
+  const saved = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const fall = localDayBoundsMs("2026-11-01");
+    const spring = localDayBoundsMs("2026-03-08");
+    assert.equal(fall.t0, Date.UTC(2026, 10, 1, 4));
+    assert.equal(fall.t1, Date.UTC(2026, 10, 2, 5));
+    assert.equal((spring.t1 - spring.t0) / 3600e3, 23);
+  } finally {
+    if (saved === undefined) delete process.env.TZ;
+    else process.env.TZ = saved;
+  }
+});

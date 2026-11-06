@@ -8,7 +8,40 @@ pub struct Window {
     pub end: i64,
 }
 
+const MAX_WINDOW_MS: i64 = 4 * 24 * 60 * 60 * 1000;
+
 impl Window {
+    pub fn utc(start: i64, end: i64) -> Option<Self> {
+        if start >= end || end - start > MAX_WINDOW_MS {
+            return None;
+        }
+        Some(Self {
+            day: format!("{start}/{end}"),
+            start,
+            end,
+        })
+    }
+
+    pub fn from_query(query: &str) -> Result<Self, &'static str> {
+        let param = |name: &str| {
+            query
+                .split('&')
+                .filter_map(|pair| pair.split_once('='))
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value)
+        };
+        let (Some(start), Some(end)) = (param("start"), param("end")) else {
+            let Some(day) = param("day") else {
+                return Err("need start and end, or day");
+            };
+            return Self::local(day).ok_or("day must be YYYY-MM-DD");
+        };
+        let (Ok(start), Ok(end)) = (start.parse(), end.parse()) else {
+            return Err("start and end must be UTC milliseconds");
+        };
+        Self::utc(start, end).ok_or("window must be positive and at most 4 days")
+    }
+
     pub fn local(day: &str) -> Option<Self> {
         use chrono::{Local, NaiveDate, TimeZone};
         if day.len() != 10 {

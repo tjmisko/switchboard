@@ -110,7 +110,7 @@ fn should_keep_existing_rows_when_reopening_an_existing_database() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
 }
 
@@ -205,4 +205,98 @@ fn should_run_the_writer_at_nice_19_when_on_linux() {
         assert!(Instant::now() < deadline, "writer nice values: {nices:?}");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+fn window(query: &str) -> switchboard::view::Window {
+    switchboard::view::Window::from_query(query).unwrap()
+}
+
+#[test]
+fn should_return_the_same_children_for_the_same_utc_window_whatever_the_daemons_tz_is() {
+    let path = db_path("tz-same");
+    let mut conn = history::open(&path).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 1_000, 5_000)]).unwrap();
+    let first = window("start=0&end=10000");
+    let second = window("end=10000&start=0");
+    assert_eq!((first.start, first.end), (0, 10_000));
+    assert_eq!((second.start, second.end), (0, 10_000));
+    assert_eq!(
+        history::read_file(&path, first.start, first.end),
+        history::read_file(&path, second.start, second.end)
+    );
+    assert_eq!(history::read_file(&path, first.start, first.end).len(), 1);
+}
+
+#[test]
+fn should_include_children_in_the_repeated_hour_of_a_25_hour_daylight_saving_day() {
+    let hour = 3_600_000;
+    let start = 1_793_505_600_000; // 2026-11-01T04:00:00Z, New York midnight
+    let end = start + 25 * hour;
+    let path = db_path("tz-dst");
+    let mut conn = history::open(&path).unwrap();
+    history::write(
+        &mut conn,
+        &[
+            child("s", "repeat", "a", start + 2 * hour + 1_800_000, start + 2 * hour + 2_400_000),
+            child("s", "late", "a", start + 24 * hour + 1_800_000, start + 25 * hour - 1),
+            child("s", "next", "a", end, end + hour),
+        ],
+    )
+    .unwrap();
+    let found = window(&format!("start={start}&end={end}"));
+    let ids: Vec<_> = history::read_file(&path, found.start, found.end)
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(ids, vec!["repeat", "late"]);
+}
+
+#[test]
+fn should_reject_a_window_that_is_empty_reversed_or_too_long() {
+    for query in [
+        "start=5&end=5",
+        "start=9&end=5",
+        "start=0&end=999999999999",
+        "start=x&end=5",
+        "start=5",
+        "",
+    ] {
+        assert!(switchboard::view::Window::from_query(query).is_err(), "{query}");
+    }
+}
+
+#[test]
+fn should_fall_back_to_the_local_day_when_only_day_is_given() {
+    let found = window("day=2026-11-05");
+    let local = switchboard::view::Window::local("2026-11-05").unwrap();
+    assert_eq!((found.start, found.end), (local.start, local.end));
+}
+
+#[test]
+fn should_record_a_tz_changes_row_when_the_local_offset_changes_and_none_when_it_does_not() {
+    let conn = history::open(&db_path("tz-rows")).unwrap();
+    let count = |conn: &rusqlite::Connection| -> i64 {
+        conn.query_row("SELECT count(*) FROM tz_changes", [], |row| row.get(0))
+            .unwrap()
+    };
+    assert!(history::record_zone(&conn, 1, -18_000, "America/New_York").unwrap());
+    assert!(!history::record_zone(&conn, 2, -18_000, "America/New_York").unwrap());
+    assert_eq!(count(&conn), 1);
+    assert!(history::record_zone(&conn, 3, -14_400, "America/New_York").unwrap());
+    assert!(history::record_zone(&conn, 4, -14_400, "").unwrap());
+    assert!(!history::record_zone(&conn, 5, -14_400, "").unwrap());
+    assert_eq!(count(&conn), 3);
+}
+
+#[test]
+fn should_record_the_current_zone_once_when_the_writer_starts() {
+    let path = db_path("tz-start");
+    let (sender, thread) = history::spawn(path.clone(), RETRY).unwrap();
+    drop(sender);
+    thread.join().unwrap();
+    let conn = history::open(&path).unwrap();
+    let count: i64 = conn
+        .query_row("SELECT count(*) FROM tz_changes", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
 }
