@@ -152,10 +152,7 @@ fn run(events: Vec<Event>) -> Running {
     let mut board = Switchboard::new();
     let mut entries = Vec::new();
     for event in events {
-        if journal::kept(&event.kind) {
-            entries.push((board.owner(&event), event.clone()));
-        }
-        board.apply(event);
+        journal::apply(&mut board, event, &mut entries);
     }
     Running { board, entries }
 }
@@ -232,6 +229,70 @@ fn should_rebuild_the_same_live_view_and_open_spans_from_the_live_agent_journal_
     assert_eq!(live_state(&board), live_state(&running.board));
     let status: Vec<_> = targets(&board).iter().map(|t| t.status).collect();
     assert_eq!(status, vec![1, 3]);
+}
+
+#[test]
+fn should_rebuild_the_same_live_view_when_the_agent_that_took_a_session_dies_before_shutdown() {
+    let running = run(vec![
+        detect(42, 0),
+        detect(43, 100),
+        root(42, "s1", Action::RunStart, 1_000),
+        tick(20_000),
+        root(43, "s1", Action::SessionStart, 30_000),
+        root(43, "s1", Action::RunStart, 31_000),
+        death(43, 40_000),
+        hook(None, "s1", "", Action::RunStart, None, 41_000),
+        tick(200_000),
+    ]);
+    let (_, mut conn) = store("takeover");
+    journal::write(&mut conn, &running.entries).unwrap();
+    assert_eq!(count(&conn, "SELECT count(*) FROM live"), 1);
+    let board = journal::replay(journal::read_live(&conn).unwrap());
+    let targets = |board: &Switchboard| LiveView::new(board, 1, NOW).targets;
+    assert_eq!(targets(&board), targets(&running.board));
+    assert_eq!(live_state(&board), live_state(&running.board));
+    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    assert_eq!(a.session, None);
+    assert_eq!(a.previous.len(), 1);
+}
+
+#[test]
+fn should_replay_a_takeover_once_when_both_agents_are_still_live() {
+    let running = run(vec![
+        detect(42, 0),
+        detect(43, 100),
+        root(42, "s1", Action::RunStart, 1_000),
+        root(43, "s1", Action::SessionStart, 30_000),
+        root(43, "s1", Action::RunStart, 31_000),
+        hook(None, "s1", "", Action::RunEnd, None, 41_000),
+        tick(200_000),
+    ]);
+    let (_, mut conn) = store("takeover-live");
+    journal::write(&mut conn, &running.entries).unwrap();
+    let events = journal::read_live(&conn).unwrap();
+    assert_eq!(events.len(), running.entries.len() - 1);
+    let board = journal::replay(events);
+    assert_eq!(live_state(&board), live_state(&running.board));
+}
+
+#[test]
+fn should_keep_old_events_of_an_agent_that_took_a_session_from_a_live_agent() {
+    let (_, mut conn) = store("retain-takeover");
+    let o = NOW - 16 * DAY - T;
+    let running = run(vec![
+        detect(42, o),
+        detect(43, o + 1),
+        root(42, "s1", Action::RunStart, o + 2),
+        root(43, "s1", Action::SessionStart, o + 3),
+        death(43, o + 4),
+    ]);
+    journal::write(&mut conn, &running.entries).unwrap();
+    assert_eq!(journal::retain(&conn, NOW).unwrap(), 0);
+    let board = journal::replay(journal::read_live(&conn).unwrap());
+    assert_eq!(live_state(&board), live_state(&running.board));
+    journal::write(&mut conn, &[(Some(key(42)), death(42, o + 5))]).unwrap();
+    assert_eq!(count(&conn, "SELECT count(*) FROM takeovers"), 0);
+    assert_eq!(journal::retain(&conn, NOW).unwrap(), 6);
 }
 
 #[test]

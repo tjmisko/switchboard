@@ -24,6 +24,37 @@ pub fn kept(kind: &EventKind) -> bool {
     )
 }
 
+pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) -> bool {
+    if !kept(&event.kind) {
+        return board.apply(event);
+    }
+    let held = match &event.kind {
+        EventKind::SessionStart { session, .. } => Some(session),
+        EventKind::Hook(h) => Some(&h.session),
+        _ => None,
+    }
+    .and_then(|session| board.holder(session).map(|victim| (victim, session.clone())));
+    let at = event.at;
+    entries.push((board.owner(&event), event.clone()));
+    let changed = board.apply(event);
+    // A takeover is filed under the agent that lost the session too, so its replay sees it.
+    if let Some((victim, session)) = held
+        && let Some(taker) = board.holder(&session).filter(|taker| *taker != victim)
+    {
+        entries.push((
+            Some(victim),
+            Event {
+                at,
+                kind: EventKind::SessionStart {
+                    key: taker,
+                    session,
+                },
+            },
+        ));
+    }
+    changed
+}
+
 pub fn key_blob(key: ProcessKey) -> Vec<u8> {
     let mut out = Vec::with_capacity(28);
     out.extend(key.pid.to_le_bytes());
@@ -45,7 +76,18 @@ pub fn write(conn: &mut Connection, entries: &[Entry]) -> rusqlite::Result<()> {
             "INSERT OR IGNORE INTO live (key, since) VALUES (?1, last_insert_rowid())",
         )?;
         let mut dead = tx.prepare_cached("DELETE FROM live WHERE key = ?1")?;
+        let mut took = tx.prepare_cached(
+            "INSERT OR IGNORE INTO takeovers (victim, taker, since)
+                SELECT ?1, key, since FROM live WHERE key = ?2",
+        )?;
+        let mut released = tx.prepare_cached("DELETE FROM takeovers WHERE victim = ?1")?;
         for (key, event) in entries {
+            if let (Some(victim), EventKind::SessionStart { key: taker, .. }) = (key, &event.kind)
+                && victim != taker
+            {
+                took.execute(params![key_blob(*victim), key_blob(*taker)])?;
+                continue;
+            }
             let bytes = match wire::encode(event) {
                 Ok(bytes) => bytes,
                 Err(error) => {
@@ -61,6 +103,7 @@ pub fn write(conn: &mut Connection, entries: &[Entry]) -> rusqlite::Result<()> {
                 }
                 EventKind::ProcessDeath(k) => {
                     dead.execute(params![key_blob(*k)])?;
+                    released.execute(params![key_blob(*k)])?;
                 }
                 _ => {}
             }
@@ -90,7 +133,12 @@ pub fn write_imported(conn: &mut Connection, entries: &[(i64, Entry)]) -> rusqli
 
 pub fn read_live(conn: &Connection) -> rusqlite::Result<Vec<Event>> {
     let live: Vec<(Vec<u8>, i64)> = conn
-        .prepare_cached("SELECT key, since FROM live")?
+        .prepare_cached(
+            "SELECT key, min(since) FROM (
+                SELECT key, since FROM live
+                UNION ALL SELECT taker, since FROM takeovers
+            ) GROUP BY key",
+        )?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let Some(first) = live.iter().map(|(_, since)| *since).min() else {
@@ -148,9 +196,11 @@ pub fn replay(events: Vec<Event>) -> Switchboard {
 pub fn retain(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
     conn.execute(
         "DELETE FROM events WHERE at < ?1
-            AND (key IS NULL OR key NOT IN (SELECT key FROM live))
+            AND (key IS NULL OR key NOT IN (SELECT key FROM live)
+                AND key NOT IN (SELECT taker FROM takeovers))
             AND NOT (key IS NULL AND kind = ?2
-                AND seq >= (SELECT coalesce(min(since), ?3) FROM live))",
+                AND seq >= (SELECT coalesce(min(since), ?3) FROM (
+                    SELECT since FROM live UNION ALL SELECT since FROM takeovers)))",
         params![now.saturating_sub(RETAIN_MS), TICK_KIND, i64::MAX],
     )
 }

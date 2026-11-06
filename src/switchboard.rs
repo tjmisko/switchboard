@@ -379,6 +379,14 @@ impl Switchboard {
         out
     }
 
+    pub fn holder(&self, session: &str) -> Option<ProcessKey> {
+        self.sessions.get(session).copied().filter(|key| {
+            self.index
+                .get(key)
+                .is_some_and(|i| self.agents[*i].ended_at.is_none())
+        })
+    }
+
     pub fn contains(&self, key: ProcessKey) -> bool {
         self.index.contains_key(&key)
     }

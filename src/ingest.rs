@@ -141,10 +141,7 @@ fn apply(
         {
             rescan.notify_one();
         }
-        if journal::kept(&event.kind) {
-            entries.push((board.owner(&event), event.clone()));
-        }
-        dirty |= board.apply(event);
+        dirty |= journal::apply(board, event, &mut entries);
     }
     if !entries.is_empty() {
         let _ = history.send(Record::Journal(entries));

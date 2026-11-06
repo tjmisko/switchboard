@@ -121,6 +121,12 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             key BLOB PRIMARY KEY,
             since INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS takeovers (
+            victim BLOB NOT NULL,
+            taker BLOB NOT NULL,
+            since INTEGER NOT NULL,
+            PRIMARY KEY (victim, taker)
+        );
         PRAGMA user_version = 5;",
     )?;
     Ok(conn)
