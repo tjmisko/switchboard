@@ -50,6 +50,10 @@ pub fn hosts_path() -> PathBuf {
         })
 }
 
+pub fn children_dir() -> PathBuf {
+    state_dir().join("children")
+}
+
 pub fn log_dir() -> PathBuf {
     state_dir().join("log")
 }

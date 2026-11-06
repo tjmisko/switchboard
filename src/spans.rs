@@ -26,6 +26,7 @@ pub struct Spans {
     pub herdr: Vec<StatusSpan>,
     pub children: HashMap<String, Child>,
     seen: HashSet<u64>,
+    pub closed: Vec<(String, String, i64, i64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -153,6 +154,13 @@ impl Spans {
     }
 
     pub fn close(&mut self, at: i64) {
+        let before = self.open_children();
+        self.close_raw(at);
+        self.record_closed(before);
+        
+    }
+
+    fn close_raw(&mut self, at: i64) {
         if let Some(run) = self.herdr.last_mut().filter(|s| s.end.is_none()) {
             run.end = Some(at.max(run.start));
         }
@@ -175,12 +183,19 @@ impl Spans {
     }
 
     pub fn apply(&mut self, hook: &Hook, at: i64) -> bool {
+        let before = self.open_children();
+        let changed = self.apply_raw(hook, at);
+        self.record_closed(before);
+        changed
+    }
+
+    fn apply_raw(&mut self, hook: &Hook, at: i64) -> bool {
         if hook.action == Action::RunLimited {
             let ended = Hook {
                 action: Action::RunFailed,
                 ..hook.clone()
             };
-            let mut changed = self.apply(&ended, at);
+            let mut changed = self.apply_raw(&ended, at);
             let newer = self
                 .activity
                 .iter()
@@ -264,7 +279,7 @@ impl Spans {
                         correlation: Some(id),
                         ..hook.clone()
                     };
-                    return self.apply(&hook, at);
+                    return self.apply_raw(&hook, at);
                 }
             }
             _ => {}
@@ -446,6 +461,13 @@ impl Spans {
     }
 
     pub fn observe(&mut self, record: ChildObservation) -> bool {
+        let before = self.open_children();
+        let changed = self.observe_raw(record);
+        self.record_closed(before);
+        changed
+    }
+
+    fn observe_raw(&mut self, record: ChildObservation) -> bool {
         self.saw(&record.id);
         if self
             .children
@@ -503,6 +525,11 @@ impl Spans {
                 span.end = record.end;
             }
         } else {
+            if let Some(end) = record.end {
+                let label = self.children[&record.id].label.clone();
+                self.closed
+                    .push((record.id.clone(), label, record.start, end));
+            }
             self.activity.push(Span {
                 start: record.start,
                 end: record.end,
@@ -521,6 +548,31 @@ impl Spans {
             }
         }
         true
+    }
+
+    fn open_children(&self) -> Vec<usize> {
+        self.activity
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.writer.is_empty() && s.end.is_none())
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn record_closed(&mut self, before: Vec<usize>) {
+        for i in before {
+            let span = &self.activity[i];
+            let Some(end) = span.end else {
+                continue;
+            };
+            let label = self
+                .children
+                .get(&span.writer)
+                .map(|c| c.label.clone())
+                .unwrap_or_default();
+            self.closed
+                .push((span.writer.clone(), label, span.start, end));
+        }
     }
 
     fn saw(&mut self, id: &str) {
@@ -545,6 +597,13 @@ impl Spans {
     }
 
     pub fn expire(&mut self, at: i64) -> bool {
+        let before = self.open_children();
+        let changed = self.expire_raw(at);
+        self.record_closed(before);
+        changed
+    }
+
+    fn expire_raw(&mut self, at: i64) -> bool {
         let mut changed = false;
         for (id, child) in &self.children {
             let stop = child.last_activity.saturating_add(120_000);

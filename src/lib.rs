@@ -1,6 +1,7 @@
 pub mod agents;
 pub mod backfill;
 pub mod announce;
+pub mod children;
 pub mod cli;
 pub mod codex;
 pub mod collector;

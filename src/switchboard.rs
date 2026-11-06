@@ -319,6 +319,29 @@ impl Switchboard {
         self.places.get(&tty).copied()
     }
 
+    pub fn take_closed(&mut self) -> Vec<crate::children::Closed> {
+        let mut out = Vec::new();
+        for agent in &mut self.agents {
+            let current = std::mem::take(&mut agent.spans.closed);
+            if let Some(session) = &agent.session {
+                out.extend(current.into_iter().map(|c| (session.clone(), c)));
+            }
+            for (session, spans) in &mut agent.previous {
+                let closed = std::mem::take(&mut spans.closed);
+                out.extend(closed.into_iter().map(|c| (session.clone(), c)));
+            }
+        }
+        out.into_iter()
+            .map(|(session, (id, label, start, end))| crate::children::Closed {
+                session,
+                id,
+                label,
+                start,
+                end,
+            })
+            .collect()
+    }
+
     pub fn contains(&self, key: ProcessKey) -> bool {
         self.index.contains_key(&key)
     }

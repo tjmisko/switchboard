@@ -120,6 +120,12 @@ pub async fn run(
                 dirty |= changed;
                 live_dirty |= changed && !usage_only;
             }
+            let closed = board.take_closed();
+            if !closed.is_empty()
+                && let Err(error) = crate::children::append(&crate::config::children_dir(), &closed)
+            {
+                eprintln!("switchboard: child history write failed: {error}");
+            }
             if dirty {
                 version += 1;
                 generated_at = at;
