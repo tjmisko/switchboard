@@ -52,3 +52,15 @@ fn fitting_is_stable_unicode_safe_and_keeps_short_labels() {
     assert_eq!(waybar::fit(&labels, 240.), fitted);
     assert_eq!(waybar::fit(&labels, 10000.), labels);
 }
+
+#[test]
+fn should_pluralize_children_only_when_count_is_not_one() {
+    let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
+    for (n, text) in [(0, "· 0 children<"), (1, "· 1 child<"), (2, "· 2 children<")] {
+        let view = json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
+            "title":"t", "project":"p", "agent":"claude", "cwd":"/tmp/p", "status":1, "tty":1,
+            "observed_at":0, "children":n}]});
+        let out = waybar::presentation(&view, &json!({}), "chips", true, true, owner, 0);
+        assert!(out.frame["sessions"][0]["tooltip_markup"].as_str().unwrap().contains(text), "{n}");
+    }
+}
