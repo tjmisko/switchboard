@@ -10,7 +10,11 @@ use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
+    sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
+    },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -21,6 +25,31 @@ pub enum Record {
     Settled(Settled),
     Journal(Vec<journal::Entry>),
     Import(PathBuf),
+}
+
+#[derive(Clone)]
+pub struct Flushed {
+    pub activity: Arc<AtomicI64>,
+    pub focus: Arc<AtomicI64>,
+}
+
+impl Default for Flushed {
+    fn default() -> Self {
+        Self {
+            activity: Arc::new(AtomicI64::new(i64::MIN)),
+            focus: Arc::new(AtomicI64::new(i64::MIN)),
+        }
+    }
+}
+
+impl Flushed {
+    pub fn activity_at(&self) -> i64 {
+        self.activity.load(Ordering::Acquire)
+    }
+
+    pub fn focus_at(&self) -> i64 {
+        self.focus.load(Ordering::Acquire)
+    }
 }
 
 const RETRY_CAP: Duration = Duration::from_secs(60);
@@ -488,6 +517,10 @@ pub fn read_stored_file(path: &Path, window_start: i64, window_end: i64) -> Stor
             return Stored::default();
         }
     };
+    if let Err(error) = conn.busy_timeout(Duration::from_millis(250)) {
+        eprintln!("switchboard: history unreadable: {error}");
+        return Stored::default();
+    }
     read_stored(&conn, window_start, window_end).unwrap_or_else(|error| {
         eprintln!("switchboard: history unreadable: {error}");
         Stored::default()
@@ -644,18 +677,18 @@ pub fn spawn(path: PathBuf, retry: Duration) -> io::Result<(Sender<Record>, Join
     let (sender, receiver) = mpsc::channel();
     let thread = std::thread::Builder::new()
         .name("switchboard-history".into())
-        .spawn(move || run(&path, receiver, retry, None))?;
+        .spawn(move || run(&path, receiver, retry, None, &Flushed::default()))?;
     Ok((sender, thread))
 }
 
 pub type Started = (Sender<Record>, Receiver<Vec<Event>>, JoinHandle<()>);
 
-pub fn start(path: PathBuf, retry: Duration) -> io::Result<Started> {
+pub fn start(path: PathBuf, retry: Duration, flushed: Flushed) -> io::Result<Started> {
     let (sender, receiver) = mpsc::channel();
     let (replay, journal) = mpsc::channel();
     let thread = std::thread::Builder::new()
         .name("switchboard-history".into())
-        .spawn(move || run(&path, receiver, retry, Some(replay)))?;
+        .spawn(move || run(&path, receiver, retry, Some(replay), &flushed))?;
     Ok((sender, journal, thread))
 }
 
@@ -702,6 +735,7 @@ fn run(
     receiver: Receiver<Record>,
     retry: Duration,
     replay: Option<Sender<Vec<Event>>>,
+    flushed: &Flushed,
 ) {
     let mut conn = None;
     // Startup replay is read before the priority drops so navigation comes up fast.
@@ -726,7 +760,7 @@ fn run(
             retain(path, &mut conn);
         }
         if let Some(dir) = imports.pop() {
-            if !import(path, &mut conn, &dir, &receiver, &mut pending, &mut imports) {
+            if !import(path, &mut conn, &dir, &receiver, &mut pending, &mut imports, flushed) {
                 return;
             }
             continue;
@@ -750,14 +784,14 @@ fn run(
                 Ok(record) => take(record, &mut pending, &mut imports),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
-                    if let Err(error) = flush(path, &mut conn, &mut pending) {
+                    if let Err(error) = flush(path, &mut conn, &mut pending, flushed) {
                         eprintln!("switchboard: child history lost at shutdown: {error}");
                     }
                     return;
                 }
             }
         }
-        match flush(path, &mut conn, &mut pending) {
+        match flush(path, &mut conn, &mut pending, flushed) {
             Ok(()) => {
                 delay = retry;
                 continue;
@@ -775,7 +809,7 @@ fn run(
                 Ok(record) => take(record, &mut pending, &mut imports),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
-                    if let Err(error) = flush(path, &mut conn, &mut pending) {
+                    if let Err(error) = flush(path, &mut conn, &mut pending, flushed) {
                         eprintln!("switchboard: child history lost at shutdown: {error}");
                     }
                     return;
@@ -792,6 +826,7 @@ fn import(
     receiver: &Receiver<Record>,
     pending: &mut Pending,
     imports: &mut Vec<PathBuf>,
+    flushed: &Flushed,
 ) -> bool {
     let mut db = match conn.take() {
         Some(db) => db,
@@ -818,7 +853,7 @@ fn import(
                 }
             }
         }
-        if let Err(error) = flush_into(db, pending) {
+        if let Err(error) = flush_into(db, pending, flushed) {
             eprintln!("switchboard: child history write failed: {error}");
         }
         connected
@@ -932,7 +967,12 @@ impl Pending {
     }
 }
 
-fn flush(path: &Path, conn: &mut Option<Connection>, pending: &mut Pending) -> rusqlite::Result<()> {
+fn flush(
+    path: &Path,
+    conn: &mut Option<Connection>,
+    pending: &mut Pending,
+    flushed: &Flushed,
+) -> rusqlite::Result<()> {
     if pending.is_empty() {
         return Ok(());
     }
@@ -940,12 +980,16 @@ fn flush(path: &Path, conn: &mut Option<Connection>, pending: &mut Pending) -> r
         Some(db) => db,
         None => open(path)?,
     };
-    flush_into(&mut db, pending)?;
+    flush_into(&mut db, pending, flushed)?;
     *conn = Some(db);
     Ok(())
 }
 
-fn flush_into(db: &mut Connection, pending: &mut Pending) -> rusqlite::Result<()> {
+fn flush_into(
+    db: &mut Connection,
+    pending: &mut Pending,
+    flushed: &Flushed,
+) -> rusqlite::Result<()> {
     if pending.is_empty() {
         return Ok(());
     }
@@ -969,6 +1013,12 @@ fn flush_into(db: &mut Connection, pending: &mut Pending) -> rusqlite::Result<()
         focus: pending.focus.clone(),
     };
     write_settled(db, &settled)?;
+    if let Some(at) = pending.activity.iter().map(|edge| edge.0).max() {
+        flushed.activity.fetch_max(at, Ordering::Release);
+    }
+    if let Some(at) = pending.focus.iter().map(|edge| edge.0).max() {
+        flushed.focus.fetch_max(at, Ordering::Release);
+    }
     *pending = Pending::default();
     Ok(())
 }

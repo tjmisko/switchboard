@@ -46,8 +46,9 @@ async fn daemon() -> io::Result<()> {
     let _state_lock = claim(&config::state_dir())?;
     let hooks = bind_datagram(&config::hooks_socket())?;
     let commands = bind_listener(&config::commands_socket())?;
+    let flushed = switchboard::history::Flushed::default();
     let (history, journal, writer) =
-        match switchboard::history::start(config::history_path(), HISTORY_RETRY) {
+        match switchboard::history::start(config::history_path(), HISTORY_RETRY, flushed.clone()) {
             Ok((history, journal, writer)) => (history, Some(journal), Some(writer)),
             Err(error) => {
                 eprintln!("switchboard: child history disabled: {error}");
@@ -73,6 +74,7 @@ async fn daemon() -> io::Result<()> {
         query_inbox,
         rescan,
         history,
+        flushed,
     ));
     spawn_readers(commands, &live, queries, &events, link).await?;
 

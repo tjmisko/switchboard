@@ -157,7 +157,7 @@ fn history_of(agents: Vec<Agent>, activity: Vec<(i64, bool)>, generated_at: i64)
 
 fn full_envelope(board: &Switchboard, window: &Window, now: i64) -> serde_json::Value {
     let agents = board.agents().cloned().collect();
-    envelope_with(history_of(agents, board.activity().to_vec(), now), window, &[])
+    envelope_with(history_of(agents, board.activity().iter().copied().collect(), now), window, &[])
 }
 
 fn stored_envelope(
@@ -166,7 +166,7 @@ fn stored_envelope(
     window: &Window,
     now: i64,
 ) -> serde_json::Value {
-    let last: Vec<_> = board.activity().last().copied().into_iter().collect();
+    let last: Vec<_> = board.activity().back().copied().into_iter().collect();
     let stored = history::read_stored(conn, window.start, window.end).unwrap();
     envelope_stored(history_of(pruned(board), last, now), window, &stored)
 }
@@ -219,7 +219,7 @@ fn should_draw_a_span_once_when_it_is_both_open_in_memory_and_closed_in_sqlite()
     let stored = history::read_stored(&conn, window.start, window.end).unwrap();
     let agents = board.agents().cloned().collect();
     let both = envelope_stored(
-        history_of(agents, board.activity().to_vec(), T + 2 * hour),
+        history_of(agents, board.activity().iter().copied().collect(), T + 2 * hour),
         &window,
         &stored,
     );
