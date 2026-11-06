@@ -559,6 +559,24 @@ async fn should_drop_an_ended_agent_from_the_board_after_its_history_is_sent() {
 }
 
 #[tokio::test]
+async fn should_keep_an_ended_agent_in_memory_when_history_is_disabled() {
+    let o = chrono::Utc::now().timestamp_millis() - 600_000 - T;
+    let mut run = ingest(Switchboard::new());
+    drop(std::mem::replace(&mut run.written, std::sync::mpsc::channel().1));
+    for event in [detect(42, o), root(42, "s", Action::RunStart, o + 1_000), death(42, o + 3_000)] {
+        run.events.send(event).await.unwrap();
+    }
+    settle(&mut run, 43, T + o + 4_000).await;
+    run.events.send(tick(o + 5_000)).await.unwrap();
+    settle(&mut run, 44, T + o + 6_000).await;
+    let history = ask(&run.queries, T + o, T + o + 10_000).await;
+    let pids: Vec<_> = history.agents.iter().map(|a| a.process.pid).collect();
+    assert_eq!(pids, vec![42, 43, 44]);
+    drop(run.events);
+    run.task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn should_keep_a_just_ended_agent_in_memory_until_the_grace_passes() {
     let now = chrono::Utc::now().timestamp_millis();
     let mut run = ingest(Switchboard::new());

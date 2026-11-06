@@ -24,6 +24,7 @@ pub async fn run(
     rescan: Arc<tokio::sync::Notify>,
     history: std::sync::mpsc::Sender<Record>,
 ) -> io::Result<()> {
+    let mut persisted = true;
     let mut reconciliation = Vec::new();
     for agent in board.agents().filter(|a| a.ended_at.is_none()) {
         let key = agent.process.process_key();
@@ -31,7 +32,7 @@ pub async fn run(
             reconciliation.push(Event::now(EventKind::ProcessDeath(key)));
         }
     }
-    apply(&mut board, reconciliation, &history, &rescan);
+    apply(&mut board, reconciliation, &history, &rescan, &mut persisted);
     let mut version = 1;
     let mut generated_at = chrono::Utc::now().timestamp_millis();
     views.send_replace(Arc::new(LiveView::new(
@@ -102,7 +103,7 @@ pub async fn run(
                 tokio::task::yield_now().await;
                 continue;
             }
-            let (dirty, at) = apply(&mut board, batch, &history, &rescan);
+            let (dirty, at) = apply(&mut board, batch, &history, &rescan, &mut persisted);
             if dirty {
                 version += 1;
                 generated_at = at;
@@ -126,6 +127,7 @@ fn apply(
     batch: Vec<Event>,
     history: &std::sync::mpsc::Sender<Record>,
     rescan: &tokio::sync::Notify,
+    persisted: &mut bool,
 ) -> (bool, i64) {
     let mut dirty = false;
     let mut at = 0;
@@ -144,17 +146,19 @@ fn apply(
         dirty |= journal::apply(board, event, &mut entries);
     }
     if !entries.is_empty() {
-        let _ = history.send(Record::Journal(entries));
+        *persisted &= history.send(Record::Journal(entries)).is_ok();
     }
     let closed = board.take_closed();
     if !closed.is_empty() {
-        let _ = history.send(Record::Closed(closed));
+        *persisted &= history.send(Record::Closed(closed)).is_ok();
     }
     let settled = board.take_settled();
     if !settled.is_empty() {
-        let _ = history.send(Record::Settled(settled));
+        *persisted &= history.send(Record::Settled(settled)).is_ok();
     }
     // Ended agents stay a minute so the writer can flush their rows before they leave memory.
-    board.prune(chrono::Utc::now().timestamp_millis() - ENDED_GRACE_MS);
+    if *persisted {
+        board.prune(chrono::Utc::now().timestamp_millis() - ENDED_GRACE_MS);
+    }
     (dirty, at)
 }
