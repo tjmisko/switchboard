@@ -1,4 +1,4 @@
-use crate::{children::Closed, process::ProcessKey};
+use crate::{children::Closed, events::Focus, process::ProcessKey};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentRow {
@@ -37,6 +37,7 @@ pub struct Settled {
     pub revised: Vec<(ProcessKey, String, i64)>,
     pub attention: Vec<ClosedAttention>,
     pub activity: Vec<(i64, bool)>,
+    pub focus: Vec<(i64, Focus)>,
 }
 
 impl Settled {
@@ -46,6 +47,7 @@ impl Settled {
             && self.revised.is_empty()
             && self.attention.is_empty()
             && self.activity.is_empty()
+            && self.focus.is_empty()
     }
 }
 
@@ -56,4 +58,5 @@ pub struct Stored {
     pub children: Vec<Closed>,
     pub attention: Vec<ClosedAttention>,
     pub activity: Vec<(i64, bool)>,
+    pub focus: Vec<(i64, Focus)>,
 }

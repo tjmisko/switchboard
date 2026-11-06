@@ -41,7 +41,9 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::ChildObserved(_) => 5,
         EventKind::Usage(_) => USAGE_KIND,
         EventKind::Activity { .. } => 7,
-        EventKind::Placement(_) | EventKind::Named { .. } | EventKind::HerdrStatus(_) => return Err(invalid()),
+        EventKind::Placement(_) | EventKind::Named { .. } | EventKind::HerdrStatus(_) | EventKind::Focus(_) => {
+            return Err(invalid());
+        }
     };
     let mut out = vec![1, kind];
     out.extend(event.at.to_le_bytes());
@@ -111,7 +113,11 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 field(&mut out, 7, &[1])?;
             }
         }
-        EventKind::Tick | EventKind::Placement(_) | EventKind::Named { .. } | EventKind::HerdrStatus(_) => {}
+        EventKind::Tick
+        | EventKind::Placement(_)
+        | EventKind::Named { .. }
+        | EventKind::HerdrStatus(_)
+        | EventKind::Focus(_) => {}
         EventKind::Activity { active } => out.push(u8::from(*active)),
         EventKind::ChildObserved(c) => {
             key(&mut out, c.key);

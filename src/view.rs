@@ -1,6 +1,7 @@
 use crate::{
     agents::Agent,
     children::Closed,
+    events::Focus,
     process::ProcessKey,
     spans::{Spans, StatusSpan},
     stored::{ClosedAttention, RunRow, Stored},
@@ -79,6 +80,7 @@ pub struct History {
     pub agents: Vec<Agent>,
     pub usage: Vec<crate::events::Usage>,
     pub activity: Vec<(i64, bool)>,
+    pub focus: Vec<(i64, Focus)>,
 }
 
 const ACTIVE_HOLD_CAP: i64 = 2 * 60 * 60 * 1000;
@@ -107,6 +109,48 @@ pub fn activity_spans(edges: &[(i64, bool)], window: &Window, now: i64) -> Vec<V
     out
 }
 
+pub fn focus_spans<'a>(
+    edges: &'a [(i64, Focus)],
+    window: &Window,
+    now: i64,
+    lane: Option<(i64, Option<i64>)>,
+) -> Vec<(i64, Option<i64>, &'a Focus)> {
+    focus_spans_at(edges, 0..edges.len(), window, now, lane)
+}
+
+fn focus_spans_at<'a>(
+    edges: &'a [(i64, Focus)],
+    indices: impl IntoIterator<Item = usize>,
+    window: &Window,
+    now: i64,
+    lane: Option<(i64, Option<i64>)>,
+) -> Vec<(i64, Option<i64>, &'a Focus)> {
+    let (low, high) = lane.map_or((window.start, None), |(start, end)| (start.max(window.start), end));
+    let mut out = Vec::new();
+    for i in indices {
+        let (at, target) = &edges[i];
+        if *target == Focus::None {
+            continue;
+        }
+        let next = edges.get(i + 1).map(|edge| edge.0);
+        let start = (*at).max(low);
+        let end = match (next, high) {
+            (Some(next), Some(high)) => Some(next.min(high)),
+            (Some(next), None) => Some(next),
+            (None, high) => high,
+        };
+        if start >= window.end || end.is_some_and(|end| end <= start) {
+            continue;
+        }
+        let end = match end {
+            None if window.end >= now => None,
+            end => Some(end.unwrap_or(i64::MAX).min(window.end)),
+        };
+        out.push((start - window.start, end.map(|end| end - start), target));
+    }
+    out
+}
+
 pub fn envelope(history: History, window: &Window) -> Value {
     envelope_with(history, window, &[])
 }
@@ -122,6 +166,7 @@ pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Va
         agents,
         usage,
         activity,
+        focus,
     } = history;
     let first = activity.first().map(|edge| edge.0);
     let mut edges: Vec<_> = stored
@@ -131,12 +176,21 @@ pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Va
         .filter(|edge| first.is_none_or(|first| edge.0 < first))
         .collect();
     edges.extend(activity);
+    let first = focus.first().map(|edge| edge.0);
+    let mut focus_edges: Vec<_> = stored
+        .focus
+        .iter()
+        .filter(|edge| first.is_none_or(|first| edge.0 < first))
+        .cloned()
+        .collect();
+    focus_edges.extend(focus);
     let history = History {
         version,
         generated_at,
         agents: merge_stored(agents, stored),
         usage,
         activity: edges,
+        focus: focus_edges,
     };
     build(history, window, &stored.children, &stored.attention)
 }
@@ -276,6 +330,12 @@ fn build(
     finished_attention: &[ClosedAttention],
 ) -> Value {
     let mut lanes = Vec::new();
+    let mut local_edges: std::collections::HashMap<ProcessKey, Vec<usize>> = std::collections::HashMap::new();
+    for (i, (_, target)) in history.focus.iter().enumerate() {
+        if let Focus::Local(key) = target {
+            local_edges.entry(*key).or_default().push(i);
+        }
+    }
     let mut sessions = serde_json::Map::new();
     let mut by_status = [0i64; 7];
     let mut attention = Vec::new();
@@ -468,10 +528,15 @@ fn build(
                 existing["attention"].as_array_mut().unwrap().push(bar);
             }
             children.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+            let own = local_edges.get(&agent.process.process_key()).map_or(&[][..], Vec::as_slice);
+            let focus: Vec<_> = focus_spans_at(&history.focus, own.iter().copied(), window, history.generated_at, Some((start, end)))
+                .into_iter()
+                .map(|(offset, length, _)| json!([offset, length]))
+                .collect();
             lanes.push(json!({"id": id, "pid": agent.process.pid, "starttime": agent.process.starttime,
                 "agent": agent.process.harness.process_name(), "source": "local", "project": agent.project,
                 "start": start - window.start, "end": end.map(|end| end - window.start),
-                "segments": segments, "children": children, "suspect": false }));
+                "segments": segments, "children": children, "focus": focus, "suspect": false }));
         }
     }
     attention.sort_unstable();
@@ -484,11 +549,18 @@ fn build(
         }
     }
     let union: i64 = merged.iter().map(|(a, b)| b - a).sum();
+    let focus_remote: Vec<_> = focus_spans(&history.focus, window, history.generated_at, None)
+        .into_iter()
+        .filter_map(|(offset, length, target)| match target {
+            Focus::Remote(key) => Some(json!([offset, length, key.selector()])),
+            _ => None,
+        })
+        .collect();
     json!({"v": 1, "version": history.version, "window": window.day, "t0": window.start,
         "window_end": window.end, "generated_at": history.generated_at, "summary": {
             "from": 0, "to": window.end - window.start, "sessions": sessions.len(),
             "by_status": {"0": by_status[0], "1": by_status[1], "2": by_status[2], "3": by_status[3], "4": by_status[4], "5": by_status[5], "6": by_status[6]},
             "attention_union": union, "attention_fanout": fanout, "suspect_lanes": 0, "suspect": 0 },
-        "lanes": lanes, "activity": activity_spans(&history.activity, window, history.generated_at), "totals": {"tok_in": totals[0], "tok_out": totals[1], "tok_cache_read": totals[2], "tok_cache_create": totals[3], "cost_usd": cost.map(|n| n as f64 / 1_000_000.)},
+        "lanes": lanes, "activity": activity_spans(&history.activity, window, history.generated_at), "focus_remote": focus_remote, "totals": {"tok_in": totals[0], "tok_out": totals[1], "tok_cache_read": totals[2], "tok_cache_create": totals[3], "cost_usd": cost.map(|n| n as f64 / 1_000_000.)},
         "detail": {"sessions": sessions, "agents": agent_detail} })
 }

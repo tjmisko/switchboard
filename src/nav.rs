@@ -526,6 +526,7 @@ struct Done {
     address: Option<String>,
     pid: i64,
     local: Option<ProcessKey>,
+    remote: Option<RemoteKey>,
     received: Instant,
 }
 
@@ -539,6 +540,7 @@ pub async fn serve(
     listener: UnixListener,
     mut views: watch::Receiver<Arc<LiveView>>,
     focused: watch::Sender<Option<ProcessKey>>,
+    focus_edge: watch::Sender<crate::events::Focus>,
     events: mpsc::WeakSender<crate::events::Event>,
     queries: mpsc::Sender<crate::ingest::Query>,
     link: Link,
@@ -698,6 +700,7 @@ pub async fn serve(
     let mut map = maps_rx.borrow().clone();
     let mut selected = None;
     let mut selected_remote: Option<RemoteKey> = None;
+    let mut observed_remote: Option<RemoteKey> = None;
     let mut confirmations = Confirmations::default();
     let mut max_queue = 0;
     let mut in_flight = 0usize;
@@ -707,6 +710,17 @@ pub async fn serve(
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Done>();
     let mut last_gate: Option<oneshot::Receiver<()>> = None;
     loop {
+        let target = match *focused.borrow() {
+            Some(key) => crate::events::Focus::Local(key),
+            None => observed_remote
+                .clone()
+                .map_or(crate::events::Focus::None, crate::events::Focus::Remote),
+        };
+        focus_edge.send_if_modified(|old| {
+            let changed = *old != target;
+            *old = target;
+            changed
+        });
         let confirm_by = confirmations.deadline().unwrap_or_else(Instant::now);
         tokio::select! {
             _ = tokio::time::sleep_until(confirm_by.into()), if confirmations.deadline().is_some() => {
@@ -719,6 +733,12 @@ pub async fn serve(
                 if in_flight == 0 && map.sampled > last_completed {
                     selected = map.focused.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
                     focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
+                    observed_remote = match selected {
+                        Some(_) => None,
+                        None => map.focused
+                            .and_then(|tty| map.routes.get(&tty)?.wezterm_ids())
+                            .and_then(|(gui, window, pane)| remote_bound(&link, (gui?, window, pane))),
+                    };
                     selected_remote = match selected {
                         Some(_) => None,
                         None => map.focused
@@ -742,6 +762,12 @@ pub async fn serve(
                 let observed = tty.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
                 last_completed = Instant::now();
                 focused.send_if_modified(|old| { let changed = *old != observed; *old = observed; changed });
+                observed_remote = match observed {
+                    Some(_) => None,
+                    None => tty
+                        .and_then(|tty| map.routes.get(&tty)?.wezterm_ids())
+                        .and_then(|(gui, window, pane)| remote_bound(&link, (gui?, window, pane))),
+                };
                 if in_flight > 0 {
                     continue;
                 }
@@ -786,11 +812,19 @@ pub async fn serve(
                             }
                         }
                     }
+                    let bound = remote_bound(&link, (state.gui, state.window, state.pane));
+                    if state.focused {
+                        observed_remote = match *focused.borrow() {
+                            Some(_) => None,
+                            None => bound.clone(),
+                        };
+                    } else if bound.is_some() && observed_remote == bound {
+                        observed_remote = None;
+                    }
                     if in_flight > 0 {
                         let _ = req.reply.send("ok\n".into());
                         continue;
                     }
-                    let bound = remote_bound(&link, (state.gui, state.window, state.pane));
                     if state.focused {
                         selected_remote = bound;
                     } else if bound.is_some() && selected_remote == bound {
@@ -860,7 +894,7 @@ pub async fn serve(
                 };
                 let mut address = None;
                 let received = req.received;
-                let (work, pid, local): (Work, i64, Option<ProcessKey>) = match &chosen {
+                let (work, pid, local, remote_key): (Work, i64, Option<ProcessKey>, Option<RemoteKey>) = match &chosen {
                     RowId::Local(key) => {
                         selected = Some(*key);
                         selected_remote = None;
@@ -875,7 +909,7 @@ pub async fn serve(
                             }
                             None => Box::pin(async { Err(io::Error::other("terminal/window route unavailable")) }),
                         };
-                        (work, i64::from(key.pid), Some(key))
+                        (work, i64::from(key.pid), Some(key), None)
                     }
                     RowId::Remote(key) => {
                         selected = None;
@@ -893,7 +927,7 @@ pub async fn serve(
                                 Box::pin(async move { dispatch(&route, received).await })
                             }
                         };
-                        (work, key.pid, None)
+                        (work, key.pid, None, Some(key.clone()))
                     }
                 };
                 let (release, queued) = oneshot::channel::<()>();
@@ -907,17 +941,18 @@ pub async fn serve(
                         let _ = wait.await;
                     }
                     let result = work.await;
-                    let _ = done.send(Done { reply, result, address, pid, local, received });
+                    let _ = done.send(Done { reply, result, address, pid, local, remote: remote_key, received });
                     let _ = release.send(());
                 });
             },
             Some(done) = done_rx.recv() => {
                 in_flight -= 1;
                 last_completed = Instant::now();
-                let Done { reply, result, address, pid, local, received } = done;
+                let Done { reply, result, address, pid, local, remote, received } = done;
                 let _ = reply.send(match result {
                     Ok(dispatch_us) => {
                         focused.send_if_modified(|old| { let changed = *old != local; *old = local; changed });
+                        observed_remote = remote;
                         match address {
                             Some(address) if Wm::detect().reports_focus() => {
                                 let active = active_rx.borrow().clone();

@@ -153,7 +153,7 @@ async fn should_write_no_children_again_when_the_journal_is_replayed_at_startup(
     let (history, written) = std::sync::mpsc::channel();
     events.send(Event::now(EventKind::Tick)).await.unwrap();
     drop(events);
-    switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), history)
+    switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), history, Default::default())
         .await
         .unwrap();
     while let Ok(record) = written.try_recv() {
@@ -168,6 +168,7 @@ fn history(board: &Switchboard, generated_at: i64) -> switchboard::view::History
         agents: board.agents().cloned().collect(),
         usage: Vec::new(),
         activity: Vec::new(),
+        focus: Vec::new(),
     }
 }
 

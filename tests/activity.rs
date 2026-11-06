@@ -170,3 +170,156 @@ fn should_store_edges_in_sqlite_when_an_old_log_is_imported() {
     assert_eq!(stored.activity, vec![(10, true), (20, false)]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+fn wait_for_activity_mark(flushed: &switchboard::history::Flushed, at: i64) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        if flushed.activity_at() == at {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
+}
+
+fn temp_db(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("switchboard-activity-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("history.sqlite")
+}
+
+fn alternating(board: &mut Switchboard, ats: impl IntoIterator<Item = i64>) {
+    for at in ats {
+        board.apply(edge(at, at % 20 == 0));
+    }
+}
+
+#[test]
+fn should_drop_flushed_activity_edges_from_memory_when_the_watermark_passes_them() {
+    let mut board = Switchboard::new();
+    alternating(&mut board, [10, 20, 30]);
+    board.trim_flushed(20, i64::MIN);
+    assert_eq!(board.activity(), &[(20, true), (30, false)]);
+}
+
+#[test]
+fn should_keep_the_last_activity_edge_when_every_edge_is_flushed() {
+    let mut board = Switchboard::new();
+    alternating(&mut board, [10, 20, 30]);
+    board.trim_flushed(1_000, i64::MIN);
+    assert_eq!(board.activity(), &[(30, false)]);
+    assert!(!board.apply(edge(40, false)));
+}
+
+#[test]
+fn should_keep_unflushed_activity_edges_when_the_flush_fails() {
+    let dir = temp_db("fails").parent().unwrap().to_path_buf();
+    let blocker = dir.join("blocked");
+    std::fs::write(&blocker, "").unwrap();
+    let flushed = switchboard::history::Flushed::default();
+    let (sender, _journal, _writer) = switchboard::history::start(
+        blocker.join("history.sqlite"),
+        std::time::Duration::from_millis(10),
+        flushed.clone(),
+    )
+    .unwrap();
+    let mut board = Switchboard::new();
+    alternating(&mut board, [10, 20, 30]);
+    sender.send(switchboard::history::Record::Settled(board.take_settled())).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1_500));
+    assert_eq!(flushed.activity_at(), i64::MIN);
+    board.trim_flushed(flushed.activity_at(), flushed.focus_at());
+    assert_eq!(board.activity().len(), 3);
+}
+
+#[test]
+fn should_advance_the_activity_watermark_only_after_the_flush_commits() {
+    let path = temp_db("watermark");
+    let mut lock = switchboard::history::open(&path).unwrap();
+    let held = lock
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)
+        .unwrap();
+    let flushed = switchboard::history::Flushed::default();
+    let (sender, _journal, _writer) = switchboard::history::start(
+        path.clone(),
+        std::time::Duration::from_millis(10),
+        flushed.clone(),
+    )
+    .unwrap();
+    let mut board = Switchboard::new();
+    alternating(&mut board, [10, 20]);
+    sender.send(switchboard::history::Record::Settled(board.take_settled())).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1_500));
+    assert_eq!(flushed.activity_at(), i64::MIN);
+    held.commit().unwrap();
+    drop(lock);
+    assert!(wait_for_activity_mark(&flushed, 20));
+    let conn = switchboard::history::open(&path).unwrap();
+    assert_eq!(switchboard::history::read_stored(&conn, 0, 100).unwrap().activity.len(), 2);
+}
+
+#[test]
+fn should_build_the_same_timeline_when_part_of_the_activity_edges_is_flushed_and_trimmed() {
+    let mut whole = Switchboard::new();
+    let mut split = Switchboard::new();
+    let mut conn = switchboard::history::open(&temp_db("straddle")).unwrap();
+    for (i, at) in [10, 20, 30, 40, 50].into_iter().enumerate() {
+        whole.apply(edge(at, at % 20 == 0));
+        split.apply(edge(at, at % 20 == 0));
+        if i == 2 {
+            switchboard::history::write_settled(&mut conn, &split.take_settled()).unwrap();
+        }
+    }
+    split.trim_flushed(30, i64::MIN);
+    assert_eq!(split.activity().len(), 3);
+    let empty = switchboard::history::open(&temp_db("empty")).unwrap();
+    for (start, end) in [(0, 100), (25, 45), (60, 70)] {
+        let build = |board: &Switchboard, conn: &rusqlite::Connection| {
+            let history = switchboard::view::History {
+                version: 1,
+                generated_at: 100,
+                agents: Vec::new(),
+                usage: Vec::new(),
+                activity: board.activity_around(start, end),
+                focus: Vec::new(),
+            };
+            let stored = switchboard::history::read_stored(conn, start, end).unwrap();
+            switchboard::view::envelope_stored(history, &window(start, end), &stored)
+        };
+        assert_eq!(build(&split, &conn), build(&whole, &empty));
+    }
+}
+
+#[test]
+fn should_copy_no_activity_edges_except_the_bracketing_ones_when_the_window_is_a_past_day() {
+    let mut board = Switchboard::new();
+    for i in 1..=100 {
+        board.apply(edge(i * 10, i % 2 == 0));
+    }
+    let ats = |around: Vec<(i64, bool)>| around.iter().map(|e| e.0).collect::<Vec<_>>();
+    assert_eq!(ats(board.activity_around(500, 520)), vec![490, 500, 510, 520]);
+    assert_eq!(ats(board.activity_around(0, 5)), vec![10]);
+    assert_eq!(ats(board.activity_around(2_000, 3_000)), vec![1_000]);
+}
+
+#[test]
+fn should_evict_the_oldest_activity_edge_when_the_fallback_cap_is_reached() {
+    let mut board = Switchboard::new();
+    for i in 1..=100_001 {
+        board.apply(edge(i, i % 2 == 0));
+    }
+    assert_eq!(board.activity().len(), 100_000);
+    assert_eq!(board.activity().front().map(|e| e.0), Some(2));
+    assert_eq!(board.activity().back().map(|e| e.0), Some(100_001));
+}
+
+#[test]
+fn should_keep_an_unflushed_activity_edge_when_it_shares_the_watermarks_millisecond() {
+    let mut board = Switchboard::new();
+    board.apply(edge(100, true));
+    board.apply(edge(100, false));
+    board.apply(edge(100, true));
+    board.trim_flushed(100, i64::MIN);
+    assert_eq!(board.activity(), &[(100, true), (100, false), (100, true)]);
+}

@@ -1,10 +1,11 @@
 use crate::agents::Agent;
-use crate::events::{Action, Event, EventKind};
+use crate::events::{Action, Event, EventKind, Focus};
 use crate::process::ProcessKey;
 use crate::stored::{AgentRow, ClosedAttention, RunRow, Settled};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 const ACTIVITY_EDGES: usize = 100_000;
+const FOCUS_EDGES: usize = 100_000;
 
 #[derive(Default)]
 pub struct Switchboard {
@@ -14,8 +15,11 @@ pub struct Switchboard {
     horizon: i64,
     places: HashMap<i32, crate::events::Place>,
     herdr: HashMap<i32, u8>,
-    activity: Vec<(i64, bool)>,
+    activity: VecDeque<(i64, bool)>,
     activity_new: Vec<(i64, bool)>,
+    focus: VecDeque<(i64, Focus)>,
+    focus_new: Vec<(i64, Focus)>,
+    focus_seen: i64,
     dirty: HashSet<ProcessKey>,
     deferred: bool,
 }
@@ -36,7 +40,8 @@ impl Switchboard {
             EventKind::Usage(_)
             | EventKind::Placement(_)
             | EventKind::HerdrStatus(_)
-            | EventKind::Activity { .. } => None,
+            | EventKind::Activity { .. }
+            | EventKind::Focus(_) => None,
         };
         let at = event.at;
         let mut changed = self.apply_inner(event);
@@ -287,16 +292,33 @@ impl Switchboard {
             EventKind::Activity { active } => {
                 if self
                     .activity
-                    .last()
+                    .back()
                     .is_some_and(|(at, state)| *state == active || event.at < *at)
                 {
                     return false;
                 }
                 if self.activity.len() >= ACTIVITY_EDGES {
-                    self.activity.remove(0);
+                    self.activity.pop_front();
                 }
-                self.activity.push((event.at, active));
+                self.activity.push_back((event.at, active));
                 self.activity_new.push((event.at, active));
+                true
+            }
+            EventKind::Focus(target) => {
+                if self
+                    .focus
+                    .back()
+                    .is_some_and(|(_, last)| *last == target || event.at < self.focus_seen)
+                {
+                    return false;
+                }
+                if self.focus.len() >= FOCUS_EDGES {
+                    self.focus.pop_front();
+                }
+                let at = self.focus.back().map_or(event.at, |(last, _)| event.at.max(last + 1));
+                self.focus_seen = event.at;
+                self.focus.push_back((at, target.clone()));
+                self.focus_new.push((at, target));
                 true
             }
             EventKind::Usage(_) => false,
@@ -307,8 +329,29 @@ impl Switchboard {
         self.agents.iter()
     }
 
-    pub fn activity(&self) -> &[(i64, bool)] {
+    pub fn activity(&self) -> &VecDeque<(i64, bool)> {
         &self.activity
+    }
+
+    pub fn focus(&self) -> &VecDeque<(i64, Focus)> {
+        &self.focus
+    }
+
+    pub fn activity_around(&self, start: i64, end: i64) -> Vec<(i64, bool)> {
+        around(&self.activity, start, end)
+    }
+
+    pub fn focus_around(&self, start: i64, end: i64) -> Vec<(i64, Focus)> {
+        around(&self.focus, start, end)
+    }
+
+    pub fn trim_flushed(&mut self, activity_at: i64, focus_at: i64) {
+        while self.activity.len() > 1 && self.activity.front().is_some_and(|e| e.0 < activity_at) {
+            self.activity.pop_front();
+        }
+        while self.focus.len() > 1 && self.focus.front().is_some_and(|e| e.0 <= focus_at) {
+            self.focus.pop_front();
+        }
     }
 
     pub fn place(&self, tty: i32) -> Option<crate::events::Place> {
@@ -377,6 +420,7 @@ impl Switchboard {
             });
         }
         out.activity = std::mem::take(&mut self.activity_new);
+        out.focus = std::mem::take(&mut self.focus_new);
         out
     }
 
@@ -442,6 +486,15 @@ impl Switchboard {
         self.dirty.retain(|key| index.contains_key(key));
         removed
     }
+}
+
+fn around<T: Clone>(edges: &VecDeque<(i64, T)>, start: i64, end: i64) -> Vec<(i64, T)> {
+    let before = edges.partition_point(|e| e.0 < start);
+    let inside = edges.partition_point(|e| e.0 < end);
+    edges
+        .range(before.saturating_sub(1)..(inside + 1).min(edges.len()))
+        .cloned()
+        .collect()
 }
 
 fn drain_runs(

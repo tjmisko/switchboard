@@ -28,6 +28,14 @@ pub enum EventKind {
     Named { key: ProcessKey, name: String },
     HerdrStatus(std::collections::HashMap<i32, u8>),
     Activity { active: bool },
+    Focus(Focus),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Focus {
+    None,
+    Local(ProcessKey),
+    Remote(crate::federation::RemoteKey),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

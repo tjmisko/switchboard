@@ -444,7 +444,7 @@ fn ingest(board: Switchboard) -> Ingest {
     let (views, live) = tokio::sync::watch::channel(Default::default());
     let (queries, query_inbox) = tokio::sync::mpsc::channel(1);
     let (history, written) = std::sync::mpsc::channel();
-    let task = tokio::spawn(switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), history));
+    let task = tokio::spawn(switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), history, Default::default()));
     Ingest { events, queries, live, written, task }
 }
 
@@ -622,7 +622,7 @@ fn should_hand_back_the_live_journal_at_startup_when_the_writer_starts() {
     sender.send(Record::Journal(running.entries)).unwrap();
     drop(sender);
     writer.join().unwrap();
-    let (sender, journal, writer) = history::start(path, Duration::from_millis(10)).unwrap();
+    let (sender, journal, writer) = history::start(path, Duration::from_millis(10), Default::default()).unwrap();
     let events = journal.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(events.len(), 2);
     drop(sender);

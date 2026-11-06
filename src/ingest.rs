@@ -1,6 +1,6 @@
 use crate::{
     events::{Event, EventKind},
-    history::Record,
+    history::{Flushed, Record},
     journal,
     live::LiveView,
     process,
@@ -23,6 +23,7 @@ pub async fn run(
     mut queries: mpsc::Receiver<Query>,
     rescan: Arc<tokio::sync::Notify>,
     history: std::sync::mpsc::Sender<Record>,
+    flushed: Flushed,
 ) -> io::Result<()> {
     let mut persisted = true;
     let mut reconciliation = Vec::new();
@@ -32,7 +33,7 @@ pub async fn run(
             reconciliation.push(Event::now(EventKind::ProcessDeath(key)));
         }
     }
-    apply(&mut board, reconciliation, &history, &rescan, &mut persisted);
+    apply(&mut board, reconciliation, &history, &rescan, &mut persisted, &flushed);
     let mut version = 1;
     let mut generated_at = chrono::Utc::now().timestamp_millis();
     views.send_replace(Arc::new(LiveView::new(
@@ -45,7 +46,7 @@ pub async fn run(
             event = rx.recv() => match event { Some(event) => event, None => return Ok(()) },
             Some(query) = queries.recv() => {
                 let agents = board.agents().filter(|a| a.observed_at < query.window.end && a.ended_at.is_none_or(|end| end > query.window.start)).cloned().collect();
-                let _ = query.reply.send(crate::view::History { version, generated_at, agents, usage: Vec::new(), activity: board.activity().to_vec() });
+                let _ = query.reply.send(crate::view::History { version, generated_at, agents, usage: Vec::new(), activity: board.activity_around(query.window.start, query.window.end), focus: board.focus_around(query.window.start, query.window.end) });
                 continue;
             }
         };
@@ -103,7 +104,7 @@ pub async fn run(
                 tokio::task::yield_now().await;
                 continue;
             }
-            let (dirty, at) = apply(&mut board, batch, &history, &rescan, &mut persisted);
+            let (dirty, at) = apply(&mut board, batch, &history, &rescan, &mut persisted, &flushed);
             if dirty {
                 version += 1;
                 generated_at = at;
@@ -128,6 +129,7 @@ fn apply(
     history: &std::sync::mpsc::Sender<Record>,
     rescan: &tokio::sync::Notify,
     persisted: &mut bool,
+    flushed: &Flushed,
 ) -> (bool, i64) {
     let mut dirty = false;
     let mut at = 0;
@@ -160,5 +162,6 @@ fn apply(
     if *persisted {
         board.prune(chrono::Utc::now().timestamp_millis() - ENDED_GRACE_MS);
     }
+    board.trim_flushed(flushed.activity_at(), flushed.focus_at());
     (dirty, at)
 }

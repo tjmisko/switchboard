@@ -1,6 +1,6 @@
 use crate::{
     children::Closed,
-    events::{Event, Usage},
+    events::{Event, Focus, Usage},
     journal,
     process::ProcessKey,
     stored::{AgentRow, ClosedAttention, RunRow, Settled, Stored},
@@ -10,7 +10,11 @@ use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
+    sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
+    },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -21,6 +25,31 @@ pub enum Record {
     Settled(Settled),
     Journal(Vec<journal::Entry>),
     Import(PathBuf),
+}
+
+#[derive(Clone)]
+pub struct Flushed {
+    pub activity: Arc<AtomicI64>,
+    pub focus: Arc<AtomicI64>,
+}
+
+impl Default for Flushed {
+    fn default() -> Self {
+        Self {
+            activity: Arc::new(AtomicI64::new(i64::MIN)),
+            focus: Arc::new(AtomicI64::new(i64::MIN)),
+        }
+    }
+}
+
+impl Flushed {
+    pub fn activity_at(&self) -> i64 {
+        self.activity.load(Ordering::Acquire)
+    }
+
+    pub fn focus_at(&self) -> i64 {
+        self.focus.load(Ordering::Acquire)
+    }
 }
 
 const RETRY_CAP: Duration = Duration::from_secs(60);
@@ -109,6 +138,17 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             active INTEGER NOT NULL,
             UNIQUE (at, active)
         );
+        CREATE TABLE IF NOT EXISTS focus_edges (
+            at INTEGER NOT NULL,
+            target INTEGER NOT NULL,
+            pid INTEGER NOT NULL DEFAULT 0,
+            starttime INTEGER NOT NULL DEFAULT 0,
+            boot BLOB NOT NULL DEFAULT x'',
+            host TEXT NOT NULL DEFAULT '',
+            remote_boot TEXT NOT NULL DEFAULT '',
+            UNIQUE (at, target, pid, starttime, boot, host, remote_boot)
+        );
+        CREATE INDEX IF NOT EXISTS focus_edges_at ON focus_edges (at);
         CREATE TABLE IF NOT EXISTS events (
             seq INTEGER PRIMARY KEY AUTOINCREMENT,
             at INTEGER NOT NULL,
@@ -257,6 +297,47 @@ fn boot_from(blob: Vec<u8>) -> u128 {
     u128::from_le_bytes(blob.try_into().unwrap_or([0; 16]))
 }
 
+fn focus_columns(target: &Focus) -> (i64, i64, i64, Vec<u8>, String, String) {
+    match target {
+        Focus::None => (0, 0, 0, Vec::new(), String::new(), String::new()),
+        Focus::Local(key) => (
+            1,
+            key.pid.into(),
+            sql_count(key.starttime),
+            boot_blob(*key),
+            String::new(),
+            String::new(),
+        ),
+        Focus::Remote(key) => (
+            2,
+            key.pid,
+            sql_count(key.starttime),
+            Vec::new(),
+            key.host.clone(),
+            key.boot.clone(),
+        ),
+    }
+}
+
+fn focus_from(row: &rusqlite::Row) -> rusqlite::Result<(i64, Focus)> {
+    let at = row.get(0)?;
+    let target = match row.get::<_, i64>(1)? {
+        1 => Focus::Local(ProcessKey {
+            pid: row.get(2)?,
+            starttime: row.get::<_, i64>(3)?.max(0) as u64,
+            boot: boot_from(row.get(4)?),
+        }),
+        2 => Focus::Remote(crate::federation::RemoteKey {
+            pid: row.get(2)?,
+            starttime: row.get::<_, i64>(3)?.max(0) as u64,
+            host: row.get(5)?,
+            boot: row.get(6)?,
+        }),
+        _ => Focus::None,
+    };
+    Ok((at, target))
+}
+
 pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Result<()> {
     if settled.is_empty() {
         return Ok(());
@@ -336,6 +417,14 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
             tx.prepare_cached("INSERT OR IGNORE INTO activity_edges (at, active) VALUES (?1, ?2)")?;
         for (at, active) in &settled.activity {
             edge.execute(params![at, active])?;
+        }
+        let mut focus = tx.prepare_cached(
+            "INSERT OR IGNORE INTO focus_edges (at, target, pid, starttime, boot, host, remote_boot)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?;
+        for (at, target) in &settled.focus {
+            let (kind, pid, starttime, boot, host, remote_boot) = focus_columns(target);
+            focus.execute(params![at, kind, pid, starttime, boot, host, remote_boot])?;
         }
     }
     tx.commit()
@@ -426,12 +515,33 @@ pub fn read_stored(
         .query_map(params![window_end], edge)?
         .collect::<rusqlite::Result<_>>()?;
     activity.extend(after);
+    let mut focus: Vec<(i64, Focus)> = conn
+        .prepare_cached(
+            "SELECT at, target, pid, starttime, boot, host, remote_boot FROM focus_edges WHERE at < ?1 ORDER BY at DESC, rowid DESC LIMIT 1",
+        )?
+        .query_map(params![window_start], focus_from)?
+        .collect::<rusqlite::Result<_>>()?;
+    let inside: Vec<(i64, Focus)> = conn
+        .prepare_cached(
+            "SELECT at, target, pid, starttime, boot, host, remote_boot FROM focus_edges WHERE at >= ?1 AND at < ?2 ORDER BY at, rowid",
+        )?
+        .query_map(params![window_start, window_end], focus_from)?
+        .collect::<rusqlite::Result<_>>()?;
+    focus.extend(inside);
+    let after: Vec<(i64, Focus)> = conn
+        .prepare_cached(
+            "SELECT at, target, pid, starttime, boot, host, remote_boot FROM focus_edges WHERE at >= ?1 ORDER BY at, rowid LIMIT 1",
+        )?
+        .query_map(params![window_end], focus_from)?
+        .collect::<rusqlite::Result<_>>()?;
+    focus.extend(after);
     Ok(Stored {
         agents,
         runs,
         children: read(conn, window_start, window_end)?,
         attention,
         activity,
+        focus,
     })
 }
 
@@ -447,6 +557,10 @@ pub fn read_stored_file(path: &Path, window_start: i64, window_end: i64) -> Stor
             return Stored::default();
         }
     };
+    if let Err(error) = conn.busy_timeout(Duration::from_millis(250)) {
+        eprintln!("switchboard: history unreadable: {error}");
+        return Stored::default();
+    }
     read_stored(&conn, window_start, window_end).unwrap_or_else(|error| {
         eprintln!("switchboard: history unreadable: {error}");
         Stored::default()
@@ -605,18 +719,18 @@ pub fn spawn(path: PathBuf, retry: Duration) -> io::Result<(Sender<Record>, Join
     let (sender, receiver) = mpsc::channel();
     let thread = std::thread::Builder::new()
         .name("switchboard-history".into())
-        .spawn(move || run(&path, receiver, retry, None))?;
+        .spawn(move || run(&path, receiver, retry, None, &Flushed::default()))?;
     Ok((sender, thread))
 }
 
 pub type Started = (Sender<Record>, Receiver<Vec<Event>>, JoinHandle<()>);
 
-pub fn start(path: PathBuf, retry: Duration) -> io::Result<Started> {
+pub fn start(path: PathBuf, retry: Duration, flushed: Flushed) -> io::Result<Started> {
     let (sender, receiver) = mpsc::channel();
     let (replay, journal) = mpsc::channel();
     let thread = std::thread::Builder::new()
         .name("switchboard-history".into())
-        .spawn(move || run(&path, receiver, retry, Some(replay)))?;
+        .spawn(move || run(&path, receiver, retry, Some(replay), &flushed))?;
     Ok((sender, journal, thread))
 }
 
@@ -663,6 +777,7 @@ fn run(
     receiver: Receiver<Record>,
     retry: Duration,
     replay: Option<Sender<Vec<Event>>>,
+    flushed: &Flushed,
 ) {
     let mut conn = None;
     // Startup replay is read before the priority drops so navigation comes up fast.
@@ -687,7 +802,7 @@ fn run(
             retain(path, &mut conn);
         }
         if let Some(dir) = imports.pop() {
-            if !import(path, &mut conn, &dir, &receiver, &mut pending, &mut imports) {
+            if !import(path, &mut conn, &dir, &receiver, &mut pending, &mut imports, flushed) {
                 return;
             }
             continue;
@@ -711,14 +826,14 @@ fn run(
                 Ok(record) => take(record, &mut pending, &mut imports),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
-                    if let Err(error) = flush(path, &mut conn, &mut pending) {
+                    if let Err(error) = flush(path, &mut conn, &mut pending, flushed) {
                         eprintln!("switchboard: child history lost at shutdown: {error}");
                     }
                     return;
                 }
             }
         }
-        match flush(path, &mut conn, &mut pending) {
+        match flush(path, &mut conn, &mut pending, flushed) {
             Ok(()) => {
                 delay = retry;
                 continue;
@@ -736,7 +851,7 @@ fn run(
                 Ok(record) => take(record, &mut pending, &mut imports),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
-                    if let Err(error) = flush(path, &mut conn, &mut pending) {
+                    if let Err(error) = flush(path, &mut conn, &mut pending, flushed) {
                         eprintln!("switchboard: child history lost at shutdown: {error}");
                     }
                     return;
@@ -753,6 +868,7 @@ fn import(
     receiver: &Receiver<Record>,
     pending: &mut Pending,
     imports: &mut Vec<PathBuf>,
+    flushed: &Flushed,
 ) -> bool {
     let mut db = match conn.take() {
         Some(db) => db,
@@ -779,7 +895,7 @@ fn import(
                 }
             }
         }
-        if let Err(error) = flush_into(db, pending) {
+        if let Err(error) = flush_into(db, pending, flushed) {
             eprintln!("switchboard: child history write failed: {error}");
         }
         connected
@@ -807,6 +923,7 @@ struct Pending {
     revised: HashMap<(ProcessKey, String), i64>,
     attention: HashMap<(String, String, i64), ClosedAttention>,
     activity: Vec<(i64, bool)>,
+    focus: Vec<(i64, Focus)>,
     journal: Vec<journal::Entry>,
 }
 
@@ -819,6 +936,7 @@ impl Pending {
             && self.revised.is_empty()
             && self.attention.is_empty()
             && self.activity.is_empty()
+            && self.focus.is_empty()
             && self.journal.is_empty()
     }
 
@@ -857,6 +975,7 @@ impl Pending {
             old.placeholder = row.placeholder;
         }
         self.activity.extend(settled.activity);
+        self.focus.extend(settled.focus);
     }
 
     fn merge_usage(&mut self, at: i64, usage: Usage) {
@@ -892,7 +1011,12 @@ impl Pending {
     }
 }
 
-fn flush(path: &Path, conn: &mut Option<Connection>, pending: &mut Pending) -> rusqlite::Result<()> {
+fn flush(
+    path: &Path,
+    conn: &mut Option<Connection>,
+    pending: &mut Pending,
+    flushed: &Flushed,
+) -> rusqlite::Result<()> {
     if pending.is_empty() {
         return Ok(());
     }
@@ -900,12 +1024,16 @@ fn flush(path: &Path, conn: &mut Option<Connection>, pending: &mut Pending) -> r
         Some(db) => db,
         None => open(path)?,
     };
-    flush_into(&mut db, pending)?;
+    flush_into(&mut db, pending, flushed)?;
     *conn = Some(db);
     Ok(())
 }
 
-fn flush_into(db: &mut Connection, pending: &mut Pending) -> rusqlite::Result<()> {
+fn flush_into(
+    db: &mut Connection,
+    pending: &mut Pending,
+    flushed: &Flushed,
+) -> rusqlite::Result<()> {
     if pending.is_empty() {
         return Ok(());
     }
@@ -926,8 +1054,15 @@ fn flush_into(db: &mut Connection, pending: &mut Pending) -> rusqlite::Result<()
             .collect(),
         attention: pending.attention.values().cloned().collect(),
         activity: pending.activity.clone(),
+        focus: pending.focus.clone(),
     };
     write_settled(db, &settled)?;
+    if let Some(at) = pending.activity.iter().map(|edge| edge.0).max() {
+        flushed.activity.fetch_max(at, Ordering::Release);
+    }
+    if let Some(at) = pending.focus.iter().map(|edge| edge.0).max() {
+        flushed.focus.fetch_max(at, Ordering::Release);
+    }
     *pending = Pending::default();
     Ok(())
 }

@@ -135,6 +135,7 @@ async fn should_not_grow_the_log_or_the_board_when_usage_events_arrive() {
         query_inbox,
         Default::default(),
         history,
+        Default::default(),
     ));
     for i in 0..3 {
         events
@@ -194,6 +195,7 @@ fn draw(board: &Switchboard, window: &Window, path: &Path) -> serde_json::Value 
         agents: board.agents().cloned().collect(),
         usage: history::read_usage_file(path, window.start, window.end),
         activity: Vec::new(),
+        focus: Vec::new(),
     };
     switchboard::view::envelope(history, window)
 }
