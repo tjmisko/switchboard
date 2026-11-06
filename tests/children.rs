@@ -253,6 +253,20 @@ fn should_prefer_memory_when_a_child_is_open_and_also_on_disk() {
 }
 
 #[test]
+fn should_draw_one_bar_when_a_closed_child_is_in_memory_and_on_disk() {
+    let window = day("2026-11-06");
+    let dir = temp("closed-both");
+    let t = window.start;
+    children::append(&dir, &[child("a", t + 1_000, t + 2_000)]).unwrap();
+    let mut board = lane_board(t);
+    observe(&mut board, "a", t + 1_000, t + 2_000, Some(t + 2_000));
+    let data = draw(&board, &window, &dir, t + 6_000);
+    let kids = data["lanes"][0]["children"].as_array().unwrap();
+    assert_eq!(kids.len(), 1);
+    assert_eq!(kids[0]["activity"], serde_json::json!([[1_000, 1_000]]));
+}
+
+#[test]
 fn should_skip_corrupt_and_truncated_lines_when_reading_the_day_file() {
     let window = day("2026-11-06");
     let dir = temp("corrupt");

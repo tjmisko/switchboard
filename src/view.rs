@@ -194,6 +194,14 @@ pub fn envelope_with(history: History, window: &Window, finished: &[Closed]) -> 
                 agent_detail.insert(id.clone(), json!({"name": child.label}));
             }
             for record in finished.iter().filter(|record| record.session == id) {
+                let in_memory = spans.activity.iter().any(|s| {
+                    s.writer == record.id
+                        && s.start < record.end
+                        && s.end.is_none_or(|end| end > record.start)
+                });
+                if in_memory {
+                    continue;
+                }
                 let bar = json!([
                     record.start.max(window.start) - window.start,
                     record.end.min(window.end) - record.start.max(window.start)
