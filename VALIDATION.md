@@ -13,10 +13,27 @@ No focus failures. Eight concurrent cycle commands then preserved the expected
 order during a burst of 1,216 hook datagrams. Maximum observed command queue
 depth was six. Receipt-to-dispatch p95 was 389.3 ms for that queued burst.
 
-The initial 16 ms dispatch target is not met. CLI subprocesses and synchronous
-verification occupy the navigation owner while later commands wait. The first
-implementation preserves every accepted step. Direct IPC or a measured change
-to verification/coalescing policy is follow-up performance work.
+The initial 16 ms dispatch target was not met on 2026-11-05. CLI subprocesses
+and synchronous verification occupied the navigation owner while later commands
+waited. Hyprland now uses its request socket directly, replies at dispatch, and
+confirms focus from the compositor event. Pane activation and window focus run
+concurrently, and dispatch runs off the command loop in command order.
+
+Measured on 2026-11-06 with a scratch daemon of the merged build, 12 commands
+and an 8-command burst, at load average 8. Dispatch was not yet off the command
+loop in this run.
+
+| | 2026-11-05 (old path) | 2026-11-06 (merged build) |
+|---|---:|---:|
+| Client start to compositor focus event, p50 | 9.2 ms | 1.4 ms |
+| Client start to reply, p50 | 25-75 ms | 15.6 ms |
+| Received to dispatch, p50 | 14-16 ms | 14.4 ms (pane activation, concurrent) |
+| Burst of 8, dispatch p95 | 389 ms | 121 ms |
+| Failures / superseded / missed events | 0 | 0 / 0 / 0 |
+
+The live bar path after cutover was not measured cleanly. The machine was at
+load 43 with swap full, `wezterm cli` took up to 570 ms per call, and
+`activate-pane` hit its 750 ms timeout.
 
 The desktop check exposed duplicate window IDs across separate WezTerm GUI
 processes. Navigation now queries and activates each GUI through its own socket,

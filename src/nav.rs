@@ -518,6 +518,17 @@ impl Confirmations {
     }
 }
 
+type Work = std::pin::Pin<Box<dyn std::future::Future<Output = io::Result<u128>> + Send>>;
+
+struct Done {
+    reply: oneshot::Sender<String>,
+    result: io::Result<u128>,
+    address: Option<String>,
+    pid: i64,
+    local: Option<ProcessKey>,
+    received: Instant,
+}
+
 struct Request {
     text: String,
     reply: oneshot::Sender<String>,
@@ -689,9 +700,12 @@ pub async fn serve(
     let mut selected_remote: Option<RemoteKey> = None;
     let mut confirmations = Confirmations::default();
     let mut max_queue = 0;
+    let mut in_flight = 0usize;
     let mut stale_route = 0u64;
     let mut attention_only = false;
     let mut last_completed = Instant::now();
+    let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Done>();
+    let mut last_gate: Option<oneshot::Receiver<()>> = None;
     loop {
         let confirm_by = confirmations.deadline().unwrap_or_else(Instant::now);
         tokio::select! {
@@ -702,7 +716,7 @@ pub async fn serve(
             },
             Ok(()) = maps_rx.changed() => {
                 map = maps_rx.borrow_and_update().clone();
-                if map.sampled > last_completed {
+                if in_flight == 0 && map.sampled > last_completed {
                     selected = map.focused.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
                     focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
                     selected_remote = match selected {
@@ -725,9 +739,13 @@ pub async fn serve(
                 next.focused = tty;
                 map = Arc::new(next);
                 maps_tx.send_replace(map.clone());
-                selected = tty.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
+                let observed = tty.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
                 last_completed = Instant::now();
-                focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
+                focused.send_if_modified(|old| { let changed = *old != observed; *old = observed; changed });
+                if in_flight > 0 {
+                    continue;
+                }
+                selected = observed;
                 selected_remote = match selected {
                     Some(_) => None,
                     None => tty
@@ -737,7 +755,6 @@ pub async fn serve(
             },
             Some(req) = rx.recv() => {
                 let view = views.borrow_and_update().clone();
-                max_queue = max_queue.max(rx.len());
                 if req.text == "metrics" {
                     let received = crate::collector::RECEIVED.load(std::sync::atomic::Ordering::Relaxed);
                     let dropped = crate::collector::DROPPED.load(std::sync::atomic::Ordering::Relaxed);
@@ -762,10 +779,16 @@ pub async fn serve(
                             _ => None,
                         };
                         if let Some(next) = next {
-                            selected = next;
                             last_completed = Instant::now();
-                            focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
+                            focused.send_if_modified(|old| { let changed = *old != next; *old = next; changed });
+                            if in_flight == 0 {
+                                selected = next;
+                            }
                         }
+                    }
+                    if in_flight > 0 {
+                        let _ = req.reply.send("ok\n".into());
+                        continue;
                     }
                     let bound = remote_bound(&link, (state.gui, state.window, state.pane));
                     if state.focused {
@@ -781,16 +804,20 @@ pub async fn serve(
                         let _ = req.reply.send("error: usage: pane-bind VALUE GUI WINDOW PANE\n".into());
                         continue;
                     };
-                    let (reply, answer) = oneshot::channel();
-                    let sent = link.hub.try_send(Msg::Bind { value, pane, reply }).is_ok();
-                    let result = match sent {
-                        true => tokio::time::timeout(Duration::from_secs(2), answer).await.ok().and_then(Result::ok),
-                        false => None,
-                    };
-                    let _ = req.reply.send(match result {
-                        Some(Ok(())) => "ok\n".into(),
-                        Some(Err(e)) => format!("error: {e}\n"),
-                        None => "error: federation unavailable\n".into(),
+                    let hub = link.hub.clone();
+                    let client = req.reply;
+                    tokio::spawn(async move {
+                        let (reply, answer) = oneshot::channel();
+                        let sent = hub.try_send(Msg::Bind { value, pane, reply }).is_ok();
+                        let result = match sent {
+                            true => tokio::time::timeout(Duration::from_secs(2), answer).await.ok().and_then(Result::ok),
+                            false => None,
+                        };
+                        let _ = client.send(match result {
+                            Some(Ok(())) => "ok\n".into(),
+                            Some(Err(e)) => format!("error: {e}\n"),
+                            None => "error: federation unavailable\n".into(),
+                        });
                     });
                     continue;
                 }
@@ -832,20 +859,23 @@ pub async fn serve(
                     let _ = req.reply.send("error: target unavailable or unknown command\n".into()); continue;
                 };
                 let mut address = None;
-                let (result, pid) = match &chosen {
+                let received = req.received;
+                let (work, pid, local): (Work, i64, Option<ProcessKey>) = match &chosen {
                     RowId::Local(key) => {
                         selected = Some(*key);
                         selected_remote = None;
-                        let tty = view.targets.iter().find(|t| t.key == *key).unwrap().tty;
-                        let result = match route_for_command(&map.routes, tty, map.sampled, Instant::now()) {
+                        let key = *key;
+                        let tty = view.targets.iter().find(|t| t.key == key).unwrap().tty;
+                        let work: Work = match route_for_command(&map.routes, tty, map.sampled, Instant::now()) {
                             Some((route, stale)) => {
                                 stale_route += u64::from(stale);
                                 address = Some(route.window.address.clone());
-                                focus(*key, tty, route, req.received).await
+                                let route = route.clone();
+                                Box::pin(async move { focus(key, tty, &route, received).await })
                             }
-                            None => Err(io::Error::other("terminal/window route unavailable")),
+                            None => Box::pin(async { Err(io::Error::other("terminal/window route unavailable")) }),
                         };
-                        (result, i64::from(key.pid))
+                        (work, i64::from(key.pid), Some(key))
                     }
                     RowId::Remote(key) => {
                         selected = None;
@@ -854,27 +884,44 @@ pub async fn serve(
                         let route = pane.and_then(|(gui, window, pane)| {
                             let state = PaneState { gui, window, pane, focused: false };
                             route_for_command(&map.routes, pane_tty(&map.routes, &state)?, map.sampled, Instant::now())
-                        }).map(|(route, stale)| { stale_route += u64::from(stale); route });
-                        let result = match (pane, route) {
-                            (None, _) => Err(io::Error::other("remote session is not bound to a local pane")),
-                            (_, None) => Err(io::Error::other("terminal/window route unavailable")),
+                        }).map(|(route, stale)| { stale_route += u64::from(stale); route.clone() });
+                        let work: Work = match (pane, route) {
+                            (None, _) => Box::pin(async { Err(io::Error::other("remote session is not bound to a local pane")) }),
+                            (_, None) => Box::pin(async { Err(io::Error::other("terminal/window route unavailable")) }),
                             (_, Some(route)) => {
                                 address = Some(route.window.address.clone());
-                                dispatch(route, req.received).await
+                                Box::pin(async move { dispatch(&route, received).await })
                             }
                         };
-                        (result, key.pid)
+                        (work, key.pid, None)
                     }
                 };
+                let (release, queued) = oneshot::channel::<()>();
+                let wait = last_gate.replace(queued);
+                let done = done_tx.clone();
+                let reply = req.reply;
+                in_flight += 1;
+                max_queue = max_queue.max(in_flight);
+                tokio::spawn(async move {
+                    if let Some(wait) = wait {
+                        let _ = wait.await;
+                    }
+                    let result = work.await;
+                    let _ = done.send(Done { reply, result, address, pid, local, received });
+                    let _ = release.send(());
+                });
+            },
+            Some(done) = done_rx.recv() => {
+                in_flight -= 1;
                 last_completed = Instant::now();
-                let _ = req.reply.send(match result {
+                let Done { reply, result, address, pid, local, received } = done;
+                let _ = reply.send(match result {
                     Ok(dispatch_us) => {
-                        let now_focused = match &chosen { RowId::Local(key) => Some(*key), RowId::Remote(_) => None };
-                        focused.send_if_modified(|old| { let changed = *old != now_focused; *old = now_focused; changed });
+                        focused.send_if_modified(|old| { let changed = *old != local; *old = local; changed });
                         match address {
                             Some(address) if Wm::detect().reports_focus() => {
                                 let active = active_rx.borrow().clone();
-                                confirmations.begin(Pending::new(address, pid, dispatch_us, req.received), active.as_deref(), Instant::now());
+                                confirmations.begin(Pending::new(address, pid, dispatch_us, received), active.as_deref(), Instant::now());
                             }
                             _ => confirmations.record(dispatch_us, Some(dispatch_us), pid),
                         }

@@ -28,8 +28,9 @@ target/release/switchboard metrics
 Navigation joins the controlling tty to a WezTerm pane and its Hyprland window.
 The terminal must supply `[sbw:GUI_PID:WINDOW_ID]` in the window title. The
 existing Switchboard WezTerm formatter supplies it. Mappings refresh every two
-seconds; unavailable or stale routes return an error. Commands run serially and
-verify both the active pane and window before replying.
+seconds; unavailable or stale routes return an error. Commands reply at
+dispatch. Dispatch runs off the command loop, in command order, and the
+compositor event confirms focus within 500 ms.
 
 Current Hyprland uses Lua dispatch; older builds use the legacy fallback. See
 the [Hyprland CLI documentation](https://wiki.hypr.land/configuring/core/advanced-configuration/using-hyprctl/).
@@ -140,7 +141,8 @@ being quiet.
 Status projections are maintained per agent. Updates currently reproject that
 agent's spans; incremental updates to settled regions remain follow-up work.
 
-Inferred child activity expires after two minutes without artifact activity.
+Inferred child activity expires after two minutes without artifact activity,
+except that a child with an open tool call stays live for up to 30 minutes.
 Unobserved attention placeholders have the same cap. Flat children are limited
 to 128 per session; live publication contains at most 256 roots and reports an
 `omitted` count. Text fields are bounded. Artifact files over 64 MiB are skipped;
