@@ -423,3 +423,66 @@ fn should_reorder_when_a_window_moves_workspace() {
         .collect();
     assert_eq!(pids, [20, 10]);
 }
+
+fn bound_board() -> (Switchboard, ProcessKey) {
+    let mut board = Switchboard::new();
+    let key = ProcessKey {
+        pid: 42,
+        starttime: 1,
+        boot: 1,
+    };
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(process(42, 1)),
+    });
+    let mut h = hook("", Action::RunStart, None);
+    h.key = Some(key);
+    board.apply(Event {
+        at: 10,
+        kind: EventKind::Hook(h),
+    });
+    (board, key)
+}
+
+#[test]
+fn should_rotate_the_session_when_a_prompt_arrives_under_a_new_id_after_the_bound_time() {
+    let (mut board, key) = bound_board();
+    let mut h = hook("", Action::RunStart, None);
+    h.key = Some(key);
+    h.session = "new".into();
+    assert!(board.apply(Event {
+        at: 20,
+        kind: EventKind::Hook(h)
+    }));
+    let a = board.agents().next().unwrap();
+    assert_eq!(a.session.as_deref(), Some("new"));
+    assert_eq!(a.previous[0].1.activity[0].end, Some(20));
+}
+
+#[test]
+fn should_ignore_a_prompt_under_an_id_older_than_the_binding() {
+    let (mut board, key) = bound_board();
+    let mut h = hook("", Action::RunStart, None);
+    h.key = Some(key);
+    h.session = "old".into();
+    assert!(!board.apply(Event {
+        at: 5,
+        kind: EventKind::Hook(h)
+    }));
+    let a = board.agents().next().unwrap();
+    assert_eq!(a.session.as_deref(), Some("session"));
+}
+
+#[test]
+fn should_still_reject_a_tool_event_under_a_foreign_id() {
+    let (mut board, key) = bound_board();
+    let mut h = tool("", Action::ToolStart, Some("c1"), "Bash");
+    h.key = Some(key);
+    h.session = "new".into();
+    assert!(!board.apply(Event {
+        at: 20,
+        kind: EventKind::Hook(h)
+    }));
+    let a = board.agents().next().unwrap();
+    assert_eq!(a.session.as_deref(), Some("session"));
+}
