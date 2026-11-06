@@ -45,7 +45,7 @@ pub async fn run(
             event = rx.recv() => match event { Some(event) => event, None => return Ok(()) },
             Some(query) = queries.recv() => {
                 let agents = board.agents().filter(|a| a.observed_at < query.window.end && a.ended_at.is_none_or(|end| end > query.window.start)).cloned().collect();
-                let _ = query.reply.send(crate::view::History { version, generated_at, agents, usage: Vec::new(), activity: board.activity().to_vec() });
+                let _ = query.reply.send(crate::view::History { version, generated_at, agents, usage: Vec::new(), activity: board.activity().to_vec(), focus: board.focus().to_vec() });
                 continue;
             }
         };

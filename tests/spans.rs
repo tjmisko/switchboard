@@ -151,6 +151,7 @@ fn history_of(agents: Vec<Agent>, activity: Vec<(i64, bool)>, generated_at: i64)
         agents,
         usage: Vec::new(),
         activity,
+        focus: Vec::new(),
     }
 }
 

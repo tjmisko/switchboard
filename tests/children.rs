@@ -167,6 +167,7 @@ fn history(board: &Switchboard, generated_at: i64) -> switchboard::view::History
         agents: board.agents().cloned().collect(),
         usage: Vec::new(),
         activity: Vec::new(),
+        focus: Vec::new(),
     }
 }
 

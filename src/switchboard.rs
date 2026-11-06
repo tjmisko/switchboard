@@ -1,10 +1,11 @@
 use crate::agents::Agent;
-use crate::events::{Action, Event, EventKind};
+use crate::events::{Action, Event, EventKind, Focus};
 use crate::process::ProcessKey;
 use crate::stored::{AgentRow, ClosedAttention, RunRow, Settled};
 use std::collections::{HashMap, HashSet};
 
 const ACTIVITY_EDGES: usize = 100_000;
+const FOCUS_EDGES: usize = 100_000;
 
 #[derive(Default)]
 pub struct Switchboard {
@@ -16,6 +17,9 @@ pub struct Switchboard {
     herdr: HashMap<i32, u8>,
     activity: Vec<(i64, bool)>,
     activity_new: Vec<(i64, bool)>,
+    focus: Vec<(i64, Focus)>,
+    focus_new: Vec<(i64, Focus)>,
+    focus_seen: i64,
     dirty: HashSet<ProcessKey>,
     deferred: bool,
 }
@@ -36,7 +40,8 @@ impl Switchboard {
             EventKind::Usage(_)
             | EventKind::Placement(_)
             | EventKind::HerdrStatus(_)
-            | EventKind::Activity { .. } => None,
+            | EventKind::Activity { .. }
+            | EventKind::Focus(_) => None,
         };
         let at = event.at;
         let mut changed = self.apply_inner(event);
@@ -299,6 +304,23 @@ impl Switchboard {
                 self.activity_new.push((event.at, active));
                 true
             }
+            EventKind::Focus(target) => {
+                if self
+                    .focus
+                    .last()
+                    .is_some_and(|(_, last)| *last == target || event.at < self.focus_seen)
+                {
+                    return false;
+                }
+                if self.focus.len() >= FOCUS_EDGES {
+                    self.focus.remove(0);
+                }
+                let at = self.focus.last().map_or(event.at, |(last, _)| event.at.max(last + 1));
+                self.focus_seen = event.at;
+                self.focus.push((at, target.clone()));
+                self.focus_new.push((at, target));
+                true
+            }
             EventKind::Usage(_) => false,
         }
     }
@@ -309,6 +331,10 @@ impl Switchboard {
 
     pub fn activity(&self) -> &[(i64, bool)] {
         &self.activity
+    }
+
+    pub fn focus(&self) -> &[(i64, Focus)] {
+        &self.focus
     }
 
     pub fn place(&self, tty: i32) -> Option<crate::events::Place> {
@@ -376,6 +402,7 @@ impl Switchboard {
             });
         }
         out.activity = std::mem::take(&mut self.activity_new);
+        out.focus = std::mem::take(&mut self.focus_new);
         out
     }
 

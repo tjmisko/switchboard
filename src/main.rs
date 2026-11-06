@@ -1,6 +1,6 @@
 use switchboard::{
     backfill, collector, config, federation,
-    events::{Event, EventKind},
+    events::{Event, EventKind, Focus},
     feed, ingest,
     live::LiveView,
     nav, process, scan,
@@ -193,10 +193,13 @@ async fn spawn_readers(
     link: switchboard::remote::Link,
 ) -> io::Result<()> {
     let (focused, focus) = watch::channel(None);
+    let (focus_edge, edges) = watch::channel(Focus::None);
+    tokio::spawn(record_focus(edges, events.downgrade()));
     tokio::spawn(nav::serve(
         commands,
         live.clone(),
         focused,
+        focus_edge,
         events.downgrade(),
         queries.clone(),
         link.clone(),
@@ -213,6 +216,22 @@ async fn spawn_readers(
     }
     tokio::spawn(utils::render(live.clone(), RENDER_TICK));
     Ok(())
+}
+
+async fn record_focus(mut edges: watch::Receiver<Focus>, events: mpsc::WeakSender<Event>) {
+    loop {
+        let target = edges.borrow_and_update().clone();
+        let Some(events) = events.upgrade() else {
+            return;
+        };
+        if events.send(Event::now(EventKind::Focus(target))).await.is_err() {
+            return;
+        }
+        drop(events);
+        if edges.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 async fn shutdown_signal() {

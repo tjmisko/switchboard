@@ -118,7 +118,7 @@ fn should_migrate_an_older_database_when_the_usage_table_is_missing() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
 }
 
 #[tokio::test]
@@ -194,6 +194,7 @@ fn draw(board: &Switchboard, window: &Window, path: &Path) -> serde_json::Value 
         agents: board.agents().cloned().collect(),
         usage: history::read_usage_file(path, window.start, window.end),
         activity: Vec::new(),
+        focus: Vec::new(),
     };
     switchboard::view::envelope(history, window)
 }

@@ -1,6 +1,6 @@
 use crate::{
     children::Closed,
-    events::{Event, Usage},
+    events::{Event, Focus, Usage},
     journal,
     process::ProcessKey,
     stored::{AgentRow, ClosedAttention, RunRow, Settled, Stored},
@@ -108,6 +108,17 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             active INTEGER NOT NULL,
             UNIQUE (at, active)
         );
+        CREATE TABLE IF NOT EXISTS focus_edges (
+            at INTEGER NOT NULL,
+            target INTEGER NOT NULL,
+            pid INTEGER NOT NULL DEFAULT 0,
+            starttime INTEGER NOT NULL DEFAULT 0,
+            boot BLOB NOT NULL DEFAULT x'',
+            host TEXT NOT NULL DEFAULT '',
+            remote_boot TEXT NOT NULL DEFAULT '',
+            UNIQUE (at, target, pid, starttime, boot, host, remote_boot)
+        );
+        CREATE INDEX IF NOT EXISTS focus_edges_at ON focus_edges (at);
         CREATE TABLE IF NOT EXISTS events (
             seq INTEGER PRIMARY KEY AUTOINCREMENT,
             at INTEGER NOT NULL,
@@ -127,7 +138,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             since INTEGER NOT NULL,
             PRIMARY KEY (victim, taker)
         );
-        PRAGMA user_version = 5;",
+        PRAGMA user_version = 6;",
     )?;
     Ok(conn)
 }
@@ -217,6 +228,47 @@ fn boot_from(blob: Vec<u8>) -> u128 {
     u128::from_le_bytes(blob.try_into().unwrap_or([0; 16]))
 }
 
+fn focus_columns(target: &Focus) -> (i64, i64, i64, Vec<u8>, String, String) {
+    match target {
+        Focus::None => (0, 0, 0, Vec::new(), String::new(), String::new()),
+        Focus::Local(key) => (
+            1,
+            key.pid.into(),
+            sql_count(key.starttime),
+            boot_blob(*key),
+            String::new(),
+            String::new(),
+        ),
+        Focus::Remote(key) => (
+            2,
+            key.pid,
+            sql_count(key.starttime),
+            Vec::new(),
+            key.host.clone(),
+            key.boot.clone(),
+        ),
+    }
+}
+
+fn focus_from(row: &rusqlite::Row) -> rusqlite::Result<(i64, Focus)> {
+    let at = row.get(0)?;
+    let target = match row.get::<_, i64>(1)? {
+        1 => Focus::Local(ProcessKey {
+            pid: row.get(2)?,
+            starttime: row.get::<_, i64>(3)?.max(0) as u64,
+            boot: boot_from(row.get(4)?),
+        }),
+        2 => Focus::Remote(crate::federation::RemoteKey {
+            pid: row.get(2)?,
+            starttime: row.get::<_, i64>(3)?.max(0) as u64,
+            host: row.get(5)?,
+            boot: row.get(6)?,
+        }),
+        _ => Focus::None,
+    };
+    Ok((at, target))
+}
+
 pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Result<()> {
     if settled.is_empty() {
         return Ok(());
@@ -296,6 +348,14 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
             tx.prepare_cached("INSERT OR IGNORE INTO activity_edges (at, active) VALUES (?1, ?2)")?;
         for (at, active) in &settled.activity {
             edge.execute(params![at, active])?;
+        }
+        let mut focus = tx.prepare_cached(
+            "INSERT OR IGNORE INTO focus_edges (at, target, pid, starttime, boot, host, remote_boot)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?;
+        for (at, target) in &settled.focus {
+            let (kind, pid, starttime, boot, host, remote_boot) = focus_columns(target);
+            focus.execute(params![at, kind, pid, starttime, boot, host, remote_boot])?;
         }
     }
     tx.commit()
@@ -386,12 +446,33 @@ pub fn read_stored(
         .query_map(params![window_end], edge)?
         .collect::<rusqlite::Result<_>>()?;
     activity.extend(after);
+    let mut focus: Vec<(i64, Focus)> = conn
+        .prepare_cached(
+            "SELECT at, target, pid, starttime, boot, host, remote_boot FROM focus_edges WHERE at < ?1 ORDER BY at DESC, rowid DESC LIMIT 1",
+        )?
+        .query_map(params![window_start], focus_from)?
+        .collect::<rusqlite::Result<_>>()?;
+    let inside: Vec<(i64, Focus)> = conn
+        .prepare_cached(
+            "SELECT at, target, pid, starttime, boot, host, remote_boot FROM focus_edges WHERE at >= ?1 AND at < ?2 ORDER BY at, rowid",
+        )?
+        .query_map(params![window_start, window_end], focus_from)?
+        .collect::<rusqlite::Result<_>>()?;
+    focus.extend(inside);
+    let after: Vec<(i64, Focus)> = conn
+        .prepare_cached(
+            "SELECT at, target, pid, starttime, boot, host, remote_boot FROM focus_edges WHERE at >= ?1 ORDER BY at, rowid LIMIT 1",
+        )?
+        .query_map(params![window_end], focus_from)?
+        .collect::<rusqlite::Result<_>>()?;
+    focus.extend(after);
     Ok(Stored {
         agents,
         runs,
         children: read(conn, window_start, window_end)?,
         attention,
         activity,
+        focus,
     })
 }
 
@@ -765,6 +846,7 @@ struct Pending {
     revised: HashMap<(ProcessKey, String), i64>,
     attention: HashMap<(String, String, i64), ClosedAttention>,
     activity: Vec<(i64, bool)>,
+    focus: Vec<(i64, Focus)>,
     journal: Vec<journal::Entry>,
 }
 
@@ -777,6 +859,7 @@ impl Pending {
             && self.revised.is_empty()
             && self.attention.is_empty()
             && self.activity.is_empty()
+            && self.focus.is_empty()
             && self.journal.is_empty()
     }
 
@@ -815,6 +898,7 @@ impl Pending {
             old.placeholder = row.placeholder;
         }
         self.activity.extend(settled.activity);
+        self.focus.extend(settled.focus);
     }
 
     fn merge_usage(&mut self, at: i64, usage: Usage) {
@@ -882,6 +966,7 @@ fn flush_into(db: &mut Connection, pending: &mut Pending) -> rusqlite::Result<()
             .collect(),
         attention: pending.attention.values().cloned().collect(),
         activity: pending.activity.clone(),
+        focus: pending.focus.clone(),
     };
     write_settled(db, &settled)?;
     *pending = Pending::default();

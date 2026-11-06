@@ -160,6 +160,7 @@ fn should_pick_the_live_session_when_a_pid_was_reused() {
         agents: vec![old, live, agent(43, 1, 0)],
         usage: Vec::new(),
         activity: Vec::new(),
+        focus: Vec::new(),
     };
     assert_eq!(explain::pick(&history, 42).unwrap().process.starttime, 2);
     assert!(explain::pick(&history, 99).is_none());
@@ -176,6 +177,7 @@ async fn store(history: Option<History>) -> tokio::sync::mpsc::Sender<Query> {
                     agents: history.agents.clone(),
                     usage: Vec::new(),
                     activity: Vec::new(),
+                    focus: Vec::new(),
                 });
             }
         }
@@ -191,6 +193,7 @@ async fn should_answer_through_the_store_when_the_pid_exists() {
         agents: vec![agent(42, 1, 0)],
         usage: Vec::new(),
         activity: Vec::new(),
+        focus: Vec::new(),
     };
     let tx = store(Some(history)).await;
     assert!(explain::run(&tx, "42").await.starts_with("pid 42 "));
