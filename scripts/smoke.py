@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory(prefix="switchboard-smoke-") as tmp:
         assert duplicate.returncode != 0 and b"already running" in duplicate.stderr
         other_env = dict(env, SWITCHBOARD_RUNTIME_DIR=tmp + "/other-run")
         duplicate_state = subprocess.run([str(DAEMON)], env=other_env, capture_output=True, timeout=5)
-        assert duplicate_state.returncode != 0 and b"already in use" in duplicate_state.stderr
+        assert duplicate_state.returncode != 0 and b"is locked" in duplicate_state.stderr
         assert row()["status"] == 0
         for event, status in [("SessionStart", 0), ("RunStart", 1), ("PreToolUse", 3), ("PostToolUse", 1), ("RunEnd", 2)]:
             os.write(fd, (event + "\n").encode())
