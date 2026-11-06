@@ -726,3 +726,17 @@ fn should_stop_counting_child_as_running_when_it_goes_quiet() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(counts(&board), (0, 1));
 }
+
+#[test]
+fn should_count_each_child_once_when_evicted_children_are_observed_again() {
+    let (dir, mut board) = named_board("count-evicted");
+    let key = board.agents().next().unwrap().process.process_key();
+    for round in 0..3i64 {
+        for i in 0..200i64 {
+            let at = 1_000 + (round * 200 + i) * 200_000;
+            board.apply(child(key, &format!("agent-{i}"), at, Some(at + 1)));
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(counts(&board).1, 200);
+}
