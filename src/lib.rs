@@ -12,6 +12,7 @@ pub mod federation;
 pub mod feed;
 pub mod harness;
 pub mod herdr;
+pub mod history;
 pub mod hook;
 pub mod ingest;
 pub mod limit;

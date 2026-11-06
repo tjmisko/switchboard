@@ -12,6 +12,7 @@ procfs = "0.18.0"
 rustix = { version = "1.1.5", features = ["process", "fs"] }
 tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util", "process", "signal", "io-std"] }
 x11rb = "0.13"
+rusqlite = { version = "0.41.1", features = ["bundled"] }
 
 [dev-dependencies]
 tokio = { version = "1.53.1", features = ["test-util"] }
