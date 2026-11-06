@@ -214,3 +214,26 @@ async fn should_fail_cleanly_when_the_store_is_gone() {
     drop(rx);
     assert_eq!(explain::run(&closed, "1").await, "error: store unavailable\n");
 }
+
+#[test]
+fn should_say_the_idle_came_from_the_pane_title_hint_when_a_hinted_run_end_closed_it() {
+    let mut agent = agent(42, 1, 0);
+    agent.spans.apply(&hook("", Action::RunStart, None), 1000);
+    let mut end = hook("", Action::RunEnd, None);
+    end.hint = true;
+    agent.spans.apply(&end, 2000);
+    let text = explain::report(&agent, 10_000);
+    assert!(text.contains("pane title idle hint"), "{text}");
+}
+
+#[test]
+fn should_drop_the_hint_note_when_the_root_starts_a_new_run() {
+    let mut agent = agent(42, 1, 0);
+    agent.spans.apply(&hook("", Action::RunStart, None), 1000);
+    let mut end = hook("", Action::RunEnd, None);
+    end.hint = true;
+    agent.spans.apply(&end, 2000);
+    agent.spans.apply(&hook("", Action::RunStart, None), 3000);
+    let text = explain::report(&agent, 10_000);
+    assert!(!text.contains("pane title idle hint"), "{text}");
+}

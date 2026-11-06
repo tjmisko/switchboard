@@ -19,6 +19,7 @@ pub struct Spans {
     stopped: HashMap<String, i64>,
     pending: HashMap<String, Vec<(String, String, i64)>>,
     pub idle: bool,
+    pub idle_hint: bool,
     pub idle_since: Option<i64>,
     pub settled: Vec<StatusSpan>,
     pub hot: Vec<StatusSpan>,
@@ -330,6 +331,7 @@ impl Spans {
                     }
                 }
                 if hook.action == Action::RunStart && hook.writer.is_empty() {
+                    self.idle_hint = false;
                     // A new prompt supersedes any root dialog left open by Esc.
                     for span in self
                         .attention
@@ -366,6 +368,7 @@ impl Spans {
                 if hook.writer.is_empty() {
                     changed |= !self.idle;
                     self.idle = true;
+                    self.idle_hint = hook.hint;
                     self.idle_since = Some(self.idle_since.map_or(at, |old| old.min(at)));
                 }
                 if hook.correlation.is_none() {
@@ -407,6 +410,7 @@ impl Spans {
             correlation: None,
             user_input: false,
         });
+        self.idle_hint = false;
         for span in self.limits.iter_mut().filter(|s| s.end.is_none()) {
             span.end = Some(at.max(span.start));
         }
