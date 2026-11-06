@@ -549,6 +549,7 @@ fn working_hook(at: i64, session: &str) -> Event {
             user_input: false,
             label: None,
             tool: None,
+            hint: false,
         }),
     }
 }

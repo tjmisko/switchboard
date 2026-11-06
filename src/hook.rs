@@ -72,6 +72,7 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
             user_input,
             label,
             tool,
+            hint: false,
         }),
     })
 }

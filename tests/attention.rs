@@ -104,6 +104,7 @@ fn prompt_hook(action: Action, correlation: Option<&str>, tool: &str, user_input
         user_input,
         label: None,
         tool: Some(tool.into()),
+        hint: false,
     }
 }
 
@@ -136,6 +137,7 @@ fn root_tool_hook(action: Action, correlation: &str) -> Hook {
 fn root_stop_hook() -> Hook {
     Hook {
         tool: None,
+        hint: false,
         ..prompt_hook(Action::RunEnd, None, "", false)
     }
 }
@@ -209,6 +211,7 @@ fn should_not_reopen_a_run_when_a_tool_less_clear_arrives_after_the_stop() {
     spans.apply(&root_stop_hook(), 100);
     let clear = Hook {
         tool: None,
+        hint: false,
         ..root_tool_hook(Action::AttentionClear, "pi-dialog")
     };
     spans.apply(&clear, 200);

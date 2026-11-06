@@ -134,6 +134,56 @@ pub fn join(panes: &[Pane], windows: &[Window]) -> HashMap<i32, Route> {
     out
 }
 
+pub fn idle_hint(title: &str) -> bool {
+    title.trim().starts_with('✳')
+}
+
+const HINT_AFTER: Duration = Duration::from_secs(15);
+
+#[derive(Default)]
+pub struct IdleHints {
+    idle_since: HashMap<i32, Instant>,
+    sent: HashMap<i32, i64>,
+}
+
+impl IdleHints {
+    pub fn observe(
+        &mut self,
+        tty: i32,
+        idle: bool,
+        status: u8,
+        status_since: i64,
+        now: Instant,
+        now_ms: i64,
+    ) -> bool {
+        if !idle {
+            self.idle_since.remove(&tty);
+            return false;
+        }
+        let since = *self.idle_since.entry(tty).or_insert(now);
+        if status != 1 || now.duration_since(since) < HINT_AFTER {
+            return false;
+        }
+        if now_ms.saturating_sub(status_since) < HINT_AFTER.as_millis() as i64 {
+            return false;
+        }
+        if self.sent.get(&tty) == Some(&status_since) {
+            return false;
+        }
+        self.sent.insert(tty, status_since);
+        true
+    }
+
+    pub fn unsend(&mut self, tty: i32) {
+        self.sent.remove(&tty);
+    }
+
+    pub fn retain(&mut self, live: impl Fn(i32) -> bool) {
+        self.idle_since.retain(|tty, _| live(*tty));
+        self.sent.retain(|tty, _| live(*tty));
+    }
+}
+
 #[derive(Clone)]
 struct Map {
     sampled: Instant,
@@ -535,7 +585,9 @@ pub async fn serve(
     tokio::spawn(crate::wm::watch_layout(changed.clone(), active_tx));
     let hub = link.hub.clone();
     let refresh_tx = maps_tx.clone();
+    let hint_views = views.clone();
     tokio::spawn(async move {
+        let mut hints = IdleHints::default();
         let mut last = None;
         let mut last_panes = None;
         let mut last_herdr = None;
@@ -555,6 +607,46 @@ pub async fn serve(
                 }
             }
             if let Some(map) = publish_refresh(&refresh_tx, refreshed) {
+                let now = Instant::now();
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                let view = hint_views.borrow().clone();
+                hints.retain(|tty| map.routes.contains_key(&tty));
+                for target in &view.targets {
+                    let Some(route) = map.routes.get(&target.tty) else {
+                        continue;
+                    };
+                    if target.harness != crate::harness::Harness::Claude {
+                        continue;
+                    }
+                    let idle = idle_hint(&route.pane().title);
+                    if !hints.observe(target.tty, idle, target.status, target.status_since, now, now_ms) {
+                        continue;
+                    }
+                    let Some(session) = target.session.clone() else {
+                        hints.unsend(target.tty);
+                        continue;
+                    };
+                    let Some(events) = events.upgrade() else {
+                        return;
+                    };
+                    let event = crate::events::Event {
+                        at: now_ms,
+                        kind: crate::events::EventKind::Hook(crate::events::Hook {
+                            key: Some(target.key),
+                            session,
+                            writer: String::new(),
+                            correlation: None,
+                            action: crate::events::Action::RunEnd,
+                            user_input: false,
+                            label: None,
+                            tool: None,
+                            hint: true,
+                        }),
+                    };
+                    if events.try_send(event).is_err() {
+                        hints.unsend(target.tty);
+                    }
+                }
                 let places: HashMap<i32, crate::events::Place> = map
                     .routes
                     .iter()
