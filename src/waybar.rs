@@ -290,12 +290,15 @@ pub fn presentation(
             };
             let cwd = row["cwd"].as_str().unwrap_or_default();
             let tooltip = format!(
-                "<span variant='small-caps'>{}</span>  <span foreground='#9399b2'>{}</span>\n<span foreground='{colour}'>● {status} · {age}m</span>\n{}\n<span foreground='#9399b2'>up {up}m · pid {} · {} children</span>",
+                "<span variant='small-caps'>{}</span>  <span foreground='#9399b2'>{}</span>\n<span foreground='{colour}'>● {status} · {age}m</span>\n{}\n<span foreground='#9399b2'>up {up}m · pid {} · {}</span>",
                 escape(&full.to_lowercase()),
                 escape(cwd),
                 escape(&task),
                 row["pid"],
-                row["children"].as_u64().unwrap_or(0)
+                match row["children"].as_u64().unwrap_or(0) {
+                    1 => "1 child".to_owned(),
+                    n => format!("{n} children"),
+                }
             );
             let select = selector(row);
             sessions.push(json!({"key": select, "index": index, "pid": row["pid"], "label": label, "status": status,
