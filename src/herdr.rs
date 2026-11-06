@@ -63,7 +63,7 @@ pub struct Server {
     pub host_tty: Option<i32>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Scan {
     pub panes: Vec<Pane>,
     pub status: HashMap<i32, u8>,
