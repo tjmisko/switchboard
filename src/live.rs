@@ -48,7 +48,7 @@ impl LiveView {
                 harness: a.process.harness,
                 cwd: a.process.cwd.clone(),
                 children: a.spans.live_children(),
-                children_seen: a.spans.seen,
+                children_seen: a.spans.children_seen(),
                 place: board.place(a.process.tty),
             })
             .collect();

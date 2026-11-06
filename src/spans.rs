@@ -24,7 +24,7 @@ pub struct Spans {
     pub hot: Vec<StatusSpan>,
     pub herdr: Vec<StatusSpan>,
     pub children: HashMap<String, Child>,
-    pub seen: u64,
+    seen: HashSet<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -237,7 +237,7 @@ impl Spans {
             if hook.action != Action::AttentionRaise || self.children.len() >= 128 {
                 return false;
             }
-            self.seen += 1;
+            self.saw(&hook.writer);
             self.children.insert(
                 hook.writer.clone(),
                 Child {
@@ -372,6 +372,7 @@ impl Spans {
     }
 
     pub fn observe(&mut self, record: ChildObservation) -> bool {
+        self.saw(&record.id);
         if self
             .children
             .get(&record.id)
@@ -401,9 +402,6 @@ impl Spans {
                 && c.ended == record.end.is_some()
         }) {
             return false;
-        }
-        if old.is_none() {
-            self.seen += 1;
         }
         let reopen = old.is_none_or(|c| c.placeholder || record.last_activity > c.last_activity);
         self.children.insert(
@@ -443,6 +441,17 @@ impl Spans {
             }
         }
         true
+    }
+
+    fn saw(&mut self, id: &str) {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        id.hash(&mut hasher);
+        self.seen.insert(hasher.finish());
+    }
+
+    pub fn children_seen(&self) -> u64 {
+        self.seen.len() as u64
     }
 
     pub fn live_children(&self) -> usize {
