@@ -210,6 +210,7 @@ impl Switchboard {
                     agent.spans.close(event.at);
                     return true;
                 }
+                changed |= agent.spans.heartbeat(&hook.writer, event.at);
                 changed | agent.spans.apply(&hook, event.at)
             }
             EventKind::Tick => {

@@ -303,14 +303,27 @@ fn should_not_read_any_file_contents_when_the_journal_is_invalid_json() {
 }
 
 #[test]
-fn should_skip_a_run_without_a_snapshot_when_its_newest_activity_is_older_than_120s() {
+fn should_skip_a_run_without_a_snapshot_when_its_newest_activity_is_older_than_30_minutes() {
     let f = Fixture::new("dead");
     f.journal(RUN, "{}\n", 10);
     f.agent(RUN, "a", 20);
     let mut scanner = Scanner::default();
-    let now = ms(20) + 120_001;
+    let now = ms(20) + 30 * 60_000 + 1;
     assert!(f.probe_at(&mut scanner, now).is_empty());
     assert!(f.probe_at(&mut scanner, now + 5000).is_empty());
+}
+
+#[test]
+fn should_keep_a_quiet_run_without_a_snapshot_live_when_a_long_tool_call_writes_nothing() {
+    let f = Fixture::new("quiet");
+    f.journal(RUN, "{}\n", 10);
+    f.agent(RUN, "a", 20);
+    let mut scanner = Scanner::default();
+    let now = ms(20) + 7 * 60_000;
+    let found = f.probe_at(&mut scanner, now);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].end, None);
+    assert_eq!(found[0].last_activity, now);
 }
 
 #[test]
@@ -409,4 +422,29 @@ fn should_request_a_run_backfill_when_the_probe_reports_the_run_terminal() {
     assert_eq!(requests[0].session, "session");
     assert!(f.probe(&mut scanner).is_empty());
     assert!(scanner.take_backfills().is_empty());
+}
+
+#[test]
+fn should_restamp_quiet_run_once_a_minute_when_scanned_often() {
+    use switchboard::scan::run_activity;
+    let real = 1_000_000;
+    assert_eq!(run_activity(real, None, real + 30_000), real);
+    assert_eq!(run_activity(real, None, real + 90_000), real + 90_000);
+    assert_eq!(run_activity(real, Some(real + 90_000), real + 120_000), real + 90_000);
+    assert_eq!(run_activity(real, Some(real + 90_000), real + 150_000), real + 150_000);
+}
+
+#[test]
+fn should_stop_restamping_run_when_quiet_past_the_stall_cap() {
+    use switchboard::scan::run_activity;
+    let real = 1_000_000;
+    let late = real + 30 * 60_000 + 1;
+    assert_eq!(run_activity(real, Some(late - 30_000), late), late - 30_000);
+    assert_eq!(run_activity(real, Some(real), late + 60_000), real);
+}
+
+#[test]
+fn should_prefer_real_activity_when_transcripts_advance_past_the_heartbeat() {
+    use switchboard::scan::run_activity;
+    assert_eq!(run_activity(2_000_000, Some(1_500_000), 2_010_000), 2_000_000);
 }

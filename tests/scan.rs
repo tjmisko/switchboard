@@ -594,3 +594,70 @@ fn should_keep_cursors_and_skip_a_second_backfill_when_the_project_dir_is_briefl
     assert!(scanner.take_backfills().is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+fn board_with_run(tag: &str) -> (std::path::PathBuf, Switchboard, switchboard::process::ProcessKey) {
+    let (dir, mut board) = named_board(tag);
+    let key = board.agents().next().unwrap().process.process_key();
+    board.apply(Event {
+        at: 1_000,
+        kind: EventKind::ChildObserved(switchboard::events::ChildObservation {
+            key,
+            session: "session".into(),
+            id: "wf_run".into(),
+            label: "workflow".into(),
+            start: 1_000,
+            last_activity: 1_000,
+            end: None,
+        }),
+    });
+    (dir, board, key)
+}
+
+fn tool_hook(key: switchboard::process::ProcessKey, writer: &str, at: i64) -> Event {
+    let payload = serde_json::json!({"session_id": "session", "agent_id": writer, "tool_use_id": "t1", "tool_name": "Bash"});
+    switchboard::hook::parse(&payload, "PreToolUse", Some(key), at).unwrap()
+}
+
+#[test]
+fn should_keep_run_delegating_when_its_agents_send_tool_hooks() {
+    let (dir, mut board, key) = board_with_run("hb-alive");
+    board.apply(tool_hook(key, "a6385268df932968b", 100_000));
+    board.apply(Event { at: 200_000, kind: EventKind::Tick });
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+}
+
+#[test]
+fn should_let_run_expire_when_no_heartbeat_arrives() {
+    let (dir, mut board, _) = board_with_run("hb-quiet");
+    board.apply(Event { at: 200_000, kind: EventKind::Tick });
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_ne!(board.agents().next().unwrap().spans.status(), 4);
+}
+
+#[test]
+fn should_revive_expired_run_when_a_tool_hook_arrives_within_the_stall_cap() {
+    let (dir, mut board, key) = board_with_run("hb-revive");
+    board.apply(Event { at: 200_000, kind: EventKind::Tick });
+    board.apply(tool_hook(key, "agent", 300_000));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+}
+
+#[test]
+fn should_not_revive_run_when_tool_hook_comes_from_main_thread() {
+    let (dir, mut board, key) = board_with_run("hb-main");
+    board.apply(Event { at: 200_000, kind: EventKind::Tick });
+    board.apply(tool_hook(key, "", 300_000));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_ne!(board.agents().next().unwrap().spans.status(), 4);
+}
+
+#[test]
+fn should_not_revive_run_when_it_has_been_silent_past_the_stall_cap() {
+    let (dir, mut board, key) = board_with_run("hb-stalled");
+    board.apply(tool_hook(key, "agent", 1_000 + 30 * 60_000 + 1));
+    board.apply(Event { at: 1_000 + 31 * 60_000, kind: EventKind::Tick });
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_ne!(board.agents().next().unwrap().spans.status(), 4);
+}

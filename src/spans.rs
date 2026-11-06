@@ -341,6 +341,34 @@ impl Spans {
         changed
     }
 
+    pub fn heartbeat(&mut self, writer: &str, at: i64) -> bool {
+        if writer.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for (id, child) in self.children.iter_mut() {
+            let run = id.starts_with("wf_");
+            if child.placeholder
+                || child.ended
+                || !(run || id == writer)
+                || at <= child.last_activity
+                || at - child.last_activity > 30 * 60_000
+            {
+                continue;
+            }
+            child.last_activity = at;
+            for span in self
+                .activity
+                .iter_mut()
+                .filter(|s| &s.writer == id && s.correlation.as_deref() == Some("artifact"))
+            {
+                span.end = None;
+            }
+            changed = true;
+        }
+        changed
+    }
+
     pub fn observe(&mut self, record: ChildObservation) -> bool {
         if self
             .children
