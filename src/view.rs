@@ -323,6 +323,55 @@ fn merge_stored(mut agents: Vec<Agent>, stored: &Stored) -> Vec<Agent> {
     agents
 }
 
+type LaneRuns = (ProcessKey, Vec<(i64, Option<i64>)>);
+
+fn episodes_of<'a>(agent: &'a Agent, current: &'a str) -> Vec<(&'a str, &'a Spans)> {
+    agent
+        .previous
+        .iter()
+        .map(|(id, spans)| (id.as_str(), spans))
+        .chain(std::iter::once((current, &agent.spans)))
+        .collect()
+}
+
+fn windowed_runs<'a>(spans: &'a Spans, window: &Window) -> Vec<&'a StatusSpan> {
+    spans
+        .settled
+        .iter()
+        .chain(&spans.hot)
+        .filter(|run| run.start < window.end && run.end.is_none_or(|end| end > window.start))
+        .collect()
+}
+
+fn owner(lanes: &[LaneRuns], at: i64) -> ProcessKey {
+    let order = |key: &ProcessKey| (key.pid, key.starttime, key.boot);
+    let covering = lanes
+        .iter()
+        .filter_map(|(key, runs)| {
+            let started = runs
+                .iter()
+                .filter(|(start, end)| *start <= at && end.is_none_or(|end| at < end))
+                .map(|(start, _)| *start)
+                .max()?;
+            Some((std::cmp::Reverse(started), order(key), *key))
+        })
+        .min_by_key(|(started, order, _)| (*started, *order));
+    if let Some((_, _, key)) = covering {
+        return key;
+    }
+    let distance = |(start, end): &(i64, Option<i64>)| match end {
+        _ if at < *start => start - at,
+        Some(end) => at - end,
+        None => 0,
+    };
+    lanes
+        .iter()
+        .filter_map(|(key, runs)| Some((runs.iter().map(distance).min()?, order(key), *key)))
+        .min_by_key(|(near, order, _)| (*near, *order))
+        .map(|(_, _, key)| key)
+        .unwrap()
+}
+
 fn build(
     history: History,
     window: &Window,
@@ -370,26 +419,32 @@ fn build(
             .zip(report.cost_micros)
             .map(|(a, b)| a.saturating_add(b));
     }
+    let mut session_lanes: std::collections::HashMap<String, Vec<LaneRuns>> = std::collections::HashMap::new();
     for agent in &history.agents {
-        let id = agent.session.clone().unwrap_or_else(|| pid_id(agent));
-        let episodes: Vec<(&str, &Spans)> = agent
-            .previous
-            .iter()
-            .map(|(id, spans)| (id.as_str(), spans))
-            .chain(std::iter::once((id.as_str(), &agent.spans)))
-            .collect();
-        for (id, spans) in episodes {
-            let runs: Vec<_> = spans
-                .settled
-                .iter()
-                .chain(&spans.hot)
-                .filter(|run| {
-                    run.start < window.end && run.end.is_none_or(|end| end > window.start)
-                })
-                .collect();
+        let lane_id = agent.session.clone().unwrap_or_else(|| pid_id(agent));
+        for (id, spans) in episodes_of(agent, &lane_id) {
+            let runs = windowed_runs(spans, window);
             if runs.is_empty() {
                 continue;
             }
+            let intervals = runs.iter().map(|run| (run.start, run.end)).collect();
+            session_lanes
+                .entry(id.into())
+                .or_default()
+                .push((agent.process.process_key(), intervals));
+        }
+    }
+    for agent in &history.agents {
+        let id = agent.session.clone().unwrap_or_else(|| pid_id(agent));
+        for (id, spans) in episodes_of(agent, &id) {
+            let runs = windowed_runs(spans, window);
+            if runs.is_empty() {
+                continue;
+            }
+            let lanes_here = session_lanes.get(id).map_or(&[][..], Vec::as_slice);
+            let owns = |at: i64| {
+                lanes_here.len() < 2 || owner(lanes_here, at) == agent.process.process_key()
+            };
             let start = runs[0].start.max(window.start);
             let end = runs.last().unwrap().end.map(|end| end.min(window.end));
             let mut segments = Vec::new();
@@ -460,7 +515,10 @@ fn build(
                 children.push(entry);
                 agent_detail.insert(id.clone(), json!({"name": child.label}));
             }
-            for record in finished.iter().filter(|record| record.session == id) {
+            for record in finished
+                .iter()
+                .filter(|record| record.session == id && owns(record.start))
+            {
                 let in_memory = spans.activity.iter().any(|s| {
                     s.writer == record.id
                         && s.start < record.end
@@ -500,7 +558,10 @@ fn build(
                     existing.as_object_mut().unwrap().remove("suspect_reason");
                 }
             }
-            for record in finished_attention.iter().filter(|record| record.session == id) {
+            for record in finished_attention
+                .iter()
+                .filter(|record| record.session == id && owns(record.start))
+            {
                 let in_memory = spans.attention.iter().any(|s| {
                     s.writer == record.id
                         && s.start < record.end
