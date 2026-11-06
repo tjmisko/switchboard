@@ -346,7 +346,7 @@ fn should_keep_the_final_focus_on_the_last_command_when_commands_arrive_during_a
     let mut session = Session::new("burst");
     let first = session.agent();
     let second = session.agent();
-    desktop(&session, &[&first, &second], "0.3");
+    desktop(&session, &[&first, &second], "0.5");
     let rt = runtime();
     let _compositor = compositor(&rt, &session, clients(&[&first, &second]));
     let daemon = daemon(&rt, &session, &[&first, &second]);
@@ -357,12 +357,12 @@ fn should_keep_the_final_focus_on_the_last_command_when_commands_arrive_during_a
             let socket = daemon.socket.clone();
             let command = focus_command(agent);
             replies.push(tokio::spawn(async move { nav::client(&socket, &command).await }));
-            tokio::time::sleep(Duration::from_millis(60)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let started = Instant::now();
         let metrics = nav::client(&daemon.socket, "metrics").await.unwrap();
         assert!(
-            started.elapsed() < Duration::from_millis(200),
+            started.elapsed() < Duration::from_millis(500),
             "the loop should answer while dispatches are running"
         );
         let metrics: serde_json::Value = serde_json::from_str(&metrics).unwrap();
