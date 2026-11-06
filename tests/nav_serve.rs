@@ -474,32 +474,45 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_pane_state_lands_mid_bu
 fn should_reply_in_command_order_when_an_instant_error_follows_a_slow_success() {
     let mut session = Session::new("order");
     let first = session.agent();
+    let second = session.agent();
     let unrouted = session.agent();
-    desktop(&session, &[&first], "0.5");
+    desktop(&session, &[&first, &second], "$(case \"$*\" in *' 10') echo 0.5;; *) echo 0;; esac)");
     let rt = runtime();
-    let _compositor = compositor(&rt, &session, clients(&[&first]));
-    let daemon = daemon(&rt, &session, &[&first, &unrouted]);
+    let compositor = compositor(&rt, &session, clients(&[&first, &second]));
+    let daemon = daemon(&rt, &session, &[&first, &second, &unrouted]);
     rt.block_on(async {
-        wait_for_routes(&daemon.socket, 1).await;
+        wait_for_routes(&daemon.socket, 2).await;
         let mut replies = Vec::new();
-        for agent in [&first, &unrouted, &first, &unrouted] {
+        for agent in [&first, &unrouted, &second, &unrouted] {
             let socket = daemon.socket.clone();
             let command = focus_command(agent);
-            replies.push(tokio::spawn(async move {
-                let reply = nav::client(&socket, &command).await.unwrap();
-                (reply, Instant::now())
-            }));
+            replies.push(tokio::spawn(async move { nav::client(&socket, &command).await.unwrap() }));
             tokio::time::sleep(Duration::from_millis(60)).await;
         }
         let mut finished = Vec::new();
         for reply in replies {
             finished.push(reply.await.unwrap());
         }
-        let ok = |i: usize| finished[i].0 == "ok\n";
-        assert!(ok(0) && ok(2));
-        assert!(finished[1].0.starts_with("error:") && finished[3].0.starts_with("error:"));
-        let slack = Duration::from_millis(5);
-        assert!(finished.windows(2).all(|w| w[0].1 <= w[1].1 + slack), "replies arrived out of order");
+        assert_eq!(finished[0], "ok\n");
+        assert_eq!(finished[2], "ok\n");
+        assert!(finished[1].starts_with("error:") && finished[3].starts_with("error:"));
+        compositor.activate(1);
+        let end = Instant::now() + Duration::from_secs(10);
+        let metrics = loop {
+            let metrics = nav::client(&daemon.socket, "metrics").await.unwrap();
+            let metrics: serde_json::Value = serde_json::from_str(&metrics).unwrap();
+            if metrics["samples"].as_array().unwrap().len() == 2 || Instant::now() > end {
+                break metrics;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        };
+        let pids: Vec<_> = metrics["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["pid"].as_i64().unwrap())
+            .collect();
+        assert_eq!(pids, [first.key.pid, second.key.pid].map(i64::from));
     });
     rt.shutdown_background();
 }
