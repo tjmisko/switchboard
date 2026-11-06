@@ -20,6 +20,7 @@ fn rows(statuses: &[u8]) -> Vec<Target> {
             harness: Harness::Claude,
             cwd: None,
             children: 0,
+            children_seen: 0,
             place: None,
         })
         .collect()

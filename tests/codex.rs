@@ -56,6 +56,7 @@ fn root(harness: Harness, session: Option<&str>) -> Target {
         harness,
         cwd: None,
         children: 0,
+        children_seen: 0,
         place: None,
     }
 }

@@ -24,6 +24,7 @@ pub struct Spans {
     pub hot: Vec<StatusSpan>,
     pub herdr: Vec<StatusSpan>,
     pub children: HashMap<String, Child>,
+    pub seen: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -236,6 +237,7 @@ impl Spans {
             if hook.action != Action::AttentionRaise || self.children.len() >= 128 {
                 return false;
             }
+            self.seen += 1;
             self.children.insert(
                 hook.writer.clone(),
                 Child {
@@ -400,6 +402,9 @@ impl Spans {
         }) {
             return false;
         }
+        if old.is_none() {
+            self.seen += 1;
+        }
         let reopen = old.is_none_or(|c| c.placeholder || record.last_activity > c.last_activity);
         self.children.insert(
             record.id.clone(),
@@ -438,6 +443,16 @@ impl Spans {
             }
         }
         true
+    }
+
+    pub fn live_children(&self) -> usize {
+        self.children
+            .keys()
+            .filter(|id| {
+                self.activity.iter().any(|s| &s.writer == *id && s.end.is_none())
+                    || self.attention.iter().any(|s| &s.writer == *id && s.end.is_none())
+            })
+            .count()
     }
 
     pub fn expire(&mut self, at: i64) -> bool {
