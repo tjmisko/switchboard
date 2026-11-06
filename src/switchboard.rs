@@ -1,7 +1,8 @@
 use crate::agents::Agent;
 use crate::events::{Action, Event, EventKind};
 use crate::process::ProcessKey;
-use std::collections::HashMap;
+use crate::stored::{AgentRow, ClosedAttention, RunRow, Settled};
+use std::collections::{HashMap, HashSet};
 
 const ACTIVITY_EDGES: usize = 100_000;
 
@@ -11,10 +12,12 @@ pub struct Switchboard {
     index: HashMap<ProcessKey, usize>,
     sessions: HashMap<String, ProcessKey>,
     horizon: i64,
-    usage: HashMap<(String, String), (i64, crate::events::Usage)>,
     places: HashMap<i32, crate::events::Place>,
     herdr: HashMap<i32, u8>,
     activity: Vec<(i64, bool)>,
+    activity_new: Vec<(i64, bool)>,
+    dirty: HashSet<ProcessKey>,
+    deferred: bool,
 }
 
 impl Switchboard {
@@ -37,10 +40,13 @@ impl Switchboard {
         };
         let at = event.at;
         let mut changed = self.apply_inner(event);
+        if let Some(key) = affected.filter(|_| changed) {
+            self.dirty.insert(key);
+        }
         if changed && affected.is_some() {
             changed |= self.sync_herdr(affected, at);
         }
-        if changed {
+        if changed && !self.deferred {
             for agent in self
                 .agents
                 .iter_mut()
@@ -119,6 +125,7 @@ impl Switchboard {
                     if event.at < old.session_bound_at {
                         return false;
                     }
+                    self.dirty.insert(other);
                     old.spans.close(event.at);
                     old.spans
                         .project(old.session_started_at, Some(event.at), self.horizon);
@@ -221,6 +228,9 @@ impl Switchboard {
                 let mut changed = false;
                 for agent in &mut self.agents {
                     changed |= agent.spans.expire(event.at);
+                    if self.deferred {
+                        continue;
+                    }
                     agent
                         .spans
                         .project(agent.session_started_at, agent.ended_at, self.horizon);
@@ -286,29 +296,15 @@ impl Switchboard {
                     self.activity.remove(0);
                 }
                 self.activity.push((event.at, active));
+                self.activity_new.push((event.at, active));
                 true
             }
-            EventKind::Usage(u) => {
-                let id = (u.session.clone(), u.message.clone());
-                if self
-                    .usage
-                    .get(&id)
-                    .is_some_and(|(at, old)| *at > event.at || *old == u)
-                {
-                    return false;
-                }
-                self.usage.insert(id, (event.at, u));
-                true
-            }
+            EventKind::Usage(_) => false,
         }
     }
 
     pub fn agents(&self) -> std::slice::Iter<'_, Agent> {
         self.agents.iter()
-    }
-
-    pub fn usage(&self) -> impl Iterator<Item = &crate::events::Usage> {
-        self.usage.values().map(|(_, report)| report)
     }
 
     pub fn activity(&self) -> &[(i64, bool)] {
@@ -319,7 +315,190 @@ impl Switchboard {
         self.places.get(&tty).copied()
     }
 
+    pub fn take_closed(&mut self) -> Vec<crate::children::Closed> {
+        let mut out = Vec::new();
+        for agent in &mut self.agents {
+            let current = std::mem::take(&mut agent.spans.closed);
+            if let Some(session) = &agent.session {
+                out.extend(current.into_iter().map(|c| (session.clone(), c)));
+            }
+            for (session, spans) in &mut agent.previous {
+                let closed = std::mem::take(&mut spans.closed);
+                out.extend(closed.into_iter().map(|c| (session.clone(), c)));
+            }
+        }
+        out.into_iter()
+            .map(|(session, (id, label, start, end))| crate::children::Closed {
+                session,
+                id,
+                label,
+                start,
+                end,
+            })
+            .collect()
+    }
+
+    pub fn take_settled(&mut self) -> Settled {
+        let mut out = Settled::default();
+        for agent in &mut self.agents {
+            let key = agent.process.process_key();
+            let before = out.runs.len() + out.revised.len();
+            for (session, spans) in &mut agent.previous {
+                drain_runs(&mut out, key, session, spans, true);
+            }
+            let ended = agent.ended_at.is_some();
+            if ended || agent.session.is_some() {
+                let session = agent.session.clone().unwrap_or_default();
+                drain_runs(&mut out, key, &session, &mut agent.spans, ended);
+            }
+            if out.runs.len() + out.revised.len() != before {
+                self.dirty.insert(key);
+            }
+            for (session, spans) in &mut agent.previous {
+                drain_attention(&mut out.attention, session, spans);
+            }
+            if let Some(session) = &agent.session {
+                drain_attention(&mut out.attention, session, &mut agent.spans);
+            }
+        }
+        for key in std::mem::take(&mut self.dirty) {
+            let Some(agent) = self.index.get(&key).map(|i| &self.agents[*i]) else {
+                continue;
+            };
+            out.agents.push(AgentRow {
+                key,
+                harness: agent.process.harness.process_name().into(),
+                project: agent.project.clone(),
+                title: agent.title.clone(),
+                session: agent.session.clone(),
+                observed_at: agent.observed_at,
+                ended_at: agent.ended_at,
+            });
+        }
+        out.activity = std::mem::take(&mut self.activity_new);
+        out
+    }
+
+    pub fn holder(&self, session: &str) -> Option<ProcessKey> {
+        self.sessions.get(session).copied().filter(|key| {
+            self.index
+                .get(key)
+                .is_some_and(|i| self.agents[*i].ended_at.is_none())
+        })
+    }
+
     pub fn contains(&self, key: ProcessKey) -> bool {
         self.index.contains_key(&key)
+    }
+
+    pub fn defer_projection(&mut self, deferred: bool) {
+        self.deferred = deferred;
+        if deferred {
+            return;
+        }
+        for agent in &mut self.agents {
+            agent
+                .spans
+                .project(agent.session_started_at, agent.ended_at, self.horizon);
+        }
+    }
+
+    pub fn owner(&self, event: &Event) -> Option<ProcessKey> {
+        match &event.kind {
+            EventKind::ProcessDetect(p) => Some(p.process_key()),
+            EventKind::ProcessDeath(k) | EventKind::SessionStart { key: k, .. } => Some(*k),
+            EventKind::ChildObserved(c) => Some(c.key),
+            EventKind::Named { key, .. } => Some(*key),
+            EventKind::Hook(h) => h
+                .key
+                .filter(|key| {
+                    self.index
+                        .get(key)
+                        .is_some_and(|i| self.agents[*i].ended_at.is_none())
+                })
+                .or_else(|| self.sessions.get(&h.session).copied())
+                .or(h.key),
+            _ => None,
+        }
+    }
+
+    pub fn prune(&mut self, ended_before: i64) -> usize {
+        let before = self.agents.len();
+        self.agents
+            .retain(|a| a.ended_at.is_none_or(|end| end >= ended_before));
+        let removed = before - self.agents.len();
+        if removed == 0 {
+            return 0;
+        }
+        self.index = self
+            .agents
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.process.process_key(), i))
+            .collect();
+        let index = &self.index;
+        self.sessions.retain(|_, key| index.contains_key(key));
+        self.dirty.retain(|key| index.contains_key(key));
+        removed
+    }
+}
+
+fn drain_runs(
+    out: &mut Settled,
+    key: ProcessKey,
+    session: &str,
+    spans: &mut crate::spans::Spans,
+    finished: bool,
+) {
+    let total = if finished {
+        spans.settled.len() + spans.hot.len()
+    } else {
+        spans.settled.len()
+    };
+    let runs = spans
+        .settled
+        .iter()
+        .chain(&spans.hot)
+        .take(total)
+        .filter(|run| run.end.is_some());
+    let same = spans
+        .runs_sent
+        .iter()
+        .zip(runs.clone())
+        .take_while(|(sent, run)| sent == run)
+        .count();
+    if let Some(stale) = spans.runs_sent.get(same) {
+        out.revised.push((key, session.into(), stale.start));
+    }
+    spans.runs_sent.truncate(same);
+    for run in runs.skip(same) {
+        spans.runs_sent.push(run.clone());
+        let Some(end) = run.end else {
+            continue;
+        };
+        out.runs.push(RunRow {
+            key,
+            session: session.into(),
+            start: run.start,
+            end,
+            status: run.status,
+        });
+    }
+}
+
+fn drain_attention(
+    out: &mut Vec<ClosedAttention>,
+    session: &str,
+    spans: &mut crate::spans::Spans,
+) {
+    for (id, start, end, user_input, placeholder) in std::mem::take(&mut spans.closed_attention) {
+        out.push(ClosedAttention {
+            session: session.into(),
+            id,
+            start,
+            end,
+            user_input,
+            placeholder,
+        });
     }
 }

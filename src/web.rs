@@ -106,16 +106,19 @@ async fn connection(
                 .await;
             }
         }
-    } else if path.starts_with("/api/timeline?day=") {
-        let Some(window) = Window::local(path.trim_start_matches("/api/timeline?day=")) else {
-            return respond(
-                &mut stream,
-                "400 Bad Request",
-                "text/plain",
-                b"day must be YYYY-MM-DD",
-                "",
-            )
-            .await;
+    } else if let Some(query) = path.strip_prefix("/api/timeline?") {
+        let window = match Window::from_query(query) {
+            Ok(window) => window,
+            Err(message) => {
+                return respond(
+                    &mut stream,
+                    "400 Bad Request",
+                    "text/plain",
+                    message.as_bytes(),
+                    "",
+                )
+                .await;
+            }
         };
         let (reply, response) = oneshot::channel();
         queries
@@ -125,9 +128,21 @@ async fn connection(
             })
             .await
             .map_err(io::Error::other)?;
-        let history = response.await.map_err(io::Error::other)?;
+        let mut history = response.await.map_err(io::Error::other)?;
         tokio::task::spawn_blocking(move || {
-            view::envelope(history, &window).to_string().into_bytes()
+            history.usage = crate::history::read_usage_file(
+                &crate::config::history_path(),
+                window.start,
+                window.end,
+            );
+            let stored = crate::history::read_stored_file(
+                &crate::config::history_path(),
+                window.start,
+                window.end,
+            );
+            view::envelope_stored(history, &window, &stored)
+                .to_string()
+                .into_bytes()
         })
         .await
         .map_err(io::Error::other)?

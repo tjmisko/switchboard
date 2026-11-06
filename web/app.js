@@ -482,7 +482,11 @@ function fetchDay(day, opts) {
   }
   const entry = { ctl: new AbortController(), speculative, promise: null };
   daysInFlight.set(day, entry);
-  entry.promise = switchboardFetchTimeline("/api/timeline?day=" + encodeURIComponent(day), {
+  const bounds = localDayBoundsMs(day);
+  const query = Number.isFinite(bounds.t0)
+    ? "start=" + bounds.t0 + "&end=" + bounds.t1
+    : "day=" + encodeURIComponent(day);
+  entry.promise = switchboardFetchTimeline("/api/timeline?" + query, {
     cache: "no-store",
     signal: entry.ctl.signal,
   })

@@ -76,15 +76,15 @@ fn should_survive_the_wire_when_usage_is_encoded() {
 
 #[test]
 fn should_count_one_report_when_the_same_message_arrives_twice() {
-    let mut board = Switchboard::new();
+    let mut reports = Vec::new();
     for at in [100, 200] {
-        board.apply(hook::parse(&fixture(), "Usage", Some(key()), at).unwrap());
+        reports.push((at, usage_of(&fixture(), Some(key()), at).unwrap()));
     }
-    assert_eq!(board.usage().count(), 1);
+    assert_eq!(stored_usage(reports.clone()).len(), 1);
     let mut next = fixture();
     next["message_id"] = json!("gen-second");
-    board.apply(hook::parse(&next, "Usage", Some(key()), 300).unwrap());
-    assert_eq!(board.usage().count(), 2);
+    reports.push((300, usage_of(&next, Some(key()), 300).unwrap()));
+    assert_eq!(stored_usage(reports).len(), 2);
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn should_keep_the_agent_unchanged_when_only_usage_arrives() {
         at: 1,
         kind: EventKind::ProcessDetect(process),
     });
-    assert!(board.apply(hook::parse(&fixture(), "Usage", Some(key()), 100).unwrap()));
+    assert!(!board.apply(hook::parse(&fixture(), "Usage", Some(key()), 100).unwrap()));
     assert_eq!(board.agents().next().unwrap().spans.status(), 0);
 }
 
@@ -120,4 +120,14 @@ async fn should_forward_usage_when_the_collector_receives_it() {
         .unwrap()
         .unwrap();
     assert!(matches!(event.kind, EventKind::Usage(_)));
+}
+
+fn stored_usage(reports: Vec<(i64, switchboard::events::Usage)>) -> Vec<switchboard::events::Usage> {
+    let path = std::env::temp_dir()
+        .join(format!("switchboard-usage-{}-{}", std::process::id(), reports.len()))
+        .join(format!("{:?}.sqlite", std::thread::current().id()));
+    let _ = std::fs::remove_file(&path);
+    let mut conn = switchboard::history::open(&path).unwrap();
+    switchboard::history::write_usage(&mut conn, &reports).unwrap();
+    switchboard::history::read_usage(&conn, 0, i64::MAX).unwrap()
 }

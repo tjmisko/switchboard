@@ -3,7 +3,6 @@ use switchboard::{
     events::{Event, EventKind},
     feed, ingest,
     live::LiveView,
-    log::Log,
     nav, process, scan,
     switchboard::Switchboard,
     utils, web, wm,
@@ -23,6 +22,8 @@ const QUERY_QUEUE: usize = 8;
 const CLOCK_TICK: Duration = Duration::from_secs(20);
 const RENDER_TICK: Duration = Duration::from_millis(250);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+const HISTORY_RETRY: Duration = Duration::from_secs(1);
+const HISTORY_DRAIN: Duration = Duration::from_secs(2);
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -45,17 +46,34 @@ async fn daemon() -> io::Result<()> {
     let _state_lock = claim(&config::state_dir())?;
     let hooks = bind_datagram(&config::hooks_socket())?;
     let commands = bind_listener(&config::commands_socket())?;
-    let (log, board) = Log::recover(&config::log_dir())?;
+    let (history, journal, writer) =
+        match switchboard::history::start(config::history_path(), HISTORY_RETRY) {
+            Ok((history, journal, writer)) => (history, Some(journal), Some(writer)),
+            Err(error) => {
+                eprintln!("switchboard: child history disabled: {error}");
+                (std::sync::mpsc::channel().0, None, None)
+            }
+        };
+    let board = recover(journal).await?;
+    let _ = history.send(switchboard::history::Record::Import(config::log_dir()));
 
     let (events, inbox) = mpsc::channel::<Event>(EVENT_QUEUE);
-    let (views, live) = watch::channel(Arc::new(LiveView::default()));
+    let now = chrono::Utc::now().timestamp_millis();
+    let (views, live) = watch::channel(Arc::new(LiveView::new(&board, 0, now)));
     let (queries, query_inbox) = mpsc::channel(QUERY_QUEUE);
     let rescan = Arc::new(Notify::new());
 
     let (link, remotes) = switchboard::remote::start(federation::load_hosts()?);
     let mut sources = spawn_sources(hooks, &board, &events, &live, &rescan);
     sources.extend(remotes);
-    let mut worker = tokio::spawn(ingest::run(log, board, inbox, views, query_inbox, rescan));
+    let mut worker = tokio::spawn(ingest::run(
+        board,
+        inbox,
+        views,
+        query_inbox,
+        rescan,
+        history,
+    ));
     spawn_readers(commands, &live, queries, &events, link).await?;
 
     // Receive events or render
@@ -65,9 +83,27 @@ async fn daemon() -> io::Result<()> {
         }
         _ = shutdown_signal() => {}
     }
-    drain(worker, sources, events).await?;
+    drain(worker, sources, events, writer).await?;
     utils::restore_terminal();
     Ok(())
+}
+
+async fn recover(
+    journal: Option<std::sync::mpsc::Receiver<Vec<Event>>>,
+) -> io::Result<Switchboard> {
+    tokio::task::spawn_blocking(move || {
+        let started = std::time::Instant::now();
+        let events = journal.and_then(|j| j.recv().ok()).unwrap_or_default();
+        let count = events.len();
+        let board = switchboard::journal::replay(events);
+        eprintln!(
+            "switchboard: replayed {count} journal events in {} ms",
+            started.elapsed().as_millis()
+        );
+        board
+    })
+    .await
+    .map_err(io::Error::other)
 }
 
 fn claim(dir: &Path) -> io::Result<File> {
@@ -192,15 +228,24 @@ async fn drain(
     worker: JoinHandle<io::Result<()>>,
     sources: Vec<AbortHandle>,
     events: mpsc::Sender<Event>,
+    writer: Option<std::thread::JoinHandle<()>>,
 ) -> io::Result<()> {
     for source in sources {
         source.abort();
     }
     drop(events);
-    match tokio::time::timeout(DRAIN_TIMEOUT, worker).await {
+    let result = match tokio::time::timeout(DRAIN_TIMEOUT, worker).await {
         Ok(Ok(Ok(()))) => Ok(()),
         error => Err(io::Error::other(format!(
             "shutdown drain failed: {error:?}"
         ))),
+    };
+    // The writer gets a bounded wait for its final write, then is left behind.
+    let deadline = tokio::time::Instant::now() + HISTORY_DRAIN;
+    while writer.as_ref().is_some_and(|w| !w.is_finished())
+        && tokio::time::Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    result
 }

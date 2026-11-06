@@ -481,16 +481,21 @@ fn should_keep_working_when_an_old_turn_end_arrives_after_a_newer_run_started() 
 
 #[test]
 fn should_count_usage_once_when_the_same_report_is_polled_and_pushed() {
-    let mut board = board_with_running_codex();
+    let mut reports = Vec::new();
     let mut observer = Observer::default();
     for event in observer.events(codex::notification(&tokens(), NOW), &codex_root()) {
-        board.apply(event);
+        if let EventKind::Usage(u) = event.kind {
+            reports.push((event.at, u));
+        }
     }
     let mut again = Observer::default();
     for event in again.events(codex::notification(&tokens(), NOW + 10), &codex_root()) {
-        board.apply(event);
+        if let EventKind::Usage(u) = event.kind {
+            reports.push((event.at, u));
+        }
     }
-    assert_eq!(board.usage().count(), 1);
+    assert_eq!(reports.len(), 2);
+    assert_eq!(stored_usage(reports).len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -512,4 +517,14 @@ async fn should_keep_a_partial_line_when_the_poll_tick_fires_mid_line() {
     tokio::time::sleep(Duration::from_millis(150)).await;
     fake.say(tail).await;
     assert!(matches!(next(&mut rx).await.kind, EventKind::Usage(_)));
+}
+
+fn stored_usage(reports: Vec<(i64, switchboard::events::Usage)>) -> Vec<switchboard::events::Usage> {
+    let path = std::env::temp_dir()
+        .join(format!("switchboard-usage-{}-{}", std::process::id(), reports.len()))
+        .join(format!("{:?}.sqlite", std::thread::current().id()));
+    let _ = std::fs::remove_file(&path);
+    let mut conn = switchboard::history::open(&path).unwrap();
+    switchboard::history::write_usage(&mut conn, &reports).unwrap();
+    switchboard::history::read_usage(&conn, 0, i64::MAX).unwrap()
 }

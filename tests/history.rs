@@ -1,0 +1,306 @@
+use switchboard::{
+    children::Closed,
+    history::{self, Record},
+};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+fn db_path(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("switchboard-history-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("history.sqlite")
+}
+
+fn child(session: &str, id: &str, label: &str, start: i64, end: i64) -> Closed {
+    Closed {
+        session: session.into(),
+        id: id.into(),
+        label: label.into(),
+        start,
+        end,
+    }
+}
+
+const DAY: i64 = 86_400_000;
+
+#[test]
+fn should_keep_one_row_from_the_earliest_start_to_the_latest_end_when_a_child_is_written_twice() {
+    let mut conn = history::open(&db_path("twice")).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 100, 200)]).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 50, 300)]).unwrap();
+    let rows = history::read(&conn, 0, 1000).unwrap();
+    assert_eq!(rows, vec![child("s", "c", "a", 50, 300)]);
+}
+
+#[test]
+fn should_keep_the_later_end_when_records_arrive_out_of_order() {
+    let mut conn = history::open(&db_path("order")).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 100, 500)]).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 100, 300)]).unwrap();
+    let rows = history::read(&conn, 0, 1000).unwrap();
+    assert_eq!(rows[0].end, 500);
+}
+
+#[test]
+fn should_not_shorten_a_child_when_an_older_record_arrives_after_a_longer_one() {
+    let mut conn = history::open(&db_path("shorten")).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 100, 500)]).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 200, 400)]).unwrap();
+    let rows = history::read(&conn, 0, 1000).unwrap();
+    assert_eq!((rows[0].start, rows[0].end), (100, 500));
+}
+
+#[test]
+fn should_keep_the_last_non_empty_label_when_a_later_record_has_an_empty_one() {
+    let mut conn = history::open(&db_path("label")).unwrap();
+    history::write(&mut conn, &[child("s", "c", "first", 100, 200)]).unwrap();
+    history::write(&mut conn, &[child("s", "c", "second", 100, 200)]).unwrap();
+    history::write(&mut conn, &[child("s", "c", "", 100, 300)]).unwrap();
+    let rows = history::read(&conn, 0, 1000).unwrap();
+    assert_eq!(rows[0].label, "second");
+    assert_eq!(rows[0].end, 300);
+}
+
+#[test]
+fn should_keep_children_separate_when_two_sessions_use_the_same_child_id() {
+    let mut conn = history::open(&db_path("sessions")).unwrap();
+    history::write(
+        &mut conn,
+        &[child("one", "c", "a", 100, 200), child("two", "c", "b", 150, 250)],
+    )
+    .unwrap();
+    let rows = history::read(&conn, 0, 1000).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].session, "one");
+    assert_eq!(rows[1].session, "two");
+}
+
+#[test]
+fn should_return_a_child_that_started_days_before_the_window_but_overlaps_it() {
+    let mut conn = history::open(&db_path("overlap")).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 0, 3 * DAY + 10)]).unwrap();
+    let rows = history::read(&conn, 3 * DAY, 4 * DAY).unwrap();
+    assert_eq!(rows.len(), 1);
+}
+
+#[test]
+fn should_leave_out_a_child_that_ends_exactly_when_the_window_starts() {
+    let mut conn = history::open(&db_path("edge")).unwrap();
+    history::write(
+        &mut conn,
+        &[child("s", "before", "a", 0, 1000), child("s", "after", "a", 2000, 3000)],
+    )
+    .unwrap();
+    assert!(history::read(&conn, 1000, 2000).unwrap().is_empty());
+}
+
+#[test]
+fn should_return_no_children_and_no_error_for_a_new_database() {
+    let conn = history::open(&db_path("new")).unwrap();
+    assert_eq!(history::read(&conn, 0, DAY).unwrap(), vec![]);
+}
+
+#[test]
+fn should_keep_existing_rows_when_reopening_an_existing_database() {
+    let path = db_path("reopen");
+    let mut conn = history::open(&path).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 100, 200)]).unwrap();
+    drop(conn);
+    let conn = history::open(&path).unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 5);
+    assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
+}
+
+const RETRY: Duration = Duration::from_millis(10);
+
+fn wait_for_rows(path: &Path, count: usize) -> Vec<Closed> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let rows = history::open(path)
+            .and_then(|conn| history::read(&conn, 0, i64::MAX))
+            .unwrap_or_default();
+        if rows.len() >= count || Instant::now() > deadline {
+            return rows;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn should_accept_records_without_waiting_when_the_writer_is_stalled() {
+    let path = db_path("stalled");
+    let mut lock = history::open(&path).unwrap();
+    let held = lock
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)
+        .unwrap();
+    let (sender, _writer) = history::spawn(path.clone(), RETRY).unwrap();
+    sender.send(Record::Closed(vec![child("s", "first", "a", 0, 10)])).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    let started = Instant::now();
+    for i in 0..1000 {
+        sender
+            .send(Record::Closed(vec![child("s", &i.to_string(), "a", i, i + 10)]))
+            .unwrap();
+    }
+    assert!(started.elapsed() < Duration::from_secs(1));
+    held.commit().unwrap();
+    drop(lock);
+    assert_eq!(wait_for_rows(&path, 1001).len(), 1001);
+}
+
+#[test]
+fn should_retry_a_failed_batch_and_write_it_when_the_database_can_be_written_again() {
+    let dir = db_path("retry").parent().unwrap().to_path_buf();
+    let blocker = dir.join("blocked");
+    std::fs::write(&blocker, "").unwrap();
+    let path = blocker.join("history.sqlite");
+    let (sender, _writer) = history::spawn(path.clone(), RETRY).unwrap();
+    sender.send(Record::Closed(vec![child("s", "c", "first", 100, 200)])).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    sender.send(Record::Closed(vec![child("s", "c", "", 50, 300)])).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    std::fs::remove_file(&blocker).unwrap();
+    assert_eq!(
+        wait_for_rows(&path, 1),
+        vec![child("s", "c", "first", 50, 300)]
+    );
+}
+
+#[test]
+fn should_write_what_is_queued_and_exit_when_the_channel_closes() {
+    let path = db_path("close");
+    let (sender, writer) = history::spawn(path.clone(), RETRY).unwrap();
+    sender.send(Record::Closed(vec![child("s", "c", "a", 100, 200)])).unwrap();
+    drop(sender);
+    writer.join().unwrap();
+    let conn = history::open(&path).unwrap();
+    assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn should_run_the_writer_at_nice_19_when_on_linux() {
+    let (_sender, _writer) = history::spawn(db_path("nice"), RETRY).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let nices: Vec<i64> = std::fs::read_dir("/proc/self/task")
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|task| {
+                std::fs::read_to_string(task.path().join("comm"))
+                    .is_ok_and(|comm| comm.trim() == "switchboard-history")
+            })
+            .filter_map(|task| {
+                let stat = std::fs::read_to_string(task.path().join("stat")).ok()?;
+                let fields: Vec<_> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+                fields.get(16)?.parse().ok()
+            })
+            .collect();
+        if !nices.is_empty() && nices.iter().all(|nice| *nice == 19) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "writer nice values: {nices:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn window(query: &str) -> switchboard::view::Window {
+    switchboard::view::Window::from_query(query).unwrap()
+}
+
+#[test]
+fn should_return_the_same_children_for_the_same_utc_window_whatever_the_daemons_tz_is() {
+    let path = db_path("tz-same");
+    let mut conn = history::open(&path).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 1_000, 5_000)]).unwrap();
+    let first = window("start=0&end=10000");
+    let second = window("end=10000&start=0");
+    assert_eq!((first.start, first.end), (0, 10_000));
+    assert_eq!((second.start, second.end), (0, 10_000));
+    assert_eq!(
+        history::read_file(&path, first.start, first.end),
+        history::read_file(&path, second.start, second.end)
+    );
+    assert_eq!(history::read_file(&path, first.start, first.end).len(), 1);
+}
+
+#[test]
+fn should_include_children_in_the_repeated_hour_of_a_25_hour_daylight_saving_day() {
+    let hour = 3_600_000;
+    let start = 1_793_505_600_000; // 2026-11-01T04:00:00Z, New York midnight
+    let end = start + 25 * hour;
+    let path = db_path("tz-dst");
+    let mut conn = history::open(&path).unwrap();
+    history::write(
+        &mut conn,
+        &[
+            child("s", "repeat", "a", start + 2 * hour + 1_800_000, start + 2 * hour + 2_400_000),
+            child("s", "late", "a", start + 24 * hour + 1_800_000, start + 25 * hour - 1),
+            child("s", "next", "a", end, end + hour),
+        ],
+    )
+    .unwrap();
+    let found = window(&format!("start={start}&end={end}"));
+    let ids: Vec<_> = history::read_file(&path, found.start, found.end)
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(ids, vec!["repeat", "late"]);
+}
+
+#[test]
+fn should_reject_a_window_that_is_empty_reversed_or_too_long() {
+    for query in [
+        "start=5&end=5",
+        "start=9&end=5",
+        "start=0&end=999999999999",
+        "start=-9223372036854775808&end=1",
+        "start=x&end=5",
+        "start=5",
+        "",
+    ] {
+        assert!(switchboard::view::Window::from_query(query).is_err(), "{query}");
+    }
+}
+
+#[test]
+fn should_fall_back_to_the_local_day_when_only_day_is_given() {
+    let found = window("day=2026-11-05");
+    let local = switchboard::view::Window::local("2026-11-05").unwrap();
+    assert_eq!((found.start, found.end), (local.start, local.end));
+}
+
+#[test]
+fn should_record_a_tz_changes_row_when_the_local_offset_changes_and_none_when_it_does_not() {
+    let conn = history::open(&db_path("tz-rows")).unwrap();
+    let count = |conn: &rusqlite::Connection| -> i64 {
+        conn.query_row("SELECT count(*) FROM tz_changes", [], |row| row.get(0))
+            .unwrap()
+    };
+    assert!(history::record_zone(&conn, 1, -18_000, "America/New_York").unwrap());
+    assert!(!history::record_zone(&conn, 2, -18_000, "America/New_York").unwrap());
+    assert_eq!(count(&conn), 1);
+    assert!(history::record_zone(&conn, 3, -14_400, "America/New_York").unwrap());
+    assert!(history::record_zone(&conn, 4, -14_400, "").unwrap());
+    assert!(!history::record_zone(&conn, 5, -14_400, "").unwrap());
+    assert_eq!(count(&conn), 3);
+}
+
+#[test]
+fn should_record_the_current_zone_once_when_the_writer_starts() {
+    let path = db_path("tz-start");
+    let (sender, thread) = history::spawn(path.clone(), RETRY).unwrap();
+    drop(sender);
+    thread.join().unwrap();
+    let conn = history::open(&path).unwrap();
+    let count: i64 = conn
+        .query_row("SELECT count(*) FROM tz_changes", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+}

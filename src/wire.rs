@@ -29,6 +29,8 @@ fn field(out: &mut Vec<u8>, tag: u8, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+pub const USAGE_KIND: u8 = 6;
+
 pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
     let kind = match event.kind {
         EventKind::ProcessDetect(_) => 0,
@@ -37,7 +39,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::Hook(_) => 3,
         EventKind::Tick => 4,
         EventKind::ChildObserved(_) => 5,
-        EventKind::Usage(_) => 6,
+        EventKind::Usage(_) => USAGE_KIND,
         EventKind::Activity { .. } => 7,
         EventKind::Placement(_) | EventKind::Named { .. } | EventKind::HerdrStatus(_) => return Err(invalid()),
     };

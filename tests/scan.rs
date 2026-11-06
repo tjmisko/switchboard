@@ -59,16 +59,20 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
     }
     let events = scanner.scan(&dir, &view.targets, 100);
     assert_eq!(events.len(), 3);
+    let mut reports = Vec::new();
     for event in events {
         let bytes = switchboard::wire::encode(&event).unwrap();
         assert_eq!(
             format!("{event:?}"),
             format!("{:?}", switchboard::wire::decode(&bytes).unwrap())
         );
+        if let EventKind::Usage(u) = &event.kind {
+            reports.push((event.at, u.clone()));
+        }
         board.apply(event);
     }
-    assert_eq!(board.usage().count(), 2);
-    assert_eq!(board.usage().map(|u| u.tokens[0]).sum::<u64>(), 20);
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports.iter().map(|(_, u)| u.tokens[0]).sum::<u64>(), 20);
     assert_eq!(board.agents().next().unwrap().spans.status(), 4);
     assert!(scanner.scan(&dir, &view.targets, 200).is_empty());
     let last = board.agents().next().unwrap().spans.children["child"].last_activity;
@@ -741,4 +745,107 @@ fn should_count_each_child_once_when_evicted_children_are_observed_again() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(counts(&board).1, 200);
+}
+
+fn detected_board(tag: &str) -> (std::path::PathBuf, Switchboard) {
+    let dir = std::env::temp_dir().join(format!("switchboard-link-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = Process {
+        pid: 42,
+        ppid: 1,
+        tty: 1,
+        harness: Harness::Claude,
+        cwd: Some("/tmp/project".into()),
+        state: procfs::process::ProcState::Sleeping,
+        starttime: 7,
+        boot: 1,
+    };
+    let mut board = Switchboard::new();
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(p),
+    });
+    (dir, board)
+}
+
+fn linked_session(tag: &str, record: &str) -> Option<String> {
+    let (dir, mut board) = detected_board(tag);
+    std::fs::write(dir.join("42.json"), record).unwrap();
+    let view = LiveView::new(&board, 1, 2);
+    for event in Scanner::default().links(&dir, &view.targets, 100) {
+        assert!(matches!(event.kind, EventKind::SessionStart { .. }));
+        board.apply(event);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    board.agents().next().unwrap().session.clone()
+}
+
+#[test]
+fn should_link_session_from_file_when_pid_and_proc_start_match() {
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"session"}"#;
+    assert_eq!(linked_session("match", record).as_deref(), Some("session"));
+}
+
+#[test]
+fn should_not_link_session_from_file_when_proc_start_differs() {
+    let record = r#"{"pid":42,"procStart":"8","sessionId":"session"}"#;
+    assert_eq!(linked_session("reused", record), None);
+}
+
+#[test]
+fn should_not_replace_linked_session_when_session_file_is_older_than_the_binding() {
+    let (dir, mut board) = named_board("keep");
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"other","updatedAt":1}"#;
+    std::fs::write(dir.join("42.json"), record).unwrap();
+    let view = LiveView::new(&board, 1, 2);
+    for event in Scanner::default().links(&dir, &view.targets, 100) {
+        board.apply(event);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        board.agents().next().unwrap().session.as_deref(),
+        Some("session")
+    );
+}
+
+#[test]
+fn should_roll_over_to_the_new_session_when_session_file_changes_after_clear() {
+    let (dir, mut board) = named_board("clear");
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"cleared","updatedAt":50}"#;
+    std::fs::write(dir.join("42.json"), record).unwrap();
+    let view = LiveView::new(&board, 1, 2);
+    for event in Scanner::default().links(&dir, &view.targets, 100) {
+        assert_eq!(event.at, 50);
+        board.apply(event);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    let agent = board.agents().next().unwrap();
+    assert_eq!(agent.session.as_deref(), Some("cleared"));
+    assert_eq!(agent.previous.len(), 1);
+    assert_eq!(agent.previous[0].0, "session");
+}
+
+#[test]
+fn should_emit_no_link_when_session_file_matches_the_linked_session() {
+    let (dir, board) = named_board("same");
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"session","updatedAt":50}"#;
+    std::fs::write(dir.join("42.json"), record).unwrap();
+    let view = LiveView::new(&board, 1, 2);
+    let events = Scanner::default().links(&dir, &view.targets, 100);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(events.is_empty());
+}
+
+#[test]
+fn should_emit_a_rejected_link_once_when_the_stale_file_is_unchanged() {
+    let (dir, board) = named_board("stale-once");
+    let record = r#"{"pid":42,"procStart":"7","sessionId":"other","updatedAt":1}"#;
+    std::fs::write(dir.join("42.json"), record).unwrap();
+    let view = LiveView::new(&board, 1, 2);
+    let mut scanner = Scanner::default();
+    let first = scanner.links(&dir, &view.targets, 100);
+    let second = scanner.links(&dir, &view.targets, 200);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(first.len(), 1);
+    assert!(second.is_empty());
 }

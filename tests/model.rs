@@ -119,46 +119,6 @@ fn parallel_calls_and_same_millisecond_close() {
 }
 
 #[test]
-fn usage_revisions_replace_across_process_lifetimes() {
-    use switchboard::events::Usage;
-    let mut board = Switchboard::new();
-    let mut report = Usage {
-        at: 10,
-        key: ProcessKey {
-            pid: 42,
-            starttime: 1,
-            boot: 1,
-        },
-        session: "s".into(),
-        message: "m".into(),
-        model: "test".into(),
-        tokens: [10, 2, 0, 0],
-        cost_micros: None,
-    };
-    assert!(board.apply(Event {
-        at: 20,
-        kind: EventKind::Usage(report.clone())
-    }));
-    assert!(!board.apply(Event {
-        at: 21,
-        kind: EventKind::Usage(report.clone())
-    }));
-    report.key.pid = 43;
-    report.tokens[1] = 5;
-    assert!(board.apply(Event {
-        at: 22,
-        kind: EventKind::Usage(report.clone())
-    }));
-    report.tokens[1] = 3;
-    assert!(!board.apply(Event {
-        at: 19,
-        kind: EventKind::Usage(report)
-    }));
-    assert_eq!(board.usage().count(), 1);
-    assert_eq!(board.usage().next().unwrap().tokens, [10, 5, 0, 0]);
-}
-
-#[test]
 fn inferred_child_expiry_keeps_observed_attention() {
     use switchboard::events::ChildObservation;
     let mut spans = Spans::default();

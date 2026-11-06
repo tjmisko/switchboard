@@ -1,0 +1,899 @@
+use crate::{
+    children::Closed,
+    events::{Event, Usage},
+    journal,
+    process::ProcessKey,
+    stored::{AgentRow, ClosedAttention, RunRow, Settled, Stored},
+};
+use rusqlite::{Connection, OpenFlags, params};
+use std::{
+    collections::HashMap,
+    io,
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+pub enum Record {
+    Closed(Vec<Closed>),
+    Usage { at: i64, usage: Usage },
+    Settled(Settled),
+    Journal(Vec<journal::Entry>),
+    Import(PathBuf),
+}
+
+const RETRY_CAP: Duration = Duration::from_secs(60);
+const ZONE_CHECK: Duration = Duration::from_secs(60);
+const RETENTION_CHECK: Duration = Duration::from_secs(60 * 60);
+const BATCH: Duration = Duration::from_secs(1);
+
+pub fn open(path: &Path) -> rusqlite::Result<Connection> {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let conn = Connection::open(path)?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS children (
+            session TEXT NOT NULL,
+            id TEXT NOT NULL,
+            label TEXT NOT NULL,
+            start INTEGER NOT NULL,
+            end INTEGER NOT NULL,
+            PRIMARY KEY (session, id)
+        );
+        CREATE INDEX IF NOT EXISTS children_start ON children (start);
+        CREATE INDEX IF NOT EXISTS children_end ON children (end);
+        CREATE TABLE IF NOT EXISTS tz_changes (
+            at INTEGER NOT NULL,
+            offset_seconds INTEGER NOT NULL,
+            name TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS usage (
+            session TEXT NOT NULL,
+            message TEXT NOT NULL,
+            event_at INTEGER NOT NULL,
+            at INTEGER NOT NULL,
+            pid INTEGER NOT NULL,
+            starttime INTEGER NOT NULL,
+            boot BLOB NOT NULL,
+            model TEXT NOT NULL,
+            input INTEGER NOT NULL,
+            output INTEGER NOT NULL,
+            cache_read INTEGER NOT NULL,
+            cache_create INTEGER NOT NULL,
+            cost_micros INTEGER,
+            PRIMARY KEY (session, message)
+        );
+        CREATE INDEX IF NOT EXISTS usage_at ON usage (at);
+        CREATE TABLE IF NOT EXISTS agents (
+            pid INTEGER NOT NULL,
+            starttime INTEGER NOT NULL,
+            boot BLOB NOT NULL,
+            harness TEXT NOT NULL,
+            project TEXT NOT NULL,
+            title TEXT NOT NULL,
+            session TEXT,
+            observed_at INTEGER NOT NULL,
+            ended_at INTEGER,
+            PRIMARY KEY (pid, starttime, boot)
+        );
+        CREATE TABLE IF NOT EXISTS runs (
+            pid INTEGER NOT NULL,
+            starttime INTEGER NOT NULL,
+            boot BLOB NOT NULL,
+            session TEXT NOT NULL,
+            start INTEGER NOT NULL,
+            end INTEGER NOT NULL,
+            status INTEGER NOT NULL,
+            PRIMARY KEY (pid, starttime, boot, session, start)
+        );
+        CREATE INDEX IF NOT EXISTS runs_start ON runs (start);
+        CREATE INDEX IF NOT EXISTS runs_end ON runs (end);
+        CREATE TABLE IF NOT EXISTS child_attention (
+            session TEXT NOT NULL,
+            id TEXT NOT NULL,
+            start INTEGER NOT NULL,
+            end INTEGER NOT NULL,
+            user_input INTEGER NOT NULL,
+            placeholder INTEGER NOT NULL,
+            PRIMARY KEY (session, id, start)
+        );
+        CREATE INDEX IF NOT EXISTS child_attention_start ON child_attention (start);
+        CREATE INDEX IF NOT EXISTS child_attention_end ON child_attention (end);
+        CREATE TABLE IF NOT EXISTS activity_edges (
+            at INTEGER NOT NULL,
+            active INTEGER NOT NULL,
+            UNIQUE (at, active)
+        );
+        CREATE TABLE IF NOT EXISTS events (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            at INTEGER NOT NULL,
+            kind INTEGER NOT NULL,
+            key BLOB,
+            bytes BLOB NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS events_key ON events (key, seq);
+        CREATE INDEX IF NOT EXISTS events_at ON events (at);
+        CREATE TABLE IF NOT EXISTS live (
+            key BLOB PRIMARY KEY,
+            since INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS takeovers (
+            victim BLOB NOT NULL,
+            taker BLOB NOT NULL,
+            since INTEGER NOT NULL,
+            PRIMARY KEY (victim, taker)
+        );
+        PRAGMA user_version = 5;",
+    )?;
+    Ok(conn)
+}
+
+pub fn write(conn: &mut Connection, closed: &[Closed]) -> rusqlite::Result<()> {
+    if closed.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    {
+        let mut upsert = tx.prepare_cached(
+            "INSERT INTO children (session, id, label, start, end)
+            VALUES (?1, ?2, ?3, ?4, ?5)
+            ON CONFLICT (session, id) DO UPDATE SET
+                start = min(start, excluded.start),
+                end = max(end, excluded.end),
+                label = CASE WHEN excluded.label = '' THEN label ELSE excluded.label END",
+        )?;
+        for child in closed {
+            upsert.execute(params![
+                child.session,
+                child.id,
+                child.label,
+                child.start,
+                child.end
+            ])?;
+        }
+    }
+    tx.commit()
+}
+
+fn sql_count(n: u64) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+pub fn write_usage(conn: &mut Connection, reports: &[(i64, Usage)]) -> rusqlite::Result<()> {
+    if reports.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    {
+        let mut upsert = tx.prepare_cached(
+            "INSERT INTO usage (session, message, event_at, at, pid, starttime, boot, model,
+                input, output, cache_read, cache_create, cost_micros)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            ON CONFLICT (session, message) DO UPDATE SET
+                event_at = excluded.event_at, at = excluded.at, pid = excluded.pid,
+                starttime = excluded.starttime, boot = excluded.boot, model = excluded.model,
+                input = excluded.input, output = excluded.output,
+                cache_read = excluded.cache_read, cache_create = excluded.cache_create,
+                cost_micros = excluded.cost_micros
+            WHERE usage.event_at <= excluded.event_at AND (
+                usage.at IS NOT excluded.at OR usage.pid IS NOT excluded.pid
+                OR usage.starttime IS NOT excluded.starttime OR usage.boot IS NOT excluded.boot
+                OR usage.model IS NOT excluded.model OR usage.input IS NOT excluded.input
+                OR usage.output IS NOT excluded.output
+                OR usage.cache_read IS NOT excluded.cache_read
+                OR usage.cache_create IS NOT excluded.cache_create
+                OR usage.cost_micros IS NOT excluded.cost_micros)",
+        )?;
+        for (event_at, u) in reports {
+            upsert.execute(params![
+                u.session,
+                u.message,
+                event_at,
+                u.at,
+                u.key.pid,
+                sql_count(u.key.starttime),
+                u.key.boot.to_le_bytes().to_vec(),
+                u.model,
+                sql_count(u.tokens[0]),
+                sql_count(u.tokens[1]),
+                sql_count(u.tokens[2]),
+                sql_count(u.tokens[3]),
+                u.cost_micros.map(sql_count),
+            ])?;
+        }
+    }
+    tx.commit()
+}
+
+fn boot_blob(key: ProcessKey) -> Vec<u8> {
+    key.boot.to_le_bytes().to_vec()
+}
+
+fn boot_from(blob: Vec<u8>) -> u128 {
+    u128::from_le_bytes(blob.try_into().unwrap_or([0; 16]))
+}
+
+pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Result<()> {
+    if settled.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    {
+        let mut agent = tx.prepare_cached(
+            "INSERT INTO agents (pid, starttime, boot, harness, project, title, session,
+                observed_at, ended_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            ON CONFLICT (pid, starttime, boot) DO UPDATE SET
+                harness = excluded.harness, project = excluded.project,
+                title = excluded.title, session = excluded.session,
+                observed_at = excluded.observed_at, ended_at = excluded.ended_at",
+        )?;
+        for row in &settled.agents {
+            agent.execute(params![
+                row.key.pid,
+                sql_count(row.key.starttime),
+                boot_blob(row.key),
+                row.harness,
+                row.project,
+                row.title,
+                row.session,
+                row.observed_at,
+                row.ended_at,
+            ])?;
+        }
+        let mut revise = tx.prepare_cached(
+            "DELETE FROM runs WHERE pid = ?1 AND starttime = ?2 AND boot = ?3
+                AND session = ?4 AND start >= ?5",
+        )?;
+        for (key, session, from) in &settled.revised {
+            revise.execute(params![
+                key.pid,
+                sql_count(key.starttime),
+                boot_blob(*key),
+                session,
+                from,
+            ])?;
+        }
+        let mut run = tx.prepare_cached(
+            "INSERT INTO runs (pid, starttime, boot, session, start, end, status)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            ON CONFLICT (pid, starttime, boot, session, start) DO UPDATE SET
+                end = excluded.end, status = excluded.status",
+        )?;
+        for row in &settled.runs {
+            run.execute(params![
+                row.key.pid,
+                sql_count(row.key.starttime),
+                boot_blob(row.key),
+                row.session,
+                row.start,
+                row.end,
+                row.status,
+            ])?;
+        }
+        let mut attention = tx.prepare_cached(
+            "INSERT INTO child_attention (session, id, start, end, user_input, placeholder)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT (session, id, start) DO UPDATE SET
+                end = max(end, excluded.end), user_input = excluded.user_input,
+                placeholder = excluded.placeholder",
+        )?;
+        for row in &settled.attention {
+            attention.execute(params![
+                row.session,
+                row.id,
+                row.start,
+                row.end,
+                row.user_input,
+                row.placeholder,
+            ])?;
+        }
+        let mut edge =
+            tx.prepare_cached("INSERT OR IGNORE INTO activity_edges (at, active) VALUES (?1, ?2)")?;
+        for (at, active) in &settled.activity {
+            edge.execute(params![at, active])?;
+        }
+    }
+    tx.commit()
+}
+
+pub fn read_stored(
+    conn: &Connection,
+    window_start: i64,
+    window_end: i64,
+) -> rusqlite::Result<Stored> {
+    let mut agents = conn.prepare_cached(
+        "SELECT pid, starttime, boot, harness, project, title, session, observed_at, ended_at
+        FROM agents a WHERE EXISTS (
+            SELECT 1 FROM runs r WHERE r.pid = a.pid AND r.starttime = a.starttime
+            AND r.boot = a.boot AND r.start < ?2 AND r.end > ?1)
+        ORDER BY observed_at, pid, starttime",
+    )?;
+    let agents = agents
+        .query_map(params![window_start, window_end], |row| {
+            Ok(AgentRow {
+                key: ProcessKey {
+                    pid: row.get(0)?,
+                    starttime: row.get::<_, i64>(1)?.max(0) as u64,
+                    boot: boot_from(row.get(2)?),
+                },
+                harness: row.get(3)?,
+                project: row.get(4)?,
+                title: row.get(5)?,
+                session: row.get(6)?,
+                observed_at: row.get(7)?,
+                ended_at: row.get(8)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut runs = conn.prepare_cached(
+        "SELECT pid, starttime, boot, session, start, end, status FROM runs
+        WHERE start < ?2 AND end > ?1 ORDER BY start",
+    )?;
+    let runs = runs
+        .query_map(params![window_start, window_end], |row| {
+            Ok(RunRow {
+                key: ProcessKey {
+                    pid: row.get(0)?,
+                    starttime: row.get::<_, i64>(1)?.max(0) as u64,
+                    boot: boot_from(row.get(2)?),
+                },
+                session: row.get(3)?,
+                start: row.get(4)?,
+                end: row.get(5)?,
+                status: row.get(6)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut attention = conn.prepare_cached(
+        "SELECT session, id, start, end, user_input, placeholder FROM child_attention
+        WHERE start < ?2 AND end > ?1 ORDER BY start, session, id",
+    )?;
+    let attention = attention
+        .query_map(params![window_start, window_end], |row| {
+            Ok(ClosedAttention {
+                session: row.get(0)?,
+                id: row.get(1)?,
+                start: row.get(2)?,
+                end: row.get(3)?,
+                user_input: row.get(4)?,
+                placeholder: row.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let edge = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?));
+    let mut activity: Vec<(i64, bool)> = conn
+        .prepare_cached(
+            "SELECT at, active FROM activity_edges WHERE at < ?1 ORDER BY at DESC, rowid DESC LIMIT 1",
+        )?
+        .query_map(params![window_start], edge)?
+        .collect::<rusqlite::Result<_>>()?;
+    let inside: Vec<(i64, bool)> = conn
+        .prepare_cached(
+            "SELECT at, active FROM activity_edges WHERE at >= ?1 AND at < ?2 ORDER BY at, rowid",
+        )?
+        .query_map(params![window_start, window_end], edge)?
+        .collect::<rusqlite::Result<_>>()?;
+    activity.extend(inside);
+    let after: Vec<(i64, bool)> = conn
+        .prepare_cached(
+            "SELECT at, active FROM activity_edges WHERE at >= ?1 ORDER BY at, rowid LIMIT 1",
+        )?
+        .query_map(params![window_end], edge)?
+        .collect::<rusqlite::Result<_>>()?;
+    activity.extend(after);
+    Ok(Stored {
+        agents,
+        runs,
+        children: read(conn, window_start, window_end)?,
+        attention,
+        activity,
+    })
+}
+
+pub fn read_stored_file(path: &Path, window_start: i64, window_end: i64) -> Stored {
+    if !path.exists() {
+        return Stored::default();
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = match Connection::open_with_flags(path, flags) {
+        Ok(conn) => conn,
+        Err(error) => {
+            eprintln!("switchboard: history unreadable: {error}");
+            return Stored::default();
+        }
+    };
+    read_stored(&conn, window_start, window_end).unwrap_or_else(|error| {
+        eprintln!("switchboard: history unreadable: {error}");
+        Stored::default()
+    })
+}
+
+pub fn read_usage(
+    conn: &Connection,
+    window_start: i64,
+    window_end: i64,
+) -> rusqlite::Result<Vec<Usage>> {
+    let mut select = conn.prepare_cached(
+        "SELECT session, message, at, pid, starttime, boot, model,
+            input, output, cache_read, cache_create, cost_micros FROM usage
+        WHERE at >= ?1 AND at < ?2
+        ORDER BY at, session, message",
+    )?;
+    select
+        .query_map(params![window_start, window_end], |row| {
+            let boot: Vec<u8> = row.get(5)?;
+            let count = |i: usize| row.get::<_, i64>(i).map(|n| n.max(0) as u64);
+            Ok(Usage {
+                session: row.get(0)?,
+                message: row.get(1)?,
+                at: row.get(2)?,
+                key: ProcessKey {
+                    pid: row.get(3)?,
+                    starttime: count(4)?,
+                    boot: boot_from(boot),
+                },
+                model: row.get(6)?,
+                tokens: [count(7)?, count(8)?, count(9)?, count(10)?],
+                cost_micros: row.get::<_, Option<i64>>(11)?.map(|n| n.max(0) as u64),
+            })
+        })?
+        .collect()
+}
+
+pub fn read_usage_file(path: &Path, window_start: i64, window_end: i64) -> Vec<Usage> {
+    if !path.exists() {
+        return Vec::new();
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = match Connection::open_with_flags(path, flags) {
+        Ok(conn) => conn,
+        Err(error) => {
+            eprintln!("switchboard: usage history unreadable: {error}");
+            return Vec::new();
+        }
+    };
+    read_usage(&conn, window_start, window_end).unwrap_or_else(|error| {
+        eprintln!("switchboard: usage history unreadable: {error}");
+        Vec::new()
+    })
+}
+
+pub fn record_zone(
+    conn: &Connection,
+    at: i64,
+    offset_seconds: i64,
+    name: &str,
+) -> rusqlite::Result<bool> {
+    let last: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT offset_seconds, name FROM tz_changes ORDER BY at DESC, rowid DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map(Some)
+        .or_else(|error| match error {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            error => Err(error),
+        })?;
+    if last == Some((offset_seconds, name.to_string())) {
+        return Ok(false);
+    }
+    conn.execute(
+        "INSERT INTO tz_changes (at, offset_seconds, name) VALUES (?1, ?2, ?3)",
+        params![at, offset_seconds, name],
+    )?;
+    Ok(true)
+}
+
+pub fn zone_name() -> String {
+    if let Ok(name) = std::env::var("TZ") {
+        return name;
+    }
+    let Ok(target) = std::fs::read_link("/etc/localtime") else {
+        return String::new();
+    };
+    let target = target.to_string_lossy();
+    match target.split_once("zoneinfo/") {
+        Some((_, name)) => name.to_string(),
+        None => String::new(),
+    }
+}
+
+fn check_zone(path: &Path, conn: &mut Option<Connection>) {
+    let now = chrono::Local::now();
+    let offset = i64::from(now.offset().local_minus_utc());
+    let result = match conn.take() {
+        Some(db) => Ok(db),
+        None => open(path),
+    }
+    .and_then(|db| record_zone(&db, now.timestamp_millis(), offset, &zone_name()).map(|_| db));
+    match result {
+        Ok(db) => *conn = Some(db),
+        Err(error) => eprintln!("switchboard: time zone record failed: {error}"),
+    }
+}
+
+pub fn read(
+    conn: &Connection,
+    window_start: i64,
+    window_end: i64,
+) -> rusqlite::Result<Vec<Closed>> {
+    let mut select = conn.prepare_cached(
+        "SELECT session, id, label, start, end FROM children
+        WHERE start < ?2 AND end > ?1
+        ORDER BY start, session, id",
+    )?;
+    select
+        .query_map(params![window_start, window_end], |row| {
+            Ok(Closed {
+                session: row.get(0)?,
+                id: row.get(1)?,
+                label: row.get(2)?,
+                start: row.get(3)?,
+                end: row.get(4)?,
+            })
+        })?
+        .collect()
+}
+
+pub fn read_file(path: &Path, window_start: i64, window_end: i64) -> Vec<Closed> {
+    if !path.exists() {
+        return Vec::new();
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = match Connection::open_with_flags(path, flags) {
+        Ok(conn) => conn,
+        Err(error) => {
+            eprintln!("switchboard: child history unreadable: {error}");
+            return Vec::new();
+        }
+    };
+    read(&conn, window_start, window_end).unwrap_or_else(|error| {
+        eprintln!("switchboard: child history unreadable: {error}");
+        Vec::new()
+    })
+}
+
+pub fn spawn(path: PathBuf, retry: Duration) -> io::Result<(Sender<Record>, JoinHandle<()>)> {
+    let (sender, receiver) = mpsc::channel();
+    let thread = std::thread::Builder::new()
+        .name("switchboard-history".into())
+        .spawn(move || run(&path, receiver, retry, None))?;
+    Ok((sender, thread))
+}
+
+pub type Started = (Sender<Record>, Receiver<Vec<Event>>, JoinHandle<()>);
+
+pub fn start(path: PathBuf, retry: Duration) -> io::Result<Started> {
+    let (sender, receiver) = mpsc::channel();
+    let (replay, journal) = mpsc::channel();
+    let thread = std::thread::Builder::new()
+        .name("switchboard-history".into())
+        .spawn(move || run(&path, receiver, retry, Some(replay)))?;
+    Ok((sender, journal, thread))
+}
+
+fn recover(path: &Path, conn: &mut Option<Connection>) -> Vec<Event> {
+    let result = match conn.take() {
+        Some(db) => Ok(db),
+        None => open(path),
+    }
+    .and_then(|db| journal::read_live(&db).map(|events| (db, events)));
+    match result {
+        Ok((db, events)) => {
+            *conn = Some(db);
+            events
+        }
+        Err(error) => {
+            eprintln!("switchboard: journal unreadable: {error}");
+            Vec::new()
+        }
+    }
+}
+
+fn retain(path: &Path, conn: &mut Option<Connection>) {
+    let now = chrono::Utc::now().timestamp_millis();
+    let result = match conn.take() {
+        Some(db) => Ok(db),
+        None => open(path),
+    }
+    .and_then(|db| journal::retain(&db, now).map(|_| db));
+    match result {
+        Ok(db) => *conn = Some(db),
+        Err(error) => eprintln!("switchboard: event retention failed: {error}"),
+    }
+}
+
+fn take(record: Record, pending: &mut Pending, imports: &mut Vec<PathBuf>) {
+    match record {
+        Record::Import(dir) => imports.push(dir),
+        record => pending.merge(record),
+    }
+}
+
+fn run(
+    path: &Path,
+    receiver: Receiver<Record>,
+    retry: Duration,
+    replay: Option<Sender<Vec<Event>>>,
+) {
+    let mut conn = None;
+    // Startup replay is read before the priority drops so navigation comes up fast.
+    if let Some(replay) = replay {
+        let _ = replay.send(recover(path, &mut conn));
+    }
+    lower_priority();
+    let mut pending = Pending::default();
+    let mut imports: Vec<PathBuf> = Vec::new();
+    let mut delay = retry;
+    let mut zone_checked = Instant::now();
+    let mut retained = Instant::now();
+    check_zone(path, &mut conn);
+    retain(path, &mut conn);
+    loop {
+        if zone_checked.elapsed() >= ZONE_CHECK {
+            zone_checked = Instant::now();
+            check_zone(path, &mut conn);
+        }
+        if retained.elapsed() >= RETENTION_CHECK {
+            retained = Instant::now();
+            retain(path, &mut conn);
+        }
+        if let Some(dir) = imports.pop() {
+            if !import(path, &mut conn, &dir, &receiver, &mut pending, &mut imports) {
+                return;
+            }
+            continue;
+        }
+        if pending.is_empty() {
+            let wait = ZONE_CHECK.saturating_sub(zone_checked.elapsed());
+            match receiver.recv_timeout(wait) {
+                Ok(record) => take(record, &mut pending, &mut imports),
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        // Records arriving within a second share one transaction.
+        let batch_end = Instant::now() + BATCH;
+        loop {
+            let left = batch_end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match receiver.recv_timeout(left) {
+                Ok(record) => take(record, &mut pending, &mut imports),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    if let Err(error) = flush(path, &mut conn, &mut pending) {
+                        eprintln!("switchboard: child history lost at shutdown: {error}");
+                    }
+                    return;
+                }
+            }
+        }
+        match flush(path, &mut conn, &mut pending) {
+            Ok(()) => {
+                delay = retry;
+                continue;
+            }
+            Err(error) => eprintln!("switchboard: child history write failed: {error}"),
+        }
+        let deadline = Instant::now() + delay;
+        delay = (delay * 2).min(RETRY_CAP);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match receiver.recv_timeout(left) {
+                Ok(record) => take(record, &mut pending, &mut imports),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    if let Err(error) = flush(path, &mut conn, &mut pending) {
+                        eprintln!("switchboard: child history lost at shutdown: {error}");
+                    }
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn import(
+    path: &Path,
+    conn: &mut Option<Connection>,
+    dir: &Path,
+    receiver: &Receiver<Record>,
+    pending: &mut Pending,
+    imports: &mut Vec<PathBuf>,
+) -> bool {
+    let mut db = match conn.take() {
+        Some(db) => db,
+        None => match open(path) {
+            Ok(db) => db,
+            Err(error) => {
+                eprintln!("switchboard: log import skipped: {error}");
+                return true;
+            }
+        },
+    };
+    let started = Instant::now();
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut connected = true;
+    // Live writes are flushed between import chunks so they are never held behind it.
+    let result = crate::log::import(&mut db, dir, now, &mut |db| {
+        loop {
+            match receiver.try_recv() {
+                Ok(record) => take(record, pending, imports),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    connected = false;
+                    break;
+                }
+            }
+        }
+        if let Err(error) = flush_into(db, pending) {
+            eprintln!("switchboard: child history write failed: {error}");
+        }
+        connected
+    });
+    *conn = Some(db);
+    match result {
+        Ok(done) if done.finished && done.frames > 0 => eprintln!(
+            "switchboard: imported {} log frames in {} ms",
+            done.frames,
+            started.elapsed().as_millis()
+        ),
+        Ok(done) if done.finished => {}
+        Ok(_) => eprintln!("switchboard: log import interrupted; it resumes on the next start"),
+        Err(error) => eprintln!("switchboard: log import failed: {error}"),
+    }
+    connected
+}
+
+#[derive(Default)]
+struct Pending {
+    children: HashMap<(String, String), Closed>,
+    usage: HashMap<(String, String), (i64, Usage)>,
+    agents: HashMap<ProcessKey, AgentRow>,
+    runs: HashMap<(ProcessKey, String, i64), RunRow>,
+    revised: HashMap<(ProcessKey, String), i64>,
+    attention: HashMap<(String, String, i64), ClosedAttention>,
+    activity: Vec<(i64, bool)>,
+    journal: Vec<journal::Entry>,
+}
+
+impl Pending {
+    fn is_empty(&self) -> bool {
+        self.children.is_empty()
+            && self.usage.is_empty()
+            && self.agents.is_empty()
+            && self.runs.is_empty()
+            && self.revised.is_empty()
+            && self.attention.is_empty()
+            && self.activity.is_empty()
+            && self.journal.is_empty()
+    }
+
+    fn merge(&mut self, record: Record) {
+        match record {
+            Record::Closed(batch) => self.merge_children(batch),
+            Record::Usage { at, usage } => self.merge_usage(at, usage),
+            Record::Settled(settled) => self.merge_settled(settled),
+            Record::Journal(entries) => self.journal.extend(entries),
+            Record::Import(_) => {}
+        }
+    }
+
+    fn merge_settled(&mut self, settled: Settled) {
+        for row in settled.agents {
+            self.agents.insert(row.key, row);
+        }
+        for (key, session, from) in settled.revised {
+            self.runs
+                .retain(|(k, s, start), _| *k != key || *s != session || *start < from);
+            let at = self.revised.entry((key, session)).or_insert(from);
+            *at = (*at).min(from);
+        }
+        for row in settled.runs {
+            self.runs
+                .insert((row.key, row.session.clone(), row.start), row);
+        }
+        for row in settled.attention {
+            let id = (row.session.clone(), row.id.clone(), row.start);
+            let Some(old) = self.attention.get_mut(&id) else {
+                self.attention.insert(id, row);
+                continue;
+            };
+            old.end = old.end.max(row.end);
+            old.user_input = row.user_input;
+            old.placeholder = row.placeholder;
+        }
+        self.activity.extend(settled.activity);
+    }
+
+    fn merge_usage(&mut self, at: i64, usage: Usage) {
+        let id = (usage.session.clone(), usage.message.clone());
+        if self
+            .usage
+            .get(&id)
+            .is_some_and(|(old_at, old)| *old_at > at || *old == usage)
+        {
+            return;
+        }
+        self.usage.insert(id, (at, usage));
+    }
+
+    fn merge_children(&mut self, batch: Vec<Closed>) {
+        for child in batch {
+            let Some(old) = self
+                .children
+                .get_mut(&(child.session.clone(), child.id.clone()))
+            else {
+                self.children
+                    .insert((child.session.clone(), child.id.clone()), child);
+                continue;
+            };
+            old.start = old.start.min(child.start);
+            old.end = old.end.max(child.end);
+            if !child.label.is_empty() {
+                old.label = child.label;
+            }
+        }
+    }
+}
+
+fn flush(path: &Path, conn: &mut Option<Connection>, pending: &mut Pending) -> rusqlite::Result<()> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let mut db = match conn.take() {
+        Some(db) => db,
+        None => open(path)?,
+    };
+    flush_into(&mut db, pending)?;
+    *conn = Some(db);
+    Ok(())
+}
+
+fn flush_into(db: &mut Connection, pending: &mut Pending) -> rusqlite::Result<()> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    // Journal rows are not idempotent, so they leave pending as soon as they commit.
+    journal::write(db, &pending.journal)?;
+    pending.journal.clear();
+    let closed: Vec<_> = pending.children.values().cloned().collect();
+    write(db, &closed)?;
+    let reports: Vec<_> = pending.usage.values().cloned().collect();
+    write_usage(db, &reports)?;
+    let settled = Settled {
+        agents: pending.agents.values().cloned().collect(),
+        runs: pending.runs.values().cloned().collect(),
+        revised: pending
+            .revised
+            .iter()
+            .map(|((key, session), from)| (*key, session.clone(), *from))
+            .collect(),
+        attention: pending.attention.values().cloned().collect(),
+        activity: pending.activity.clone(),
+    };
+    write_settled(db, &settled)?;
+    *pending = Pending::default();
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn lower_priority() {
+    if let Err(error) = rustix::process::setpriority_process(Some(rustix::thread::gettid()), 19) {
+        eprintln!("switchboard: history writer priority unchanged: {error}");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn lower_priority() {}

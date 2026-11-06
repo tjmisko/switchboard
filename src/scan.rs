@@ -26,6 +26,7 @@ pub struct Scanner {
     titles: HashMap<crate::process::ProcessKey, String>,
     runs: HashMap<(crate::process::ProcessKey, String), Run>,
     dead: HashMap<(crate::process::ProcessKey, String), (Option<SystemTime>, Option<SystemTime>)>,
+    links: HashMap<crate::process::ProcessKey, (String, i64)>,
 }
 
 const RUN_STALL_MS: i64 = 30 * 60_000;
@@ -170,6 +171,21 @@ fn session_name(path: &Path, root: &Target) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+fn session_link(path: &Path, root: &Target) -> Option<(String, Option<i64>)> {
+    let bytes = std::fs::read(path).ok().filter(|b| b.len() <= 65536)?;
+    let record: Value = serde_json::from_slice(&bytes).ok()?;
+    if record["pid"].as_i64() != Some(root.key.pid as i64)
+        || record["procStart"].as_str() != Some(&root.key.starttime.to_string())
+    {
+        return None;
+    }
+    let session = record["sessionId"]
+        .as_str()
+        .filter(|id| safe_id(id))?
+        .to_owned();
+    Some((session, record["updatedAt"].as_i64()))
+}
+
 impl Scanner {
     pub fn with_markers(mut self, dir: PathBuf) -> Self {
         self.markers = Some(dir);
@@ -238,6 +254,34 @@ impl Scanner {
                 kind: EventKind::Named {
                     key: root.key,
                     name,
+                },
+            });
+        }
+        out
+    }
+
+    pub fn links(&mut self, dir: &Path, roots: &[Target], at: i64) -> Vec<Event> {
+        self.links.retain(|key, _| roots.iter().any(|r| r.key == *key));
+        let mut out = Vec::new();
+        for root in roots.iter().filter(|r| r.harness == Harness::Claude) {
+            let path = dir.join(format!("{}.json", root.key.pid));
+            let Some((session, updated)) = session_link(&path, root) else {
+                continue;
+            };
+            if root.session.as_ref() == Some(&session) {
+                continue;
+            }
+            // The file's own write time, so a stale file loses to a newer hook binding.
+            let at = updated.map_or(at, |u| u.min(at));
+            if self.links.get(&root.key) == Some(&(session.clone(), at)) {
+                continue;
+            }
+            self.links.insert(root.key, (session.clone(), at));
+            out.push(Event {
+                at,
+                kind: EventKind::SessionStart {
+                    key: root.key,
+                    session,
                 },
             });
         }
@@ -528,6 +572,7 @@ pub async fn run(
             let at = chrono::Utc::now().timestamp_millis();
             let mut events = scanner.workflows(&path, &roots, at);
             if full {
+                events.extend(scanner.links(&sessions, &roots, at));
                 events.extend(scanner.scan(&path, &roots, at));
                 events.extend(scanner.names(&sessions, &roots, at));
                 events.extend(scanner.codex_names(&codex, &roots, at));

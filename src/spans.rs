@@ -26,6 +26,9 @@ pub struct Spans {
     pub herdr: Vec<StatusSpan>,
     pub children: HashMap<String, Child>,
     seen: HashSet<u64>,
+    pub closed: Vec<(String, String, i64, i64)>,
+    pub closed_attention: Vec<(String, i64, i64, bool, bool)>,
+    pub runs_sent: Vec<StatusSpan>,
 }
 
 #[derive(Debug, Clone)]
@@ -153,6 +156,14 @@ impl Spans {
     }
 
     pub fn close(&mut self, at: i64) {
+        let before = self.open_children();
+        let waiting = self.open_attention();
+        self.close_raw(at);
+        self.record_closed(before);
+        self.record_attention(waiting);
+    }
+
+    fn close_raw(&mut self, at: i64) {
         if let Some(run) = self.herdr.last_mut().filter(|s| s.end.is_none()) {
             run.end = Some(at.max(run.start));
         }
@@ -175,12 +186,21 @@ impl Spans {
     }
 
     pub fn apply(&mut self, hook: &Hook, at: i64) -> bool {
+        let before = self.open_children();
+        let waiting = self.open_attention();
+        let changed = self.apply_raw(hook, at);
+        self.record_closed(before);
+        self.record_attention(waiting);
+        changed
+    }
+
+    fn apply_raw(&mut self, hook: &Hook, at: i64) -> bool {
         if hook.action == Action::RunLimited {
             let ended = Hook {
                 action: Action::RunFailed,
                 ..hook.clone()
             };
-            let mut changed = self.apply(&ended, at);
+            let mut changed = self.apply_raw(&ended, at);
             let newer = self
                 .activity
                 .iter()
@@ -264,7 +284,7 @@ impl Spans {
                         correlation: Some(id),
                         ..hook.clone()
                     };
-                    return self.apply(&hook, at);
+                    return self.apply_raw(&hook, at);
                 }
             }
             _ => {}
@@ -446,6 +466,15 @@ impl Spans {
     }
 
     pub fn observe(&mut self, record: ChildObservation) -> bool {
+        let before = self.open_children();
+        let waiting = self.open_attention();
+        let changed = self.observe_raw(record);
+        self.record_closed(before);
+        self.record_attention(waiting);
+        changed
+    }
+
+    fn observe_raw(&mut self, record: ChildObservation) -> bool {
         self.saw(&record.id);
         if self
             .children
@@ -499,10 +528,23 @@ impl Spans {
             .find(|s| s.writer == record.id && s.correlation.as_deref() == Some("artifact"));
         if let Some(span) = span {
             span.start = span.start.min(record.start);
+            let previous_end = span.end;
             if record.end.is_some() || reopen {
                 span.end = record.end;
             }
+            if let (Some(old_end), Some(end)) = (previous_end, record.end)
+                && old_end != end
+            {
+                let label = self.children[&record.id].label.clone();
+                self.closed
+                    .push((record.id.clone(), label, span.start, end));
+            }
         } else {
+            if let Some(end) = record.end {
+                let label = self.children[&record.id].label.clone();
+                self.closed
+                    .push((record.id.clone(), label, record.start, end));
+            }
             self.activity.push(Span {
                 start: record.start,
                 end: record.end,
@@ -521,6 +563,67 @@ impl Spans {
             }
         }
         true
+    }
+
+    fn open_children(&self) -> Vec<(usize, String)> {
+        self.activity
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.writer.is_empty() && s.end.is_none())
+            .map(|(i, s)| {
+                let label = self
+                    .children
+                    .get(&s.writer)
+                    .map(|c| c.label.clone())
+                    .unwrap_or_default();
+                (i, label)
+            })
+            .collect()
+    }
+
+    fn record_closed(&mut self, before: Vec<(usize, String)>) {
+        for (i, known) in before {
+            let span = &self.activity[i];
+            let Some(end) = span.end else {
+                continue;
+            };
+            let label = self
+                .children
+                .get(&span.writer)
+                .map(|c| c.label.clone())
+                .unwrap_or(known);
+            self.closed
+                .push((span.writer.clone(), label, span.start, end));
+        }
+    }
+
+    fn open_attention(&self) -> Vec<usize> {
+        self.attention
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.writer.is_empty() && s.end.is_none())
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn record_attention(&mut self, before: Vec<usize>) {
+        for i in before {
+            let span = &self.attention[i];
+            let Some(end) = span.end else {
+                continue;
+            };
+            let placeholder = self
+                .children
+                .get(&span.writer)
+                .is_some_and(|c| c.placeholder);
+            self.closed_attention.push((
+                span.writer.clone(),
+                span.start,
+                end,
+                span.user_input,
+                placeholder,
+            ));
+        }
     }
 
     fn saw(&mut self, id: &str) {
@@ -545,6 +648,15 @@ impl Spans {
     }
 
     pub fn expire(&mut self, at: i64) -> bool {
+        let before = self.open_children();
+        let waiting = self.open_attention();
+        let changed = self.expire_raw(at);
+        self.record_closed(before);
+        self.record_attention(waiting);
+        changed
+    }
+
+    fn expire_raw(&mut self, at: i64) -> bool {
         let mut changed = false;
         for (id, child) in &self.children {
             let stop = child.last_activity.saturating_add(120_000);
