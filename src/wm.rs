@@ -8,15 +8,21 @@ pub async fn poll_window_manager(_tx: tokio::sync::mpsc::Sender<crate::events::E
     std::future::pending::<()>().await;
 }
 
-pub async fn watch_layout(changed: std::sync::Arc<tokio::sync::Notify>) {
+pub async fn watch_layout(
+    changed: std::sync::Arc<tokio::sync::Notify>,
+    active: tokio::sync::watch::Sender<Option<String>>,
+) {
     match Wm::detect() {
         Wm::I3 => watch_i3(changed).await,
-        Wm::X11 => crate::x11::watch_layout(changed).await,
-        Wm::Hyprland | Wm::None => watch_hyprland(changed).await,
+        Wm::X11 => crate::x11::watch_layout(changed, active).await,
+        Wm::Hyprland | Wm::None => watch_hyprland(changed, active).await,
     }
 }
 
-async fn watch_hyprland(changed: std::sync::Arc<tokio::sync::Notify>) {
+async fn watch_hyprland(
+    changed: std::sync::Arc<tokio::sync::Notify>,
+    active: tokio::sync::watch::Sender<Option<String>>,
+) {
     use tokio::io::AsyncBufReadExt;
     loop {
         if let Some(path) = event_socket()
@@ -24,9 +30,11 @@ async fn watch_hyprland(changed: std::sync::Arc<tokio::sync::Notify>) {
         {
             let mut lines = tokio::io::BufReader::new(stream).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let name = line
-                    .split_once(">>")
-                    .map_or(line.as_str(), |(name, _)| name);
+                let (name, payload) = line.split_once(">>").unwrap_or((line.as_str(), ""));
+                if name == "activewindowv2" {
+                    active.send_replace(active_address(payload));
+                    continue;
+                }
                 if matches!(
                     name,
                     "openwindow"
@@ -37,7 +45,6 @@ async fn watch_hyprland(changed: std::sync::Arc<tokio::sync::Notify>) {
                         | "moveworkspace"
                         | "moveworkspacev2"
                         | "renameworkspace"
-                        | "activewindowv2"
                 ) {
                     changed.notify_one();
                 }
@@ -45,6 +52,17 @@ async fn watch_hyprland(changed: std::sync::Arc<tokio::sync::Notify>) {
         }
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
+}
+
+pub fn active_address(payload: &str) -> Option<String> {
+    let payload = payload.trim();
+    if payload.is_empty() {
+        return None;
+    }
+    if payload.starts_with("0x") {
+        return Some(payload.into());
+    }
+    Some(format!("0x{payload}"))
 }
 
 pub fn hyprland_instance() -> Option<std::path::PathBuf> {

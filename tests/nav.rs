@@ -1,5 +1,5 @@
 use switchboard::{
-    nav::{Route, join},
+    nav::{Route, join, route_for_address},
     terminal::parse_wezterm_panes,
     wm::parse_hyprland_windows,
 };
@@ -212,4 +212,62 @@ fn should_find_the_tty_when_pane_state_names_a_routed_pane() {
     assert_eq!(pane_tty(&routes, &state(200, 0, 3)), None);
     assert_eq!(pane_tty(&routes, &state(100, 1, 3)), None);
     assert_eq!(pane_tty(&routes, &state(100, 0, 4)), None);
+}
+
+fn two_window_routes(
+    second_window_address: &str,
+    focused_pane: Option<u64>,
+) -> std::collections::HashMap<i32, Route> {
+    let panes = json!([
+        {"tty_name":"/dev/null", "pane_id":3, "window_id":1},
+        {"tty_name":"/dev/zero", "pane_id":4, "window_id":2}
+    ]);
+    let clients = json!([
+        {"pid":100, "mapped":true, "title":"terminal [sbw:100:1]", "address":"0x100"},
+        {"pid":100, "mapped":true, "title":"terminal [sbw:100:2]", "address":second_window_address}
+    ]);
+    joined(panes, clients, Some(100), None, focused_pane)
+}
+
+fn tty_of(routes: &std::collections::HashMap<i32, Route>, address: &str) -> i32 {
+    *routes
+        .iter()
+        .find(|(_, r)| r.window.address == address)
+        .unwrap()
+        .0
+}
+
+#[test]
+fn should_select_the_session_in_a_focused_window_when_the_compositor_reports_its_address() {
+    let routes = two_window_routes("0x200", None);
+    let expected = tty_of(&routes, "0x200");
+    assert_eq!(route_for_address(&routes, Some("0x200"), None), Some(expected));
+}
+
+#[test]
+fn should_leave_the_selection_unchanged_when_the_address_matches_no_route() {
+    let routes = two_window_routes("0x200", None);
+    let current = tty_of(&routes, "0x100");
+    assert_eq!(route_for_address(&routes, Some("0x999"), Some(current)), Some(current));
+    assert_eq!(route_for_address(&routes, Some("0x999"), None), None);
+}
+
+#[test]
+fn should_prefer_the_pane_last_known_focused_when_several_routes_share_a_window() {
+    for focused in [3, 4] {
+        let routes = two_window_routes("0x100", Some(focused));
+        let expected = routes
+            .iter()
+            .find(|(_, r)| r.pane().focused)
+            .map(|(tty, _)| *tty)
+            .unwrap();
+        assert_eq!(route_for_address(&routes, Some("0x100"), None), Some(expected));
+    }
+}
+
+#[test]
+fn should_clear_the_selection_when_the_compositor_reports_no_active_window() {
+    let routes = two_window_routes("0x200", None);
+    let current = tty_of(&routes, "0x100");
+    assert_eq!(route_for_address(&routes, None, Some(current)), None);
 }

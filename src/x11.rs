@@ -237,7 +237,10 @@ fn watch_blocking(changed: &tokio::sync::Notify) -> io::Result<()> {
     }
 }
 
-pub async fn watch_layout(changed: Arc<tokio::sync::Notify>) {
+pub async fn watch_layout(
+    changed: Arc<tokio::sync::Notify>,
+    _active: tokio::sync::watch::Sender<Option<String>>,
+) {
     let (done, finished) = tokio::sync::oneshot::channel::<()>();
     std::thread::spawn(move || {
         loop {

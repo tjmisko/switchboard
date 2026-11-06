@@ -100,6 +100,30 @@ fn resolve(
     Some(route)
 }
 
+pub fn route_for_address(
+    routes: &HashMap<i32, Route>,
+    address: Option<&str>,
+    current: Option<i32>,
+) -> Option<i32> {
+    let address = address?;
+    let mut ttys: Vec<i32> = routes
+        .iter()
+        .filter(|(_, route)| route.window.address == address)
+        .map(|(tty, _)| *tty)
+        .collect();
+    ttys.sort_unstable();
+    if ttys.len() <= 1 {
+        return ttys.first().copied().or(current);
+    }
+    let mut focused = ttys
+        .iter()
+        .filter(|tty| routes[tty].chain.iter().all(|p| p.focused));
+    if let (Some(tty), None) = (focused.next(), focused.next()) {
+        return Some(*tty);
+    }
+    current.filter(|tty| ttys.contains(tty)).or(ttys.first().copied())
+}
+
 pub fn join(panes: &[Pane], windows: &[Window]) -> HashMap<i32, Route> {
     let mut out = HashMap::new();
     for pane in panes {
@@ -110,6 +134,7 @@ pub fn join(panes: &[Pane], windows: &[Window]) -> HashMap<i32, Route> {
     out
 }
 
+#[derive(Clone)]
 struct Map {
     sampled: Instant,
     routes: HashMap<i32, Route>,
@@ -407,8 +432,10 @@ pub async fn serve(
         herdr: HashMap::new(),
     }));
     let changed = Arc::new(tokio::sync::Notify::new());
-    tokio::spawn(crate::wm::watch_layout(changed.clone()));
+    let (active_tx, mut active_rx) = watch::channel(None::<String>);
+    tokio::spawn(crate::wm::watch_layout(changed.clone(), active_tx));
     let hub = link.hub.clone();
+    let refresh_tx = maps_tx.clone();
     tokio::spawn(async move {
         let mut last = None;
         let mut last_panes = None;
@@ -442,7 +469,7 @@ pub async fn serve(
                         Some(((gui?, window, pane), route.place()))
                     })
                     .collect();
-                maps_tx.send_replace(Arc::new(map));
+                refresh_tx.send_replace(Arc::new(map));
                 if last_panes.as_ref() != Some(&panes) {
                     last_panes = Some(panes.clone());
                     if hub.try_send(Msg::Panes(panes)).is_err() {
@@ -489,6 +516,24 @@ pub async fn serve(
                             .and_then(|(gui, window, pane)| remote_bound(&link, (gui?, window, pane))),
                     };
                 }
+            },
+            Ok(()) = active_rx.changed() => {
+                let address = active_rx.borrow_and_update().clone();
+                let current = selected.and_then(|k| views.borrow().targets.iter().find(|t| t.key == k).map(|t| t.tty));
+                let tty = route_for_address(&map.routes, address.as_deref(), current);
+                let mut next = (*map).clone();
+                next.focused = tty;
+                map = Arc::new(next);
+                maps_tx.send_replace(map.clone());
+                selected = tty.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
+                last_completed = Instant::now();
+                focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
+                selected_remote = match selected {
+                    Some(_) => None,
+                    None => tty
+                        .and_then(|tty| map.routes.get(&tty)?.wezterm_ids())
+                        .and_then(|(gui, window, pane)| remote_bound(&link, (gui?, window, pane))),
+                };
             },
             Some(req) = rx.recv() => {
                 let view = views.borrow_and_update().clone();
