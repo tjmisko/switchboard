@@ -1,5 +1,5 @@
 use switchboard::{
-    nav::{Route, join, route_for_address},
+    nav::{Route, join, publish_refresh, route_for_command, route_for_address},
     terminal::parse_wezterm_panes,
     wm::parse_hyprland_windows,
 };
@@ -328,4 +328,34 @@ fn should_record_a_verified_sample_immediately_when_the_target_window_is_already
     assert_eq!(c.failures, 0);
     assert!(c.expire(start + std::time::Duration::from_millis(600)).is_none());
     assert_eq!(c.failures, 0);
+}
+
+fn one_route() -> std::collections::HashMap<i32, Route> {
+    let panes = json!([{"tty_name":"/dev/null", "pane_id":0, "window_id":0}]);
+    let clients = json!([{"pid":100, "mapped":true, "title":"terminal [sbw:100:0]", "address":"0x100"}]);
+    joined(panes, clients, Some(100), Some("/tmp/gui-sock-100"), None)
+}
+
+#[test]
+fn should_focus_with_the_last_good_route_when_the_refresh_is_stale() {
+    let routes = one_route();
+    let tty = *routes.keys().next().unwrap();
+    let now = std::time::Instant::now();
+    let sampled = now;
+    let later = now + std::time::Duration::from_secs(30);
+    let (route, stale) = route_for_command(&routes, tty, sampled, later).unwrap();
+    assert_eq!(route.window.address, "0x100");
+    assert!(stale);
+    let (_, stale) = route_for_command(&routes, tty, sampled, now).unwrap();
+    assert!(!stale);
+    assert!(route_for_command(&routes, tty + 1, sampled, later).is_none());
+}
+
+#[test]
+fn should_keep_the_previous_map_when_a_refresh_fails() {
+    let (tx, rx) = tokio::sync::watch::channel(std::sync::Arc::new(1));
+    assert!(publish_refresh(&tx, Err(std::io::Error::other("timeout"))).is_none());
+    assert_eq!(**rx.borrow(), 1);
+    assert!(publish_refresh(&tx, Ok(2)).is_some());
+    assert_eq!(**rx.borrow(), 2);
 }

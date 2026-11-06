@@ -152,6 +152,33 @@ fn last_good_scan(result: io::Result<crate::herdr::Scan>) -> Option<crate::herdr
         .take("herdr", result, Instant::now())
 }
 
+pub fn publish_refresh<T>(
+    tx: &watch::Sender<Arc<T>>,
+    refreshed: io::Result<T>,
+) -> Option<Arc<T>> {
+    match refreshed {
+        Ok(value) => {
+            let value = Arc::new(value);
+            tx.send_replace(value.clone());
+            Some(value)
+        }
+        Err(e) => {
+            eprintln!("route refresh failed, keeping previous map: {e}");
+            None
+        }
+    }
+}
+
+pub fn route_for_command(
+    routes: &HashMap<i32, Route>,
+    tty: i32,
+    sampled: Instant,
+    now: Instant,
+) -> Option<(&Route, bool)> {
+    let route = routes.get(&tty)?;
+    Some((route, now.saturating_duration_since(sampled) > Duration::from_secs(5)))
+}
+
 async fn refresh() -> io::Result<Map> {
     let sampled = Instant::now();
     let windows = Wm::detect().windows().await?;
@@ -527,7 +554,7 @@ pub async fn serve(
                     last_herdr = None;
                 }
             }
-            if let Ok(map) = refreshed {
+            if let Some(map) = publish_refresh(&refresh_tx, refreshed) {
                 let places: HashMap<i32, crate::events::Place> = map
                     .routes
                     .iter()
@@ -541,7 +568,6 @@ pub async fn serve(
                         Some(((gui?, window, pane), route.place()))
                     })
                     .collect();
-                refresh_tx.send_replace(Arc::new(map));
                 if last_panes.as_ref() != Some(&panes) {
                     last_panes = Some(panes.clone());
                     if hub.try_send(Msg::Panes(panes)).is_err() {
@@ -571,6 +597,7 @@ pub async fn serve(
     let mut selected_remote: Option<RemoteKey> = None;
     let mut confirmations = Confirmations::default();
     let mut max_queue = 0;
+    let mut stale_route = 0u64;
     let mut attention_only = false;
     let mut last_completed = Instant::now();
     loop {
@@ -623,7 +650,7 @@ pub async fn serve(
                     let received = crate::collector::RECEIVED.load(std::sync::atomic::Ordering::Relaxed);
                     let dropped = crate::collector::DROPPED.load(std::sync::atomic::Ordering::Relaxed);
                     let malformed = crate::collector::MALFORMED.load(std::sync::atomic::Ordering::Relaxed);
-                    let _ = req.reply.send(format!("{}\n", serde_json::json!({"samples": confirmations.samples, "failures": confirmations.failures, "superseded": confirmations.superseded,
+                    let _ = req.reply.send(format!("{}\n", serde_json::json!({"samples": confirmations.samples, "failures": confirmations.failures, "superseded": confirmations.superseded, "stale_route": stale_route,
                         "max_queue": max_queue, "route_count": map.routes.len(),
                         "routes": map.routes.iter().map(|(tty,r)| serde_json::json!({"tty": tty, "pane": r.wezterm_ids().map(|i| i.2), "window": r.wezterm_ids().map(|i| i.1), "address": r.window.address})).collect::<Vec<_>>(),
                         "received": received, "dropped": dropped, "malformed": malformed})));
@@ -718,8 +745,9 @@ pub async fn serve(
                         selected = Some(*key);
                         selected_remote = None;
                         let tty = view.targets.iter().find(|t| t.key == *key).unwrap().tty;
-                        let result = match map.routes.get(&tty).filter(|_| map.sampled.elapsed() < Duration::from_secs(5)) {
-                            Some(route) => {
+                        let result = match route_for_command(&map.routes, tty, map.sampled, Instant::now()) {
+                            Some((route, stale)) => {
+                                stale_route += u64::from(stale);
                                 address = Some(route.window.address.clone());
                                 focus(*key, tty, route, req.received).await
                             }
@@ -733,8 +761,8 @@ pub async fn serve(
                         let pane = remote.rows.iter().find(|r| r.key == *key).and_then(|r| r.pane);
                         let route = pane.and_then(|(gui, window, pane)| {
                             let state = PaneState { gui, window, pane, focused: false };
-                            map.routes.get(&pane_tty(&map.routes, &state)?)
-                        }).filter(|_| map.sampled.elapsed() < Duration::from_secs(5));
+                            route_for_command(&map.routes, pane_tty(&map.routes, &state)?, map.sampled, Instant::now())
+                        }).map(|(route, stale)| { stale_route += u64::from(stale); route });
                         let result = match (pane, route) {
                             (None, _) => Err(io::Error::other("remote session is not bound to a local pane")),
                             (_, None) => Err(io::Error::other("terminal/window route unavailable")),
