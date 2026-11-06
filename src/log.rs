@@ -1,6 +1,6 @@
 use crate::{
     events::{Event, EventKind},
-    history, journal,
+    history, journal, process,
     switchboard::Switchboard,
     wire,
 };
@@ -97,6 +97,7 @@ pub fn import(
     let mut raw = Vec::new();
     let mut seq = journal::IMPORT_BASE;
     let mut since_chunk = 0;
+    let mut last = i64::MIN;
     for path in &paths {
         let mut frames = Frames::open(path)?;
         loop {
@@ -114,6 +115,7 @@ pub fn import(
             if bytes[1] != wire::USAGE_KIND {
                 match wire::decode(&bytes) {
                     Ok(event) => {
+                        last = last.max(event.at);
                         if journal::kept(&event.kind)
                             && event.at >= now.saturating_sub(journal::RETAIN_MS)
                         {
@@ -134,6 +136,19 @@ pub fn import(
                 return Ok(out);
             }
         }
+    }
+    // The old daemon's last run has no reconciliation, so agents it left open end with its log.
+    let open: Vec<_> = board
+        .agents()
+        .filter(|a| a.ended_at.is_none())
+        .map(|a| a.process.process_key())
+        .filter(|key| process::definitely_dead(*key))
+        .collect();
+    for key in open {
+        board.apply(Event {
+            at: last,
+            kind: EventKind::ProcessDeath(key),
+        });
     }
     board.apply(Event {
         at: now,

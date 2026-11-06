@@ -298,3 +298,45 @@ fn should_finish_with_nothing_to_do_when_the_log_directory_is_missing() {
     assert!(!dir.join("absent").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn should_end_agents_left_open_by_the_old_log_at_its_last_event_unless_still_running() {
+    let dir = dir("open");
+    let logs = dir.join("log");
+    std::fs::create_dir_all(&logs).unwrap();
+    let alive = switchboard::process::key_for_pid(std::process::id() as i32).unwrap();
+    let running = Process {
+        pid: alive.pid,
+        starttime: alive.starttime,
+        boot: alive.boot,
+        ..process(0)
+    };
+    let child = ChildObservation {
+        key: process(50).process_key(),
+        session: "s".into(),
+        id: "open".into(),
+        label: "worker".into(),
+        start: T + 2_000,
+        last_activity: T + 290_000,
+        end: None,
+    };
+    segment(&logs, "2026-11-01", &[
+        Event { at: T, kind: EventKind::ProcessDetect(process(50)) },
+        Event { at: T, kind: EventKind::ProcessDetect(running) },
+        hook(50, "s", Action::RunStart, T + 1_000),
+        Event { at: T + 2_000, kind: EventKind::ChildObserved(child) },
+        Event { at: T + 300_000, kind: EventKind::Tick },
+    ]);
+    let mut conn = store(&dir);
+    assert!(import(&mut conn, &logs).finished);
+    let ended = |pid: i32| -> Option<i64> {
+        conn.query_row("SELECT ended_at FROM agents WHERE pid = ?1", [pid], |row| row.get(0)).unwrap()
+    };
+    assert_eq!(ended(50), Some(T + 300_000));
+    assert_eq!(ended(alive.pid), None);
+    let stored = history::read_stored(&conn, T, NOW).unwrap();
+    let last = stored.runs.iter().filter(|r| r.key.pid == 50).map(|r| r.end).max();
+    assert_eq!(last, Some(T + 300_000));
+    assert!(stored.children.iter().any(|c| c.id == "open" && c.end == T + 300_000));
+    std::fs::remove_dir_all(dir).unwrap();
+}
