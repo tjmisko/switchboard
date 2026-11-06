@@ -68,6 +68,7 @@ fn child(id: &str, start: i64, end: i64) -> Closed {
         label: "workflow-subagent".into(),
         start,
         end,
+        suspect: false,
     }
 }
 
@@ -280,4 +281,106 @@ fn should_return_lanes_without_children_when_the_database_is_missing() {
     let data = draw(&lane_board(window.start), &window, &dir, window.start + 10_000);
     assert_eq!(data["lanes"].as_array().unwrap().len(), 1);
     assert!(data["lanes"][0]["children"].as_array().unwrap().is_empty());
+}
+
+const THREE_HOURS: i64 = 3 * 60 * 60 * 1000;
+
+#[test]
+fn should_store_the_union_of_a_child_s_spans_when_a_later_span_exceeds_three_hours() {
+    let mut board = board();
+    observe(&mut board, "a", 1_000, 5_000, Some(1_000 + 600_000));
+    let mut closed = board.take_closed();
+    let later = 2_000_000;
+    observe(&mut board, "a", later, later + 5_000, Some(later + THREE_HOURS + 1_800_000));
+    closed.extend(board.take_closed());
+    assert!(closed.iter().all(|c| !c.suspect));
+    let path = temp("union").join("history.sqlite");
+    let mut conn = history::open(&path).unwrap();
+    history::write(&mut conn, &closed).unwrap();
+    let rows = history::read(&conn, 0, i64::MAX).unwrap();
+    assert_eq!(rows, vec![child("a", 1_000, later + THREE_HOURS + 1_800_000)]);
+}
+
+fn suspect_child(id: &str, start: i64, end: i64) -> Closed {
+    Closed { suspect: true, ..child(id, start, end) }
+}
+
+#[test]
+fn should_draw_a_stored_child_as_suspect_with_a_reason_when_the_record_is_suspect() {
+    let window = day("2026-11-06");
+    let t = window.start;
+    let dir = store("stored-suspect", &[suspect_child("a", t + 1_000, t + 2_000), child("b", t + 1_000, t + 2_000)]);
+    let data = draw(&lane_board(t), &window, &dir, t + 6_000);
+    let kids = data["lanes"][0]["children"].as_array().unwrap();
+    assert_eq!(kids[0]["suspect"], true);
+    assert_eq!(kids[0]["suspect_reason"], "End time estimated from incomplete history");
+    assert_eq!(kids[1]["suspect"], false);
+    assert!(kids[1].get("suspect_reason").is_none());
+}
+
+#[test]
+fn should_clear_suspect_when_a_confirmed_stored_record_joins_a_suspect_in_memory_child() {
+    let window = day("2026-11-06");
+    let t = window.start;
+    let dir = store("clear-suspect", &[child("a", t + 1_000, t + 2_000)]);
+    let mut board = lane_board(t);
+    observe(&mut board, "a", t + 10_000, t + 20_000, Some(t + 10_000 + THREE_HOURS + 1));
+    let data = draw(&board, &window, &dir, t + 6_000);
+    let kids = data["lanes"][0]["children"].as_array().unwrap();
+    assert_eq!(kids.len(), 1);
+    assert_eq!(kids[0]["activity"].as_array().unwrap().len(), 2);
+    assert_eq!(kids[0]["suspect"], false);
+}
+
+#[test]
+fn should_keep_suspect_when_an_overlong_in_memory_child_joins_a_suspect_stored_record() {
+    let window = day("2026-11-06");
+    let t = window.start;
+    let dir = store("keep-suspect", &[suspect_child("a", t + 1_000, t + 2_000)]);
+    let mut board = lane_board(t);
+    observe(&mut board, "a", t + 10_000, t + 20_000, Some(t + 10_000 + THREE_HOURS + 1));
+    let data = draw(&board, &window, &dir, t + 6_000);
+    assert_eq!(data["lanes"][0]["children"][0]["suspect"], true);
+}
+
+#[test]
+fn should_show_a_stored_child_as_suspect_with_the_overlong_reason_when_its_span_exceeds_three_hours() {
+    let window = day("2026-11-06");
+    let t = window.start;
+    let dir = store("overlong", &[
+        child("a", t + 1_000, t + 1_000 + THREE_HOURS + 1),
+        child("b", t + 1_000, t + 1_000 + THREE_HOURS),
+        child("wf_c", t + 1_000, t + 1_000 + 2 * THREE_HOURS),
+    ]);
+    let data = draw(&lane_board(t), &window, &dir, t + 6_000);
+    let kids = data["lanes"][0]["children"].as_array().unwrap();
+    let find = |id: &str| kids.iter().find(|k| k["id"] == id).unwrap();
+    assert_eq!(find("a")["suspect"], true);
+    assert_eq!(find("a")["suspect_reason"], "Ran over 3 hours outside a workflow");
+    assert_eq!(find("b")["suspect"], false);
+    assert_eq!(find("wf_c")["suspect"], false);
+}
+
+#[test]
+fn should_give_the_overlong_reason_when_an_in_memory_child_ran_over_three_hours() {
+    let window = day("2026-11-06");
+    let t = window.start;
+    let dir = temp("mem-overlong").join("absent.sqlite");
+    let mut board = lane_board(t);
+    observe(&mut board, "a", t + 10_000, t + 20_000, Some(t + 10_000 + THREE_HOURS + 1));
+    let data = draw(&board, &window, &dir, t + 6_000);
+    let kid = &data["lanes"][0]["children"][0];
+    assert_eq!(kid["suspect"], true);
+    assert_eq!(kid["suspect_reason"], "Ran over 3 hours outside a workflow");
+}
+
+#[test]
+fn should_not_clear_suspect_when_an_overlong_confirmed_stored_record_joins_a_suspect_in_memory_child() {
+    let window = day("2026-11-06");
+    let t = window.start;
+    let dir = store("no-clear", &[child("a", t + 1_000, t + 1_000 + THREE_HOURS + 1)]);
+    let mut board = lane_board(t);
+    observe(&mut board, "a", t + 5 * THREE_HOURS, t + 5 * THREE_HOURS + 5_000, Some(t + 5 * THREE_HOURS + THREE_HOURS + 1));
+    let data = draw(&board, &window, &dir, t + 6_000);
+    assert_eq!(data["lanes"][0]["children"][0]["suspect"], true);
 }

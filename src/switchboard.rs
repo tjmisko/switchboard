@@ -330,6 +330,7 @@ impl Switchboard {
         out.into_iter()
             .map(|(session, (id, label, start, end))| crate::children::Closed {
                 session,
+                suspect: false,
                 id,
                 label,
                 start,

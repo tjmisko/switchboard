@@ -1,3 +1,4 @@
+use rusqlite::Connection;
 use switchboard::{
     children::Closed,
     history::{self, Record},
@@ -21,6 +22,7 @@ fn child(session: &str, id: &str, label: &str, start: i64, end: i64) -> Closed {
         label: label.into(),
         start,
         end,
+        suspect: false,
     }
 }
 
@@ -113,7 +115,7 @@ fn should_keep_existing_rows_when_reopening_an_existing_database() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
 }
 
@@ -303,4 +305,105 @@ fn should_record_the_current_zone_once_when_the_writer_starts() {
         .query_row("SELECT count(*) FROM tz_changes", [], |row| row.get(0))
         .unwrap();
     assert_eq!(count, 1);
+}
+
+const V5_DDL: &str = "CREATE TABLE children (
+    session TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL,
+    start INTEGER NOT NULL, end INTEGER NOT NULL, PRIMARY KEY (session, id));
+    INSERT INTO children VALUES ('s', 'c', 'a', 100, 200), ('s', 'd', 'b', 300, 400);
+    PRAGMA user_version = 5;";
+
+fn v5_path(name: &str) -> PathBuf {
+    let path = db_path(name);
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(V5_DDL).unwrap();
+    path
+}
+
+fn version(conn: &Connection) -> i64 {
+    conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap()
+}
+
+fn suspect_columns(conn: &Connection) -> i64 {
+    conn.query_row(
+        "SELECT count(*) FROM pragma_table_info('children') WHERE name = 'suspect'",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+#[test]
+fn should_add_the_suspect_column_and_keep_rows_when_a_version_5_database_is_opened() {
+    let path = v5_path("migrate-v5");
+    let conn = history::open(&path).unwrap();
+    assert_eq!(suspect_columns(&conn), 1);
+    assert_eq!(version(&conn), 6);
+    let rows = history::read(&conn, 0, 1000).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| !row.suspect));
+    assert_eq!(rows[0], child("s", "c", "a", 100, 200));
+}
+
+#[test]
+fn should_change_nothing_when_a_migrated_database_is_opened_again() {
+    let path = v5_path("migrate-twice");
+    drop(history::open(&path).unwrap());
+    let mut conn = history::open(&path).unwrap();
+    assert_eq!(suspect_columns(&conn), 1);
+    assert_eq!(version(&conn), 6);
+    assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 2);
+    history::write(&mut conn, &[Closed { suspect: true, ..child("s", "e", "x", 1, 2) }]).unwrap();
+    drop(conn);
+    let conn = history::open(&path).unwrap();
+    assert!(history::read(&conn, 0, 1000).unwrap().iter().any(|row| row.id == "e" && row.suspect));
+}
+
+#[test]
+fn should_finish_the_migration_when_the_column_exists_but_the_version_is_still_5() {
+    let path = v5_path("migrate-half");
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch("ALTER TABLE children ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0").unwrap();
+    drop(old);
+    let conn = history::open(&path).unwrap();
+    assert_eq!(suspect_columns(&conn), 1);
+    assert_eq!(version(&conn), 6);
+}
+
+#[test]
+fn should_read_children_without_changing_the_file_when_a_version_5_database_is_read_only() {
+    let path = v5_path("readonly-v5");
+    let rows = history::read_file(&path, 0, 1000);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| !row.suspect));
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(suspect_columns(&conn), 0);
+    assert_eq!(version(&conn), 5);
+}
+
+fn span(start: i64, end: i64, suspect: bool) -> Closed {
+    Closed { suspect, ..child("s", "c", "a", start, end) }
+}
+
+#[test]
+fn should_keep_the_existing_label_when_the_incoming_label_is_empty_on_a_suspect_merge() {
+    let mut conn = history::open(&db_path("label-suspect")).unwrap();
+    history::write(&mut conn, &[span(100, 200, true)]).unwrap();
+    history::write(&mut conn, &[Closed { label: "".into(), ..span(100, 200, false) }]).unwrap();
+    assert_eq!(history::read(&conn, 0, 1000).unwrap()[0].label, "a");
+}
+
+#[test]
+fn should_read_stored_history_when_a_full_version_5_database_is_read_only() {
+    let path = db_path("readonly-v5-full");
+    let conn = history::open(&path).unwrap();
+    conn.execute_batch(
+        "INSERT INTO children (session, id, label, start, end) VALUES ('s', 'c', 'a', 100, 200);
+        ALTER TABLE children DROP COLUMN suspect; PRAGMA user_version = 5;",
+    )
+    .unwrap();
+    drop(conn);
+    let stored = history::read_stored_file(&path, 0, 1000);
+    assert_eq!(stored.children, vec![child("s", "c", "a", 100, 200)]);
+    assert_eq!(suspect_columns(&Connection::open(&path).unwrap()), 0);
 }

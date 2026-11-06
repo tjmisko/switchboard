@@ -61,7 +61,8 @@
             description: childDetail.description || "", start: iso(a), end: iso(b), attention,
             runtime: openActivity ? "active" : "idle", lifecycle: openActivity ? "running" : "ended",
             attention_state: openAttention ? (openAttention[2] === 1 ? "user_input" : "approval") : "none",
-            canonical_agent: source.agent === "codex", attention_only: !activity.length, suspect: !!child.suspect || !activity.length });
+            canonical_agent: source.agent === "codex", attention_only: !activity.length, suspect: !!child.suspect || !activity.length,
+            suspect_reason: child.suspect_reason || "" });
           if (!child.suspect && activity.length) work.push([a, b]);
         }
       }
