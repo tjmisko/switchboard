@@ -465,3 +465,21 @@ fn should_reply_in_command_order_when_an_instant_error_follows_a_slow_success() 
     });
     rt.shutdown_background();
 }
+
+#[test]
+fn should_reply_to_pane_bind_from_the_task_when_the_hub_has_no_such_session() {
+    let mut session = Session::new("bind");
+    let first = session.agent();
+    desktop(&session, &[&first], "0");
+    let rt = runtime();
+    let _compositor = compositor(&rt, &session, clients(&[&first]));
+    let daemon = daemon(&rt, &session, &[&first]);
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 1).await;
+        let reply = nav::client(&daemon.socket, "pane-bind box:x 4242 0 10").await.unwrap();
+        assert!(reply.starts_with("error:"), "{reply}");
+        let metrics = nav::client(&daemon.socket, "metrics").await.unwrap();
+        assert!(serde_json::from_str::<serde_json::Value>(&metrics).is_ok());
+    });
+    rt.shutdown_background();
+}

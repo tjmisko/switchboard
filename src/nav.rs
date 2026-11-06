@@ -798,16 +798,20 @@ pub async fn serve(
                         let _ = req.reply.send("error: usage: pane-bind VALUE GUI WINDOW PANE\n".into());
                         continue;
                     };
-                    let (reply, answer) = oneshot::channel();
-                    let sent = link.hub.try_send(Msg::Bind { value, pane, reply }).is_ok();
-                    let result = match sent {
-                        true => tokio::time::timeout(Duration::from_secs(2), answer).await.ok().and_then(Result::ok),
-                        false => None,
-                    };
-                    let _ = req.reply.send(match result {
-                        Some(Ok(())) => "ok\n".into(),
-                        Some(Err(e)) => format!("error: {e}\n"),
-                        None => "error: federation unavailable\n".into(),
+                    let hub = link.hub.clone();
+                    let client = req.reply;
+                    tokio::spawn(async move {
+                        let (reply, answer) = oneshot::channel();
+                        let sent = hub.try_send(Msg::Bind { value, pane, reply }).is_ok();
+                        let result = match sent {
+                            true => tokio::time::timeout(Duration::from_secs(2), answer).await.ok().and_then(Result::ok),
+                            false => None,
+                        };
+                        let _ = client.send(match result {
+                            Some(Ok(())) => "ok\n".into(),
+                            Some(Err(e)) => format!("error: {e}\n"),
+                            None => "error: federation unavailable\n".into(),
+                        });
                     });
                     continue;
                 }
