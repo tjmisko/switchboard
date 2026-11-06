@@ -100,7 +100,7 @@ fn should_match_the_device_number_when_converting_a_pts_index() {
         assert_eq!(Some(pts_number(0)), tty_number("/dev/pts/0"));
     }
     assert_eq!(pts_number(1), (136 << 8) | 1);
-    assert_eq!(pts_number(256), (137 << 8) | 0);
+    assert_eq!(pts_number(256), 137 << 8);
 }
 
 #[test]

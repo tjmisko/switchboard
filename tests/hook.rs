@@ -1,6 +1,8 @@
 use switchboard::{
     events::{Action, EventKind},
-    hook,
+    harness::Harness,
+    hook::{self, Ancestor},
+    process::ProcessKey,
 };
 use serde_json::json;
 
@@ -179,4 +181,73 @@ fn should_end_the_run_when_a_tool_is_interrupted() {
     assert_eq!(hooks[1].action, Action::RunEnd);
     assert_eq!(hooks[1].correlation, None);
     assert_eq!(hooks[1].writer, "");
+}
+
+fn ancestor(pid: i32, comm: &str, tty_nr: i32, app_server: bool) -> Ancestor {
+    Ancestor {
+        key: ProcessKey {
+            pid,
+            starttime: 1,
+            boot: 1,
+        },
+        comm: comm.to_owned(),
+        tty_nr,
+        app_server,
+    }
+}
+
+#[test]
+fn should_bind_to_the_inner_claude_when_an_outer_claudes_shell_spawned_it() {
+    let chain = vec![
+        ancestor(40, "switchboard-hook", 0, false),
+        ancestor(30, "claude", 1, false),
+        ancestor(20, "bash", 1, false),
+        ancestor(10, "claude", 1, false),
+    ];
+    let key = hook::pick_root(chain.into_iter(), Harness::Claude).unwrap();
+    assert_eq!(key.pid, 30);
+}
+
+#[test]
+fn should_return_none_when_the_nearest_harness_is_another_kind() {
+    let chain = vec![
+        ancestor(30, "codex", 1, false),
+        ancestor(20, "bash", 1, false),
+        ancestor(10, "claude", 1, false),
+    ];
+    assert!(hook::pick_root(chain.into_iter(), Harness::Claude).is_none());
+}
+
+#[test]
+fn should_fall_back_to_cwd_when_a_codex_app_server_is_an_ancestor() {
+    let chain = vec![
+        ancestor(30, "bash", 0, false),
+        ancestor(20, "codex", 0, true),
+        ancestor(10, "codex", 1, false),
+    ];
+    assert!(hook::pick_root(chain.into_iter(), Harness::Codex).is_none());
+}
+
+#[test]
+fn should_still_find_a_root_through_sh_and_bash_wrappers() {
+    let chain = vec![
+        ancestor(40, "sh", 1, false),
+        ancestor(30, "bash", 1, false),
+        ancestor(20, "sh", 1, false),
+        ancestor(10, "claude", 1, false),
+    ];
+    let key = hook::pick_root(chain.into_iter(), Harness::Claude).unwrap();
+    assert_eq!(key.pid, 10);
+}
+
+#[test]
+fn should_not_bind_a_detached_inner_claudes_hook_to_the_outer_claude() {
+    let chain = vec![
+        ancestor(40, "switchboard-hook", 0, false),
+        ancestor(30, "claude", 0, false),
+        ancestor(20, "bash", 1, false),
+        ancestor(10, "claude", 1, false),
+    ];
+    let key = hook::pick_root(chain.into_iter(), Harness::Claude).unwrap();
+    assert_eq!(key.pid, 30);
 }

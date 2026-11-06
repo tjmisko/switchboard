@@ -100,6 +100,36 @@ pub fn definitely_dead(key: ProcessKey) -> bool {
     }
 }
 
+pub fn interactive(harness: Harness, args: &[String]) -> bool {
+    if args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "app-server" | "--daemon" | "--daemonize"))
+    {
+        return false;
+    }
+    let first = args
+        .iter()
+        .skip(1)
+        .find(|arg| !arg.starts_with('-'))
+        .map(String::as_str);
+    match harness {
+        Harness::Claude => {
+            if args.iter().any(|arg| matches!(arg.as_str(), "-p" | "--print")) {
+                return false;
+            }
+            !matches!(first, Some("mcp" | "doctor" | "update" | "install" | "daemon"))
+        }
+        Harness::Codex => !matches!(
+            first,
+            Some(
+                "exec" | "review" | "login" | "logout" | "mcp" | "mcp-server" | "doctor"
+                    | "app-server"
+            )
+        ),
+        Harness::Pi => true,
+    }
+}
+
 /// Return a vector of harness-like processes.
 /// - Depends on matching harness comm name.
 ///
@@ -124,10 +154,11 @@ pub fn scan_harnesses() -> Option<Vec<Process>> {
         if stat.tty_nr == 0 {
             continue;
         }
-        if process.cmdline().ok().is_some_and(|args| {
-            args.iter()
-                .any(|arg| matches!(arg.as_str(), "app-server" | "--daemon" | "--daemonize"))
-        }) {
+        if process
+            .cmdline()
+            .ok()
+            .is_some_and(|args| !interactive(harness, &args))
+        {
             continue;
         }
         out.push(Process {

@@ -10,6 +10,7 @@ use tokio::sync::{mpsc, watch};
 static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn should_spawn_the_read_only_proxy_and_forward_turn_evidence() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("switchboard-codex-proxy-{}", std::process::id()));
@@ -69,6 +70,7 @@ async fn should_spawn_the_read_only_proxy_and_forward_turn_evidence() {
 }
 
 #[tokio::test(start_paused = true)]
+#[allow(clippy::await_holding_lock)]
 async fn should_back_off_and_stop_when_the_binary_is_missing_and_the_receiver_closes() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("switchboard-codex-missing-{}", std::process::id()));

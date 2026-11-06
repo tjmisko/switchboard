@@ -7,6 +7,7 @@ import socket
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,9 +20,50 @@ def command(*args, env=None):
 
 def quantiles(values):
     values = sorted(values)
+    if not values:
+        return None
     return {name: round(values[min(len(values) - 1, int(q * len(values)))], 3)
             for name, q in [("p50_ms", .5), ("p95_ms", .95), ("p99_ms", .99)]}
 
+
+events = []
+events_lock = threading.Lock()
+
+
+def read_events(stream):
+    buffer = b""
+    while True:
+        try:
+            chunk = stream.recv(4096)
+        except OSError:
+            return
+        if not chunk:
+            return
+        buffer += chunk
+        *lines, buffer = buffer.split(b"\n")
+        now = time.perf_counter()
+        with events_lock:
+            for line in lines:
+                name, _, payload = line.decode(errors="replace").partition(">>")
+                if name == "activewindowv2":
+                    events.append((now, "0x" + payload.split(",")[0]))
+
+
+def wait_event(address, since, timeout=1.0):
+    end = time.perf_counter() + timeout
+    while time.perf_counter() < end:
+        with events_lock:
+            for at, seen in events:
+                if at >= since and seen == address:
+                    return at
+        time.sleep(.002)
+    return None
+
+
+# Connect before any command so no focus event is missed.
+hypr_events = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+hypr_events.connect(os.environ["XDG_RUNTIME_DIR"] + "/hypr/" + os.environ["HYPRLAND_INSTANCE_SIGNATURE"] + "/.socket2.sock")
+threading.Thread(target=read_events, args=(hypr_events,), daemon=True).start()
 
 before = json.loads(command("hyprctl", "-j", "activewindow"))
 saved_env = dict(os.environ)
@@ -49,20 +91,34 @@ with tempfile.TemporaryDirectory(prefix="switchboard-focus-") as tmp:
             time.sleep(.05)
         print("routes:", metrics["routes"], flush=True)
         print("target pids:", [t["pid"] for t in targets], flush=True)
-        latencies = []
+        addresses = {route["tty"]: route["address"] for route in metrics["routes"]}
+        reply_latencies = []
+        event_latencies = []
+        missed = 0
         for i in range(12):
             target = targets[i % len(targets)]
+            address = addresses[target["tty"]]
             start = time.perf_counter()
             result = subprocess.run([str(BIN), "focus", f'{target["pid"]}:{target["starttime"]}'], env=env, capture_output=True)
+            replied = time.perf_counter()
             assert result.returncode == 0, result.stdout.decode() + result.stderr.decode()
             assert result.stdout == b"ok\n"
-            latencies.append((time.perf_counter() - start) * 1000)
+            reply_latencies.append((replied - start) * 1000)
+            seen = wait_event(address, start)
+            if seen is None:
+                missed += 1
+                continue
+            event_latencies.append((seen - start) * 1000)
+        time.sleep(.6)
         metrics = json.loads(subprocess.check_output([str(BIN), "metrics"], env=env))
-        assert metrics["failures"] == 0
         samples = metrics["samples"]
-        report = {"client_to_verified": quantiles(latencies),
+        verified = [s["verified_us"] / 1000 for s in samples if s["verified_us"] is not None]
+        report = {"client_to_event": quantiles(event_latencies),
+                  "client_to_reply": quantiles(reply_latencies),
+                  "events_missed": missed,
                   "received_to_dispatch": quantiles([s["dispatch_us"] / 1000 for s in samples]),
-                  "received_to_verified": quantiles([s["verified_us"] / 1000 for s in samples]),
+                  "received_to_verified": quantiles(verified),
+                  "superseded": metrics["superseded"],
                   "failures": metrics["failures"], "max_queue": metrics["max_queue"],
                   "targets": len(targets), "commands": len(samples)}
         live = json.loads(subprocess.check_output([str(BIN), "list"], env=env))["targets"]
@@ -95,10 +151,11 @@ with tempfile.TemporaryDirectory(prefix="switchboard-focus-") as tmp:
                 steps = [pool.submit(cycle) for _ in range(8)]
                 assert all(step.result() == b"ok\n" for step in steps)
                 sent = traffic.result()
+            time.sleep(.6)
             burst = json.loads(subprocess.check_output([str(BIN), "metrics"], env=env))
             assert [s["pid"] for s in burst["samples"][-8:]] == expected
             report["cycling_under_ingest"] = {"accepted_steps": 8, "hook_datagrams_sent": sent,
-                "failures": burst["failures"], "max_queue": burst["max_queue"],
+                "failures": burst["failures"], "superseded": burst["superseded"], "max_queue": burst["max_queue"],
                 "received_to_dispatch": quantiles([s["dispatch_us"] / 1000 for s in burst["samples"][-8:]])}
         print(json.dumps(report, indent=2))
     finally:

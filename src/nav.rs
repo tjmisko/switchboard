@@ -100,6 +100,30 @@ fn resolve(
     Some(route)
 }
 
+pub fn route_for_address(
+    routes: &HashMap<i32, Route>,
+    address: Option<&str>,
+    current: Option<i32>,
+) -> Option<i32> {
+    let address = address?;
+    let mut ttys: Vec<i32> = routes
+        .iter()
+        .filter(|(_, route)| route.window.address == address)
+        .map(|(tty, _)| *tty)
+        .collect();
+    ttys.sort_unstable();
+    if ttys.len() <= 1 {
+        return ttys.first().copied().or(current);
+    }
+    let mut focused = ttys
+        .iter()
+        .filter(|tty| routes[tty].chain.iter().all(|p| p.focused));
+    if let (Some(tty), None) = (focused.next(), focused.next()) {
+        return Some(*tty);
+    }
+    current.filter(|tty| ttys.contains(tty)).or(ttys.first().copied())
+}
+
 pub fn join(panes: &[Pane], windows: &[Window]) -> HashMap<i32, Route> {
     let mut out = HashMap::new();
     for pane in panes {
@@ -110,6 +134,7 @@ pub fn join(panes: &[Pane], windows: &[Window]) -> HashMap<i32, Route> {
     out
 }
 
+#[derive(Clone)]
 struct Map {
     sampled: Instant,
     routes: HashMap<i32, Route>,
@@ -125,6 +150,33 @@ fn last_good_scan(result: io::Result<crate::herdr::Scan>) -> Option<crate::herdr
     LAST.lock()
         .unwrap_or_else(|e| e.into_inner())
         .take("herdr", result, Instant::now())
+}
+
+pub fn publish_refresh<T>(
+    tx: &watch::Sender<Arc<T>>,
+    refreshed: io::Result<T>,
+) -> Option<Arc<T>> {
+    match refreshed {
+        Ok(value) => {
+            let value = Arc::new(value);
+            tx.send_replace(value.clone());
+            Some(value)
+        }
+        Err(e) => {
+            eprintln!("route refresh failed, keeping previous map: {e}");
+            None
+        }
+    }
+}
+
+pub fn route_for_command(
+    routes: &HashMap<i32, Route>,
+    tty: i32,
+    sampled: Instant,
+    now: Instant,
+) -> Option<(&Route, bool)> {
+    let route = routes.get(&tty)?;
+    Some((route, now.saturating_duration_since(sampled) > Duration::from_secs(5)))
 }
 
 async fn refresh() -> io::Result<Map> {
@@ -314,7 +366,7 @@ async fn focus(
     tty: i32,
     route: &Route,
     received: Instant,
-) -> io::Result<(u128, u128)> {
+) -> io::Result<u128> {
     let stat = procfs::process::Process::new(key.pid)
         .and_then(|p| p.stat())
         .map_err(io::Error::other)?;
@@ -327,21 +379,93 @@ async fn focus(
     dispatch(route, received).await
 }
 
-async fn dispatch(route: &Route, received: Instant) -> io::Result<(u128, u128)> {
-    for pane in &route.chain {
-        pane.terminal.activate(&pane.handle).await?;
+async fn dispatch(route: &Route, received: Instant) -> io::Result<u128> {
+    let panes = async {
+        for pane in &route.chain {
+            pane.terminal.activate(&pane.handle).await?;
+        }
+        Ok::<(), io::Error>(())
+    };
+    tokio::try_join!(panes, Wm::detect().focus(&route.window.address))?;
+    Ok(received.elapsed().as_micros())
+}
+
+pub struct Pending {
+    pub address: String,
+    pub pid: i64,
+    pub dispatch_us: u128,
+    pub received: Instant,
+    pub deadline: Instant,
+}
+
+impl Pending {
+    pub fn new(address: String, pid: i64, dispatch_us: u128, received: Instant) -> Pending {
+        Pending {
+            address,
+            pid,
+            dispatch_us,
+            received,
+            deadline: received + Duration::from_millis(500),
+        }
     }
-    let wm = Wm::detect();
-    wm.focus(&route.window.address).await?;
-    let dispatched = received.elapsed().as_micros();
-    let mut active = true;
-    for pane in &route.chain {
-        active &= pane.terminal.is_active(&pane.handle).await?;
+}
+
+#[derive(Default)]
+pub struct Confirmations {
+    pending: Option<Pending>,
+    pub failures: u64,
+    pub superseded: u64,
+    pub samples: VecDeque<serde_json::Value>,
+}
+
+impl Confirmations {
+    fn push(&mut self, sample: serde_json::Value) {
+        if self.samples.len() == 128 {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(sample);
     }
-    if !active || wm.active_address().await?.as_deref() != Some(&route.window.address) {
-        return Err(io::Error::other("focus verification failed"));
+
+    pub fn deadline(&self) -> Option<Instant> {
+        self.pending.as_ref().map(|p| p.deadline)
     }
-    Ok((dispatched, received.elapsed().as_micros()))
+
+    pub fn record(&mut self, dispatch_us: u128, verified_us: Option<u128>, pid: i64) {
+        self.push(serde_json::json!({"dispatch_us": dispatch_us, "verified_us": verified_us, "pid": pid}));
+    }
+
+    pub fn begin(&mut self, next: Pending, active: Option<&str>, now: Instant) {
+        if let Some(old) = self.pending.take() {
+            self.superseded += 1;
+            self.record(old.dispatch_us, None, old.pid);
+        }
+        if active == Some(next.address.as_str()) {
+            self.record(next.dispatch_us, Some(now.duration_since(next.received).as_micros()), next.pid);
+            return;
+        }
+        self.pending = Some(next);
+    }
+
+    pub fn confirm(&mut self, address: &str, now: Instant) -> bool {
+        if self.pending.as_ref().is_none_or(|p| p.address != address) {
+            return false;
+        }
+        let Some(p) = self.pending.take() else {
+            return false;
+        };
+        self.record(p.dispatch_us, Some(now.duration_since(p.received).as_micros()), p.pid);
+        true
+    }
+
+    pub fn expire(&mut self, now: Instant) -> Option<Pending> {
+        if self.pending.as_ref().is_none_or(|p| now < p.deadline) {
+            return None;
+        }
+        let p = self.pending.take()?;
+        self.failures += 1;
+        self.record(p.dispatch_us, None, p.pid);
+        Some(p)
+    }
 }
 
 struct Request {
@@ -407,8 +531,10 @@ pub async fn serve(
         herdr: HashMap::new(),
     }));
     let changed = Arc::new(tokio::sync::Notify::new());
-    tokio::spawn(crate::wm::watch_layout(changed.clone()));
+    let (active_tx, mut active_rx) = watch::channel(None::<String>);
+    tokio::spawn(crate::wm::watch_layout(changed.clone(), active_tx));
     let hub = link.hub.clone();
+    let refresh_tx = maps_tx.clone();
     tokio::spawn(async move {
         let mut last = None;
         let mut last_panes = None;
@@ -428,7 +554,7 @@ pub async fn serve(
                     last_herdr = None;
                 }
             }
-            if let Ok(map) = refreshed {
+            if let Some(map) = publish_refresh(&refresh_tx, refreshed) {
                 let places: HashMap<i32, crate::events::Place> = map
                     .routes
                     .iter()
@@ -442,7 +568,6 @@ pub async fn serve(
                         Some(((gui?, window, pane), route.place()))
                     })
                     .collect();
-                maps_tx.send_replace(Arc::new(map));
                 if last_panes.as_ref() != Some(&panes) {
                     last_panes = Some(panes.clone());
                     if hub.try_send(Msg::Panes(panes)).is_err() {
@@ -470,13 +595,19 @@ pub async fn serve(
     let mut map = maps_rx.borrow().clone();
     let mut selected = None;
     let mut selected_remote: Option<RemoteKey> = None;
-    let mut samples = VecDeque::new();
-    let mut failures = 0u64;
+    let mut confirmations = Confirmations::default();
     let mut max_queue = 0;
+    let mut stale_route = 0u64;
     let mut attention_only = false;
     let mut last_completed = Instant::now();
     loop {
+        let confirm_by = confirmations.deadline().unwrap_or_else(Instant::now);
         tokio::select! {
+            _ = tokio::time::sleep_until(confirm_by.into()), if confirmations.deadline().is_some() => {
+                if let Some(p) = confirmations.expire(Instant::now()) {
+                    eprintln!("focus not confirmed for pid {} window {}", p.pid, p.address);
+                }
+            },
             Ok(()) = maps_rx.changed() => {
                 map = maps_rx.borrow_and_update().clone();
                 if map.sampled > last_completed {
@@ -490,6 +621,28 @@ pub async fn serve(
                     };
                 }
             },
+            Ok(()) = active_rx.changed() => {
+                map = maps_rx.borrow_and_update().clone();
+                let address = active_rx.borrow_and_update().clone();
+                if let Some(address) = &address {
+                    confirmations.confirm(address, Instant::now());
+                }
+                let current = selected.and_then(|k| views.borrow().targets.iter().find(|t| t.key == k).map(|t| t.tty));
+                let tty = route_for_address(&map.routes, address.as_deref(), current);
+                let mut next = (*map).clone();
+                next.focused = tty;
+                map = Arc::new(next);
+                maps_tx.send_replace(map.clone());
+                selected = tty.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
+                last_completed = Instant::now();
+                focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
+                selected_remote = match selected {
+                    Some(_) => None,
+                    None => tty
+                        .and_then(|tty| map.routes.get(&tty)?.wezterm_ids())
+                        .and_then(|(gui, window, pane)| remote_bound(&link, (gui?, window, pane))),
+                };
+            },
             Some(req) = rx.recv() => {
                 let view = views.borrow_and_update().clone();
                 max_queue = max_queue.max(rx.len());
@@ -497,7 +650,7 @@ pub async fn serve(
                     let received = crate::collector::RECEIVED.load(std::sync::atomic::Ordering::Relaxed);
                     let dropped = crate::collector::DROPPED.load(std::sync::atomic::Ordering::Relaxed);
                     let malformed = crate::collector::MALFORMED.load(std::sync::atomic::Ordering::Relaxed);
-                    let _ = req.reply.send(format!("{}\n", serde_json::json!({"samples": samples, "failures": failures,
+                    let _ = req.reply.send(format!("{}\n", serde_json::json!({"samples": confirmations.samples, "failures": confirmations.failures, "superseded": confirmations.superseded, "stale_route": stale_route,
                         "max_queue": max_queue, "route_count": map.routes.len(),
                         "routes": map.routes.iter().map(|(tty,r)| serde_json::json!({"tty": tty, "pane": r.wezterm_ids().map(|i| i.2), "window": r.wezterm_ids().map(|i| i.1), "address": r.window.address})).collect::<Vec<_>>(),
                         "received": received, "dropped": dropped, "malformed": malformed})));
@@ -586,16 +739,21 @@ pub async fn serve(
                 let Some(chosen) = chosen else {
                     let _ = req.reply.send("error: target unavailable or unknown command\n".into()); continue;
                 };
+                let mut address = None;
                 let (result, pid) = match &chosen {
                     RowId::Local(key) => {
                         selected = Some(*key);
                         selected_remote = None;
                         let tty = view.targets.iter().find(|t| t.key == *key).unwrap().tty;
-                        let result = match map.routes.get(&tty).filter(|_| map.sampled.elapsed() < Duration::from_secs(5)) {
-                            Some(route) => focus(*key, tty, route, req.received).await,
+                        let result = match route_for_command(&map.routes, tty, map.sampled, Instant::now()) {
+                            Some((route, stale)) => {
+                                stale_route += u64::from(stale);
+                                address = Some(route.window.address.clone());
+                                focus(*key, tty, route, req.received).await
+                            }
                             None => Err(io::Error::other("terminal/window route unavailable")),
                         };
-                        (result, key.pid.into())
+                        (result, i64::from(key.pid))
                     }
                     RowId::Remote(key) => {
                         selected = None;
@@ -603,26 +761,34 @@ pub async fn serve(
                         let pane = remote.rows.iter().find(|r| r.key == *key).and_then(|r| r.pane);
                         let route = pane.and_then(|(gui, window, pane)| {
                             let state = PaneState { gui, window, pane, focused: false };
-                            map.routes.get(&pane_tty(&map.routes, &state)?)
-                        }).filter(|_| map.sampled.elapsed() < Duration::from_secs(5));
+                            route_for_command(&map.routes, pane_tty(&map.routes, &state)?, map.sampled, Instant::now())
+                        }).map(|(route, stale)| { stale_route += u64::from(stale); route });
                         let result = match (pane, route) {
                             (None, _) => Err(io::Error::other("remote session is not bound to a local pane")),
                             (_, None) => Err(io::Error::other("terminal/window route unavailable")),
-                            (_, Some(route)) => dispatch(route, req.received).await,
+                            (_, Some(route)) => {
+                                address = Some(route.window.address.clone());
+                                dispatch(route, req.received).await
+                            }
                         };
                         (result, key.pid)
                     }
                 };
                 last_completed = Instant::now();
                 let _ = req.reply.send(match result {
-                    Ok((dispatch_us, verified_us)) => {
+                    Ok(dispatch_us) => {
                         let now_focused = match &chosen { RowId::Local(key) => Some(*key), RowId::Remote(_) => None };
                         focused.send_if_modified(|old| { let changed = *old != now_focused; *old = now_focused; changed });
-                        if samples.len() == 128 { samples.pop_front(); }
-                        samples.push_back(serde_json::json!({"dispatch_us": dispatch_us, "verified_us": verified_us, "pid": pid}));
+                        match address {
+                            Some(address) if Wm::detect().reports_focus() => {
+                                let active = active_rx.borrow().clone();
+                                confirmations.begin(Pending::new(address, pid, dispatch_us, req.received), active.as_deref(), Instant::now());
+                            }
+                            _ => confirmations.record(dispatch_us, Some(dispatch_us), pid),
+                        }
                         "ok\n".into()
                     },
-                    Err(e) => { failures += 1; format!("error: {e}\n") }
+                    Err(e) => { confirmations.failures += 1; format!("error: {e}\n") }
                 });
             }
         }
