@@ -263,7 +263,7 @@ class Children(TempDirCase):
 
     def test_should_skip_children_when_session_has_native_rows(self):
         conn = self.new_conn()
-        conn.execute("INSERT INTO children VALUES ('s', 'native', 'n', 1, 2)")
+        conn.execute("INSERT INTO children (session, id, label, start, end) VALUES ('s', 'native', 'n', 1, 2)")
         conn.commit()
         before = conn.execute("SELECT * FROM children").fetchall()
         records = [self.spawn(0), self.stop(10), self.spawn(0, agent_id="y", session="free"),
@@ -281,7 +281,7 @@ class Children(TempDirCase):
                    self.stop(10, agent_id="y", session="other")]
         imp.write_import(conn, build(records, native_child_sessions=imp.native_child_sessions(conn)))
         self.assertEqual(conn.execute("SELECT count(*) FROM children").fetchone()[0], 2)
-        conn.execute("INSERT INTO children VALUES ('s', 'late-native', 'n', 1, 2)")
+        conn.execute("INSERT INTO children (session, id, label, start, end) VALUES ('s', 'late-native', 'n', 1, 2)")
         conn.commit()
         native = imp.native_child_sessions(conn)
         self.assertEqual(native, {"s"})
@@ -289,6 +289,79 @@ class Children(TempDirCase):
         rows = conn.execute("SELECT session, id FROM children ORDER BY session, id").fetchall()
         self.assertEqual(rows, [("other", "y"), ("s", "late-native")])
         self.assertEqual(conn.execute("SELECT session, id FROM go_import_children").fetchall(), [("other", "y")])
+
+
+    def test_should_flag_suspect_when_the_end_was_capped(self):
+        records = [self.spawn(0), self.state(3 * 3600 + 1, "completed")]
+        self.assertEqual(self.only_child(records)["suspect"], 1)
+
+    def test_should_not_flag_suspect_when_a_terminal_state_ends_a_long_child(self):
+        records = [self.spawn(0), self.state(3 * 3600, "completed")]
+        self.assertEqual(self.only_child(records)["suspect"], 0)
+
+    def test_should_flag_suspect_when_a_guessed_end_is_over_thirty_minutes(self):
+        for records in (
+            [self.spawn(0), self.state(1801, "running")],
+            [self.spawn(0), self.stop(1801)],
+            [self.spawn(0), rec(1801, "usage_sample", session_id="s", pid=1)],
+        ):
+            self.assertEqual(self.only_child(records)["suspect"], 1)
+
+    def test_should_not_flag_suspect_when_a_guessed_end_is_exactly_thirty_minutes(self):
+        for records in (
+            [self.spawn(0), self.state(1800, "running")],
+            [self.spawn(0), self.stop(1800)],
+            [self.spawn(0), rec(1800, "usage_sample", session_id="s", pid=1)],
+        ):
+            self.assertEqual(self.only_child(records)["suspect"], 0)
+
+    def test_should_not_flag_suspect_when_a_terminal_state_ends_a_short_child(self):
+        records = [self.spawn(0), self.state(60, "completed")]
+        self.assertEqual(self.only_child(records)["suspect"], 0)
+
+    def test_should_write_the_suspect_column_when_importing(self):
+        conn = self.new_conn()
+        records = [self.spawn(0), self.stop(1801), self.spawn(0, agent_id="y"), self.stop(60, agent_id="y")]
+        imp.write_import(conn, build(records))
+        rows = conn.execute("SELECT id, suspect FROM children ORDER BY id").fetchall()
+        self.assertEqual(rows, [("x", 1), ("y", 0)])
+
+    def test_should_report_the_suspect_count_when_summarizing(self):
+        records = [self.spawn(0), self.stop(1801), self.spawn(0, agent_id="y"), self.stop(60, agent_id="y")]
+        line = [l for l in imp.report(build(records)) if l.startswith("children end sources")][0]
+        self.assertIn(" suspect=1 ", line + " ")
+
+
+class Schema(TempDirCase):
+    V5_CHILDREN = (
+        "CREATE TABLE children (session TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL,"
+        " start INTEGER NOT NULL, end INTEGER NOT NULL, PRIMARY KEY (session, id));"
+        "INSERT INTO children VALUES ('s', 'old', 'n', 1, 2); PRAGMA user_version = 5;"
+    )
+
+    def version(self, conn):
+        return conn.execute("PRAGMA user_version").fetchone()[0]
+
+    def test_should_create_version_6_when_the_database_is_new(self):
+        conn = self.new_conn()
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(children)")]
+        self.assertIn("suspect", columns)
+        self.assertEqual(self.version(conn), 6)
+
+    def test_should_add_the_column_and_keep_rows_when_the_database_is_version_5(self):
+        conn = sqlite3.connect(self.dir / "v5.sqlite")
+        self.addCleanup(conn.close)
+        conn.executescript(self.V5_CHILDREN)
+        imp.create_schema(conn)
+        imp.create_schema(conn)
+        self.assertEqual(conn.execute("SELECT id, suspect FROM children").fetchall(), [("old", 0)])
+        self.assertEqual(self.version(conn), 6)
+
+    def test_should_not_lower_the_version_when_the_database_is_newer(self):
+        conn = self.new_conn()
+        conn.execute("PRAGMA user_version = 7")
+        imp.create_schema(conn)
+        self.assertEqual(self.version(conn), 7)
 
 
 class Usage(unittest.TestCase):

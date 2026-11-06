@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS children (
     label TEXT NOT NULL,
     start INTEGER NOT NULL,
     end INTEGER NOT NULL,
+    suspect INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (session, id)
 );
 CREATE INDEX IF NOT EXISTS children_start ON children (start);
@@ -119,17 +120,19 @@ CREATE TABLE IF NOT EXISTS takeovers (
     since INTEGER NOT NULL,
     PRIMARY KEY (victim, taker)
 );
-PRAGMA user_version = 5;
 """
 
+SCHEMA_VERSION = 6
+
 CHILD_INSERT = """
-INSERT OR IGNORE INTO children (session, id, label, start, end)
-VALUES (:session, :id, :label, :start, :end)
+INSERT OR IGNORE INTO children (session, id, label, start, end, suspect)
+VALUES (:session, :id, :label, :start, :end, :suspect)
 """
 
 TERMINAL_LIFECYCLES = ("completed", "interrupted", "not_found")
 CHILD_CAP_MS = 3 * 3600 * 1000
 CHILD_CAPPED_LENGTH_MS = 30 * 60 * 1000
+CHILD_GUESSED_SUSPECT_MS = 30 * 60 * 1000
 
 
 def parse_ts(text):
@@ -382,12 +385,15 @@ def build_children(records, lanes, native_sessions=()):
         start = min(spawns[key] or stops[key])
         end, source = child_end(start, states[key], stops[key], session_last[key[0]])
         end = max(end, start)
-        if end - start > CHILD_CAP_MS:
+        was_capped = end - start > CHILD_CAP_MS
+        if was_capped:
             end = start + CHILD_CAPPED_LENGTH_MS
             capped += 1
+        guessed_long = source != "a" and end - start > CHILD_GUESSED_SUSPECT_MS
         children.append({
             "session": key[0], "id": key[1], "label": labels.get(key, ""),
             "start": start, "end": end, "end_source": source,
+            "suspect": int(was_capped or guessed_long),
         })
     return children, skipped, capped
 
@@ -501,6 +507,11 @@ def build_import(records, cutoff, owned_sessions, native_child_sessions=()):
 
 def create_schema(conn):
     conn.executescript(SCHEMA)
+    columns = [row[1] for row in conn.execute("PRAGMA table_info(children)")]
+    if "suspect" not in columns:
+        conn.execute("ALTER TABLE children ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0")
+    if conn.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 def write_import(conn, data):
@@ -580,9 +591,11 @@ def report(data):
     sources = defaultdict(int)
     for child in data["children"]:
         sources[child["end_source"]] += 1
+    suspect = sum(child["suspect"] for child in data["children"])
     lines.append(
         "children end sources " + " ".join(f"{name}={sources[name]}" for name in "abcd")
-        + f" capped={data['children_capped']} skipped_switchboard_owned={data['children_skipped']}"
+        + f" capped={data['children_capped']} suspect={suspect}"
+        + f" skipped_switchboard_owned={data['children_skipped']}"
     )
     lines.append(
         f"totals agents={len(data['agents'])} runs={len(data['runs'])}"
