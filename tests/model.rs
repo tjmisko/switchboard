@@ -28,6 +28,7 @@ fn hook(writer: &str, action: Action, correlation: Option<&str>) -> Hook {
         user_input: false,
         label: None,
         tool: None,
+        hint: false,
     }
 }
 
@@ -186,6 +187,7 @@ fn inferred_child_expiry_keeps_observed_attention() {
 fn tool(writer: &str, action: Action, call: Option<&str>, name: &str) -> Hook {
     Hook {
         tool: Some(name.into()),
+        hint: false,
         ..hook(writer, action, call)
     }
 }
@@ -199,6 +201,17 @@ fn should_clear_permission_when_the_adopted_call_completes() {
     assert_eq!(spans.status(), 3);
     assert!(spans.apply(&tool("", Action::AttentionClear, Some("x"), "Bash"), 30));
     assert_eq!(spans.status(), 1);
+}
+
+#[test]
+fn should_clear_a_bash_permission_red_when_its_post_tool_use_arrives() {
+    let mut spans = Spans::default();
+    spans.apply(&hook("", Action::RunStart, None), 1);
+    spans.apply(&tool("", Action::ToolStart, Some("bash1"), "Bash"), 10);
+    spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 12);
+    assert_eq!(spans.status(), 3);
+    assert!(spans.apply(&tool("", Action::AttentionClear, Some("bash1"), "Bash"), 30));
+    assert_ne!(spans.status(), 3);
 }
 
 #[test]
@@ -261,7 +274,34 @@ fn should_bound_pending_calls_when_tools_never_complete() {
     }
     spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 2000);
     assert!(!spans.apply(&tool("", Action::AttentionClear, Some("0"), "Bash"), 2001));
-    assert!(spans.apply(&tool("", Action::AttentionClear, Some("999"), "Bash"), 2002));
+    assert!(spans.apply(&tool("", Action::AttentionClear, Some("968"), "Bash"), 2002));
+}
+
+#[test]
+fn should_give_two_parallel_bash_prompts_their_own_spans_and_clear_each_by_its_own_id() {
+    let mut spans = Spans::default();
+    spans.apply(&tool("", Action::ToolStart, Some("a"), "Bash"), 1);
+    spans.apply(&tool("", Action::ToolStart, Some("b"), "Bash"), 2);
+    spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 3);
+    spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 4);
+    assert_eq!(spans.status(), 3);
+    assert!(spans.apply(&tool("", Action::AttentionClear, Some("a"), "Bash"), 5));
+    assert_eq!(spans.status(), 3);
+    let correlations: Vec<_> = spans
+        .attention
+        .iter()
+        .map(|s| s.correlation.as_deref())
+        .collect();
+    assert_eq!(correlations, vec![Some("a"), Some("b")]);
+    let open: Vec<_> = spans
+        .attention
+        .iter()
+        .filter(|s| s.end.is_none())
+        .map(|s| s.correlation.as_deref())
+        .collect();
+    assert_eq!(open, vec![Some("b")]);
+    spans.apply(&tool("", Action::AttentionClear, Some("b"), "Bash"), 6);
+    assert_ne!(spans.status(), 3);
 }
 
 #[test]
@@ -384,4 +424,67 @@ fn should_reorder_when_a_window_moves_workspace() {
         .map(|t| t.key.pid)
         .collect();
     assert_eq!(pids, [20, 10]);
+}
+
+fn bound_board() -> (Switchboard, ProcessKey) {
+    let mut board = Switchboard::new();
+    let key = ProcessKey {
+        pid: 42,
+        starttime: 1,
+        boot: 1,
+    };
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(process(42, 1)),
+    });
+    let mut h = hook("", Action::RunStart, None);
+    h.key = Some(key);
+    board.apply(Event {
+        at: 10,
+        kind: EventKind::Hook(h),
+    });
+    (board, key)
+}
+
+#[test]
+fn should_rotate_the_session_when_a_prompt_arrives_under_a_new_id_after_the_bound_time() {
+    let (mut board, key) = bound_board();
+    let mut h = hook("", Action::RunStart, None);
+    h.key = Some(key);
+    h.session = "new".into();
+    assert!(board.apply(Event {
+        at: 20,
+        kind: EventKind::Hook(h)
+    }));
+    let a = board.agents().next().unwrap();
+    assert_eq!(a.session.as_deref(), Some("new"));
+    assert_eq!(a.previous[0].1.activity[0].end, Some(20));
+}
+
+#[test]
+fn should_ignore_a_prompt_under_an_id_older_than_the_binding() {
+    let (mut board, key) = bound_board();
+    let mut h = hook("", Action::RunStart, None);
+    h.key = Some(key);
+    h.session = "old".into();
+    assert!(!board.apply(Event {
+        at: 5,
+        kind: EventKind::Hook(h)
+    }));
+    let a = board.agents().next().unwrap();
+    assert_eq!(a.session.as_deref(), Some("session"));
+}
+
+#[test]
+fn should_still_reject_a_tool_event_under_a_foreign_id() {
+    let (mut board, key) = bound_board();
+    let mut h = tool("", Action::ToolStart, Some("c1"), "Bash");
+    h.key = Some(key);
+    h.session = "new".into();
+    assert!(!board.apply(Event {
+        at: 20,
+        kind: EventKind::Hook(h)
+    }));
+    let a = board.agents().next().unwrap();
+    assert_eq!(a.session.as_deref(), Some("session"));
 }

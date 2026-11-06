@@ -19,6 +19,7 @@ pub struct Spans {
     stopped: HashMap<String, i64>,
     pending: HashMap<String, Vec<(String, String, i64)>>,
     pub idle: bool,
+    pub idle_hint: bool,
     pub idle_since: Option<i64>,
     pub settled: Vec<StatusSpan>,
     pub hot: Vec<StatusSpan>,
@@ -196,6 +197,7 @@ impl Spans {
             }
             return changed;
         }
+        let mut resumed = false;
         match hook.action {
             Action::ToolStart => {
                 let (Some(tool), Some(id)) = (&hook.tool, &hook.correlation) else {
@@ -209,7 +211,32 @@ impl Spans {
                     calls.remove(0);
                 }
                 calls.push((tool.clone(), id.clone(), at));
-                return false;
+                if !hook.writer.is_empty() {
+                    return false;
+                }
+                let mut changed = false;
+                for span in self
+                    .attention
+                    .iter_mut()
+                    .filter(|s| s.writer.is_empty() && s.end.is_none() && s.start <= at)
+                {
+                    span.end = Some(at);
+                    changed = true;
+                }
+                return self.resume_root(at) || changed;
+            }
+            Action::AttentionRaise if hook.user_input && hook.correlation.is_some() => {
+                if let (Some(tool), Some(id)) = (&hook.tool, &hook.correlation)
+                    && (self.pending.len() < 256 || self.pending.contains_key(&hook.writer))
+                {
+                    let calls = self.pending.entry(hook.writer.clone()).or_default();
+                    if !calls.iter().any(|(t, c, _)| t == tool && c == id) {
+                        if calls.len() >= 32 {
+                            calls.remove(0);
+                        }
+                        calls.push((tool.clone(), id.clone(), at));
+                    }
+                }
             }
             Action::AttentionClear => {
                 if let (Some(calls), Some(id)) =
@@ -217,17 +244,20 @@ impl Spans {
                 {
                     calls.retain(|(_, call, _)| call != id);
                 }
+                resumed = hook.writer.is_empty()
+                    && hook.tool.is_some()
+                    && self.stopped.contains_key("")
+                    && self.resume_root(at);
             }
             Action::RunEnd | Action::RunFailed if hook.correlation.is_none() => {
                 self.pending.remove(&hook.writer);
             }
             Action::AttentionRaise if hook.correlation.is_none() => {
-                let adopted = self.pending.get(&hook.writer).and_then(|calls| {
-                    calls
+                let adopted = self.pending.get_mut(&hook.writer).and_then(|calls| {
+                    let i = calls
                         .iter()
-                        .rev()
-                        .find(|(tool, _, start)| Some(tool) == hook.tool.as_ref() && *start <= at)
-                        .map(|(_, id, _)| id.clone())
+                        .position(|(tool, _, start)| Some(tool) == hook.tool.as_ref() && *start <= at)?;
+                    Some(calls.remove(i).1)
                 });
                 if let Some(id) = adopted {
                     let hook = Hook {
@@ -275,7 +305,7 @@ impl Spans {
         {
             return false;
         }
-        let mut changed = false;
+        let mut changed = resumed;
         let spans = if attention {
             &mut self.attention
         } else {
@@ -298,6 +328,18 @@ impl Spans {
                         for span in self.limits.iter_mut().filter(|s| s.end.is_none()) {
                             span.end = Some(at.max(span.start));
                         }
+                    }
+                }
+                if hook.action == Action::RunStart && hook.writer.is_empty() {
+                    self.idle_hint = false;
+                    // A new prompt supersedes any root dialog left open by Esc.
+                    for span in self
+                        .attention
+                        .iter_mut()
+                        .filter(|s| s.writer.is_empty() && s.end.is_none() && s.start <= at)
+                    {
+                        span.end = Some(at);
+                        changed = true;
                     }
                 }
             }
@@ -326,6 +368,7 @@ impl Spans {
                 if hook.writer.is_empty() {
                     changed |= !self.idle;
                     self.idle = true;
+                    self.idle_hint = hook.hint;
                     self.idle_since = Some(self.idle_since.map_or(at, |old| old.min(at)));
                 }
                 if hook.correlation.is_none() {
@@ -347,6 +390,31 @@ impl Spans {
         }
         self.edges.insert(key, (at, closing));
         changed
+    }
+
+    fn resume_root(&mut self, at: i64) -> bool {
+        if self.stopped.get("").is_some_and(|last| at <= *last) {
+            return false;
+        }
+        if self
+            .activity
+            .iter()
+            .any(|s| s.writer.is_empty() && s.end.is_none())
+        {
+            return false;
+        }
+        self.activity.push(Span {
+            start: at,
+            end: None,
+            writer: String::new(),
+            correlation: None,
+            user_input: false,
+        });
+        self.idle_hint = false;
+        for span in self.limits.iter_mut().filter(|s| s.end.is_none()) {
+            span.end = Some(at.max(span.start));
+        }
+        true
     }
 
     pub fn heartbeat(&mut self, writer: &str, at: i64) -> bool {
@@ -481,6 +549,14 @@ impl Spans {
         for (id, child) in &self.children {
             let stop = child.last_activity.saturating_add(120_000);
             if at < stop {
+                continue;
+            }
+            let call_open = self.pending.get(id).is_some_and(|calls| {
+                calls
+                    .iter()
+                    .any(|(_, _, started)| at - started < 30 * 60_000)
+            });
+            if call_open {
                 continue;
             }
             for span in self

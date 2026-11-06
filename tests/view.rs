@@ -33,6 +33,7 @@ fn maintained_projection_clips_midnight_and_preserves_open_tails() {
             user_input: false,
             label: None,
             tool: None,
+            hint: false,
         }),
     };
     board.apply(event(10, Action::RunStart));

@@ -51,6 +51,7 @@ impl Fixture {
                 user_input: false,
                 label: None,
                 tool: None,
+                hint: false,
             }),
         });
         let targets = LiveView::new(&board, 1, 2).targets;

@@ -41,7 +41,9 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         "PermissionRequest" | "AttentionRaise" => Action::AttentionRaise,
         "PreToolUse" if user_input => Action::AttentionRaise,
         "PreToolUse" | "ToolStart" => Action::ToolStart,
-        "PostToolUse" | "AttentionClear" | "PermissionResolved" => Action::AttentionClear,
+        "PostToolUse" | "PostToolUseFailure" | "AttentionClear" | "PermissionResolved" => {
+            Action::AttentionClear
+        }
         "ChildActivity" => Action::RunStart,
         "ChildSpawn" | "ChildStop" | "SubagentStart" | "SubagentStop" => Action::Rescan,
         _ => return None,
@@ -70,8 +72,25 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
             user_input,
             label,
             tool,
+            hint: false,
         }),
     })
+}
+
+pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> Vec<Event> {
+    let mut events: Vec<Event> = parse(payload, event, key, at).into_iter().collect();
+    let interrupted = payload.get("is_interrupt").and_then(Value::as_bool) == Some(true);
+    if event == "PostToolUseFailure"
+        && interrupted
+        && let Some(mut end) = parse(payload, "RunEnd", key, at)
+    {
+        if let EventKind::Hook(hook) = &mut end.kind {
+            hook.correlation = None;
+            hook.writer = String::new();
+        }
+        events.push(end);
+    }
+    events
 }
 
 fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> Option<Event> {
@@ -111,26 +130,60 @@ fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
     })
 }
 
-fn root(harness: Harness) -> Option<ProcessKey> {
-    let mut pid = std::process::id() as i32;
-    let mut found = None;
-    for _ in 0..32 {
-        let Ok(stat) = procfs::process::Process::new(pid).and_then(|p| p.stat()) else {
-            break;
+pub struct Ancestor {
+    pub key: ProcessKey,
+    pub comm: String,
+    pub tty_nr: i32,
+    pub app_server: bool,
+}
+
+pub fn pick_root(
+    ancestors: impl Iterator<Item = Ancestor>,
+    harness: Harness,
+) -> Option<ProcessKey> {
+    for ancestor in ancestors {
+        if ancestor.app_server {
+            return None;
+        }
+        let Ok(found) = Harness::from_str(&ancestor.comm) else {
+            continue;
         };
-        if stat.tty_nr != 0 && Harness::from_str(&stat.comm).ok() == Some(harness) {
-            found = Some(ProcessKey {
+        return (found == harness).then_some(ancestor.key);
+    }
+    None
+}
+
+fn ancestors() -> impl Iterator<Item = Ancestor> {
+    let mut pid = std::process::id() as i32;
+    let mut steps = 0;
+    std::iter::from_fn(move || {
+        if steps >= 32 || pid <= 1 {
+            return None;
+        }
+        steps += 1;
+        let process = procfs::process::Process::new(pid).ok()?;
+        let stat = process.stat().ok()?;
+        let app_server = Harness::from_str(&stat.comm).is_ok()
+            && process
+                .cmdline()
+                .is_ok_and(|args| args.iter().any(|arg| arg == "app-server"));
+        let ancestor = Ancestor {
+            key: ProcessKey {
                 pid,
                 starttime: stat.starttime,
                 boot: process::boot_id(),
-            });
-        }
-        if stat.ppid <= 1 || stat.ppid == pid {
-            break;
-        }
-        pid = stat.ppid;
-    }
-    found
+            },
+            comm: stat.comm,
+            tty_nr: stat.tty_nr,
+            app_server,
+        };
+        pid = if stat.ppid == pid { 0 } else { stat.ppid };
+        Some(ancestor)
+    })
+}
+
+fn root(harness: Harness) -> Option<ProcessKey> {
+    pick_root(ancestors(), harness)
 }
 
 fn root_by_cwd(harness: Harness, cwd: &std::path::Path) -> Option<ProcessKey> {
@@ -163,20 +216,20 @@ pub fn main() {
         let cwd = payload.get("cwd")?.as_str()?;
         root_by_cwd(harness, std::path::Path::new(cwd))
     });
-    let Some(record) = parse(
-        &payload,
-        &args[1],
-        key,
-        chrono::Utc::now().timestamp_millis(),
-    ) else {
-        return;
-    };
-    let Ok(bytes) = wire::encode(&record) else {
-        return;
-    };
     let Ok(socket) = UnixDatagram::unbound() else {
         return;
     };
     let _ = socket.set_nonblocking(true);
-    let _ = socket.send_to(&bytes, crate::config::hooks_socket());
+    let events = parse_all(
+        &payload,
+        &args[1],
+        key,
+        chrono::Utc::now().timestamp_millis(),
+    );
+    for record in events {
+        let Ok(bytes) = wire::encode(&record) else {
+            continue;
+        };
+        let _ = socket.send_to(&bytes, crate::config::hooks_socket());
+    }
 }

@@ -53,6 +53,7 @@ fn hook(session: &str, action: Action, at: i64) -> Event {
             user_input: false,
             label: None,
             tool: None,
+            hint: false,
         }),
     }
 }
@@ -167,4 +168,45 @@ fn should_close_open_children_at_their_expiry_when_the_session_ends() {
     board.apply(hook("session", Action::SessionEnd, 10_000_000));
     let agent = board.agents().next().unwrap();
     assert_eq!(artifact_end(&agent.spans, "a"), Some(5_000 + EXPIRY));
+}
+
+fn child_tool_start(id: &str) -> Hook {
+    Hook {
+        key: Some(process().process_key()),
+        session: "session".into(),
+        writer: id.into(),
+        correlation: Some("call".into()),
+        action: Action::ToolStart,
+        user_input: false,
+        label: None,
+        tool: Some("Bash".into()),
+        hint: false,
+    }
+}
+
+#[test]
+fn should_keep_a_child_live_while_its_tool_call_is_open_past_the_quiet_cap() {
+    let mut spans = Spans::default();
+    spans.observe(observation("a", 1_000, 5_000, None));
+    spans.apply(&child_tool_start("a"), 5_000);
+    spans.expire(5_000 + 10 * 60_000);
+    assert_eq!(artifact_end(&spans, "a"), None);
+    assert!(spans.children.contains_key("a"));
+}
+
+#[test]
+fn should_expire_a_child_with_no_open_call_after_two_minutes() {
+    let mut spans = Spans::default();
+    spans.observe(observation("a", 1_000, 5_000, None));
+    spans.expire(5_000 + EXPIRY);
+    assert_eq!(artifact_end(&spans, "a"), Some(5_000 + EXPIRY));
+}
+
+#[test]
+fn should_expire_a_child_whose_open_call_is_older_than_thirty_minutes() {
+    let mut spans = Spans::default();
+    spans.observe(observation("a", 1_000, 5_000, None));
+    spans.apply(&child_tool_start("a"), 5_000);
+    spans.expire(5_000 + 30 * 60_000);
+    assert_eq!(artifact_end(&spans, "a"), Some(5_000 + EXPIRY));
 }

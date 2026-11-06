@@ -16,6 +16,7 @@ fn top(action: Action) -> Hook {
         user_input: false,
         label: None,
         tool: None,
+        hint: false,
     }
 }
 

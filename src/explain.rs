@@ -72,6 +72,9 @@ pub fn report(agent: &Agent, now: i64) -> String {
             out += &format!("  {}\n", line(e, now));
         }
     }
+    if explained.status == 2 && agent.spans.idle_hint {
+        out += "pane title idle hint\n";
+    }
     out
 }
 

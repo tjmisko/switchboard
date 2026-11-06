@@ -8,15 +8,21 @@ pub async fn poll_window_manager(_tx: tokio::sync::mpsc::Sender<crate::events::E
     std::future::pending::<()>().await;
 }
 
-pub async fn watch_layout(changed: std::sync::Arc<tokio::sync::Notify>) {
+pub async fn watch_layout(
+    changed: std::sync::Arc<tokio::sync::Notify>,
+    active: tokio::sync::watch::Sender<Option<String>>,
+) {
     match Wm::detect() {
         Wm::I3 => watch_i3(changed).await,
-        Wm::X11 => crate::x11::watch_layout(changed).await,
-        Wm::Hyprland | Wm::None => watch_hyprland(changed).await,
+        Wm::X11 => crate::x11::watch_layout(changed, active).await,
+        Wm::Hyprland | Wm::None => watch_hyprland(changed, active).await,
     }
 }
 
-async fn watch_hyprland(changed: std::sync::Arc<tokio::sync::Notify>) {
+async fn watch_hyprland(
+    changed: std::sync::Arc<tokio::sync::Notify>,
+    active: tokio::sync::watch::Sender<Option<String>>,
+) {
     use tokio::io::AsyncBufReadExt;
     loop {
         if let Some(path) = event_socket()
@@ -24,9 +30,11 @@ async fn watch_hyprland(changed: std::sync::Arc<tokio::sync::Notify>) {
         {
             let mut lines = tokio::io::BufReader::new(stream).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let name = line
-                    .split_once(">>")
-                    .map_or(line.as_str(), |(name, _)| name);
+                let (name, payload) = line.split_once(">>").unwrap_or((line.as_str(), ""));
+                if name == "activewindowv2" {
+                    active.send_replace(active_address(payload));
+                    continue;
+                }
                 if matches!(
                     name,
                     "openwindow"
@@ -37,7 +45,6 @@ async fn watch_hyprland(changed: std::sync::Arc<tokio::sync::Notify>) {
                         | "moveworkspace"
                         | "moveworkspacev2"
                         | "renameworkspace"
-                        | "activewindowv2"
                 ) {
                     changed.notify_one();
                 }
@@ -47,10 +54,60 @@ async fn watch_hyprland(changed: std::sync::Arc<tokio::sync::Notify>) {
     }
 }
 
+pub fn active_address(payload: &str) -> Option<String> {
+    let payload = payload.trim();
+    if payload.is_empty() {
+        return None;
+    }
+    if payload.starts_with("0x") {
+        return Some(payload.into());
+    }
+    Some(format!("0x{payload}"))
+}
+
+pub fn hyprland_instance() -> Option<std::path::PathBuf> {
+    let hypr = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr");
+    if let Some(signature) = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE") {
+        let dir = hypr.join(signature);
+        if dir.join(".socket.sock").exists() {
+            return Some(dir);
+        }
+    }
+    let mut live: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(hypr)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let dir = entry.path();
+            let lock = std::fs::read_to_string(dir.join("hyprland.lock")).ok()?;
+            let pid: i32 = lock.lines().next()?.trim().parse().ok()?;
+            let alive = std::path::Path::new("/proc").join(pid.to_string()).exists();
+            if !alive || !dir.join(".socket.sock").exists() {
+                return None;
+            }
+            Some((entry.metadata().and_then(|m| m.modified()).ok()?, dir))
+        })
+        .collect();
+    live.sort();
+    live.pop().map(|(_, dir)| dir)
+}
+
 fn event_socket() -> Option<std::path::PathBuf> {
-    let runtime = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
-    let signature = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
-    Some(runtime.join("hypr").join(signature).join(".socket2.sock"))
+    Some(hyprland_instance()?.join(".socket2.sock"))
+}
+
+pub async fn hyprland_request(request: &str) -> io::Result<Vec<u8>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let path = hyprland_instance()
+        .ok_or_else(|| io::Error::other("no hyprland instance"))?
+        .join(".socket.sock");
+    let exchange = async {
+        let mut stream = tokio::net::UnixStream::connect(path).await?;
+        stream.write_all(request.as_bytes()).await?;
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).await?;
+        Ok(reply)
+    };
+    tokio::time::timeout(std::time::Duration::from_millis(750), exchange).await?
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,10 +138,17 @@ impl Wm {
         if i3_socket().is_some() {
             return Wm::I3;
         }
+        if hyprland_instance().is_some() {
+            return Wm::Hyprland;
+        }
         if std::env::var_os("DISPLAY").is_some() {
             return Wm::X11;
         }
         Wm::None
+    }
+
+    pub fn reports_focus(self) -> bool {
+        self == Wm::Hyprland
     }
 
     pub fn available(self) -> bool {
@@ -99,7 +163,7 @@ impl Wm {
     pub async fn windows(self) -> io::Result<Vec<Window>> {
         match self {
             Wm::Hyprland => {
-                let clients = crate::terminal::command("hyprctl", &["-j", "clients"]).await?;
+                let clients = hyprland_request("j/clients").await?;
                 let clients = serde_json::from_slice(&clients).map_err(io::Error::other)?;
                 let mut windows = parse_hyprland_windows(&clients);
                 TILED
@@ -117,10 +181,9 @@ impl Wm {
     pub async fn active_address(self) -> io::Result<Option<String>> {
         match self {
             Wm::Hyprland => {
-                let window: Value = serde_json::from_slice(
-                    &crate::terminal::command("hyprctl", &["-j", "activewindow"]).await?,
-                )
-                .map_err(io::Error::other)?;
+                let window: Value =
+                    serde_json::from_slice(&hyprland_request("j/activewindow").await?)
+                        .map_err(io::Error::other)?;
                 Ok(window["address"].as_str().map(String::from))
             }
             Wm::X11 => crate::x11::active_address().await,
@@ -213,19 +276,18 @@ async fn focus_hyprland(address: &str) -> std::io::Result<()> {
     if !valid {
         return Err(std::io::Error::other("invalid window address"));
     }
-    let lua = format!("hl.dispatch(hl.dsp.focus({{ window = \"address:{address}\" }}))");
-    if crate::terminal::command("hyprctl", &["eval", &lua])
-        .await
-        .is_ok()
-    {
+    let lua = format!("eval hl.dispatch(hl.dsp.focus({{ window = \"address:{address}\" }}))");
+    if hyprland_request(&lua).await?.trim_ascii() == b"ok" {
         return Ok(());
     }
-    crate::terminal::command(
-        "hyprctl",
-        &["dispatch", "focuswindow", &format!("address:{address}")],
-    )
-    .await?;
-    Ok(())
+    let legacy = hyprland_request(&format!("dispatch focuswindow address:{address}")).await?;
+    if legacy.trim_ascii() == b"ok" {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "hyprland focus failed: {}",
+        String::from_utf8_lossy(&legacy).trim()
+    )))
 }
 
 const I3_MAGIC: &[u8; 6] = b"i3-ipc";

@@ -21,6 +21,7 @@ struct Sandbox {
     dir: PathBuf,
     saved_path: Option<std::ffi::OsString>,
     saved_hypr: Option<std::ffi::OsString>,
+    saved_runtime: Option<std::ffi::OsString>,
     _guard: MutexGuard<'static, ()>,
 }
 
@@ -36,15 +37,18 @@ impl Sandbox {
         std::fs::create_dir_all(&dir).unwrap();
         let saved_path = std::env::var_os("PATH");
         let saved_hypr = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE");
+        let saved_runtime = std::env::var_os("XDG_RUNTIME_DIR");
         // Safe: LOCK serializes every test in this binary.
         unsafe {
             std::env::set_var("PATH", &dir);
             std::env::remove_var("HYPRLAND_INSTANCE_SIGNATURE");
+            std::env::set_var("XDG_RUNTIME_DIR", &dir);
         }
         Sandbox {
             dir,
             saved_path,
             saved_hypr,
+            saved_runtime,
             _guard: guard,
         }
     }
@@ -82,6 +86,10 @@ impl Drop for Sandbox {
             match &self.saved_hypr {
                 Some(v) => std::env::set_var("HYPRLAND_INSTANCE_SIGNATURE", v),
                 None => std::env::remove_var("HYPRLAND_INSTANCE_SIGNATURE"),
+            }
+            match &self.saved_runtime {
+                Some(v) => std::env::set_var("XDG_RUNTIME_DIR", v),
+                None => std::env::remove_var("XDG_RUNTIME_DIR"),
             }
         }
         let _ = std::fs::remove_dir_all(&self.dir);
@@ -121,10 +129,8 @@ fn wezterm_window() -> Window {
 fn should_build_the_expected_commands_when_activating_and_focusing_with_fakes() {
     let sb = Sandbox::new();
     sb.fake("wezterm", "[]");
-    sb.fake("hyprctl", "{}");
     let rt = runtime();
     rt.block_on(Terminal::WezTerm.activate(&handle())).unwrap();
-    rt.block_on(Wm::Hyprland.focus("0xabc")).unwrap();
     assert!(!rt.block_on(Terminal::WezTerm.is_active(&handle())).unwrap());
     let log = std::fs::read_to_string(sb.log()).unwrap();
     let lines: Vec<_> = log.lines().collect();
@@ -132,8 +138,6 @@ fn should_build_the_expected_commands_when_activating_and_focusing_with_fakes() 
         lines[0],
         "wezterm cli --no-auto-start activate-pane --pane-id 3"
     );
-    assert!(lines[1].starts_with("hyprctl eval "));
-    assert!(lines[1].contains("address:0xabc"));
     assert!(Terminal::WezTerm.available());
 }
 
@@ -156,12 +160,9 @@ fn should_report_unavailable_when_the_binary_is_not_executable() {
 fn should_return_an_error_when_a_command_exceeds_the_timeout() {
     let sb = Sandbox::new();
     sb.script("wezterm", "exec sleep 5", 0o755);
-    sb.script("hyprctl", "exec sleep 5", 0o755);
     let rt = runtime();
     let start = Instant::now();
     assert!(rt.block_on(Terminal::WezTerm.activate(&handle())).is_err());
-    assert!(rt.block_on(Wm::Hyprland.focus("0xabc")).is_err());
-    assert!(rt.block_on(Wm::Hyprland.windows()).is_err());
     assert!(start.elapsed() < Duration::from_secs(4));
 }
 
@@ -169,20 +170,8 @@ fn should_return_an_error_when_a_command_exceeds_the_timeout() {
 fn should_return_an_error_when_a_command_exits_nonzero() {
     let sb = Sandbox::new();
     sb.script("wezterm", "exit 1", 0o755);
-    sb.script("hyprctl", "exit 1", 0o755);
     let rt = runtime();
     assert!(rt.block_on(Terminal::WezTerm.activate(&handle())).is_err());
-    assert!(rt.block_on(Wm::Hyprland.windows()).is_err());
-    assert!(rt.block_on(Wm::Hyprland.active_address()).is_err());
-}
-
-#[test]
-fn should_return_an_error_when_hyprland_output_is_not_json() {
-    let sb = Sandbox::new();
-    sb.fake("hyprctl", "this is \\u not { json");
-    let rt = runtime();
-    assert!(rt.block_on(Wm::Hyprland.windows()).is_err());
-    assert!(rt.block_on(Wm::Hyprland.active_address()).is_err());
 }
 
 #[test]

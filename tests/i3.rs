@@ -21,7 +21,13 @@ use tokio::{
 static LOCK: Mutex<()> = Mutex::new(());
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
-const VARS: [&str; 4] = ["SWAYSOCK", "I3SOCK", "HYPRLAND_INSTANCE_SIGNATURE", "DISPLAY"];
+const VARS: [&str; 5] = [
+    "SWAYSOCK",
+    "I3SOCK",
+    "HYPRLAND_INSTANCE_SIGNATURE",
+    "DISPLAY",
+    "XDG_RUNTIME_DIR",
+];
 
 struct Env {
     dir: PathBuf,
@@ -45,6 +51,7 @@ impl Env {
             for var in VARS {
                 std::env::remove_var(var);
             }
+            std::env::set_var("XDG_RUNTIME_DIR", &dir);
         }
         Env {
             dir,

@@ -434,6 +434,7 @@ fn run_start(at: i64) -> Event {
             user_input: false,
             label: None,
             tool: None,
+            hint: false,
         }),
     }
 }

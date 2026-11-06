@@ -90,7 +90,7 @@ impl BackfillRequest {
 }
 
 pub fn pause_after(sent: u64) -> Option<Duration> {
-    (sent > 0 && sent % BATCH == 0).then_some(PAUSE)
+    (sent > 0 && sent.is_multiple_of(BATCH)).then_some(PAUSE)
 }
 
 pub fn marker_dir() -> PathBuf {

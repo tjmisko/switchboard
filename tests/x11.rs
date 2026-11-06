@@ -26,7 +26,7 @@ fn runtime() -> tokio::runtime::Runtime {
 
 struct Display(
     Option<std::ffi::OsString>,
-    std::sync::MutexGuard<'static, ()>,
+    #[allow(dead_code)] std::sync::MutexGuard<'static, ()>,
 );
 
 impl Display {
