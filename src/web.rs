@@ -127,8 +127,8 @@ async fn connection(
             .map_err(io::Error::other)?;
         let history = response.await.map_err(io::Error::other)?;
         tokio::task::spawn_blocking(move || {
-            let finished = crate::children::read(
-                &crate::config::children_dir(),
+            let finished = crate::history::read_file(
+                &crate::config::history_path(),
                 window.start,
                 window.end,
             );

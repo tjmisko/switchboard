@@ -50,10 +50,6 @@ pub fn hosts_path() -> PathBuf {
         })
 }
 
-pub fn children_dir() -> PathBuf {
-    state_dir().join("children")
-}
-
 pub fn history_path() -> PathBuf {
     state_dir().join("history.sqlite")
 }

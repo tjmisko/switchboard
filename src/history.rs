@@ -1,5 +1,5 @@
 use crate::children::Closed;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OpenFlags, params};
 use std::{
     collections::HashMap,
     io,
@@ -81,6 +81,24 @@ pub fn read(
             })
         })?
         .collect()
+}
+
+pub fn read_file(path: &Path, window_start: i64, window_end: i64) -> Vec<Closed> {
+    if !path.exists() {
+        return Vec::new();
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = match Connection::open_with_flags(path, flags) {
+        Ok(conn) => conn,
+        Err(error) => {
+            eprintln!("switchboard: child history unreadable: {error}");
+            return Vec::new();
+        }
+    };
+    read(&conn, window_start, window_end).unwrap_or_else(|error| {
+        eprintln!("switchboard: child history unreadable: {error}");
+        Vec::new()
+    })
 }
 
 pub fn spawn(path: PathBuf, retry: Duration) -> io::Result<(Sender<Vec<Closed>>, JoinHandle<()>)> {
