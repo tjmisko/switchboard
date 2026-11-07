@@ -235,7 +235,7 @@ fn ghost(row: &crate::stored::AgentRow, episodes: &Episodes) -> Agent {
         pid: row.key.pid,
         ppid: 0,
         tty: 0,
-        harness: row.harness.parse().unwrap_or(crate::Harness::Claude),
+        harness: crate::Harness::from_name(&row.harness).unwrap_or(crate::Harness::Claude),
         cwd: None,
         state: procfs::process::ProcState::Sleeping,
         starttime: row.key.starttime,
@@ -600,7 +600,7 @@ fn build(
                 .map(|(offset, length, _)| json!([offset, length]))
                 .collect();
             let mut lane = json!({"id": id, "pid": agent.process.pid, "starttime": agent.process.starttime,
-                "agent": agent.process.harness.process_name(), "source": "local", "project": agent.project,
+                "agent": agent.process.harness.name(), "source": "local", "project": agent.project,
                 "start": start - window.start, "end": end.map(|end| end - window.start),
                 "segments": segments, "children": children, "focus": focus, "suspect": false });
             if let Some(status) = before {

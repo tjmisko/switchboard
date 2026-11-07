@@ -420,7 +420,7 @@ impl Switchboard {
             };
             out.agents.push(AgentRow {
                 key,
-                harness: agent.process.harness.process_name().into(),
+                harness: agent.process.harness.name().into(),
                 project: agent.project.clone(),
                 title: agent.title.clone(),
                 session: agent.session.clone(),

@@ -76,7 +76,7 @@ impl LiveView {
                 "status_name": status_name(t.status),
                 "suspended": t.suspended,
                 "status_since": t.status_since,
-                "agent": t.harness.process_name(), "children": t.children, "children_seen": t.children_seen,
+                "agent": t.harness.name(), "children": t.children, "children_seen": t.children_seen,
                 "cwd": t.cwd,
                 "workspace": t.place.map(|p| p.workspace),
             })).collect::<Vec<_>>()})

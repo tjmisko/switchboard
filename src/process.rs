@@ -127,6 +127,7 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
             )
         ),
         Harness::Pi => true,
+        Harness::External(_) => false,
     }
 }
 

@@ -40,7 +40,7 @@ pub fn report(agent: &Agent, now: i64) -> String {
     let mut out = format!(
         "pid {} {} {} {}\n",
         agent.process.pid,
-        agent.process.harness.process_name(),
+        agent.process.harness.name(),
         printable(&agent.project),
         printable(&agent.title)
     );
