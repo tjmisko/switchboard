@@ -42,3 +42,5 @@ pub use events::Event;
 pub use harness::Harness;
 pub use process::Process;
 pub use switchboard::Switchboard;
+
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("BUILD_REVISION"));
