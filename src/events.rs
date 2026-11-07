@@ -26,6 +26,8 @@ pub enum EventKind {
     CodexTitle(CodexTitle),
     AttentionAnswered(AttentionAnswered),
     ChildObserved(ChildObservation),
+    WorkflowObserved { key: ProcessKey, run: crate::workflows::Run },
+    WorkerObserved { child: ChildObservation, worker: crate::workflows::Worker },
     Usage(Usage),
     Placement(std::collections::HashMap<i32, Place>),
     Named { key: ProcessKey, name: String },

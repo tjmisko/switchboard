@@ -84,6 +84,40 @@ test("confirmed children report no suspect reason", () => {
   assert.equal(data.lanes[0].subagents[0].suspect_reason, "");
 });
 
+test("workflows group workers without adding work and parents retain their own work", () => {
+  const raw = fixture(), lane = raw.lanes[0];
+  lane.end = 10000;
+  lane.segments = [[2000, 4], [2000, 1], [6000, 4]];
+  lane.workflows = [{ id: "wf_x", name: "build-and-review", status: "running", start: 0, end: null }];
+  lane.children = [
+    { id: "wf_x", type: "workflow", activity: [[0, 10000]], attention: [] },
+    { id: "impl", type: "workflow-subagent", description: "impl:task", phase: "Implement", workflow_id: "wf_x", activity: [[1000, 4000]], attention: [] },
+    { id: "review", type: "workflow-subagent", description: "verify:task", phase: "Verify", workflow_id: "wf_x", activity: [[3000, 3000]], attention: [] },
+  ];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 10000);
+  assert.equal(data.lanes[0].subagents.length, 2);
+  assert.equal(data.lanes[0].subagents[0].workflow_name, "build-and-review");
+  assert.equal(data.lanes[0].subagents[1].workflow_phase, "Verify");
+  assert.equal(data.summary.by_status.working, 2000 * 1e6);
+  assert.equal(data.summary.attention_fanout, 9000 * 1e6);
+  const profile = require("./model.js").concurrencyProfile(workIntervalsMs(data.lanes));
+  assert.equal(profile.integralMs, 9000);
+  assert.equal(profile.maxN, 3);
+});
+
+test("a running workflow alone leaves the parent delegating without inventing work", () => {
+  const raw = fixture(), lane = raw.lanes[0];
+  lane.end = 10000;
+  lane.segments = [[10000, 4]];
+  lane.children = [];
+  lane.workflows = [{ id: "wf_x", name: "build-and-review", status: "running", start: 0, end: null }];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 10000);
+  assert.equal(data.lanes[0].intervals[0].status, "dormant");
+  assert.equal(data.lanes[0].workflows.length, 1);
+  assert.equal(data.summary.attention_fanout, 0);
+  assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).maxN, 0);
+});
+
 function delegation(focus, activity, work = [[0, 1000, 1]], remote) {
   const raw = fixture();
   raw.lanes[0].segments = work.map(([, length, code]) => [length, code]);

@@ -94,7 +94,7 @@ pub fn pause_after(sent: u64) -> Option<Duration> {
 }
 
 pub fn marker_dir() -> PathBuf {
-    config::runtime_dir().join("backfill")
+    config::runtime_dir().join("backfill-workflows")
 }
 
 pub fn read_marker(dir: &Path, session: &str) -> Option<i64> {
@@ -145,6 +145,11 @@ fn root(request: &BackfillRequest, send: &mut impl FnMut(Event)) {
 }
 
 fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
+    let run_id = dir.file_name().and_then(|n| n.to_str()).filter(|id| id.starts_with("wf_") && safe_id(id));
+    let journal = run_id.map(|_| crate::workflows::journal(dir)).unwrap_or_default();
+    let snapshot = run_id.and_then(|id| crate::workflows::snapshot(&request.dir, id));
+    let terminal = snapshot.is_some();
+    let mut bounds: Option<(i64, i64)> = None;
     for (id, path) in agent_transcripts(dir) {
         let at = now();
         let prefix = format!("{id}:");
@@ -160,18 +165,38 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
         let Some((start, last_activity)) = span else {
             continue;
         };
+        bounds = Some(bounds.map_or((start, last_activity), |(a,b)| (a.min(start), b.max(last_activity))));
+        let child = ChildObservation {
+            key: request.key, session: request.session.clone(), label: agent_label(dir, &id), id: id.clone(),
+            start, last_activity, end: Some(last_activity),
+        };
+        if let Some(run) = run_id {
+            let mut worker = crate::workflows::metadata(dir, &request.session, run, &id);
+            let entry = journal.get(&id);
+            if let Some(entry) = entry {
+                if worker.description.is_empty() { worker.description = entry.label.clone(); }
+                if worker.phase.is_empty() { worker.phase = entry.phase.clone(); }
+            }
+            let live = !terminal && !entry.is_some_and(|entry| entry.ended) && at - last_activity <= 30 * 60_000;
+            let child = ChildObservation { end: if live { None } else { Some(last_activity) }, ..child };
+            send(Event { at, kind: EventKind::WorkerObserved { child, worker } });
+            continue;
+        }
         send(Event {
             at,
-            kind: EventKind::ChildObserved(ChildObservation {
-                key: request.key,
-                session: request.session.clone(),
-                label: agent_label(dir, &id),
-                id,
-                start,
-                last_activity,
-                end: Some(last_activity),
-            }),
+            kind: EventKind::ChildObserved(child),
         });
+    }
+    if let (Some(id), Some((start, last))) = (run_id, bounds) {
+        let snapshot_time = std::fs::metadata(request.dir.join("workflows").join(format!("{id}.json")))
+            .ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
+        let start = snapshot.as_ref().and_then(|v| v["startTime"].as_i64()).unwrap_or(start).min(start);
+        let end = if terminal { snapshot_time.or(Some(last)) } else if now() - last > 30 * 60_000 { Some(last) } else { None };
+        let run = crate::workflows::Run { session: request.session.clone(), id: id.into(),
+            label: snapshot.as_ref().and_then(|v| v["workflowName"].as_str()).unwrap_or("workflow").chars().take(128).collect(),
+            start, last_activity: end.unwrap_or(last).max(last), end,
+            status: snapshot.as_ref().and_then(|v| v["status"].as_str()).unwrap_or(if end.is_none() { "running" } else { "unknown" }).into() };
+        send(Event { at: now(), kind: EventKind::WorkflowObserved { key: request.key, run } });
     }
 }
 

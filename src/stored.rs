@@ -32,6 +32,8 @@ pub struct ClosedAttention {
 
 #[derive(Debug, Default)]
 pub struct Settled {
+    pub workflows: Vec<crate::workflows::Run>,
+    pub workers: Vec<crate::workflows::Worker>,
     pub agents: Vec<AgentRow>,
     pub runs: Vec<RunRow>,
     pub revised: Vec<(ProcessKey, String, i64)>,
@@ -43,6 +45,8 @@ pub struct Settled {
 impl Settled {
     pub fn is_empty(&self) -> bool {
         self.agents.is_empty()
+            && self.workflows.is_empty()
+            && self.workers.is_empty()
             && self.runs.is_empty()
             && self.revised.is_empty()
             && self.attention.is_empty()
@@ -53,6 +57,8 @@ impl Settled {
 
 #[derive(Debug, Default)]
 pub struct Stored {
+    pub workflows: Vec<crate::workflows::Run>,
+    pub workers: Vec<crate::workflows::Worker>,
     pub agents: Vec<AgentRow>,
     pub runs: Vec<RunRow>,
     pub children: Vec<Closed>,

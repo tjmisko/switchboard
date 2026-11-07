@@ -3546,6 +3546,7 @@ function subagentTipHTML(sa) {
   const durMs = sa.e - sa.s;
   return `<div class="t-status" style="color:${SUBAGENT_COLOR}">${escapeHTML(sa.agent_type || "subagent")}</div>`
     + (sa.description ? `<div class="t-desc">${escapeHTML(sa.description)}</div>` : "")
+    + (sa.workflow_name ? `<div class="t-row">${escapeHTML(sa.workflow_name)}${sa.workflow_phase ? " · " + escapeHTML(sa.workflow_phase) : ""}</div>` : "")
     + `<div class="t-row">${fmtClock(sa.start)} – ${fmtClock(sa.end)} · ${humanDurationMs(durMs)}</div>`
     + canonicalAgentStateHTML(sa)
     + subagentWaitSummaryHTML(sa)
@@ -3603,6 +3604,7 @@ function subagentPopoutHTML(sa) {
   const durMs = sa.e - sa.s;
   return `<div class="po-head" style="color:${SUBAGENT_COLOR}">${escapeHTML(sa.agent_type || "subagent")}</div>`
     + (sa.description ? `<div class="po-desc">${escapeHTML(sa.description)}</div>` : "")
+    + (sa.workflow_name ? `<div class="po-row">${escapeHTML(sa.workflow_name)}${sa.workflow_phase ? " · " + escapeHTML(sa.workflow_phase) : ""}</div>` : "")
     + `<div class="po-row">Duration <b>${humanDurationMs(durMs)}</b></div>`
     + `<div class="po-row">${fmtClock(sa.start)} – ${fmtClock(sa.end)}</div>`
     + canonicalAgentStateHTML(sa, "po-row", "po-row dim")

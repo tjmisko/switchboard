@@ -43,6 +43,8 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::Activity { .. } => 7,
         EventKind::ProcessSuspend { .. } => 8,
         EventKind::AttentionAnswered(_) => 9,
+        EventKind::WorkflowObserved { .. } => 10,
+        EventKind::WorkerObserved { .. } => 11,
         EventKind::CodexTitle(_) => return Err(invalid()),
         EventKind::Placement(_)
         | EventKind::Named { .. }
@@ -146,6 +148,15 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             field(&mut out, 2, c.session.as_bytes())?;
             field(&mut out, 3, c.id.as_bytes())?;
             field(&mut out, 5, c.label.as_bytes())?;
+        }
+        EventKind::WorkflowObserved { key: k, run } => {
+            key(&mut out, *k);
+            field(&mut out, 1, run.json().to_string().as_bytes())?;
+        }
+        EventKind::WorkerObserved { child, worker } => {
+            let child = encode(&Event { at: event.at, kind: EventKind::ChildObserved(child.clone()) })?;
+            field(&mut out, 1, &child)?;
+            field(&mut out, 2, worker.json().to_string().as_bytes())?;
         }
         EventKind::CodexTitle(_) => return Err(invalid()),
         EventKind::AttentionAnswered(a) => {
@@ -344,6 +355,23 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
         4 => {
             r.fields()?;
             EventKind::Tick
+        }
+        10 => {
+            let key = r.key()?;
+            let fields = r.fields()?;
+            let value = serde_json::from_slice(fields.get(&1).ok_or_else(invalid)?).map_err(|_| invalid())?;
+            let run = crate::workflows::Run::parse(&value).ok_or_else(invalid)?;
+            EventKind::WorkflowObserved { key, run }
+        }
+        11 => {
+            let fields = r.fields()?;
+            let bytes = fields.get(&1).ok_or_else(invalid)?;
+            if bytes.get(1) != Some(&5) { return Err(invalid()); }
+            let EventKind::ChildObserved(child) = decode(bytes)?.kind else { return Err(invalid()); };
+            let value = serde_json::from_slice(fields.get(&2).ok_or_else(invalid)?).map_err(|_| invalid())?;
+            let worker = crate::workflows::Worker::parse(&value).ok_or_else(invalid)?;
+            if child.session != worker.session || child.id != worker.id { return Err(invalid()); }
+            EventKind::WorkerObserved { child, worker }
         }
         5 => {
             let key = r.key()?;

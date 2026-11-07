@@ -25,6 +25,7 @@ pub struct Scanner {
     backfills: Vec<BackfillRequest>,
     titles: HashMap<crate::process::ProcessKey, String>,
     runs: HashMap<(crate::process::ProcessKey, String), Run>,
+    workers: HashMap<(ProcessKey, String, String), (i64, i64, bool)>,
     dead: HashMap<(crate::process::ProcessKey, String), (Option<SystemTime>, Option<SystemTime>)>,
     links: HashMap<crate::process::ProcessKey, (String, i64)>,
 }
@@ -360,15 +361,15 @@ impl Scanner {
                     });
                     out.push(Event {
                         at,
-                        kind: EventKind::ChildObserved(ChildObservation {
-                            key: root.key,
+                        kind: EventKind::WorkflowObserved { key: root.key, run: crate::workflows::Run {
                             session: session.clone(),
                             id: run.into(),
                             label: open.label,
                             start: open.start,
                             last_activity: millis(snapshot),
                             end: Some(millis(snapshot)),
-                        }),
+                            status: crate::workflows::snapshot(&session_dir, run).and_then(|v| v["status"].as_str().map(str::to_owned)).unwrap_or_else(|| "unknown".into()),
+                        } },
                     });
                     continue;
                 }
@@ -417,15 +418,15 @@ impl Scanner {
                 );
                 out.push(Event {
                     at,
-                    kind: EventKind::ChildObserved(ChildObservation {
-                        key: root.key,
+                    kind: EventKind::WorkflowObserved { key: root.key, run: crate::workflows::Run {
                         session: session.clone(),
                         id: run.into(),
                         label,
                         start,
                         last_activity,
                         end: None,
-                    }),
+                        status: "running".into(),
+                    } },
                 });
             }
         }
@@ -512,8 +513,36 @@ impl Scanner {
                 .map(|(_, run)| run.clone())
                 .collect();
             for run in live_runs {
-                for (id, data) in agent_transcripts(&subagents.join("workflows").join(run)) {
-                    for value in self.read_new(root.key, &data, first, &mut tracked) {
+                let dir = subagents.join("workflows").join(&run);
+                let journal = crate::workflows::journal(&dir);
+                for (id, data) in agent_transcripts(&dir) {
+                    let values = self.read_new(root.key, &data, first, &mut tracked);
+                    let times: Vec<_> = values.iter().filter_map(|v| epoch(&v["timestamp"])).collect();
+                    let worker_key = (root.key, run.clone(), id.clone());
+                    let previous = self.workers.get(&worker_key).copied();
+                    let span = match (times.iter().min(), times.iter().max(), previous) {
+                        (Some(start), Some(last), old) => Some((old.map_or(*start, |s| s.0.min(*start)),
+                            old.map_or(*last, |s| s.1.max(*last)))),
+                        (_, _, Some((start, last, _))) => Some((start, last)),
+                        _ => None,
+                    };
+                    if let Some((start, last)) = span {
+                        let ended = journal.get(&id).is_some_and(|entry| entry.ended);
+                        let current = (start, last, ended);
+                        if previous != Some(current) {
+                        self.workers.insert(worker_key, current);
+                        let mut worker = crate::workflows::metadata(&dir, session, &run, &id);
+                        if let Some(entry) = journal.get(&id) {
+                            if worker.description.is_empty() { worker.description = entry.label.clone(); }
+                            if worker.phase.is_empty() { worker.phase = entry.phase.clone(); }
+                        }
+                        out.push(Event { at, kind: EventKind::WorkerObserved {
+                            child: ChildObservation { key: root.key, session: session.clone(), id: id.clone(),
+                                label: agent_label(&dir, &id), start, last_activity: last,
+                                end: ended.then_some(last) }, worker } });
+                        }
+                    }
+                    for value in values {
                         if let Some(event) = usage(&value, root.key, session, &format!("{id}:"), at)
                         {
                             out.push(event);
@@ -534,6 +563,7 @@ impl Scanner {
             tracked.contains(id) || (seen.contains(&id.0) && !resolved.contains(&id.0))
         });
         self.sessions.retain(|key, _| seen.contains(key));
+        self.workers.retain(|(key, run, _), _| seen.contains(key) && self.runs.contains_key(&(*key, run.clone())));
         out
     }
 }

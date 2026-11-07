@@ -91,16 +91,16 @@ impl Fixture {
         self.write(&self.snapshot(run), &body, secs);
     }
 
-    fn probe(&self, scanner: &mut Scanner) -> Vec<ChildObservation> {
+    fn probe(&self, scanner: &mut Scanner) -> Vec<switchboard::workflows::Run> {
         self.probe_at(scanner, 100)
     }
 
-    fn probe_at(&self, scanner: &mut Scanner, at: i64) -> Vec<ChildObservation> {
+    fn probe_at(&self, scanner: &mut Scanner, at: i64) -> Vec<switchboard::workflows::Run> {
         scanner
             .workflows(&self.dir, &self.targets, at)
             .into_iter()
             .map(|e| match e.kind {
-                EventKind::ChildObserved(c) => c,
+                EventKind::WorkflowObserved { run, .. } => run,
                 other => panic!("unexpected event {other:?}"),
             })
             .collect()
@@ -126,7 +126,7 @@ fn ms(secs: u64) -> i64 {
 }
 
 #[test]
-fn should_report_the_run_as_a_live_child_when_the_run_dir_has_agent_transcripts_and_no_snapshot() {
+fn should_report_the_workflow_separately_when_the_run_dir_has_agent_transcripts_and_no_snapshot() {
     let f = Fixture::new("live");
     f.journal(RUN, "{\"type\":\"launched\"}\n", 10);
     f.agent(RUN, "a", 30);
@@ -138,6 +138,37 @@ fn should_report_the_run_as_a_live_child_when_the_run_dir_has_agent_transcripts_
     assert_eq!(found[0].start, ms(10));
     assert_eq!(found[0].last_activity, ms(30));
     assert_eq!(found[0].end, None);
+}
+
+#[test]
+fn should_track_live_worker_and_journal_completion_without_another_transcript_write() {
+    let mut f = Fixture::new("live-worker");
+    let mut scanner = Scanner::default();
+    scanner.scan(&f.dir, &f.targets, ms(5));
+    scanner.take_backfills();
+    f.journal(RUN, "{\"type\":\"started\",\"agentId\":\"worker\",\"label\":\"impl:task\",\"phase\":\"Implement\"}\n", 10);
+    let transcript = f.run_dir(RUN).join("agent-worker.jsonl");
+    f.write(&transcript, &format!("{{\"timestamp\":{}}}\n{{\"timestamp\":{}}}\n", ms(20), ms(25)), 25);
+    for event in scanner.workflows(&f.dir, &f.targets, ms(25)) { f.board.apply(event); }
+    let events = scanner.scan(&f.dir, &f.targets, ms(25));
+    assert_eq!(events.len(), 1);
+    let EventKind::WorkerObserved { child, worker } = &events[0].kind else { panic!("worker missing"); };
+    assert_eq!(child.start, ms(20));
+    assert_eq!(child.end, None);
+    assert_eq!(worker.workflow, RUN);
+    assert_eq!(worker.description, "impl:task");
+    assert_eq!(worker.phase, "Implement");
+    for event in events { f.board.apply(event); }
+    f.journal(RUN, "{\"type\":\"started\",\"agentId\":\"worker\",\"label\":\"impl:task\",\"phase\":\"Implement\"}\n{\"type\":\"result\",\"agentId\":\"worker\"}\n", 30);
+    let events = scanner.scan(&f.dir, &f.targets, ms(30));
+    assert_eq!(events.len(), 1);
+    let EventKind::WorkerObserved { child, .. } = &events[0].kind else { panic!("worker missing"); };
+    assert_eq!(child.end, Some(ms(25)));
+    for event in events { f.board.apply(event); }
+    let spans = &f.board.agents().next().unwrap().spans;
+    assert_eq!(spans.status(), 4);
+    assert_eq!(spans.children.len(), 1);
+    assert!(!spans.children.contains_key(RUN));
 }
 
 #[test]
@@ -398,7 +429,8 @@ fn should_admit_the_live_run_when_the_children_map_is_full_of_stale_children() {
     }
     let spans = &f.board.agents().next().unwrap().spans;
     assert_eq!(spans.children.len(), 128);
-    assert!(spans.children.contains_key(RUN));
+    assert!(!spans.children.contains_key(RUN));
+    assert!(spans.workflows.contains_key(RUN));
     f.board.apply(Event {
         at: ms(411),
         kind: EventKind::Tick,

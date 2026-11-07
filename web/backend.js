@@ -80,6 +80,7 @@
       }
       const subagents = [];
       for (const child of source.children || []) {
+        if (child.id.startsWith("wf_")) continue;
         const childDetail = (details.agents || {})[child.id] || {};
         const activity = union((child.activity || []).map(([offset, length]) => [Math.max(t0, t0 + offset), endAt(offset, length)]));
         const attention = (child.attention || []).map(([offset, length, reason]) => ({
@@ -90,7 +91,9 @@
         const geometry = activity.length ? activity : union(attention.map((span) => [Date.parse(span.start), Date.parse(span.end)]));
         for (const [a, b] of geometry) {
           subagents.push({ tool_use_id: child.id, agent_type: child.type || childDetail.name || "subagent",
-            description: childDetail.description || "", start: iso(a), end: iso(b), attention,
+            description: child.description || childDetail.description || "", workflow_id: child.workflow_id || "",
+            workflow_name: (source.workflows || []).find((run) => run.id === child.workflow_id)?.name || "",
+            workflow_phase: child.phase || "", start: iso(a), end: iso(b), attention,
             runtime: openActivity ? "active" : "idle", lifecycle: openActivity ? "running" : "ended",
             attention_state: openAttention ? (openAttention[2] === 1 ? "user_input" : "approval") : "none",
             canonical_agent: source.agent === "codex", attention_only: !activity.length, suspect: !!child.suspect || !activity.length,
@@ -113,6 +116,8 @@
       } else if (detail.name) names = [{ label: detail.name, start: iso(start), end: iso(end) }];
       const focus = (source.focus || []).map(([offset, length]) => ({ start: iso(t0 + offset), end: iso(endAt(offset, length)) }));
       lanes.push({ ...source, session_id: source.id, start: iso(start), end: iso(end), intervals, names,
+        workflows: (source.workflows || []).map((run) => ({ ...run, start: iso(t0 + run.start),
+          end: run.end == null ? iso(limit) : iso(t0 + run.end) })),
         labels: detail.name ? [detail.name] : [], subagents, focus,
         suspect_since: Number.isFinite(source.suspect_since) ? iso(t0 + source.suspect_since) : undefined,
         model: (detail.usage || []).length === 1 ? detail.usage[0].model : undefined,
@@ -208,6 +213,8 @@
     return `<div class="po-head">${escapeHTML(summary.name || "(unnamed)")}</div>`
       + `<div class="po-headline"><span class="po-dur">${humanDurationMs(Date.parse(lane.end) - Date.parse(lane.start))}</span><span class="po-span">${fmtClock(lane.start)} → ${fmtClock(lane.end)}</span></div>`
       + (figures.length ? poSection("figures") + figGridHTML(figures) : "")
+      + ((lane.workflows || []).length ? poSection("workflows") + lane.workflows.map((run) =>
+        `<div class="po-row">${escapeHTML(run.name || "workflow")} <span class="dim">${escapeHTML(run.status)}</span></div>`).join("") : "")
       + poSection("identity") + `<div class="po-id">${escapeHTML([providerLabel(lane.agent), lane.project, `pid ${lane.pid}`].filter(Boolean).join(" · "))}</div>`
       + `<div class="po-id">${escapeHTML(lane.session_id)}</div>`;
   };

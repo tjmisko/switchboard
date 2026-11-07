@@ -359,7 +359,8 @@ fn should_show_a_stored_child_as_suspect_with_the_overlong_reason_when_its_span_
     assert_eq!(find("a")["suspect"], true);
     assert_eq!(find("a")["suspect_reason"], "Ran over 3 hours outside a workflow");
     assert_eq!(find("b")["suspect"], false);
-    assert_eq!(find("wf_c")["suspect"], false);
+    assert!(!kids.iter().any(|k| k["id"] == "wf_c"));
+    assert_eq!(data["lanes"][0]["workflows"][0]["id"], "wf_c");
 }
 
 #[test]

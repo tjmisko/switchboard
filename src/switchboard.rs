@@ -41,6 +41,8 @@ impl Switchboard {
             EventKind::CodexTitle(t) => Some(t.key),
             EventKind::Tick => None,
             EventKind::ChildObserved(c) => Some(c.key),
+            EventKind::WorkflowObserved { key, .. } => Some(*key),
+            EventKind::WorkerObserved { child, .. } => Some(child.key),
             EventKind::Named { key, .. } => Some(*key),
             EventKind::Usage(_)
             | EventKind::Placement(_)
@@ -290,6 +292,17 @@ impl Switchboard {
                 };
                 agent.spans.observe(c)
             }
+            EventKind::WorkflowObserved { key, run } => {
+                let Some(agent) = self.agents.iter_mut().find(|a| a.process.process_key() == key
+                    && a.session.as_deref() == Some(&run.session) && a.ended_at.is_none()) else { return false; };
+                agent.spans.observe_workflow(run)
+            }
+            EventKind::WorkerObserved { child, worker } => {
+                let Some(agent) = self.agents.iter_mut().find(|a| a.process.process_key() == child.key
+                    && a.session.as_deref() == Some(&child.session) && a.ended_at.is_none()) else { return false; };
+                let changed = agent.spans.observe_worker(worker);
+                agent.spans.observe(child) || changed
+            }
             EventKind::Named { key, name } => {
                 let Some(agent) = self
                     .agents
@@ -438,9 +451,13 @@ impl Switchboard {
             }
             for (session, spans) in &mut agent.previous {
                 drain_attention(&mut out.attention, session, spans);
+                out.workflows.append(&mut spans.workflow_updates);
+                out.workers.append(&mut spans.worker_updates);
             }
             if let Some(session) = &agent.session {
                 drain_attention(&mut out.attention, session, &mut agent.spans);
+                out.workflows.append(&mut agent.spans.workflow_updates);
+                out.workers.append(&mut agent.spans.worker_updates);
             }
         }
         for key in std::mem::take(&mut self.dirty) {
@@ -552,6 +569,8 @@ impl Switchboard {
             | EventKind::SessionStart { key: k, .. } => Some(*k),
             EventKind::AttentionAnswered(a) => Some(a.key),
             EventKind::ChildObserved(c) => Some(c.key),
+            EventKind::WorkflowObserved { key, .. } => Some(*key),
+            EventKind::WorkerObserved { child, .. } => Some(child.key),
             EventKind::Named { key, .. } => Some(*key),
             EventKind::Hook(h) => h
                 .key

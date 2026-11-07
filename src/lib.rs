@@ -37,6 +37,7 @@ pub mod waybar;
 pub mod web;
 pub mod wire;
 pub mod wm;
+pub mod workflows;
 pub mod x11;
 
 pub use events::Event;

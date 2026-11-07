@@ -24,6 +24,8 @@ pub async fn run(socket: UnixDatagram, tx: mpsc::Sender<Event>) -> std::io::Resu
                 | EventKind::Usage(_)
                 | EventKind::Activity { .. }
                 | EventKind::ChildObserved(_)
+                | EventKind::WorkflowObserved { .. }
+                | EventKind::WorkerObserved { .. }
         ) {
             MALFORMED.fetch_add(1, Ordering::Relaxed);
             continue;
@@ -31,6 +33,7 @@ pub async fn run(socket: UnixDatagram, tx: mpsc::Sender<Event>) -> std::io::Resu
         if matches!(
             event.kind,
             EventKind::Usage(_) | EventKind::ChildObserved(_)
+                | EventKind::WorkflowObserved { .. } | EventKind::WorkerObserved { .. }
         ) {
             if tx.send(event).await.is_err() {
                 return Ok(());
