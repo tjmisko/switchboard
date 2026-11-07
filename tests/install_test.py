@@ -300,6 +300,17 @@ done
         self.install("--rollback")
         self.assertEqual(self.current(), "releases/0.1.0+bbb")
 
+    def test_should_flip_to_the_most_recent_other_release_when_rolling_back_with_many_releases(self):
+        for rev in ("aaa", "bbb", "ccc", "ddd"):
+            self.put(rev)
+        for i, rev in enumerate(("aaa", "bbb", "ccc")):
+            os.utime(self.root / f"releases/0.1.0+{rev}", (i + 1, i + 1))
+        for _ in range(10):
+            self.install("--rollback")
+            self.assertEqual(self.current(), "releases/0.1.0+ccc")
+            self.install("--rollback")
+            self.assertEqual(self.current(), "releases/0.1.0+ddd")
+
     def test_should_refuse_rollback_and_keep_current_when_there_is_no_previous_release(self):
         self.put("aaa")
         result = self.install("--rollback", check=False)

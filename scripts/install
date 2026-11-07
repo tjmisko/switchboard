@@ -181,7 +181,8 @@ rollback() {
         return 0
     fi
     lock
-    target=$(other_releases | head -n1)
+    target=$(other_releases)
+    target=${target%%$'\n'*}
     [[ -n $target ]] || die "no previous release to roll back to"
     smoke "$root/releases/$target" "$target"
     flip "$target"
