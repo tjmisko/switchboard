@@ -13,6 +13,9 @@ spec.loader.exec_module(cutover)
 
 
 class CutoverTest(unittest.TestCase):
+    def test_should_default_bin_to_the_installed_switchboard_when_imported(self):
+        self.assertEqual(cutover.BIN, Path.home() / ".local/bin/switchboard")
+
     def fixture(self, base):
         linux = base / "linux"
         (linux / "waybar").mkdir(parents=True)

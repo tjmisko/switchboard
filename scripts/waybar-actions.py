@@ -5,8 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parent.parent
-BIN = Path(os.environ.get("SWITCHBOARD_BIN", ROOT / "target/release/switchboard"))
+BIN = Path(os.environ.get("SWITCHBOARD_BIN", Path.home() / ".local/bin/switchboard"))
 runtime = Path(os.environ.get("SWITCHBOARD_RUNTIME_DIR", os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}") + "/switchboard"))
 rows = json.loads((runtime / "live.json").read_text())["targets"]
 

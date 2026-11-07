@@ -114,6 +114,7 @@ smoke() {
         out=$("$dir/$b" --version </dev/null) || die "$b --version failed"
         [[ $out == "$b $ver" ]] || die "$b reports '$out', expected '$b $ver'"
     done
+    [[ -f $dir/switchboard.lua && -f $dir/switchboard.ts ]] || die "missing integration files in $dir"
     [[ -f $dir/$module ]] || return 0
     python3 - "$dir/$module" "$ver" <<'PY' || die "module check failed for $dir/$module"
 import ctypes, sys
@@ -227,6 +228,7 @@ if ((dry)); then
         echo "would: BUILD_REVISION=$revision cargo build --release --locked"
         ((want_module)) && echo "would: SWITCHBOARD_DISPLAY_REVISION=$ver python3 scripts/build-waybar-circles.py"
     fi
+    [[ -d $root/releases/$ver ]] || echo "would: copy switchboard.lua switchboard.ts into the release"
     echo "would: smoke test $ver"
     echo "would: write units to $unitdir"
     echo "would: link ${bins[*]} in $bindir"
@@ -251,6 +253,10 @@ if [[ ! -d $rel ]]; then
     for b in "${bins[@]}"; do
         [[ -f $srcdir/$b ]] || die "missing binary: $srcdir/$b"
         install -m755 "$srcdir/$b" "$stage/$b"
+    done
+    for f in wezterm/switchboard.lua pi/switchboard.ts; do
+        [[ -f $repo/integrations/$f ]] || die "missing integration: $repo/integrations/$f"
+        install -m644 "$repo/integrations/$f" "$stage/${f#*/}"
     done
     if ((want_module)); then
         if [[ -n $from ]]; then

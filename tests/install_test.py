@@ -39,6 +39,7 @@ class InstallTest(unittest.TestCase):
         shutil.copy(REPO / "scripts/install", self.repo / "scripts/install")
         shutil.copy(REPO / "Cargo.toml", self.repo / "Cargo.toml")
         shutil.copytree(REPO / "systemd", self.repo / "systemd")
+        shutil.copytree(REPO / "integrations", self.repo / "integrations")
         run("git", "init", "-q", cwd=self.repo)
         self.commit()
         self.stub("cargo", f'''
@@ -205,6 +206,41 @@ done
         out = self.put("aaa")
         self.assertIn("already current", out.stdout)
         self.assertEqual(self.current(), "releases/0.1.0+aaa")
+
+    def test_should_copy_the_wezterm_and_pi_integrations_into_the_release_when_installing(self):
+        self.put("aaa")
+        rel = self.root / "releases/0.1.0+aaa"
+        for src, name in (("wezterm/switchboard.lua", "switchboard.lua"), ("pi/switchboard.ts", "switchboard.ts")):
+            self.assertEqual((rel / name).read_bytes(), (REPO / "integrations" / src).read_bytes())
+            self.assertEqual((rel / name).stat().st_mode & 0o777, 0o644)
+
+    def test_should_fail_and_keep_current_when_an_integration_file_is_missing(self):
+        self.put("aaa")
+        (self.repo / "integrations/pi/switchboard.ts").unlink()
+        src = self.source(self.full("bbb"))
+        result = self.install("--from", str(src), "--revision", "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing integration", result.stderr)
+        self.assertEqual(self.current(), "releases/0.1.0+aaa")
+        self.assertEqual([p.name for p in (self.root / "releases").iterdir()], ["0.1.0+aaa"])
+
+    def test_should_refuse_and_leave_a_reused_release_untouched_when_it_lacks_integration_files(self):
+        self.put("aaa")
+        gone = self.root / "releases/0.1.0+aaa/switchboard.lua"
+        gone.unlink()
+        result = self.install("--from", str(self.source(self.full("aaa"))), "--revision", "aaa", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing integration files", result.stderr)
+        self.assertFalse(gone.exists())
+
+    def test_should_refuse_rollback_and_keep_current_when_the_previous_release_lacks_integration_files(self):
+        self.put("aaa")
+        self.put("bbb")
+        (self.root / "releases/0.1.0+aaa/switchboard.ts").unlink()
+        result = self.install("--rollback", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing integration files", result.stderr)
+        self.assertEqual(self.current(), "releases/0.1.0+bbb")
 
     def test_should_leave_current_unchanged_and_no_stage_when_a_binary_reports_the_wrong_version(self):
         self.put("aaa")
