@@ -658,15 +658,22 @@ fn live_status(board: &Switchboard) -> (u8, i64) {
     (t.status, t.status_since)
 }
 
+fn live_target(board: &Switchboard) -> serde_json::Value {
+    LiveView::new(board, 1, T + 1_000_000).json()["targets"][0].clone()
+}
+
 #[test]
 fn should_mark_the_agent_suspended_in_the_live_view_when_a_process_suspend_event_arrives() {
     let mut board = board_of(vec![detect(42, 1, 0), root(42, "s1", Action::RunStart, 1_000)]);
-    assert_eq!(live_status(&board).0, 1);
+    assert_eq!(live_target(&board)["suspended"], false);
     assert!(board.apply(suspend(42, true, 2_000)));
-    assert_eq!(live_status(&board), (5, T + 2_000));
-    assert_eq!(switchboard::live::status_name(5), "suspended");
+    let t = live_target(&board);
+    assert_eq!((t["status"].clone(), t["status_name"].clone()), (1.into(), "working".into()));
+    assert_eq!((t["suspended"].clone(), t["status_since"].clone()), (true.into(), (T + 2_000).into()));
     assert!(board.apply(suspend(42, false, 3_000)));
-    assert_eq!(live_status(&board), (1, T + 3_000));
+    let t = live_target(&board);
+    assert_eq!((t["status"].clone(), t["suspended"].clone()), (1.into(), false.into()));
+    assert_eq!(t["status_since"], T + 3_000);
 }
 
 #[test]
@@ -694,7 +701,7 @@ fn should_keep_the_session_suspended_when_a_session_start_rotation_lands_after_t
         suspend(42, true, 2_000),
         root(42, "s2", Action::SessionStart, 3_000),
     ]);
-    assert_eq!(live_status(&board).0, 5);
+    assert_eq!(live_target(&board)["suspended"], true);
     assert_rotated_suspension(&board, 42);
     assert!(board.apply(suspend(42, false, 4_000)));
     assert_eq!(live_status(&board).0, 0);
@@ -735,7 +742,8 @@ fn should_stay_suspended_when_a_session_end_hook_arrives_while_the_process_is_st
     ]);
     let a = board.agents().find(|a| a.process.pid == 42).unwrap();
     assert!(a.spans.is_suspended());
-    assert_eq!(live_status(&board).0, 5);
+    assert_eq!(live_target(&board)["suspended"], true);
+    assert_ne!(live_status(&board).0, 1);
     assert!(board.apply(suspend(42, false, 4_000)));
     assert!(!board.agents().next().unwrap().spans.is_suspended());
     assert_ne!(live_status(&board).0, 1);
@@ -809,4 +817,34 @@ fn should_carry_nothing_when_rotating_a_span_list_that_is_not_suspended() {
     assert!(spans.suspended.is_empty());
     assert_eq!(old.suspended.len(), 1);
     assert!(!old.is_suspended());
+}
+
+#[test]
+fn should_report_the_underlying_status_when_suspended_over_each_status() {
+    let build: Vec<(fn(&mut Spans), u8)> = vec![
+        (|s| { s.apply(&plain(Action::RunStart, "", None), 1000); }, 1),
+        (
+            |s| {
+                s.apply(&plain(Action::RunStart, "", None), 1000);
+                s.apply(&plain(Action::RunEnd, "", None), 1500);
+            },
+            2,
+        ),
+        (|s| { s.apply(&plain(Action::AttentionRaise, "", Some("c")), 1000); }, 3),
+        (
+            |s| {
+                s.apply(&plain(Action::RunStart, "", None), 1000);
+                s.apply(&plain(Action::RunLimited, "", None), 1500);
+            },
+            6,
+        ),
+    ];
+    for (setup, underlying) in build {
+        let mut spans = Spans::default();
+        setup(&mut spans);
+        assert_eq!(spans.status(), underlying);
+        spans.set_suspended(true, 2000);
+        assert_eq!(spans.status(), 5);
+        assert_eq!(spans.status_underlying(), underlying);
+    }
 }

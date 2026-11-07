@@ -307,8 +307,15 @@ pub fn pane_tty(routes: &HashMap<i32, Route>, state: &PaneState) -> Option<i32> 
     matches.next().is_none().then_some(*tty)
 }
 
+fn ring_status(status: u8, suspended: bool) -> u8 {
+    if suspended { 5 } else { status }
+}
+
 pub fn attention_target(rows: &[Target], focused: Option<ProcessKey>) -> Option<ProcessKey> {
-    let rows: Vec<(ProcessKey, u8)> = rows.iter().map(|t| (t.key, t.status)).collect();
+    let rows: Vec<(ProcessKey, u8)> = rows
+        .iter()
+        .map(|t| (t.key, ring_status(t.status, t.suspended)))
+        .collect();
     attention_pick(&rows, focused.as_ref())
 }
 
@@ -350,8 +357,10 @@ pub fn choose_any(
     let rows: Vec<(RowId, u8)> = federation::merge(&view.targets, remote)
         .into_iter()
         .map(|m| match m {
-            federation::Merged::Local(_, t) => (RowId::Local(t.key), t.status),
-            federation::Merged::Remote(r) => (RowId::Remote(r.key.clone()), r.status),
+            federation::Merged::Local(_, t) => (RowId::Local(t.key), ring_status(t.status, t.suspended)),
+            federation::Merged::Remote(r) => {
+                (RowId::Remote(r.key.clone()), ring_status(r.status, r.suspended))
+            }
         })
         .collect();
     if command == "attention" {
@@ -631,6 +640,9 @@ pub async fn serve(
                     if target.harness != crate::harness::Harness::Claude {
                         continue;
                     }
+                    if target.suspended {
+                        continue;
+                    }
                     let idle = idle_hint(&route.pane().title);
                     if !hints.observe(target.tty, idle, target.status, target.status_since, now, now_ms) {
                         continue;
@@ -865,8 +877,8 @@ pub async fn serve(
                     continue;
                 }
                 if req.text == "bar" {
-                    let attention = view.targets.iter().filter(|t| t.status == 3).count();
-                    let working = view.targets.iter().filter(|t| t.status == 1).count();
+                    let attention = view.targets.iter().filter(|t| ring_status(t.status, t.suspended) == 3).count();
+                    let working = view.targets.iter().filter(|t| ring_status(t.status, t.suspended) == 1).count();
                     let _ = req.reply.send(format!("{}\n", serde_json::json!({
                         "text": format!("{} agents · {} working · {} attention", view.targets.len(), working, attention),
                         "class": if attention > 0 { "attention" } else { "normal" },
@@ -878,7 +890,7 @@ pub async fn serve(
                 let candidates = if attention_only && matches!(req.text.as_str(), "next" | "prev" | "cycle") {
                     filtered = LiveView { version: view.version, generated_at: view.generated_at,
                         omitted: view.omitted,
-                        targets: view.targets.iter().filter(|t| t.status == 3).cloned().collect() };
+                        targets: view.targets.iter().filter(|t| ring_status(t.status, t.suspended) == 3).cloned().collect() };
                     &filtered
                 } else { &view };
                 let remote = link.view.borrow().clone();

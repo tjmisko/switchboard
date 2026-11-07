@@ -449,6 +449,7 @@ fn target(pid: i32, status: u8) -> switchboard::live::Target {
         session: None,
         observed_at: 0,
         status,
+        suspended: false,
         status_since: 0,
         harness: switchboard::Harness::Claude,
         cwd: None,
@@ -458,10 +459,14 @@ fn target(pid: i32, status: u8) -> switchboard::live::Target {
     }
 }
 
+fn suspended_target(pid: i32, status: u8) -> switchboard::live::Target {
+    switchboard::live::Target { suspended: true, ..target(pid, status) }
+}
+
 #[test]
 fn should_leave_a_suspended_session_out_of_the_attention_ring_when_other_sessions_need_attention() {
     let view = switchboard::live::LiveView {
-        targets: vec![target(1, 5), target(2, 3), target(3, 2)],
+        targets: vec![suspended_target(1, 3), target(2, 3), target(3, 2)],
         ..Default::default()
     };
     let key = |pid| switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 };
@@ -474,4 +479,21 @@ fn should_leave_a_suspended_session_out_of_the_attention_ring_when_other_session
     assert!(!seen.contains(&1), "{seen:?}");
     assert_eq!(switchboard::nav::choose(&view, Some(key(3)), "next"), Some(key(1)));
     assert_eq!(switchboard::nav::choose(&view, Some(key(2)), "prev"), Some(key(1)));
+}
+
+#[test]
+fn should_never_pick_a_suspended_permission_row_when_cycling_in_attention_mode() {
+    let view = switchboard::live::LiveView {
+        targets: vec![suspended_target(1, 3), target(2, 3), target(3, 2)],
+        ..Default::default()
+    };
+    let id = |pid| switchboard::federation::RowId::Local(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
+    for from in [None, Some(id(1)), Some(id(2)), Some(id(3))] {
+        for command in ["next", "prev", "cycle"] {
+            let got = switchboard::nav::choose_any(&view, &[], from.as_ref(), command, true);
+            assert_ne!(got, Some(id(1)), "{from:?} {command}");
+        }
+    }
+    assert_eq!(switchboard::nav::choose_any(&view, &[], Some(&id(2)), "next", false), Some(id(3)));
+    assert_eq!(switchboard::nav::choose_any(&view, &[], Some(&id(3)), "next", false), Some(id(1)));
 }

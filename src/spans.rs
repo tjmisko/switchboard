@@ -71,7 +71,13 @@ impl Spans {
     pub fn status(&self) -> u8 {
         if self.is_suspended() {
             5
-        } else if let Some(run) = self.herdr.last().filter(|s| s.end.is_none()) {
+        } else {
+            self.status_underlying()
+        }
+    }
+
+    pub fn status_underlying(&self) -> u8 {
+        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none()) {
             run.status
         } else if self.attention.iter().any(|s| s.end.is_none()) {
             3

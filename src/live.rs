@@ -10,6 +10,7 @@ pub struct Target {
     pub session: Option<String>,
     pub observed_at: i64,
     pub status: u8,
+    pub suspended: bool,
     pub status_since: i64,
     pub harness: crate::harness::Harness,
     pub cwd: Option<std::path::PathBuf>,
@@ -38,7 +39,8 @@ impl LiveView {
                 project: a.project.chars().take(256).collect(),
                 session: a.session.clone(),
                 observed_at: a.observed_at,
-                status: a.spans.status(),
+                status: a.spans.status_underlying(),
+                suspended: a.spans.is_suspended(),
                 status_since: a
                     .spans
                     .hot
@@ -72,6 +74,7 @@ impl LiveView {
                 "observed_at": t.observed_at,
                 "status": t.status,
                 "status_name": status_name(t.status),
+                "suspended": t.suspended,
                 "status_since": t.status_since,
                 "agent": t.harness.process_name(), "children": t.children, "children_seen": t.children_seen,
                 "cwd": t.cwd,

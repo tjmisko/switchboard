@@ -170,6 +170,7 @@ fn parse_row(row: &Value) -> Option<Row> {
         "observed_at": row["observed_at"].as_i64().unwrap_or(0),
         "status_since": row["status_since"].as_i64().unwrap_or(0),
         "children": row["children"].as_u64().unwrap_or(0).min(10_000),
+        "suspended": row["suspended"] == true,
     });
     Some(Row {
         boot,
@@ -390,6 +391,7 @@ pub fn parse_pane_bind(command: &str) -> Option<(String, PaneId)> {
 pub struct RemoteRow {
     pub key: RemoteKey,
     pub status: u8,
+    pub suspended: bool,
     pub stale: bool,
     pub pane: Option<PaneId>,
     pub place: Option<Place>,
@@ -434,6 +436,7 @@ pub fn render(
                 observed_at: row.fields["observed_at"].as_i64().unwrap_or(0),
                 key,
                 status: row.status,
+                suspended: row.fields["suspended"] == true,
                 stale,
                 pane,
                 place,

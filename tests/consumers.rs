@@ -142,3 +142,30 @@ fn should_show_suspended_instead_of_the_status_name_when_watching_a_suspended_ro
     assert!(body.contains("suspended"), "{body}");
     assert!(!body.contains("permission"), "{body}");
 }
+
+#[test]
+fn should_publish_a_boolean_suspended_flag_on_every_target_when_the_view_is_serialized() {
+    use switchboard::{Harness, live::Target, process::ProcessKey};
+    let target = |pid, suspended| Target {
+        key: ProcessKey { pid, starttime: 1, boot: 1 },
+        tty: 0,
+        title: String::new(),
+        project: String::new(),
+        session: None,
+        observed_at: 0,
+        status: 3,
+        suspended,
+        status_since: 0,
+        harness: Harness::Claude,
+        cwd: None,
+        children: 0,
+        children_seen: 0,
+        place: None,
+    };
+    let view = LiveView { targets: vec![target(1, false), target(2, true)], ..Default::default() };
+    let json = view.json();
+    assert_eq!(json["targets"][0]["suspended"], false);
+    assert_eq!(json["targets"][1]["suspended"], true);
+    assert_eq!(json["targets"][1]["status"], 3);
+    assert_eq!(json["targets"][1]["status_name"], "permission");
+}

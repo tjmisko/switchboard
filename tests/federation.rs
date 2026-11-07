@@ -343,6 +343,7 @@ fn target(pid: i32, place: Option<Place>) -> Target {
         session: None,
         observed_at: pid.into(),
         status: 2,
+        suspended: false,
         status_since: 0,
         harness: Harness::Claude,
         cwd: None,
@@ -551,4 +552,44 @@ fn should_use_the_host_selector_when_a_waybar_row_is_remote() {
 fn should_not_trust_a_selector_field_when_the_row_is_not_remote() {
     let selector = switchboard::waybar::selector(&json!({"selector": "host:evil:x", "boot": BOOT, "pid": 1, "starttime": 2}));
     assert_eq!(selector, format!("boot:{BOOT}:pid:1:start:2"));
+}
+
+#[test]
+fn should_keep_the_suspended_flag_when_a_remote_row_is_suspended_over_a_status() {
+    let mut suspended = row(42, 100, 3);
+    suspended["suspended"] = json!(true);
+    let rows = rendered(&hosts_with(vec![suspended]), &[], 1001);
+    assert!(rows[0].suspended);
+    assert_eq!(rows[0].status, 3);
+    assert_eq!(rows[0].json["suspended"], true);
+    assert_eq!(rows[0].json["status"], 3);
+}
+
+#[test]
+fn should_not_flag_a_legacy_status_5_remote_row_when_it_carries_no_flag() {
+    let rows = rendered(&hosts_with(vec![row(42, 100, 5)]), &[], 1001);
+    assert!(!rows[0].suspended);
+    assert_eq!(rows[0].json["suspended"], false);
+    assert_eq!(rows[0].status, 5);
+}
+
+#[test]
+fn should_not_flag_a_remote_row_when_the_flag_is_not_a_boolean() {
+    for flag in [json!("true"), json!(1), json!(null)] {
+        let mut odd = row(42, 100, 3);
+        odd["suspended"] = flag;
+        let rows = rendered(&hosts_with(vec![odd]), &[], 1001);
+        assert!(!rows[0].suspended);
+    }
+}
+
+#[test]
+fn should_skip_a_suspended_remote_row_when_picking_attention() {
+    let mut suspended = row(42, 100, 3);
+    suspended["suspended"] = json!(true);
+    let remote = remote_rows(&hosts_with(vec![suspended]), &[]);
+    let view = view_of(vec![target(1, None)]);
+    assert_eq!(switchboard::nav::choose_any(&view, &remote, Some(&local_id(1)), "attention", false), None);
+    assert_eq!(switchboard::nav::choose_any(&view, &remote, Some(&local_id(1)), "next", false), Some(remote_id(42)));
+    assert_eq!(switchboard::nav::choose_any(&view, &remote, Some(&local_id(1)), "next", true), None);
 }

@@ -23,6 +23,7 @@ fn rows(statuses: &[u8]) -> Vec<Target> {
             session: None,
             observed_at: 0,
             status: *status,
+            suspended: false,
             status_since: 0,
             harness: Harness::Claude,
             cwd: None,
@@ -240,4 +241,18 @@ fn should_keep_a_child_permission_red_when_the_root_submits_a_new_prompt() {
     spans.apply(&prompt_hook(Action::RunStart, None, "", true), 200);
     assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 1);
     assert_eq!(spans.status(), 3);
+}
+
+#[test]
+fn should_return_nothing_when_the_only_permission_row_is_suspended() {
+    let mut rows = rows(&[3]);
+    rows[0].suspended = true;
+    assert_eq!(attention_target(&rows, None), None);
+}
+
+#[test]
+fn should_pick_the_idle_row_when_the_permission_row_is_suspended() {
+    let mut rows = rows(&[3, 2]);
+    rows[0].suspended = true;
+    assert_eq!(attention_target(&rows, None), Some(key(2)));
 }

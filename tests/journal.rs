@@ -941,8 +941,12 @@ fn should_rebuild_a_suspended_agent_when_replaying_a_journal_that_ends_in_a_susp
     let running = run(events);
     let board = restarted(&running, "suspend-replay");
     assert_eq!(live_state(&board), live_state(&running.board));
-    let status: Vec<_> = LiveView::new(&board, 1, NOW).targets.iter().map(|t| t.status).collect();
-    assert_eq!(status, vec![5, 3]);
+    let flags: Vec<_> = LiveView::new(&board, 1, NOW).targets.iter().map(|t| t.suspended).collect();
+    assert_eq!(flags, vec![true, false]);
+    let before: Vec<_> = LiveView::new(&running.board, 1, NOW).targets.iter().map(|t| t.status).collect();
+    let after: Vec<_> = LiveView::new(&board, 1, NOW).targets.iter().map(|t| t.status).collect();
+    assert_eq!(after, before);
+    assert_eq!(after[1], 3);
 }
 
 #[test]
