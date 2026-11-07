@@ -285,7 +285,12 @@ impl Rig {
     }
 
     async fn send(&self, value: Value) {
-        let event = provider::parse(value.to_string().as_bytes(), self.now).unwrap();
+        let arrived = value["at"].as_i64().unwrap_or(self.now);
+        self.send_arriving(value, arrived).await;
+    }
+
+    async fn send_arriving(&self, value: Value, arrived: i64) {
+        let event = provider::parse(value.to_string().as_bytes(), arrived).unwrap();
         self.events.send(event).await.unwrap();
     }
 
@@ -487,6 +492,26 @@ async fn should_keep_the_row_when_a_heartbeat_at_25s_precedes_a_tick_at_40s() {
     rig.tick(56_000).await;
     assert!(rig.rows().await.is_empty());
     assert_eq!(rig.ended().await[0].1, Some(rig.now + 25_000));
+}
+
+#[tokio::test]
+async fn should_keep_the_row_when_heartbeats_are_stamped_45s_in_the_past() {
+    let mut rig = Rig::new(Switchboard::new());
+    rig.send_arriving(start(&rig, "aider", "a", "RunStart", -45_000), rig.now).await;
+    for beat in [10_000, 20_000, 30_000, 40_000] {
+        rig.send_arriving(start(&rig, "aider", "a", "Heartbeat", beat - 45_000), rig.now + beat).await;
+        rig.tick(beat + 5_000).await;
+        assert_eq!(rig.rows().await.len(), 1, "{beat}");
+    }
+    assert!(rig.ended().await.iter().all(|(_, ended)| ended.is_none()));
+}
+
+#[tokio::test]
+async fn should_end_the_row_when_heartbeats_are_stamped_in_the_future_but_stop_arriving() {
+    let mut rig = Rig::new(Switchboard::new());
+    rig.send_arriving(start(&rig, "aider", "a", "RunStart", 50_000), rig.now).await;
+    rig.tick(31_000).await;
+    assert!(rig.rows().await.is_empty());
 }
 
 #[tokio::test]
@@ -738,14 +763,29 @@ fn should_not_bind_when_the_comm_is_a_builtin_harness() {
     let dir = std::env::temp_dir().join(format!("switchboard-provider-comm-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let fake = dir.join("claude");
-    std::fs::copy("/bin/sleep", &fake).unwrap();
-    let mut child = std::process::Command::new(&fake).arg("30").spawn().unwrap();
+    std::os::unix::fs::symlink("/bin/sleep", &fake).unwrap();
+    let spawned = std::process::Command::new("setsid").arg(&fake).arg("30").spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            panic!("{e}");
+        }
+    };
     let pid = child.id() as i32;
+    for _ in 0..500 {
+        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+        if comm.trim() == "claude" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let real = starttime(pid);
-    assert!(process::bind(aider(), pid, real, None).is_none());
+    let bound = process::bind(aider(), pid, real, None);
     child.kill().unwrap();
     child.wait().unwrap();
     let _ = std::fs::remove_dir_all(dir);
+    assert!(bound.is_none());
 }
 
 #[tokio::test]
