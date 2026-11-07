@@ -109,6 +109,7 @@ fn should_return_no_providers_when_the_file_is_missing() {
     let dir = temp("missing");
     let (customs, skipped) = read_customs(&dir.join("providers")).unwrap();
     assert!(customs.is_empty() && skipped.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -119,6 +120,7 @@ fn should_error_naming_the_file_when_it_is_not_utf8_or_is_a_directory() {
     let error = read_customs(&path).unwrap_err();
     assert!(error.to_string().contains("providers"), "{error}");
     assert!(read_customs(&dir).is_err());
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
