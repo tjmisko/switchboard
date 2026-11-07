@@ -1,0 +1,233 @@
+use switchboard::{
+    Event,
+    events::EventKind,
+    wire,
+};
+use serde_json::{Value, json};
+use std::{
+    os::unix::fs::PermissionsExt,
+    os::unix::net::UnixDatagram,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("switchboard-provider-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn env(root: &Path) -> Vec<(&'static str, PathBuf)> {
+    vec![
+        ("SWITCHBOARD_RUNTIME_DIR", root.join("run")),
+        ("XDG_RUNTIME_DIR", root.join("run")),
+        ("SWITCHBOARD_STATE_DIR", root.join("state")),
+        ("SWITCHBOARD_LISTEN", "off".into()),
+        ("SWITCHBOARD_CLAUDE_PROJECTS", root.join("projects")),
+        ("SWITCHBOARD_CLAUDE_SESSIONS", root.join("sessions")),
+        ("SWITCHBOARD_CODEX_INDEX", root.join("codex.jsonl")),
+        ("SWITCHBOARD_CODEX", "/bin/false".into()),
+        ("SWITCHBOARD_HOSTS", root.join("hosts")),
+        ("HOME", root.into()),
+        ("XDG_CONFIG_HOME", root.into()),
+    ]
+}
+
+struct Daemon {
+    child: std::process::Child,
+    root: PathBuf,
+}
+
+impl Daemon {
+    fn start(name: &str) -> Self {
+        let root = temp(name);
+        for dir in ["run", "state", "projects", "sessions"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let child = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
+            .envs(env(&root))
+            .env_remove("SWITCHBOARD_PROJECTS")
+            .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let daemon = Self { child, root };
+        daemon.wait_for(|| daemon.socket().exists() && daemon.command("metrics").is_some());
+        daemon
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.root.join("run/providers.sock")
+    }
+
+    fn wait_for(&self, mut ready: impl FnMut() -> bool) {
+        let started = Instant::now();
+        while !ready() {
+            assert!(started.elapsed() < Duration::from_secs(5), "not ready in time");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn command(&self, word: &str) -> Option<Value> {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
+            .arg(word)
+            .envs(env(&self.root))
+            .env_remove("SWITCHBOARD_PROJECTS")
+            .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        serde_json::from_slice(&output.stdout).ok()
+    }
+
+    fn targets(&self) -> Vec<Value> {
+        self.command("list")
+            .and_then(|list| list["targets"].as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| t["navigable"] == false)
+            .collect()
+    }
+
+    fn metric(&self, name: &str) -> u64 {
+        self.command("metrics").unwrap()[name].as_u64().unwrap()
+    }
+
+    fn send(&self, bytes: &[u8]) {
+        UnixDatagram::unbound()
+            .unwrap()
+            .send_to(bytes, self.socket())
+            .unwrap();
+    }
+
+    fn send_json(&self, value: Value) {
+        self.send(value.to_string().as_bytes());
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let pid = rustix::process::Pid::from_child(&self.child);
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::INT);
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn run_start(id: &str) -> Value {
+    json!({"v": 1, "source": "aider", "session_id": id, "event": "RunStart", "cwd": "/tmp/project"})
+}
+
+#[test]
+fn should_create_providers_sock_with_mode_0600_when_the_daemon_starts() {
+    let daemon = Daemon::start("mode");
+    let mode = std::fs::metadata(daemon.socket()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert!(daemon.root.join("run").starts_with(std::env::temp_dir()));
+}
+
+#[test]
+fn should_list_a_provider_row_as_not_navigable_when_a_run_start_arrives() {
+    let daemon = Daemon::start("row");
+    daemon.send_json(run_start("one"));
+    daemon.wait_for(|| !daemon.targets().is_empty());
+    let targets = daemon.targets();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0]["agent"], "aider");
+    assert_eq!(targets[0]["navigable"], false);
+    assert_eq!(targets[0]["session"], "aider:one");
+    assert_eq!(targets[0]["status_name"], "working");
+}
+
+#[test]
+fn should_remove_the_row_when_a_session_end_arrives() {
+    let daemon = Daemon::start("end");
+    daemon.send_json(run_start("one"));
+    daemon.wait_for(|| !daemon.targets().is_empty());
+    let mut end = run_start("one");
+    end["event"] = json!("SessionEnd");
+    daemon.send_json(end);
+    daemon.wait_for(|| daemon.targets().is_empty());
+}
+
+#[test]
+fn should_count_rejections_when_garbage_oversized_and_v2_datagrams_arrive() {
+    let daemon = Daemon::start("reject");
+    daemon.send(b"garbage");
+    daemon.send(&vec![b'x'; 3000]);
+    let mut v2 = run_start("one");
+    v2["v"] = json!(2);
+    daemon.send_json(v2);
+    daemon.wait_for(|| daemon.metric("provider_received") == 3);
+    assert_eq!(daemon.metric("provider_rejected"), 3);
+    assert!(daemon.targets().is_empty());
+    daemon.send_json(run_start("still-up"));
+    daemon.wait_for(|| daemon.targets().len() == 1);
+    assert_eq!(daemon.metric("provider_rejected"), 3);
+}
+
+#[test]
+fn should_never_publish_a_process_event_when_a_datagram_is_crafted_as_a_wire_process_detect() {
+    let daemon = Daemon::start("wire");
+    let own = switchboard::process::key_for_pid(std::process::id() as i32).unwrap();
+    let detect = Event {
+        at: chrono::Utc::now().timestamp_millis(),
+        kind: EventKind::ProcessDetect(switchboard::Process {
+            pid: own.pid,
+            ppid: 1,
+            tty: 5,
+            harness: switchboard::Harness::Claude,
+            cwd: None,
+            state: procfs::process::ProcState::Sleeping,
+            starttime: own.starttime,
+            boot: own.boot,
+        }),
+    };
+    let bytes = wire::encode(&detect).unwrap();
+    daemon.send(&bytes);
+    daemon.wait_for(|| daemon.metric("provider_rejected") == 1);
+    UnixDatagram::unbound()
+        .unwrap()
+        .send_to(&bytes, daemon.root.join("run/hooks.sock"))
+        .unwrap();
+    daemon.wait_for(|| daemon.metric("malformed") == 1);
+    daemon.send_json(run_start("marker"));
+    daemon.wait_for(|| !daemon.targets().is_empty());
+    let targets = daemon.targets();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0]["agent"], "aider");
+}
+
+#[test]
+fn should_bind_a_row_to_a_live_pid_and_end_it_when_the_process_dies() {
+    let daemon = Daemon::start("bound");
+    let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+    let key = switchboard::process::key_for_pid(child.id() as i32).unwrap();
+    let mut start = run_start("bound");
+    start["pid"] = json!(key.pid);
+    start["starttime"] = json!(key.starttime);
+    daemon.send_json(start);
+    daemon.wait_for(|| !daemon.targets().is_empty());
+    let targets = daemon.targets();
+    assert_eq!(targets[0]["pid"], key.pid);
+    assert_eq!(targets[0]["navigable"], false);
+    assert_eq!(targets[0]["tty"], 0);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    daemon.wait_for(|| daemon.targets().is_empty());
+}
+
+#[test]
+fn should_fall_back_to_a_keyless_row_when_the_claimed_pid_is_foreign() {
+    let daemon = Daemon::start("foreign");
+    let mut start = run_start("foreign");
+    start["pid"] = json!(1);
+    start["starttime"] = json!(switchboard::process::key_for_pid(1).unwrap().starttime);
+    daemon.send_json(start);
+    daemon.wait_for(|| !daemon.targets().is_empty());
+    assert_eq!(daemon.targets()[0]["pid"], i32::MAX);
+}

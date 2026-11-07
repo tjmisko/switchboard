@@ -800,10 +800,13 @@ pub async fn serve(
                     let received = crate::collector::RECEIVED.load(std::sync::atomic::Ordering::Relaxed);
                     let dropped = crate::collector::DROPPED.load(std::sync::atomic::Ordering::Relaxed);
                     let malformed = crate::collector::MALFORMED.load(std::sync::atomic::Ordering::Relaxed);
+                    let provider_received = crate::provider::RECEIVED.load(std::sync::atomic::Ordering::Relaxed);
+                    let provider_rejected = crate::provider::REJECTED.load(std::sync::atomic::Ordering::Relaxed);
                     let _ = req.reply.send(format!("{}\n", serde_json::json!({"samples": confirmations.samples, "failures": confirmations.failures, "superseded": confirmations.superseded, "stale_route": stale_route,
                         "max_queue": max_queue, "route_count": map.routes.len(),
                         "routes": map.routes.iter().map(|(tty,r)| serde_json::json!({"tty": tty, "pane": r.wezterm_ids().map(|i| i.2), "window": r.wezterm_ids().map(|i| i.1), "address": r.window.address})).collect::<Vec<_>>(),
-                        "received": received, "dropped": dropped, "malformed": malformed})));
+                        "received": received, "dropped": dropped, "malformed": malformed,
+                        "provider_received": provider_received, "provider_rejected": provider_rejected})));
                     continue;
                 }
                 if req.text.starts_with("pane-state ") {

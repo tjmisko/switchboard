@@ -42,6 +42,10 @@ pub fn hooks_socket() -> PathBuf {
     runtime_dir().join("hooks.sock")
 }
 
+pub fn providers_socket() -> PathBuf {
+    runtime_dir().join("providers.sock")
+}
+
 pub fn feed_path() -> PathBuf {
     runtime_dir().join("live.json")
 }

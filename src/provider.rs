@@ -7,13 +7,17 @@ use crate::{
 use serde_json::Value;
 use std::{
     collections::HashMap,
-    sync::atomic::{AtomicU64, Ordering},
+    io,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
+use tokio::{net::UnixDatagram, sync::mpsc};
 
 pub type Heard = HashMap<ProcessKey, i64>;
 
 pub static RECEIVED: AtomicU64 = AtomicU64::new(0);
 pub static REJECTED: AtomicU64 = AtomicU64::new(0);
+
+static LOGGED: AtomicBool = AtomicBool::new(false);
 
 pub const PROVIDER_SILENT_MS: i64 = 30_000;
 pub const PROVIDER_SESSIONS: usize = 64;
@@ -205,7 +209,7 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
                 .filter(|a| a.ended_at.is_none() && matches!(a.process.harness, Harness::External(_)))
                 .count();
             if rows >= PROVIDER_SESSIONS {
-                REJECTED.fetch_add(1, Ordering::Relaxed);
+                reject("too many provider sessions");
                 return Vec::new();
             }
             let process = process
@@ -254,4 +258,39 @@ pub fn stale(board: &Switchboard, heard: &mut Heard, now: i64) -> Vec<Event> {
         });
     }
     out
+}
+
+fn reject(reason: &str) {
+    REJECTED.fetch_add(1, Ordering::Relaxed);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        eprintln!("switchboard: provider datagram rejected: {reason} (later ones are only counted)");
+    }
+}
+
+pub async fn listen(socket: UnixDatagram, tx: mpsc::Sender<Event>) -> io::Result<()> {
+    let mut bytes = vec![0; PROVIDER_MAX + 1];
+    loop {
+        let n = socket.recv(&mut bytes).await?;
+        RECEIVED.fetch_add(1, Ordering::Relaxed);
+        let mut event = match parse(&bytes[..n], chrono::Utc::now().timestamp_millis()) {
+            Ok(event) => event,
+            Err(reason) => {
+                reject(reason);
+                continue;
+            }
+        };
+        if let EventKind::Provided(provided) = &mut event.kind
+            && let Some((pid, starttime)) = provided.claim.take()
+        {
+            let (source, cwd) = (provided.source, provided.cwd.clone());
+            provided.process =
+                tokio::task::spawn_blocking(move || crate::process::bind(source, pid, starttime, cwd))
+                    .await
+                    .ok()
+                    .flatten();
+        }
+        if tx.try_send(event).is_err() {
+            reject("event queue full");
+        }
+    }
 }
