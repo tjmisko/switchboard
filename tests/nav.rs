@@ -354,10 +354,49 @@ fn should_focus_with_the_last_good_route_when_the_refresh_is_stale() {
 #[test]
 fn should_keep_the_previous_map_when_a_refresh_fails() {
     let (tx, rx) = tokio::sync::watch::channel(std::sync::Arc::new(1));
-    assert!(publish_refresh(&tx, Err(std::io::Error::other("timeout"))).is_none());
+    let mut failure = None;
+    assert!(publish_refresh(&tx, Err(std::io::Error::other("timeout")), &mut failure).is_none());
     assert_eq!(**rx.borrow(), 1);
-    assert!(publish_refresh(&tx, Ok(2)).is_some());
+    assert!(publish_refresh(&tx, Ok(2), &mut failure).is_some());
     assert_eq!(**rx.borrow(), 2);
+}
+
+#[test]
+fn should_remember_a_refresh_failure_once_when_the_same_error_repeats() {
+    let (tx, rx) = tokio::sync::watch::channel(std::sync::Arc::new(1));
+    let mut failure = None;
+    for _ in 0..2 {
+        assert!(publish_refresh(&tx, Err(std::io::Error::other("timeout")), &mut failure).is_none());
+        assert_eq!(failure.as_deref(), Some("timeout"));
+    }
+    assert_eq!(**rx.borrow(), 1);
+}
+
+#[test]
+fn should_forget_the_refresh_failure_when_a_refresh_succeeds() {
+    let (tx, rx) = tokio::sync::watch::channel(std::sync::Arc::new(1));
+    let mut failure = None;
+    assert!(publish_refresh(&tx, Err(std::io::Error::other("timeout")), &mut failure).is_none());
+    assert!(publish_refresh(&tx, Ok(2), &mut failure).is_some());
+    assert_eq!(failure, None);
+    assert_eq!(**rx.borrow(), 2);
+}
+
+#[test]
+fn should_record_a_new_failure_when_the_error_text_changes() {
+    let (tx, _rx) = tokio::sync::watch::channel(std::sync::Arc::new(1));
+    let mut failure = None;
+    publish_refresh(&tx, Err(std::io::Error::other("timeout")), &mut failure);
+    publish_refresh(&tx, Err(std::io::Error::other("No such file or directory")), &mut failure);
+    assert_eq!(failure.as_deref(), Some("No such file or directory"));
+}
+
+#[test]
+fn should_remember_an_empty_error_text_when_the_error_has_no_message() {
+    let (tx, _rx) = tokio::sync::watch::channel(std::sync::Arc::new(1));
+    let mut failure = None;
+    assert!(publish_refresh(&tx, Err(std::io::Error::other("")), &mut failure).is_none());
+    assert_eq!(failure.as_deref(), Some(""));
 }
 
 mod idle_hint {

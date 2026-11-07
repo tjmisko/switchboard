@@ -205,15 +205,21 @@ fn last_good_scan(result: io::Result<crate::herdr::Scan>) -> Option<crate::herdr
 pub fn publish_refresh<T>(
     tx: &watch::Sender<Arc<T>>,
     refreshed: io::Result<T>,
+    failure: &mut Option<String>,
 ) -> Option<Arc<T>> {
     match refreshed {
         Ok(value) => {
+            *failure = None;
             let value = Arc::new(value);
             tx.send_replace(value.clone());
             Some(value)
         }
         Err(e) => {
-            eprintln!("route refresh failed, keeping previous map: {e}");
+            let text = e.to_string();
+            if failure.as_deref() != Some(text.as_str()) {
+                eprintln!("route refresh failed, keeping previous map: {e}");
+                *failure = Some(text);
+            }
             None
         }
     }
@@ -616,6 +622,7 @@ pub async fn serve(
         let mut last = None;
         let mut last_panes = None;
         let mut last_herdr = None;
+        let mut failure = None;
         loop {
             let refreshed = refresh().await;
             let herdr = refreshed
@@ -631,7 +638,7 @@ pub async fn serve(
                     last_herdr = None;
                 }
             }
-            if let Some(map) = publish_refresh(&refresh_tx, refreshed) {
+            if let Some(map) = publish_refresh(&refresh_tx, refreshed, &mut failure) {
                 let now = Instant::now();
                 let now_ms = chrono::Utc::now().timestamp_millis();
                 let view = hint_views.borrow().clone();
