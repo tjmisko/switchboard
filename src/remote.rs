@@ -14,6 +14,7 @@ const HUB_TICK: Duration = Duration::from_secs(5);
 const READ_TIMEOUT: Duration = Duration::from_millis(federation::SILENT_MS as u64);
 const BACKOFF_FIRST: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
+const REMOTE_BIN: &str = concat!("~/.local/bin/", env!("CARGO_PKG_NAME"));
 
 pub enum Msg {
     Line { host: String, line: Line },
@@ -104,7 +105,7 @@ pub fn ssh_command(host: &str) -> Command {
             "--",
         ])
         .arg(host)
-        .args(["switchboard", "stream"]);
+        .args([REMOTE_BIN, "stream"]);
     command
 }
 
