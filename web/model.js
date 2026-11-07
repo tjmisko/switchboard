@@ -542,7 +542,7 @@
         && ms[i].e - ms[i].s < floor
         && RUNNING_STATUSES.has(src[i - 1].status)
         && RUNNING_STATUSES.has(src[i + 1].status);
-      if (!blip) { out.push({ status: iv.status, start: iv.start, end: iv.end }); continue; }
+      if (!blip) { out.push({ status: iv.status, start: iv.start, end: iv.end, ...(iv.underlying ? { underlying: iv.underlying } : {}) }); continue; }
       // absorbed into whatever ran before it: the agent never stopped, so the
       // time belongs to the run it interrupted.
       out[out.length - 1].end = iv.end;
@@ -554,10 +554,14 @@
     const merged = [];
     for (const iv of out) {
       const prev = merged[merged.length - 1];
-      if (prev && prev.status === iv.status && prev.end === iv.start) { prev.end = iv.end; continue; }
+      if (prev && prev.status === iv.status && prev.underlying === iv.underlying && prev.end === iv.start) { prev.end = iv.end; continue; }
       merged.push(iv);
     }
     return merged;
+  }
+
+  function shownStatus(iv) {
+    return iv.status === "suspended" && iv.underlying ? iv.underlying : iv.status;
   }
 
   // deflickerLanes maps deflickerIntervals over a lane list, leaving every other
@@ -1865,7 +1869,7 @@
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,
     spanInefficiency, switchArrivals, presenceSplitMs, awayIdleMs,
-    deflickerIntervals, deflickerLanes, FLICKER_MS,
+    deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
     packLanes, aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention,
     alignLiveTail,
     projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs, suspectTailMs,

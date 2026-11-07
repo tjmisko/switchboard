@@ -63,15 +63,19 @@
       const intervals = [];
       let offset = source.start;
       const work = [];
+      let previous = Number.isInteger(source.before) ? STATUS[source.before] || "" : "";
       for (const [length, code] of source.segments || []) {
         const a = Math.max(start, t0 + offset);
         const b = Math.min(end, endAt(offset, length));
         const status = STATUS[code] || "";
         if (b > a) {
-          intervals.push({ start: iso(a), end: iso(b), status });
+          const interval = { start: iso(a), end: iso(b), status };
+          if (status === "suspended" && previous && previous !== "suspended") interval.underlying = previous;
+          intervals.push(interval);
           byStatus[status] += (b - a) * 1e6;
           if (status === "working") work.push([a, b]);
         }
+        if (status !== "suspended") previous = status;
         if (length != null) offset += length;
       }
       const subagents = [];
