@@ -12,7 +12,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 LINUX = Path.home() / "dotfiles/wayland/.config"
-BIN = ROOT / "target/release/switchboard"
+BIN = Path.home() / ".local/bin/switchboard"
 OLD_SERVICES = ["switchboard-waybar.service", "switchboard-waybar-publisher.service"]
 NEW_SERVICES = ["switchboard.service", "switchboard-waybar.service"]
 
@@ -241,7 +241,7 @@ def rollback(directory):
 def apply(directory):
     plan = json.loads((directory / "plan.json").read_text())
     if not BIN.is_file():
-        raise ValueError("Build release binaries first")
+        raise ValueError("Run scripts/install first")
     for item in plan["files"]:
         destination = Path(item["destination"])
         current = digest(destination.read_bytes()) if destination.exists() else None
