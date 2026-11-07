@@ -3,10 +3,7 @@ use std::{
     io,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{
-        Once,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 pub const NAME: &str = "switchboard";
@@ -95,6 +92,21 @@ pub fn adopt(new: &Path, old: &Path) -> io::Result<bool> {
     }
 }
 
+pub fn adopt_legacy() {
+    for (name, variable) in [
+        ("projects.json", "SWITCHBOARD_PROJECTS"),
+        ("dashboard.json", "SWITCHBOARD_DASHBOARD_SETTINGS"),
+    ] {
+        if std::env::var_os(variable).is_some() {
+            continue;
+        }
+        let old = legacy_config_dir().join(name);
+        if let Err(error) = adopt(&config_dir().join(name), &old) {
+            eprintln!("{name}: cannot copy {}: {error}", old.display());
+        }
+    }
+}
+
 pub fn hosts_path() -> PathBuf {
     std::env::var_os("SWITCHBOARD_HOSTS")
         .map(PathBuf::from)
@@ -129,15 +141,7 @@ pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
     let path = std::env::var_os("SWITCHBOARD_DASHBOARD_SETTINGS")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            static ADOPT: Once = Once::new();
-            let path = config_dir().join("dashboard.json");
-            ADOPT.call_once(|| {
-                let old = legacy_config_dir().join("dashboard.json");
-                if let Err(error) = adopt(&path, &old) {
-                    eprintln!("dashboard.json: cannot copy {}: {error}", old.display());
-                }
-            });
-            path
+            config_dir().join("dashboard.json")
         });
     match std::fs::read(path) {
         Ok(bytes) => {

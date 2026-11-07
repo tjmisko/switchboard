@@ -27,6 +27,7 @@ const HISTORY_DRAIN: Duration = Duration::from_secs(2);
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    config::adopt_legacy();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.is_empty() {
         true => daemon().await,

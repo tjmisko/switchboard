@@ -29,6 +29,9 @@ fn should_derive_every_config_path_from_one_directory_when_no_override_is_set() 
         r#"{"away_after_ms": 1234}"#,
     )
     .unwrap();
+    config::dashboard_settings().unwrap();
+    assert!(!base.exists());
+    config::adopt_legacy();
     let adopted = config::dashboard_settings().unwrap();
     assert_eq!(adopted["away_after_ms"], 1234);
     assert!(base.join("dashboard.json").is_file());
