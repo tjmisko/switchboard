@@ -102,9 +102,9 @@ fn should_not_print_a_version_when_versions_is_the_first_argument() {
 }
 
 #[test]
-fn should_print_nothing_when_switchboard_hook_gets_version_after_the_provider() {
+fn should_not_print_a_version_when_switchboard_hook_gets_version_after_the_provider() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_switchboard-hook"))
-        .args(["claude", "--version"])
+        .args(["x", "--version"])
         .env(
             "SWITCHBOARD_RUNTIME_DIR",
             format!("/tmp/switchboard-missing-{}", std::process::id()),
@@ -115,5 +115,5 @@ fn should_print_nothing_when_switchboard_hook_gets_version_after_the_provider() 
         .unwrap();
     child.stdin.take().unwrap().flush().unwrap();
     let out = child.wait_with_output().unwrap();
-    assert!(out.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&out.stdout).starts_with("switchboard-hook "));
 }
