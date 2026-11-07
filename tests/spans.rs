@@ -714,3 +714,67 @@ fn should_store_a_status_5_run_when_a_suspended_interval_settles() {
     let got: Vec<(i64, i64, u8)> = runs.iter().map(|r| (r.start, r.end, r.status)).collect();
     assert!(got.contains(&(T + 2_000, T + 3_000, 5)), "{got:?}");
 }
+
+#[test]
+fn should_stay_suspended_when_a_session_end_hook_arrives_while_the_process_is_stopped() {
+    let mut board = board_of(vec![
+        detect(42, 1, 0),
+        root(42, "s1", Action::RunStart, 1_000),
+        suspend(42, true, 2_000),
+        root(42, "s1", Action::SessionEnd, 3_000),
+    ]);
+    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    assert!(a.spans.is_suspended());
+    assert_eq!(live_status(&board).0, 5);
+    assert!(board.apply(suspend(42, false, 4_000)));
+    assert!(!board.agents().next().unwrap().spans.is_suspended());
+    assert_ne!(live_status(&board).0, 1);
+    board.apply(Event { at: T + 500_000, kind: EventKind::Tick });
+    let runs = board.take_settled().runs;
+    let fives: Vec<(i64, i64)> = runs.iter().filter(|r| r.status == 5).map(|r| (r.start, r.end)).collect();
+    assert_eq!(fives, vec![(T + 2_000, T + 4_000)]);
+}
+
+#[test]
+fn should_not_start_a_suspension_when_a_session_end_hook_arrives_for_a_running_process() {
+    let board = board_of(vec![
+        detect(42, 1, 0),
+        root(42, "s1", Action::RunStart, 1_000),
+        root(42, "s1", Action::SessionEnd, 3_000),
+    ]);
+    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    assert!(a.spans.suspended.is_empty());
+    assert!(!a.spans.is_suspended());
+}
+
+#[test]
+fn should_end_the_carried_suspension_at_death_when_the_process_dies_after_a_session_end_while_stopped() {
+    let mut board = board_of(vec![
+        detect(42, 1, 0),
+        root(42, "s1", Action::RunStart, 1_000),
+        suspend(42, true, 2_000),
+        root(42, "s1", Action::SessionEnd, 3_000),
+        Event { at: T + 5_000, kind: EventKind::ProcessDeath(key(42)) },
+    ]);
+    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    assert!(a.spans.suspended.iter().all(|s| s.end.is_some()));
+    assert_eq!(a.spans.suspended.last().unwrap().end, Some(T + 5_000));
+    board.apply(Event { at: T + 500_000, kind: EventKind::Tick });
+    let runs = board.take_settled().runs;
+    let last = runs.iter().max_by_key(|r| r.end).unwrap();
+    assert_eq!((last.end, last.status), (T + 5_000, 5));
+}
+
+#[test]
+fn should_not_overlap_suspended_spans_when_a_session_end_arrives_earlier_than_the_suspend() {
+    let mut spans = running();
+    spans.set_suspended(true, 2000);
+    spans.close_session(1500);
+    assert!(spans.is_suspended());
+    let mut last_end = i64::MIN;
+    for s in &spans.suspended {
+        assert!(s.start >= last_end);
+        last_end = s.end.unwrap_or(i64::MAX);
+    }
+    assert_eq!(spans.suspended.iter().filter(|s| s.end.is_none()).count(), 1);
+}

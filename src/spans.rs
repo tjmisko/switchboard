@@ -193,6 +193,12 @@ impl Spans {
         self.record_attention(waiting);
     }
 
+    pub fn close_session(&mut self, at: i64) {
+        let suspended = self.is_suspended();
+        self.close(at);
+        self.set_suspended(suspended, at);
+    }
+
     fn close_raw(&mut self, at: i64) {
         if let Some(run) = self.herdr.last_mut().filter(|s| s.end.is_none()) {
             run.end = Some(at.max(run.start));

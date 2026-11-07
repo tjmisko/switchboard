@@ -242,7 +242,7 @@ impl Switchboard {
                     changed = true;
                 }
                 if hook.action == Action::SessionEnd {
-                    agent.spans.close(event.at);
+                    agent.spans.close_session(event.at);
                     return true;
                 }
                 changed |= agent.spans.heartbeat(&hook.writer, event.at);
