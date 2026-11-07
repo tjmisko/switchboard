@@ -385,3 +385,43 @@ fn should_not_clear_suspect_when_an_overlong_confirmed_stored_record_joins_a_sus
     let data = draw(&board, &window, &dir, t + 6_000);
     assert_eq!(data["lanes"][0]["children"][0]["suspect"], true);
 }
+
+fn tick(board: &mut Switchboard, at: i64) {
+    board.apply(Event { at, kind: EventKind::Tick });
+}
+
+#[test]
+fn should_draw_a_stored_child_when_it_expired_from_memory_but_its_span_remains() {
+    let window = day("2026-11-06");
+    let t = window.start;
+    let dir = store("expired", &[child("a", t + 1_000, t + 2_000)]);
+    let mut board = lane_board(t);
+    observe(&mut board, "a", t + 1_000, t + 2_000, Some(t + 2_000));
+    tick(&mut board, t + 2_000 + 10 * EXPIRY);
+    let data = draw(&board, &window, &dir, t + 2_000 + 10 * EXPIRY);
+    let kids = data["lanes"][0]["children"].as_array().unwrap();
+    assert_eq!(kids.len(), 1);
+    assert_eq!(kids[0]["id"], "a");
+    assert_eq!(kids[0]["activity"], serde_json::json!([[1_000, 1_000]]));
+}
+
+#[test]
+fn should_draw_every_stored_child_when_more_than_the_in_memory_cap_were_observed() {
+    let window = day("2026-11-06");
+    let t = window.start;
+    let ids: Vec<String> = (0..200).map(|n| format!("a{n:03}")).collect();
+    let closed: Vec<Closed> = ids
+        .iter()
+        .enumerate()
+        .map(|(n, id)| child(id, t + 1_000 * n as i64, t + 1_000 * n as i64 + 500))
+        .collect();
+    let dir = store("cap", &closed);
+    let mut board = lane_board(t);
+    for (n, id) in ids.iter().enumerate() {
+        let start = t + 1_000 * n as i64;
+        observe(&mut board, id, start, start + 500, Some(start + 500));
+    }
+    let data = draw(&board, &window, &dir, t + 300_000);
+    let kids = data["lanes"][0]["children"].as_array().unwrap();
+    assert_eq!(kids.len(), 200);
+}
