@@ -671,3 +671,105 @@ fn should_not_treat_real_keys_as_provided_when_checking_the_sentinel() {
     let synthetic = ProcessKey { pid: i32::MAX, starttime: 1, boot: u128::MAX };
     assert!(synthetic.provided());
 }
+
+use switchboard::{harness::Source, process};
+
+fn spawn_sleep() -> std::process::Child {
+    std::process::Command::new("sleep").arg("30").spawn().unwrap()
+}
+
+fn aider() -> Source {
+    Source::parse("aider").unwrap()
+}
+
+fn starttime(pid: i32) -> u64 {
+    process::key_for_pid(pid).unwrap().starttime
+}
+
+#[test]
+fn should_bind_to_a_live_child_when_pid_and_starttime_match() {
+    let mut child = spawn_sleep();
+    let pid = child.id() as i32;
+    let p = process::bind(aider(), pid, starttime(pid), Some("/tmp".into())).unwrap();
+    assert_eq!(p.process_key(), process::key_for_pid(pid).unwrap());
+    assert!(!p.process_key().provided());
+    assert_eq!((p.tty, p.harness.name()), (0, "aider"));
+    assert_eq!(p.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
+    let found = process::bind(aider(), pid, starttime(pid), None).unwrap();
+    assert!(found.cwd.is_some());
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+#[test]
+fn should_not_bind_when_starttime_mismatches_the_pid_is_dead_foreign_or_invalid() {
+    let mut child = spawn_sleep();
+    let pid = child.id() as i32;
+    let real = starttime(pid);
+    assert!(process::bind(aider(), pid, real + 1, None).is_none());
+    assert!(process::bind(aider(), pid, 0, None).is_none());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(process::bind(aider(), pid, real, None).is_none());
+    assert!(process::bind(aider(), 1, starttime(1), None).is_none());
+    for pid in [0, -1, i32::MIN, i32::MAX] {
+        assert!(process::bind(aider(), pid, 1, None).is_none(), "{pid}");
+    }
+}
+
+#[test]
+fn should_not_bind_when_the_process_is_a_zombie() {
+    let mut child = spawn_sleep();
+    let pid = child.id() as i32;
+    let real = starttime(pid);
+    child.kill().unwrap();
+    for _ in 0..200 {
+        if process::definitely_dead(process::key_for_pid(pid).unwrap()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(process::bind(aider(), pid, real, None).is_none());
+    child.wait().unwrap();
+}
+
+#[test]
+fn should_not_bind_when_the_comm_is_a_builtin_harness() {
+    let dir = std::env::temp_dir().join(format!("switchboard-provider-comm-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = dir.join("claude");
+    std::fs::copy("/bin/sleep", &fake).unwrap();
+    let mut child = std::process::Command::new(&fake).arg("30").spawn().unwrap();
+    let pid = child.id() as i32;
+    let real = starttime(pid);
+    assert!(process::bind(aider(), pid, real, None).is_none());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn should_end_a_bound_row_when_its_process_dies() {
+    let mut child = spawn_sleep();
+    let pid = child.id() as i32;
+    let bound = process::bind(aider(), pid, starttime(pid), None).unwrap();
+    let mut rig = Rig::new(Switchboard::new());
+    let parsed = provider::parse(start(&rig, "aider", "a", "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
+    let EventKind::Provided(mut p) = parsed.kind else { panic!() };
+    p.process = Some(bound);
+    rig.events.send(Event { at: parsed.at, kind: EventKind::Provided(p) }).await.unwrap();
+    assert_eq!(rig.rows().await.len(), 1);
+    tokio::spawn(process::poll_processes(rig.events.clone(), Vec::new(), rig.live.clone()));
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(rig.rows().await.len(), 1);
+    child.kill().unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        rig.live.wait_for(|view| !view.targets.iter().any(|t| t.key.pid == pid)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    child.wait().unwrap();
+    assert!(rig.rows().await.is_empty());
+}

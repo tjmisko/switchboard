@@ -95,6 +95,42 @@ pub fn snapshot(key: ProcessKey) -> Option<Process> {
     })
 }
 
+pub fn bind(
+    source: crate::harness::Source,
+    pid: i32,
+    starttime: u64,
+    cwd: Option<PathBuf>,
+) -> Option<Process> {
+    if pid <= 0 || pid == PROVIDER_PID {
+        return None;
+    }
+    let p = procfs::process::Process::new(pid).ok()?;
+    let stat = p.stat().ok()?;
+    if stat.starttime != starttime {
+        return None;
+    }
+    let state = stat.state().ok()?;
+    if matches!(state, ProcState::Dead | ProcState::Zombie) {
+        return None;
+    }
+    if p.uid().ok()? != rustix::process::getuid().as_raw() {
+        return None;
+    }
+    if Harness::from_str(&stat.comm).is_ok() {
+        return None;
+    }
+    Some(Process {
+        pid,
+        ppid: stat.ppid,
+        tty: 0,
+        harness: Harness::External(source),
+        cwd: cwd.or_else(|| p.cwd().ok()),
+        state,
+        starttime,
+        boot: boot_id(),
+    })
+}
+
 pub fn definitely_dead(key: ProcessKey) -> bool {
     if key.boot != boot_id() {
         return true;
