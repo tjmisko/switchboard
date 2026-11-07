@@ -88,7 +88,7 @@ pub fn set_mode(requested: &str) -> io::Result<String> {
 }
 
 pub fn projects() -> Value {
-    std::fs::read(config::config_home().join("switchboard/projects.json"))
+    std::fs::read(crate::names::path())
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or(Value::Null)
@@ -448,10 +448,15 @@ pub async fn run() -> io::Result<()> {
     let owner = process::key_for_pid(std::process::id() as i32)
         .ok_or_else(|| io::Error::other("publisher identity"))?;
     let notify = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC)?;
+    let names_dir = crate::names::path()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let _ = std::fs::create_dir_all(&names_dir);
     for path in [
         &dir,
         &state,
-        &config::config_home().join("switchboard"),
+        &names_dir,
         &PathBuf::from("/tmp/hypr-float-center"),
     ] {
         if path.is_dir() {
