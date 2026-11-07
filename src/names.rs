@@ -63,10 +63,7 @@ pub fn path() -> PathBuf {
     if let Some(path) = std::env::var_os("SWITCHBOARD_PROJECTS") {
         return path.into();
     }
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
-        .join("switchboard/projects.json")
+    crate::config::config_dir().join("projects.json")
 }
 
 type Cached = (PathBuf, Option<SystemTime>, Names);

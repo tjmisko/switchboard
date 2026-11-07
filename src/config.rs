@@ -1,4 +1,11 @@
-use std::{io, net::SocketAddr, path::PathBuf};
+use std::{
+    ffi::OsString,
+    io,
+    net::SocketAddr,
+    path::PathBuf,
+};
+
+pub const NAME: &str = "switchboard";
 
 pub fn runtime_dir() -> PathBuf {
     std::env::var_os("SWITCHBOARD_RUNTIME_DIR")
@@ -7,7 +14,7 @@ pub fn runtime_dir() -> PathBuf {
             std::env::var_os("XDG_RUNTIME_DIR")
                 .map(PathBuf::from)
                 .expect("XDG_RUNTIME_DIR or SWITCHBOARD_RUNTIME_DIR must be set")
-                .join("switchboard")
+                .join(NAME)
         })
 }
 
@@ -21,7 +28,7 @@ pub fn state_dir() -> PathBuf {
                     PathBuf::from(std::env::var_os("HOME").expect("HOME must be set"))
                         .join(".local/state")
                 })
-                .join("switchboard")
+                .join(NAME)
         })
 }
 
@@ -37,17 +44,27 @@ pub fn feed_path() -> PathBuf {
     runtime_dir().join("live.json")
 }
 
+pub fn config_home_from(xdg: Option<OsString>, home: Option<OsString>) -> PathBuf {
+    xdg.map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(home.unwrap_or_default()).join(".config"))
+}
+
+pub fn config_home() -> PathBuf {
+    config_home_from(
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    )
+}
+
+pub fn config_dir() -> PathBuf {
+    config_home().join(NAME)
+}
+
 pub fn hosts_path() -> PathBuf {
     std::env::var_os("SWITCHBOARD_HOSTS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-                })
-                .join("switchboard/hosts")
-        })
+        .unwrap_or_else(|| config_dir().join("hosts"))
 }
 
 pub fn history_path() -> PathBuf {
