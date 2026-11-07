@@ -5,6 +5,8 @@ const CUSTOM_LINES: usize = 32;
 const CUSTOM_WORDS: usize = 16;
 const CUSTOM_WORD_BYTES: usize = 64;
 const COMM_BYTES: usize = 15;
+const CUSTOM_FILE_BYTES: u64 = 16 * 1024;
+const SHELLS: [&str; 8] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"];
 
 pub type Skipped = Vec<(usize, &'static str)>;
 
@@ -150,6 +152,10 @@ pub fn parse_customs(text: &str) -> (Vec<Custom>, Skipped) {
             skipped.push((number, "bad comm"));
             continue;
         }
+        if SHELLS.contains(&comm) {
+            skipped.push((number, "comm is a shell"));
+            continue;
+        }
         if Harness::from_str(comm).is_ok() {
             skipped.push((number, "comm is built in"));
             continue;
@@ -177,12 +183,31 @@ pub fn load_customs() -> std::io::Result<(Vec<Custom>, Skipped)> {
 }
 
 pub fn read_customs(path: &std::path::Path) -> std::io::Result<(Vec<Custom>, Skipped)> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(parse_customs(&text)),
+    match read_capped(path) {
+        Ok(Some(text)) => Ok(parse_customs(&text)),
+        Ok(None) => Ok((Vec::new(), vec![(0, "file too large")])),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((Vec::new(), Vec::new())),
         Err(error) => Err(std::io::Error::new(
             error.kind(),
             format!("{}: {error}", path.display()),
         )),
     }
+}
+
+fn read_capped(path: &std::path::Path) -> std::io::Result<Option<String>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(0o4000)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mut text = String::new();
+    let read = file.take(CUSTOM_FILE_BYTES + 1).read_to_string(&mut text)?;
+    if read as u64 > CUSTOM_FILE_BYTES {
+        return Ok(None);
+    }
+    Ok(Some(text))
 }

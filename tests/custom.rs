@@ -285,3 +285,56 @@ fn should_bind_with_tty_zero_when_the_configured_process_has_no_controlling_tty(
     child.wait().unwrap();
     assert_eq!(bound.unwrap().tty, 0);
 }
+
+#[test]
+fn should_return_no_providers_when_the_path_is_a_fifo() {
+    let dir = temp("fifo");
+    let path = dir.join("providers");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let probe = path.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(read_customs(&probe));
+    });
+    let result = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("read_customs blocked on a fifo");
+    match result {
+        Ok((customs, _)) => assert!(customs.is_empty()),
+        Err(_) => {}
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn should_refuse_the_file_when_it_is_over_the_size_cap() {
+    let dir = temp("oversized");
+    let path = dir.join("providers");
+    let mut text = String::from("aider aider\n");
+    text.push_str(&"# pad\n".repeat(4000));
+    std::fs::write(&path, text).unwrap();
+    let (customs, skipped) = read_customs(&path).unwrap();
+    assert!(customs.is_empty());
+    assert_eq!(skipped.len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn should_refuse_the_path_when_it_is_a_directory() {
+    let dir = temp("directory");
+    assert!(read_customs(&dir).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn should_yield_no_providers_when_the_comm_is_a_shell() {
+    for shell in ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"] {
+        let (customs, skipped) = parse(&format!("x {shell}\n"));
+        assert!(customs.is_empty(), "{shell}");
+        assert_eq!(skipped, vec![1], "{shell}");
+    }
+}
