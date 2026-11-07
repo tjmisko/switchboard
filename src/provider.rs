@@ -112,6 +112,7 @@ pub fn parse(bytes: &[u8], now: i64) -> Result<Event, &'static str> {
             cwd,
             claim,
             process: None,
+            received: now,
         }),
     })
 }
@@ -170,11 +171,12 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
         label,
         cwd,
         process,
+        received,
         ..
     } = provided;
     if let Some(held) = board.holder(&session) {
         if held.provided() {
-            heard.insert(held, at);
+            heard.insert(held, received);
         }
         let Some(action) = action else {
             return Vec::new();
@@ -224,7 +226,7 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
         }
     };
     if key.provided() {
-        heard.insert(key, at);
+        heard.insert(key, received);
     }
     out.push(Event {
         at,

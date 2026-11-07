@@ -42,6 +42,7 @@ pub struct Provided {
     pub cwd: Option<std::path::PathBuf>,
     pub claim: Option<(i32, u64)>,
     pub process: Option<Process>,
+    pub received: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
