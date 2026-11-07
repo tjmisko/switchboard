@@ -117,6 +117,12 @@ pub fn hosts_path() -> PathBuf {
         .unwrap_or_else(|| config_dir().join("hosts"))
 }
 
+pub fn providers_path() -> PathBuf {
+    std::env::var_os("SWITCHBOARD_PROVIDERS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| config_dir().join("providers"))
+}
+
 pub fn history_path() -> PathBuf {
     state_dir().join("history.sqlite")
 }

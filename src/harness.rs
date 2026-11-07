@@ -1,4 +1,12 @@
+use crate::process::DAEMON;
 use std::str::FromStr;
+
+const CUSTOM_LINES: usize = 32;
+const CUSTOM_WORDS: usize = 16;
+const CUSTOM_WORD_BYTES: usize = 64;
+const COMM_BYTES: usize = 15;
+
+pub type Skipped = Vec<(usize, &'static str)>;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct Source {
@@ -60,6 +68,27 @@ impl Harness {
         }
     }
 
+    pub fn from_comm<'a>(
+        comm: &str,
+        customs: &'a [Custom],
+    ) -> Option<(Harness, Option<&'a Custom>)> {
+        if let Ok(harness) = comm.parse() {
+            return Some((harness, None));
+        }
+        let custom = customs.iter().find(|c| c.comm == comm)?;
+        Some((Harness::External(custom.source), Some(custom)))
+    }
+
+    pub fn configured(name: &str, customs: &[Custom]) -> Option<Harness> {
+        if let Ok(harness) = name.parse() {
+            return Some(harness);
+        }
+        customs
+            .iter()
+            .find(|c| c.source.as_str() == name)
+            .map(|c| Harness::External(c.source))
+    }
+
     pub fn from_name(s: &str) -> Option<Harness> {
         s.parse()
             .ok()
@@ -78,5 +107,82 @@ impl FromStr for Harness {
             .into_iter()
             .find(|h| h.process_name() == s)
             .ok_or(HarnessParseError)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Custom {
+    pub source: Source,
+    pub comm: String,
+    pub batch: Vec<String>,
+}
+
+impl Custom {
+    pub fn interactive(&self, args: &[String]) -> bool {
+        !args
+            .iter()
+            .skip(1)
+            .any(|arg| self.batch.contains(arg) || DAEMON.contains(&arg.as_str()))
+    }
+}
+
+pub fn parse_customs(text: &str) -> (Vec<Custom>, Skipped) {
+    let mut customs: Vec<Custom> = Vec::new();
+    let mut skipped = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let number = index + 1;
+        let line = line.split('#').next().unwrap_or_default();
+        let mut words = line.split_whitespace();
+        let Some(name) = words.next() else { continue };
+        if customs.len() >= CUSTOM_LINES {
+            skipped.push((number, "too many lines"));
+            continue;
+        }
+        let Some(source) = Source::parse(name) else {
+            skipped.push((number, "bad name"));
+            continue;
+        };
+        let Some(comm) = words.next() else {
+            skipped.push((number, "missing comm"));
+            continue;
+        };
+        if comm.len() > COMM_BYTES || comm.bytes().any(|b| b.is_ascii_control()) {
+            skipped.push((number, "bad comm"));
+            continue;
+        }
+        if Harness::from_str(comm).is_ok() {
+            skipped.push((number, "comm is built in"));
+            continue;
+        }
+        if customs.iter().any(|c| c.comm == comm) {
+            skipped.push((number, "duplicate comm"));
+            continue;
+        }
+        let batch: Vec<String> = words.map(str::to_owned).collect();
+        if batch.len() > CUSTOM_WORDS || batch.iter().any(|w| w.len() > CUSTOM_WORD_BYTES) {
+            skipped.push((number, "bad words"));
+            continue;
+        }
+        customs.push(Custom {
+            source,
+            comm: comm.to_owned(),
+            batch,
+        });
+    }
+    (customs, skipped)
+}
+
+pub fn load_customs() -> std::io::Result<(Vec<Custom>, Skipped)> {
+    read_customs(&crate::config::providers_path())
+}
+
+pub fn read_customs(path: &std::path::Path) -> std::io::Result<(Vec<Custom>, Skipped)> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(parse_customs(&text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((Vec::new(), Vec::new())),
+        Err(error) => Err(std::io::Error::new(
+            error.kind(),
+            format!("{}: {error}", path.display()),
+        )),
     }
 }

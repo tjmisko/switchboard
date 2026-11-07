@@ -145,11 +145,10 @@ pub fn definitely_dead(key: ProcessKey) -> bool {
     }
 }
 
+pub const DAEMON: [&str; 3] = ["app-server", "--daemon", "--daemonize"];
+
 pub fn interactive(harness: Harness, args: &[String]) -> bool {
-    if args
-        .iter()
-        .any(|arg| matches!(arg.as_str(), "app-server" | "--daemon" | "--daemonize"))
-    {
+    if args.iter().any(|arg| DAEMON.contains(&arg.as_str())) {
         return false;
     }
     let first = args
