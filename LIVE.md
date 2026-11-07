@@ -53,6 +53,12 @@ A remote row has the same fields as a local one, plus:
 host that stays stale for 5 minutes are dropped. `switchboard stream` never forwards
 remote rows.
 
+A remote session inside tmux is announced through tmux passthrough. The remote
+tmux needs `set -g allow-passthrough on` (tmux 3.3 or later), and the pane must
+be visible when the session starts; switchboard does not set it. The session must
+still have `SSH_CONNECTION` or `SSH_CLIENT`, which tmux copies into panes of a
+session created or attached over ssh. Nested tmux is not supported.
+
 ## Commands
 
 ```sh
