@@ -92,3 +92,53 @@ fn should_title_case_task_and_drop_project_prefix_when_naming_sessions() {
     assert_eq!(task_title("ÉCOLE été", &[]), "École Été");
     assert_eq!(task_title("--- ::: ", &[]), "");
 }
+
+fn suspended_view(flags: &[bool]) -> Value {
+    let mut view = fixture();
+    let template = view["targets"][0].clone();
+    let rows: Vec<Value> = flags
+        .iter()
+        .map(|&s| {
+            let mut row = template.clone();
+            row["status"] = json!(3);
+            row["status_name"] = json!("permission");
+            row["suspended"] = json!(s);
+            row
+        })
+        .collect();
+    view["targets"] = json!(rows);
+    view
+}
+
+#[test]
+fn should_show_a_suspended_status_3_row_grey_when_rendering_polybar() {
+    let out = feed::polybar(&suspended_view(&[true]), &json!({}));
+    assert!(out.contains("%{F#9399b2}\u{25cf}"), "{out}");
+    assert!(!out.contains("#f38ba8"), "{out}");
+    let out = feed::polybar(&suspended_view(&[false]), &json!({}));
+    assert!(out.contains("%{F#f38ba8}\u{25cf}"), "{out}");
+}
+
+#[test]
+fn should_skip_suspended_rows_when_counting_the_bar_summary() {
+    let bar = feed::bar(&suspended_view(&[true, false]));
+    assert_eq!(bar["text"], "2 agents · 0 working · 1 attention");
+    assert_eq!(bar["class"], "attention");
+    let bar = feed::bar(&suspended_view(&[true, true]));
+    assert_eq!(bar["text"], "2 agents · 0 working · 0 attention");
+    assert_eq!(bar["class"], "normal");
+}
+
+#[test]
+fn should_not_count_a_row_as_suspended_when_the_flag_is_not_a_boolean() {
+    let mut view = suspended_view(&[false]);
+    view["targets"][0]["suspended"] = json!("true");
+    assert_eq!(feed::bar(&view)["class"], "attention");
+}
+
+#[test]
+fn should_show_suspended_instead_of_the_status_name_when_watching_a_suspended_row() {
+    let body = utils::watch_body(&suspended_view(&[true]), &json!({}));
+    assert!(body.contains("suspended"), "{body}");
+    assert!(!body.contains("permission"), "{body}");
+}

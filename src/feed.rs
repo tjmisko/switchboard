@@ -7,9 +7,9 @@ pub fn bar(view: &serde_json::Value) -> serde_json::Value {
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let attention = rows.iter().filter(|t| t["status"] == 3).count();
-    let working = rows
-        .iter()
+    let live = || rows.iter().filter(|t| t["suspended"] != true);
+    let attention = live().filter(|t| t["status"] == 3).count();
+    let working = live()
         .filter(|t| t["status"] == 1 || t["status"] == 4)
         .count();
     serde_json::json!({"text": format!("{} agents · {} working · {} attention", rows.len(), working, attention),
@@ -47,7 +47,7 @@ pub fn polybar(view: &serde_json::Value, names: &serde_json::Value) -> String {
     rows(view)
         .iter()
         .map(|row| {
-            let colour = match row["status"].as_u64().filter(|_| row["stale"] != true) {
+            let colour = match row["status"].as_u64().filter(|_| row["stale"] != true && row["suspended"] != true) {
                 Some(1 | 4) => "#a6e3a1",
                 Some(2) => "#f9e2af",
                 Some(3) => "#f38ba8",
