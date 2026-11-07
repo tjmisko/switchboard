@@ -1,6 +1,5 @@
 [Unit]
 Description=@NAME@ agent store and dashboard
-PartOf=graphical-session.target
 
 [Service]
 ExecStart=@CURRENT@/@NAME@
@@ -10,4 +9,4 @@ RestartSec=2
 UMask=0077
 
 [Install]
-WantedBy=graphical-session.target
+WantedBy=default.target

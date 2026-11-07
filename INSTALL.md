@@ -28,6 +28,8 @@ systemctl --user daemon-reload
 systemctl --user restart switchboard.service switchboard-waybar.service
 ```
 
+The daemon unit is wanted by default.target. Run `systemctl --user reenable switchboard.service` once after upgrading from a graphical-session install. On a headless host, also run `loginctl enable-linger`.
+
 Options: `--prefix DIR`, `--from DIR`, `--revision R`, `--allow-dirty`, `--keep N` (default 3),
 `--no-module`, `--rollback`, `--status`. Tracked changes are refused without `--allow-dirty`.
 The waybar module is built only when `waybar` is on PATH.

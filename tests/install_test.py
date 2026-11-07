@@ -391,6 +391,16 @@ done
         self.assertIn("another install is running", result.stderr)
         self.assertFalse((self.root / "current").exists())
 
+    def test_should_want_the_daemon_from_default_target_and_keep_waybar_graphical_when_installing(self):
+        self.put("aaa")
+        units = self.prefix / "share/systemd/user"
+        daemon = (units / "switchboard.service").read_text()
+        waybar = (units / "switchboard-waybar.service").read_text()
+        self.assertIn("WantedBy=default.target", daemon)
+        self.assertNotIn("graphical-session", daemon)
+        self.assertIn("PartOf=graphical-session.target", waybar)
+        self.assertIn("WantedBy=graphical-session.target", waybar)
+
     def test_should_report_current_and_not_running_when_status_and_mainpid_is_zero(self):
         self.put("aaa")
         result = self.install("--status")
@@ -407,6 +417,8 @@ done
         self.assertTrue((self.prefix / "bin/switchboard-hook").is_symlink())
         unit = (self.prefix / "share/systemd/user/switchboard-waybar.service").read_text()
         self.assertIn("Wants=switchboard.service", unit)
+        daemon = (self.prefix / "share/systemd/user/switchboard.service").read_text()
+        self.assertIn("WantedBy=default.target", daemon)
         self.assertIn(f"ExecStart={root}/current/switchboard waybar serve", unit)
 
 
