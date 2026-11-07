@@ -41,17 +41,9 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 pub fn mode() -> io::Result<String> {
     let path = config::state_dir().join("display-mode");
-    let old = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state")
-        })
-        .join("switchboard/display-mode");
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            std::fs::read_to_string(old).unwrap_or_else(|_| "chips".into())
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => "chips".into(),
         Err(error) => return Err(error),
     };
     if matches!(text.trim(), "chips" | "circles") {

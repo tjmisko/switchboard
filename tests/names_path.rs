@@ -103,3 +103,20 @@ fn should_label_sessions_from_the_migrated_names_when_only_the_legacy_file_exist
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stdout).contains("legacy-canon"));
 }
+
+#[test]
+fn should_default_to_chips_when_only_a_switchboard_display_mode_exists() {
+    let tmp = temp("display");
+    let old = tmp.join("xdg-state/switchboard");
+    fs::create_dir_all(&old).unwrap();
+    fs::write(old.join("display-mode"), "circles\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_switchboard"))
+        .arg("display")
+        .env("HOME", &tmp)
+        .env("XDG_STATE_HOME", tmp.join("xdg-state"))
+        .env("SWITCHBOARD_STATE_DIR", tmp.join("state"))
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "chips");
+}
