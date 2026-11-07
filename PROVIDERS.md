@@ -43,11 +43,12 @@ Send a `Heartbeat` every 10 s. After a daemon restart the row gets a fresh 30 s.
 With `pid` and `starttime` (field 22 of `/proc/PID/stat`), the row dies when the
 process does. This needs a live process of the same user that is not a claude,
 codex or pi. A process listed in `providers` under the same source also gives
-the row its terminal (see Process-backed providers). If the check fails, the row has no pid and falls back to the rules
-above. `SessionEnd` then only closes the session.
+the row its terminal (see Process-backed providers). If the check fails, the
+row has no pid and falls back to the rules above. `SessionEnd` then only closes
+the session.
 
-Rows without a terminal are not navigable. `switchboard next`, `prev`, `attention` and `focus`
-skip them, and `switchboard list` shows `"navigable": false`.
+Rows without a terminal are not navigable. `switchboard next`, `prev`, `attention` and
+`focus` skip them, and `switchboard list` shows `"navigable": false`.
 
 ## Sending
 
@@ -78,6 +79,11 @@ name may have several lines, one per comm. A comm cannot be claude, codex or pi
 and the first line wins when it repeats. At most 32 lines, 16 words per line
 and 64 bytes per word. A bad line is skipped and logged once at startup. A
 missing file means no providers. A file that cannot be read stops the daemon.
+A file over 16 KiB is ignored.
+
+Shells (sh, bash, zsh, fish, dash, ksh, tcsh, csh) are refused. An interpreter
+comm like node or python3 adopts every such process, so pick a distinct
+process name.
 
 Hooks: `switchboard-hook aider RunStart < payload.json`, with
 `{"session_id":"abc","cwd":"/abs"}` as the minimum payload. The session shows
