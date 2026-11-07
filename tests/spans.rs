@@ -3,6 +3,7 @@ use switchboard::{
     agents::Agent,
     events::{Action, ChildObservation, Event, EventKind, Hook},
     history::{self, Record},
+    live::LiveView,
     process::ProcessKey,
     spans::Spans,
     stored::RunRow,
@@ -646,4 +647,70 @@ fn should_list_suspended_as_the_deciding_evidence_when_explaining_a_stopped_proc
     let deciding = e.deciding.unwrap();
     assert_eq!((deciding.kind, deciding.status, deciding.start), ("suspended", 5, 2000));
     assert_eq!(e.rest[0].kind, "activity");
+}
+
+fn suspend(pid: i32, suspended: bool, at: i64) -> Event {
+    Event { at: T + at, kind: EventKind::ProcessSuspend { key: key(pid), suspended } }
+}
+
+fn live_status(board: &Switchboard) -> (u8, i64) {
+    let t = &LiveView::new(board, 1, T + 1_000_000).targets[0];
+    (t.status, t.status_since)
+}
+
+#[test]
+fn should_mark_the_agent_suspended_in_the_live_view_when_a_process_suspend_event_arrives() {
+    let mut board = board_of(vec![detect(42, 1, 0), root(42, "s1", Action::RunStart, 1_000)]);
+    assert_eq!(live_status(&board).0, 1);
+    assert!(board.apply(suspend(42, true, 2_000)));
+    assert_eq!(live_status(&board), (5, T + 2_000));
+    assert_eq!(switchboard::live::status_name(5), "suspended");
+    assert!(board.apply(suspend(42, false, 3_000)));
+    assert_eq!(live_status(&board), (1, T + 3_000));
+}
+
+#[test]
+fn should_ignore_process_suspend_when_the_key_is_unknown_or_the_agent_has_ended() {
+    let mut board = board_of(vec![detect(42, 1, 0)]);
+    assert!(!board.apply(suspend(99, true, 1_000)));
+    board.apply(Event { at: T + 2_000, kind: EventKind::ProcessDeath(key(42)) });
+    assert!(!board.apply(suspend(42, true, 3_000)));
+    assert!(board.agents().all(|a| !a.spans.is_suspended()));
+}
+
+#[test]
+fn should_keep_the_session_suspended_when_a_session_start_rotation_lands_after_the_suspend() {
+    let mut board = board_of(vec![
+        detect(42, 1, 0),
+        root(42, "s1", Action::RunStart, 1_000),
+        suspend(42, true, 2_000),
+        root(42, "s2", Action::SessionStart, 3_000),
+    ]);
+    assert_eq!(live_status(&board).0, 5);
+    assert!(board.apply(suspend(42, false, 4_000)));
+    assert_eq!(live_status(&board).0, 0);
+    let mut board = board_of(vec![
+        detect(42, 1, 0),
+        root(42, "s1", Action::RunStart, 1_000),
+        detect(43, 2, 0),
+        root(43, "s2", Action::RunStart, 1_000),
+        suspend(42, true, 2_000),
+        root(43, "s1", Action::SessionStart, 3_000),
+    ]);
+    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    assert!(a.spans.is_suspended());
+}
+
+#[test]
+fn should_store_a_status_5_run_when_a_suspended_interval_settles() {
+    let mut board = board_of(vec![
+        detect(42, 1, 0),
+        root(42, "s1", Action::RunStart, 1_000),
+        suspend(42, true, 2_000),
+        suspend(42, false, 3_000),
+        Event { at: T + 500_000, kind: EventKind::Tick },
+    ]);
+    let runs = board.take_settled().runs;
+    let got: Vec<(i64, i64, u8)> = runs.iter().map(|r| (r.start, r.end, r.status)).collect();
+    assert!(got.contains(&(T + 2_000, T + 3_000, 5)), "{got:?}");
 }

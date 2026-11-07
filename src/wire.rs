@@ -41,6 +41,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::ChildObserved(_) => 5,
         EventKind::Usage(_) => USAGE_KIND,
         EventKind::Activity { .. } => 7,
+        EventKind::ProcessSuspend { .. } => 8,
         EventKind::Placement(_) | EventKind::Named { .. } | EventKind::HerdrStatus(_) | EventKind::Focus(_) => {
             return Err(invalid());
         }
@@ -119,6 +120,10 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         | EventKind::HerdrStatus(_)
         | EventKind::Focus(_) => {}
         EventKind::Activity { active } => out.push(u8::from(*active)),
+        EventKind::ProcessSuspend { key: k, suspended } => {
+            key(&mut out, *k);
+            out.push(u8::from(*suspended));
+        }
         EventKind::ChildObserved(c) => {
             key(&mut out, c.key);
             out.extend(c.start.to_le_bytes());
@@ -391,6 +396,16 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             };
             r.fields()?;
             EventKind::Activity { active }
+        }
+        8 => {
+            let key = r.key()?;
+            let suspended = match r.byte()? {
+                0 => false,
+                1 => true,
+                _ => return Err(invalid()),
+            };
+            r.fields()?;
+            EventKind::ProcessSuspend { key, suspended }
         }
         _ => return Err(invalid()),
     };
