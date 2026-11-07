@@ -1,4 +1,13 @@
-use std::{io, net::SocketAddr, path::PathBuf};
+use std::{
+    ffi::OsString,
+    io,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+pub const NAME: &str = "switchboard";
+const LEGACY: &str = "switchboard";
 
 pub fn runtime_dir() -> PathBuf {
     std::env::var_os("SWITCHBOARD_RUNTIME_DIR")
@@ -7,7 +16,7 @@ pub fn runtime_dir() -> PathBuf {
             std::env::var_os("XDG_RUNTIME_DIR")
                 .map(PathBuf::from)
                 .expect("XDG_RUNTIME_DIR or SWITCHBOARD_RUNTIME_DIR must be set")
-                .join("switchboard")
+                .join(NAME)
         })
 }
 
@@ -21,7 +30,7 @@ pub fn state_dir() -> PathBuf {
                     PathBuf::from(std::env::var_os("HOME").expect("HOME must be set"))
                         .join(".local/state")
                 })
-                .join("switchboard")
+                .join(NAME)
         })
 }
 
@@ -37,17 +46,71 @@ pub fn feed_path() -> PathBuf {
     runtime_dir().join("live.json")
 }
 
+pub fn config_home_from(xdg: Option<OsString>, home: Option<OsString>) -> PathBuf {
+    xdg.map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(home.unwrap_or_default()).join(".config"))
+}
+
+pub fn config_home() -> PathBuf {
+    config_home_from(
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    )
+}
+
+pub fn config_dir() -> PathBuf {
+    config_home().join(NAME)
+}
+
+pub fn legacy_config_dir() -> PathBuf {
+    config_home().join(LEGACY)
+}
+
+pub fn adopt(new: &Path, old: &Path) -> io::Result<bool> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    if new == old || new.symlink_metadata().is_ok() {
+        return Ok(false);
+    }
+    if !old.metadata().is_ok_and(|m| m.is_file()) {
+        return Ok(false);
+    }
+    if let Some(parent) = new.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = new.with_extension(format!(
+        "{}.{}.adopt",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let linked = std::fs::copy(old, &tmp).and_then(|_| std::fs::hard_link(&tmp, new));
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn adopt_legacy() {
+    for (name, variable) in [
+        ("projects.json", "SWITCHBOARD_PROJECTS"),
+        ("dashboard.json", "SWITCHBOARD_DASHBOARD_SETTINGS"),
+    ] {
+        if std::env::var_os(variable).is_some() {
+            continue;
+        }
+        let old = legacy_config_dir().join(name);
+        if let Err(error) = adopt(&config_dir().join(name), &old) {
+            eprintln!("{name}: cannot copy {}: {error}", old.display());
+        }
+    }
+}
+
 pub fn hosts_path() -> PathBuf {
     std::env::var_os("SWITCHBOARD_HOSTS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-                })
-                .join("switchboard/hosts")
-        })
+        .unwrap_or_else(|| config_dir().join("hosts"))
 }
 
 pub fn history_path() -> PathBuf {
@@ -78,12 +141,7 @@ pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
     let path = std::env::var_os("SWITCHBOARD_DASHBOARD_SETTINGS")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-                })
-                .join("switchboard/dashboard.json")
+            config_dir().join("dashboard.json")
         });
     match std::fs::read(path) {
         Ok(bytes) => {

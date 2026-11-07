@@ -85,3 +85,60 @@ fn should_reload_when_the_file_changes_and_resolve_nothing_when_it_is_missing() 
     std::fs::remove_file(&file).unwrap();
     assert_eq!(names::lookup_in(&file, cwd), None);
 }
+
+fn parse(text: &str) -> Names {
+    Names::parse(text.as_bytes())
+}
+
+fn short_of(names: &Names, cwd: &str) -> Option<String> {
+    names.resolve(Path::new(cwd)).and_then(|n| n.short.clone())
+}
+
+#[test]
+fn should_resolve_canonical_and_full_from_the_projects_wrapper_when_the_file_uses_switchboards_shape() {
+    let names = Names::parse(include_bytes!("fixtures/names/switchboard-projects.json"));
+    let name = names.resolve(Path::new("/home/user/Projects/acme-data/src")).unwrap();
+    assert_eq!(name.short.as_deref(), Some("acme"));
+    assert_eq!(name.full.as_deref(), Some("Acme data webapp"));
+    assert_eq!(names.resolve(Path::new("/bare-name")), None);
+}
+
+#[test]
+fn should_resolve_flat_and_wrapped_entries_together_when_a_file_mixes_them() {
+    let names = parse(
+        r#"{"/a": {"short": "flat"},
+            "projects": {"/a/b": {"canonical": "wrapped"}}}"#,
+    );
+    assert_eq!(short_of(&names, "/a/b/c").as_deref(), Some("wrapped"));
+    assert_eq!(short_of(&names, "/a/x").as_deref(), Some("flat"));
+}
+
+#[test]
+fn should_prefer_the_wrapped_entry_when_flat_and_wrapped_name_the_same_directory() {
+    let names = parse(
+        r#"{"/a": {"short": "flat"},
+            "projects": {"/a": {"canonical": "wrapped"}}}"#,
+    );
+    assert_eq!(short_of(&names, "/a").as_deref(), Some("wrapped"));
+}
+
+#[test]
+fn should_skip_wrapped_entries_when_the_key_is_relative_or_the_value_is_malformed() {
+    let names = parse(
+        r#"{"projects": {"rel": {"canonical": "r"},
+            "/notobj": "x", "/num": {"canonical": 5},
+            "/ok": {"canonical": "ok"}}}"#,
+    );
+    assert_eq!(short_of(&names, "/rel"), None);
+    assert_eq!(short_of(&names, "/notobj"), None);
+    assert_eq!(short_of(&names, "/num"), None);
+    assert_eq!(short_of(&names, "/ok").as_deref(), Some("ok"));
+}
+
+#[test]
+fn should_still_parse_flat_entries_when_projects_is_not_an_object() {
+    for junk in [r#""x""#, "[1]", "null", "5"] {
+        let names = parse(&format!(r#"{{"/a": {{"short": "s"}}, "projects": {junk}}}"#));
+        assert_eq!(short_of(&names, "/a").as_deref(), Some("s"));
+    }
+}
