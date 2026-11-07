@@ -3,7 +3,10 @@ use std::{
     io,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Once,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 pub const NAME: &str = "switchboard";
@@ -126,12 +129,15 @@ pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
     let path = std::env::var_os("SWITCHBOARD_DASHBOARD_SETTINGS")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-                })
-                .join("switchboard/dashboard.json")
+            static ADOPT: Once = Once::new();
+            let path = config_dir().join("dashboard.json");
+            ADOPT.call_once(|| {
+                let old = legacy_config_dir().join("dashboard.json");
+                if let Err(error) = adopt(&path, &old) {
+                    eprintln!("dashboard.json: cannot copy {}: {error}", old.display());
+                }
+            });
+            path
         });
     match std::fs::read(path) {
         Ok(bytes) => {
