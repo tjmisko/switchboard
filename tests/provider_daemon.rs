@@ -231,3 +231,42 @@ fn should_fall_back_to_a_keyless_row_when_the_claimed_pid_is_foreign() {
     daemon.wait_for(|| !daemon.targets().is_empty());
     assert_eq!(daemon.targets()[0]["pid"], i32::MAX);
 }
+
+#[test]
+fn should_list_a_row_when_scripts_provider_send_sends_a_run_start() {
+    let daemon = Daemon::start("script");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/provider-send");
+    let send = |args: &[&str]| {
+        let status = std::process::Command::new(&script)
+            .args(args)
+            .envs(env(&daemon.root))
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    send(&["aider", "viascript", "RunStart", "a label"]);
+    daemon.wait_for(|| !daemon.targets().is_empty());
+    let targets = daemon.targets();
+    assert_eq!(targets[0]["agent"], "aider");
+    assert_eq!(targets[0]["title"], "a label");
+    send(&["aider", "viascript", "SessionEnd"]);
+    daemon.wait_for(|| daemon.targets().is_empty());
+}
+
+#[test]
+fn should_exit_nonzero_when_scripts_provider_send_has_no_socket_or_bad_arguments() {
+    let root = temp("script-nosock");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/provider-send");
+    let run = |args: &[&str]| {
+        std::process::Command::new(&script)
+            .args(args)
+            .envs(env(&root))
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(!run(&["aider", "x", "RunStart"]));
+    assert!(!run(&["aider"]));
+    let _ = std::fs::remove_dir_all(root);
+}
