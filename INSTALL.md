@@ -8,7 +8,7 @@ It never calls `systemctl` except `show` in `--status`.
 Prefix defaults to `~/.local`. The base name is the `name=` line at the top of the script.
 
 ```
-$prefix/share/switchboard/releases/<ver>/{switchboard,switchboard-hook,libswitchboard-waybar.so}
+$prefix/share/switchboard/releases/<ver>/{switchboard,switchboard-hook,libswitchboard-waybar.so,switchboard.lua,switchboard.ts}
 $prefix/share/switchboard/current -> releases/<ver>
 $prefix/bin/{switchboard,switchboard-hook} -> $prefix/share/switchboard/current/<bin>
 $prefix/lib/switchboard/libswitchboard-waybar.so -> $prefix/share/switchboard/current/libswitchboard-waybar.so
@@ -47,8 +47,8 @@ Not done by the script. After the first install:
 - `~/.claude/settings.json` hook paths: `~/.local/bin/switchboard-hook`.
 - Hyprland binds and waybar `ctl` and scroll: `~/.local/bin/switchboard`.
 - waybar `module_path`: `~/.local/lib/switchboard/libswitchboard-waybar.so`.
-- Pi: set `SWITCHBOARD_HOOK`.
+- Pi: `scripts/install-hooks.sh pi` links the extension to `current/switchboard.ts`.
+- WezTerm: `scripts/install-hooks.sh wezterm` prints the lines to add.
 
-Still defaulting to `target/release`, for a follow-up:
-`integrations/pi/switchboard.ts`, `scripts/install-hooks.sh`, `scripts/waybar-actions.py`,
-`scripts/waybar-cutover.py`, `examples/switchboard.service`.
+Dev tools still use `target/release` on purpose: `scripts/verify-focus.py`,
+`scripts/build-waybar-circles.py` and the README command block.
