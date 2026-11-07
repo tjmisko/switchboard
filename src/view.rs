@@ -524,11 +524,12 @@ fn build(
                 .iter()
                 .filter(|record| record.session == id && owns(record.start))
             {
-                let in_memory = spans.activity.iter().any(|s| {
-                    s.writer == record.id
-                        && s.start < record.end
-                        && s.end.is_none_or(|end| end > record.start)
-                });
+                let in_memory = spans.children.contains_key(&record.id)
+                    && spans.activity.iter().any(|s| {
+                        s.writer == record.id
+                            && s.start < record.end
+                            && s.end.is_none_or(|end| end > record.start)
+                    });
                 if in_memory {
                     continue;
                 }
@@ -567,11 +568,12 @@ fn build(
                 .iter()
                 .filter(|record| record.session == id && owns(record.start))
             {
-                let in_memory = spans.attention.iter().any(|s| {
-                    s.writer == record.id
-                        && s.start < record.end
-                        && s.end.is_none_or(|end| end > record.start)
-                });
+                let in_memory = spans.children.contains_key(&record.id)
+                    && spans.attention.iter().any(|s| {
+                        s.writer == record.id
+                            && s.start < record.end
+                            && s.end.is_none_or(|end| end > record.start)
+                    });
                 if in_memory {
                     continue;
                 }
