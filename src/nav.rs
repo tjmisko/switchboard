@@ -197,9 +197,16 @@ fn last_good_scan(result: io::Result<crate::herdr::Scan>) -> Option<crate::herdr
         std::sync::LazyLock::new(|| {
             std::sync::Mutex::new(crate::terminal::LastGood::new(Duration::from_secs(10)))
         });
-    LAST.lock()
+    let fresh = result.is_ok();
+    let mut scan = LAST.lock()
         .unwrap_or_else(|e| e.into_inner())
-        .take("herdr", result, Instant::now())
+        .take("herdr", result, Instant::now())?;
+    if !fresh {
+        for pane in &mut scan.panes {
+            pane.title.clear();
+        }
+    }
+    Some(scan)
 }
 
 pub fn publish_refresh<T>(
@@ -624,7 +631,45 @@ pub async fn serve(
         let mut last_herdr = None;
         let mut failure = None;
         loop {
+            let sampled_at = chrono::Utc::now().timestamp_millis();
             let refreshed = refresh().await;
+            let targets = hint_views.borrow().targets.clone();
+            for target in targets
+                .iter()
+                .filter(|t| t.harness == crate::harness::Harness::Codex)
+            {
+                let Some(session) = &target.session else {
+                    continue;
+                };
+                let route = refreshed
+                    .as_ref()
+                    .ok()
+                    .and_then(|m| m.routes.get(&target.tty));
+                let (pane, blocked) = route.map_or((String::new(), None), |route| {
+                    (
+                        format!("{:?}", route.pane().handle),
+                        crate::codex::title_blocked(&route.pane().title),
+                    )
+                });
+                let Some(events) = events.upgrade() else {
+                    return;
+                };
+                if events
+                    .send(crate::events::Event {
+                        at: sampled_at,
+                        kind: crate::events::EventKind::CodexTitle(crate::events::CodexTitle {
+                            key: target.key,
+                            session: session.clone(),
+                            pane,
+                            blocked,
+                        }),
+                    })
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
             let herdr = refreshed
                 .as_ref()
                 .map_or_else(|_| HashMap::new(), |m| m.herdr.clone());

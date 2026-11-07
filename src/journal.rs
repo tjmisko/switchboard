@@ -20,12 +20,21 @@ pub fn kept(kind: &EventKind) -> bool {
             | EventKind::ProcessSuspend { .. }
             | EventKind::SessionStart { .. }
             | EventKind::Hook(_)
+            | EventKind::AttentionAnswered(_)
             | EventKind::Tick
             | EventKind::ChildObserved(_)
     )
 }
 
 pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) -> bool {
+    if let EventKind::CodexTitle(title) = &event.kind {
+        let answers = board.title_answers(title, event.at);
+        let mut changed = false;
+        for answer in answers {
+            changed |= apply(board, answer, entries);
+        }
+        return changed;
+    }
     if !kept(&event.kind) {
         return board.apply(event);
     }

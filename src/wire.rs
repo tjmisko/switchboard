@@ -42,6 +42,8 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::Usage(_) => USAGE_KIND,
         EventKind::Activity { .. } => 7,
         EventKind::ProcessSuspend { .. } => 8,
+        EventKind::AttentionAnswered(_) => 9,
+        EventKind::CodexTitle(_) => return Err(invalid()),
         EventKind::Placement(_)
         | EventKind::Named { .. }
         | EventKind::HerdrStatus(_)
@@ -144,6 +146,15 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             field(&mut out, 2, c.session.as_bytes())?;
             field(&mut out, 3, c.id.as_bytes())?;
             field(&mut out, 5, c.label.as_bytes())?;
+        }
+        EventKind::CodexTitle(_) => return Err(invalid()),
+        EventKind::AttentionAnswered(a) => {
+            key(&mut out, a.key);
+            out.extend(a.start.to_le_bytes());
+            field(&mut out, 2, a.session.as_bytes())?;
+            if let Some(correlation) = &a.correlation {
+                field(&mut out, 4, correlation.as_bytes())?;
+            }
         }
         EventKind::Usage(u) => {
             key(&mut out, u.key);
@@ -420,6 +431,24 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             };
             r.fields()?;
             EventKind::ProcessSuspend { key, suspended }
+        }
+        9 => {
+            let key = r.key()?;
+            let start = i64::from_le_bytes(r.take()?);
+            let fields = r.fields()?;
+            let session = text(&fields, 2)?
+                .filter(|s| !s.is_empty() && s.len() <= 256)
+                .ok_or_else(invalid)?;
+            let correlation = text(&fields, 4)?;
+            if start < 0 || start > at || correlation.as_ref().is_some_and(|s| s.len() > 256) {
+                return Err(invalid());
+            }
+            EventKind::AttentionAnswered(crate::events::AttentionAnswered {
+                key,
+                session,
+                start,
+                correlation,
+            })
         }
         _ => return Err(invalid()),
     };

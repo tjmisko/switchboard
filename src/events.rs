@@ -23,6 +23,8 @@ pub enum EventKind {
     SessionStart { key: ProcessKey, session: String },
     Hook(Hook),
     Tick,
+    CodexTitle(CodexTitle),
+    AttentionAnswered(AttentionAnswered),
     ChildObserved(ChildObservation),
     Usage(Usage),
     Placement(std::collections::HashMap<i32, Place>),
@@ -109,4 +111,20 @@ pub struct Hook {
     pub label: Option<String>,
     pub tool: Option<String>,
     pub hint: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct CodexTitle {
+    pub key: ProcessKey,
+    pub session: String,
+    pub pane: String,
+    pub blocked: Option<bool>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AttentionAnswered {
+    pub key: ProcessKey,
+    pub session: String,
+    pub start: i64,
+    pub correlation: Option<String>,
 }

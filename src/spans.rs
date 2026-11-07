@@ -245,6 +245,30 @@ impl Spans {
         changed
     }
 
+    pub(crate) fn answer(&mut self, answer: &crate::events::AttentionAnswered, at: i64) -> bool {
+        if at < answer.start {
+            return false;
+        }
+        let Some(span) = self.attention.iter_mut().find(|s| {
+            s.writer.is_empty()
+                && s.end.is_none()
+                && s.start == answer.start
+                && s.correlation == answer.correlation
+        }) else {
+            return false;
+        };
+        span.end = Some(at);
+        let key = (String::new(), true, answer.correlation.clone());
+        let edge = self.edges.entry(key).or_insert((at, true));
+        if at >= edge.0 {
+            *edge = (at, true);
+        }
+        if let Some(calls) = self.pending.get_mut("") {
+            calls.retain(|(_, id, start)| *start > at || answer.correlation.as_ref() != Some(id));
+        }
+        true
+    }
+
     fn apply_raw(&mut self, hook: &Hook, at: i64) -> bool {
         if hook.action == Action::RunLimited {
             let ended = Hook {

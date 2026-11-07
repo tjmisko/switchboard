@@ -110,10 +110,17 @@ static LAST_PANES: std::sync::LazyLock<std::sync::Mutex<LastGood<Vec<Pane>>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(LastGood::new(Duration::from_secs(10))));
 
 pub fn last_good_panes(key: &str, result: io::Result<Vec<Pane>>) -> Option<Vec<Pane>> {
-    LAST_PANES
+    let fresh = result.is_ok();
+    let mut panes = LAST_PANES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .take(key, result, std::time::Instant::now())
+        .take(key, result, std::time::Instant::now())?;
+    if !fresh {
+        for pane in &mut panes {
+            pane.title.clear();
+        }
+    }
+    Some(panes)
 }
 
 #[derive(Clone, Debug)]
