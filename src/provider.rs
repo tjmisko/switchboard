@@ -1,8 +1,22 @@
 use crate::{
-    events::{Action, Event, EventKind, Provided},
+    Harness, Process, Switchboard,
+    events::{Action, Event, EventKind, Hook, Provided},
     harness::Source,
+    process::{PROVIDER_BOOT, PROVIDER_PID, ProcessKey},
 };
 use serde_json::Value;
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+pub type Heard = HashMap<ProcessKey, i64>;
+
+pub static RECEIVED: AtomicU64 = AtomicU64::new(0);
+pub static REJECTED: AtomicU64 = AtomicU64::new(0);
+
+pub const PROVIDER_SILENT_MS: i64 = 30_000;
+pub const PROVIDER_SESSIONS: usize = 64;
 
 pub const PROVIDER_MAX: usize = 2048;
 pub const PROVIDER_SKEW_MS: i64 = 60_000;
@@ -96,4 +110,148 @@ pub fn parse(bytes: &[u8], now: i64) -> Result<Event, &'static str> {
             process: None,
         }),
     })
+}
+
+fn live(board: &Switchboard, key: ProcessKey) -> bool {
+    board
+        .agents()
+        .any(|a| a.ended_at.is_none() && a.process.process_key() == key)
+}
+
+fn hook(key: ProcessKey, session: &str, action: Action, label: Option<String>, at: i64) -> Event {
+    let correlation = matches!(action, Action::AttentionRaise | Action::AttentionClear)
+        .then(|| "attention".to_string());
+    Event {
+        at,
+        kind: EventKind::Hook(Hook {
+            key: Some(key),
+            session: session.to_string(),
+            writer: String::new(),
+            correlation,
+            action,
+            user_input: false,
+            label,
+            tool: None,
+            hint: false,
+        }),
+    }
+}
+
+fn synthetic(board: &Switchboard, source: Source, cwd: Option<std::path::PathBuf>, at: i64) -> Process {
+    let mut starttime = at.max(0) as u64;
+    while board.contains(ProcessKey {
+        pid: PROVIDER_PID,
+        starttime,
+        boot: PROVIDER_BOOT,
+    }) {
+        starttime += 1;
+    }
+    Process {
+        pid: PROVIDER_PID,
+        ppid: 0,
+        tty: 0,
+        harness: Harness::External(source),
+        cwd,
+        state: procfs::process::ProcState::Sleeping,
+        starttime,
+        boot: PROVIDER_BOOT,
+    }
+}
+
+pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i64) -> Vec<Event> {
+    let Provided {
+        source,
+        session,
+        action,
+        label,
+        cwd,
+        process,
+        ..
+    } = provided;
+    if let Some(held) = board.holder(&session) {
+        if held.provided() {
+            heard.insert(held, at);
+        }
+        let Some(action) = action else {
+            return Vec::new();
+        };
+        let ends = action == Action::SessionEnd && held.provided();
+        let mut out = vec![hook(held, &session, action, label, at)];
+        if ends {
+            heard.remove(&held);
+            out.push(Event {
+                at,
+                kind: EventKind::ProcessDeath(held),
+            });
+        }
+        return out;
+    }
+    if !matches!(
+        action,
+        None | Some(Action::SessionStart | Action::RunStart | Action::AttentionRaise)
+    ) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let existing = process
+        .as_ref()
+        .map(Process::process_key)
+        .filter(|key| live(board, *key));
+    let key = match existing {
+        Some(key) => key,
+        None => {
+            let rows = board
+                .agents()
+                .filter(|a| a.ended_at.is_none() && matches!(a.process.harness, Harness::External(_)))
+                .count();
+            if rows >= PROVIDER_SESSIONS {
+                REJECTED.fetch_add(1, Ordering::Relaxed);
+                return Vec::new();
+            }
+            let process = process
+                .filter(|p| !board.contains(p.process_key()))
+                .unwrap_or_else(|| synthetic(board, source, cwd, at));
+            let key = process.process_key();
+            out.push(Event {
+                at,
+                kind: EventKind::ProcessDetect(process),
+            });
+            key
+        }
+    };
+    if key.provided() {
+        heard.insert(key, at);
+    }
+    out.push(Event {
+        at,
+        kind: EventKind::SessionStart {
+            key,
+            session: session.clone(),
+        },
+    });
+    let action = action.unwrap_or(Action::RunEnd);
+    out.push(hook(key, &session, action, label, at));
+    out
+}
+
+pub fn stale(board: &Switchboard, heard: &mut Heard, now: i64) -> Vec<Event> {
+    let keys: Vec<ProcessKey> = board
+        .agents()
+        .filter(|a| a.ended_at.is_none() && a.process.process_key().provided())
+        .map(|a| a.process.process_key())
+        .collect();
+    heard.retain(|key, _| keys.contains(key));
+    let mut out = Vec::new();
+    for key in keys {
+        let last = *heard.entry(key).or_insert(now);
+        if now - last <= PROVIDER_SILENT_MS {
+            continue;
+        }
+        heard.remove(&key);
+        out.push(Event {
+            at: last,
+            kind: EventKind::ProcessDeath(key),
+        });
+    }
+    out
 }

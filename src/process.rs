@@ -44,6 +44,15 @@ pub struct ProcessKey {
     pub boot: u128,
 }
 
+pub const PROVIDER_PID: i32 = i32::MAX;
+pub const PROVIDER_BOOT: u128 = u128::MAX;
+
+impl ProcessKey {
+    pub fn provided(&self) -> bool {
+        self.boot == PROVIDER_BOOT
+    }
+}
+
 pub fn boot_id() -> u128 {
     static BOOT: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
     *BOOT.get_or_init(|| {
@@ -265,7 +274,7 @@ pub async fn poll_processes(
         tokio::select! {
             _ = tick.tick() => {
                 let published = views.borrow().clone();
-                for target in &published.targets {
+                for target in published.targets.iter().filter(|t| !t.key.provided()) {
                     if watched.insert(target.key) && let Some(pidfd) = open_watch(target.key) {
                         tokio::spawn(watch_death(target.key, pidfd, deaths_tx.clone()));
                     }
