@@ -28,24 +28,35 @@ fn clean(value: &Value) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+fn collect(
+    entries: &mut Vec<(PathBuf, Name)>,
+    map: &serde_json::Map<String, Value>,
+    short_key: &str,
+) {
+    for (key, value) in map.iter().take(MAX_ENTRIES.saturating_sub(entries.len())) {
+        let path = Path::new(key.trim_end_matches('/'));
+        if !path.is_absolute() {
+            continue;
+        }
+        let name = Name {
+            short: clean(&value[short_key]),
+            full: clean(&value["full"]),
+        };
+        if name != Name::default() {
+            entries.push((path.to_owned(), name));
+        }
+    }
+}
+
 impl Names {
     pub fn parse(bytes: &[u8]) -> Names {
         let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(bytes) else {
             return Names::default();
         };
         let mut entries = Vec::new();
-        for (key, value) in map.iter().take(MAX_ENTRIES) {
-            let path = Path::new(key.trim_end_matches('/'));
-            if !path.is_absolute() {
-                continue;
-            }
-            let name = Name {
-                short: clean(&value["short"]),
-                full: clean(&value["full"]),
-            };
-            if name != Name::default() {
-                entries.push((path.to_owned(), name));
-            }
+        collect(&mut entries, &map, "short");
+        if let Some(wrapped) = map.get("projects").and_then(Value::as_object) {
+            collect(&mut entries, wrapped, "canonical");
         }
         Names(entries)
     }
