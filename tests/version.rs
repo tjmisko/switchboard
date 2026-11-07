@@ -37,6 +37,8 @@ fn should_print_switchboard_version_and_exit_0_when_switchboard_gets_version() {
     let out = Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .arg("--version")
         .env("XDG_RUNTIME_DIR", &dir)
+        .env("HOME", &dir)
+        .env("XDG_CONFIG_HOME", &dir)
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -94,6 +96,8 @@ fn should_not_print_a_version_when_versions_is_the_first_argument() {
     let out = Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .arg("--versions")
         .env("XDG_RUNTIME_DIR", &dir)
+        .env("HOME", &dir)
+        .env("XDG_CONFIG_HOME", &dir)
         .env_remove("SWITCHBOARD_RUNTIME_DIR")
         .output()
         .unwrap();
