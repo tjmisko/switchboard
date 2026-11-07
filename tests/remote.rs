@@ -108,7 +108,7 @@ fn should_build_a_batch_mode_ssh_command_when_subscribing_to_a_host() {
     let args: Vec<String> = std.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
     assert!(args.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
     assert!(args.contains(&"-T".to_owned()));
-    assert_eq!(&args[args.len() - 4..], ["--", "alpha", "~/.local/bin/switchboard", "stream"]);
+    assert_eq!(&args[args.len() - 4..], ["--", "alpha", format!("~/.local/bin/{}", switchboard::config::NAME).as_str(), "stream"]);
 }
 
 fn remote_args(host: &str) -> Vec<String> {
@@ -158,7 +158,7 @@ fn should_keep_the_host_after_the_option_terminator_when_the_host_looks_like_an_
     let args: Vec<String> = command.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
     let dashes = args.iter().position(|a| a == "--").unwrap();
     assert_eq!(args[dashes + 1], "-oProxyCommand=x");
-    assert_eq!(&args[args.len() - 2..], ["~/.local/bin/switchboard", "stream"]);
+    assert_eq!(&args[args.len() - 2..], [format!("~/.local/bin/{}", switchboard::config::NAME).as_str(), "stream"]);
 }
 
 fn hub() -> (mpsc::Sender<Msg>, watch::Receiver<Arc<switchboard::federation::RemoteView>>) {

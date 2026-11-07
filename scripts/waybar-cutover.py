@@ -166,7 +166,7 @@ def prepare(output):
             text = text.replace('"$HOME/.local/bin/switchboard-ctl" bottombar ' + command, shlex.quote(str(BIN)) + " waybar refresh")
         stage(helper, text)
     units = LINUX / "systemd/user"
-    stage(units / "switchboard.service", f"[Unit]\nDescription=switchboard agent store and dashboard\nPartOf=graphical-session.target\n\n[Service]\nExecStart={BIN}\nEnvironment=XDG_RUNTIME_DIR=%t\nRestart=on-failure\nRestartSec=2\nUMask=0077\n\n[Install]\nWantedBy=graphical-session.target\n")
+    stage(units / "switchboard.service", f"[Unit]\nDescription=switchboard agent store and dashboard\n\n[Service]\nExecStart={BIN}\nEnvironment=XDG_RUNTIME_DIR=%t\nRestart=on-failure\nRestartSec=2\nUMask=0077\n\n[Install]\nWantedBy=default.target\n")
     stage(units / "switchboard-waybar.service", f"[Unit]\nDescription=switchboard live Waybar publisher\nPartOf=graphical-session.target\nWants=switchboard.service\nAfter=switchboard.service\n\n[Service]\nExecStart={BIN} waybar serve\nEnvironment=XDG_RUNTIME_DIR=%t\nRestart=on-failure\nRestartSec=2\nUMask=0077\n\n[Install]\nWantedBy=graphical-session.target\n")
     plan = {"files": files, "links": []}
     user_units = Path.home() / ".config/systemd/user"
