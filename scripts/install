@@ -81,7 +81,7 @@ templates=(daemon.service waybar.service)
 vre='^[0-9]+\.[0-9]+\.[0-9]+\+[0-9A-Za-z.-]+$'
 stage=
 
-cleanup() { [[ -z $stage ]] || rm -rf -- "$stage"; }
+cleanup() { [[ -z $stage ]] || rm -r -- "$stage"; }
 trap cleanup EXIT
 
 current_version() {
@@ -239,7 +239,10 @@ if ((dry)); then
 fi
 
 lock
-rm -rf -- "$root"/releases/.stage.*
+for abandoned in "$root"/releases/.stage.*; do
+    [[ -d $abandoned ]] || continue
+    rm -r -- "$abandoned"
+done
 
 rel=$root/releases/$ver
 if [[ ! -d $rel ]]; then
