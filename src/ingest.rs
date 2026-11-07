@@ -24,6 +24,7 @@ pub async fn run(
     rescan: Arc<tokio::sync::Notify>,
     history: std::sync::mpsc::Sender<Record>,
     flushed: Flushed,
+    customs: &'static [crate::harness::Custom],
 ) -> io::Result<()> {
     let mut persisted = true;
     let mut reconciliation = Vec::new();
@@ -74,7 +75,7 @@ pub async fn run(
             let found = tokio::task::spawn_blocking(move || {
                 unknown
                     .into_iter()
-                    .filter_map(|key| process::snapshot(key).map(|p| (key, p)))
+                    .filter_map(|key| process::snapshot(key, customs).map(|p| (key, p)))
                     .collect::<std::collections::HashMap<_, _>>()
             })
             .await

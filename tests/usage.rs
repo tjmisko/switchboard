@@ -136,6 +136,7 @@ async fn should_not_grow_the_log_or_the_board_when_usage_events_arrive() {
         Default::default(),
         history,
         Default::default(),
+        Default::default(),
     ));
     for i in 0..3 {
         events

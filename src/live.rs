@@ -21,7 +21,7 @@ pub struct Target {
 
 impl Target {
     pub fn navigable(&self) -> bool {
-        !matches!(self.harness, crate::harness::Harness::External(_))
+        self.tty != 0
     }
 }
 

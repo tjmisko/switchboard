@@ -1,4 +1,5 @@
 use crate::Harness;
+use crate::harness::Custom;
 use crate::events::{Event, EventKind};
 use procfs::process::ProcState;
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
@@ -70,7 +71,7 @@ pub fn key_for_pid(pid: i32) -> Option<ProcessKey> {
     })
 }
 
-pub fn snapshot(key: ProcessKey) -> Option<Process> {
+pub fn snapshot(key: ProcessKey, customs: &[Custom]) -> Option<Process> {
     if key.boot != boot_id() {
         return None;
     }
@@ -89,7 +90,7 @@ pub fn snapshot(key: ProcessKey) -> Option<Process> {
         boot: key.boot,
         ppid: stat.ppid,
         tty: stat.tty_nr,
-        harness: Harness::from_str(&stat.comm).ok()?,
+        harness: Harness::from_comm(&stat.comm, customs)?.0,
         cwd: p.cwd().ok(),
         state,
     })
@@ -183,13 +184,13 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
 /// Per-process races can be caused by a process exiting
 /// between the directory listing and the stat read. If
 /// the race condition is encountered, the processes is skipped.
-pub fn scan_harnesses() -> Option<Vec<Process>> {
+pub fn scan_harnesses(customs: &[Custom]) -> Option<Vec<Process>> {
     let all = procfs::process::all_processes().ok()?;
     let mut out = Vec::new();
     for entry in all {
         let Ok(process) = entry else { continue };
         let Ok(stat) = process.stat() else { continue };
-        let Ok(harness) = Harness::from_str(&stat.comm) else {
+        let Some((harness, custom)) = Harness::from_comm(&stat.comm, customs) else {
             continue;
         };
         let Ok(state) = stat.state() else { continue };
@@ -202,7 +203,10 @@ pub fn scan_harnesses() -> Option<Vec<Process>> {
         if process
             .cmdline()
             .ok()
-            .is_some_and(|args| !interactive(harness, &args))
+            .is_some_and(|args| match custom {
+                Some(custom) => !custom.interactive(&args),
+                None => !interactive(harness, &args),
+            })
         {
             continue;
         }
@@ -291,6 +295,7 @@ pub async fn poll_processes(
     tx: mpsc::Sender<Event>,
     restored: Vec<(ProcessKey, bool)>,
     views: tokio::sync::watch::Receiver<std::sync::Arc<crate::live::LiveView>>,
+    customs: &'static [Custom],
 ) {
     let (deaths_tx, mut deaths_rx) = mpsc::channel::<ProcessKey>(64);
     let mut watched: HashSet<ProcessKey> = restored.iter().map(|(key, _)| *key).collect();
@@ -321,7 +326,7 @@ pub async fn poll_processes(
                     stopped.remove(&key);
                     if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() { return; }
                 }
-                let Ok(Some(processes)) = tokio::task::spawn_blocking(scan_harnesses).await else { continue };
+                let Ok(Some(processes)) = tokio::task::spawn_blocking(move || scan_harnesses(customs)).await else { continue };
                 for p in &processes {
                     let key = p.process_key();
                     if watched.contains(&key) {

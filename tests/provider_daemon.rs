@@ -3,6 +3,8 @@ use switchboard::{
     events::EventKind,
     wire,
 };
+mod common;
+use common::{Pty, Tool, within};
 use serde_json::{Value, json};
 use std::{
     os::unix::fs::PermissionsExt,
@@ -29,6 +31,7 @@ fn env(root: &Path) -> Vec<(&'static str, PathBuf)> {
         ("SWITCHBOARD_CODEX_INDEX", root.join("codex.jsonl")),
         ("SWITCHBOARD_CODEX", "/bin/false".into()),
         ("SWITCHBOARD_HOSTS", root.join("hosts")),
+        ("SWITCHBOARD_PROVIDERS", root.join("providers")),
         ("HOME", root.into()),
         ("XDG_CONFIG_HOME", root.into()),
     ]
@@ -41,16 +44,23 @@ struct Daemon {
 
 impl Daemon {
     fn start(name: &str) -> Self {
+        Self::start_with(name, None)
+    }
+
+    fn start_with(name: &str, providers: Option<&str>) -> Self {
         let root = temp(name);
         for dir in ["run", "state", "projects", "sessions"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
+        if let Some(text) = providers {
+            std::fs::write(root.join("providers"), text).unwrap();
+        }
         let child = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .envs(env(&root))
-            .env_remove("SWITCHBOARD_PROJECTS")
-            .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+            .stderr(std::fs::File::create(root.join("stderr")).unwrap())
             .spawn()
             .unwrap();
         let daemon = Self { child, root };
@@ -73,9 +83,9 @@ impl Daemon {
     fn command(&self, word: &str) -> Option<Value> {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
             .arg(word)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .envs(env(&self.root))
-            .env_remove("SWITCHBOARD_PROJECTS")
-            .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
             .output()
             .ok()?;
         if !output.status.success() {
@@ -91,6 +101,18 @@ impl Daemon {
             .into_iter()
             .filter(|t| t["navigable"] == false)
             .collect()
+    }
+
+    fn row(&self, pid: i32) -> Option<Value> {
+        self.command("list")?["targets"]
+            .as_array()?
+            .iter()
+            .find(|t| t["pid"] == pid)
+            .cloned()
+    }
+
+    fn stderr(&self) -> String {
+        std::fs::read_to_string(self.root.join("stderr")).unwrap_or_default()
     }
 
     fn metric(&self, name: &str) -> u64 {
@@ -268,5 +290,75 @@ fn should_exit_nonzero_when_scripts_provider_send_has_no_socket_or_bad_arguments
     };
     assert!(!run(&["aider", "x", "RunStart"]));
     assert!(!run(&["aider"]));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+const THREE: Duration = Duration::from_secs(3);
+
+fn providers_for(tool: &Tool) -> String {
+    format!("pbtool {}\n", tool.comm)
+}
+
+#[test]
+fn should_show_a_custom_provider_row_when_a_configured_comm_runs_on_a_pty() {
+    let tool = Tool::sleep();
+    let daemon = Daemon::start_with("custom-row", Some(&providers_for(&tool)));
+    let pty = Pty::spawn(&tool, &["300"], &[]);
+    within(THREE, || daemon.row(pty.pid).is_some());
+    let row = daemon.row(pty.pid).unwrap();
+    assert_eq!(row["agent"], "pbtool");
+    assert_eq!(row["navigable"], true);
+    assert_ne!(row["tty"], 0);
+}
+
+#[test]
+fn should_end_the_custom_row_when_the_custom_process_is_killed() {
+    let tool = Tool::sleep();
+    let daemon = Daemon::start_with("custom-death", Some(&providers_for(&tool)));
+    let mut pty = Pty::spawn(&tool, &["300"], &[]);
+    within(THREE, || daemon.row(pty.pid).is_some());
+    pty.finish();
+    within(THREE, || daemon.row(pty.pid).is_none());
+}
+
+#[test]
+fn should_mark_the_custom_row_suspended_when_stopped_and_clear_it_when_continued() {
+    let tool = Tool::sleep();
+    let daemon = Daemon::start_with("custom-stop", Some(&providers_for(&tool)));
+    let pty = Pty::spawn(&tool, &["300"], &[]);
+    within(THREE, || daemon.row(pty.pid).is_some());
+    pty.signal(rustix::process::Signal::STOP);
+    within(THREE, || daemon.row(pty.pid).is_some_and(|r| r["suspended"] == true));
+    pty.signal(rustix::process::Signal::CONT);
+    within(THREE, || daemon.row(pty.pid).is_some_and(|r| r["suspended"] == false));
+}
+
+#[test]
+fn should_start_and_log_each_skipped_line_when_the_providers_file_has_bad_lines() {
+    let tool = Tool::sleep();
+    let text = format!("BAD line here\n{}Claude x\n", providers_for(&tool));
+    let daemon = Daemon::start_with("custom-bad", Some(&text));
+    let log = daemon.stderr();
+    assert!(log.contains("providers line 1 skipped: bad name"), "{log}");
+    assert!(log.contains("providers line 3 skipped: bad name"), "{log}");
+    assert!(!log.contains("line 2"), "{log}");
+    let pty = Pty::spawn(&tool, &["300"], &[]);
+    within(THREE, || daemon.row(pty.pid).is_some());
+}
+
+#[test]
+fn should_refuse_to_start_naming_the_file_when_the_providers_file_is_not_utf8() {
+    let root = temp("custom-utf8");
+    std::fs::write(root.join("providers"), [0xff, 0xfe, b'\n']).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .envs(env(&root))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("providers"), "{stderr}");
+    assert!(!root.join("run/providers.sock").exists());
     let _ = std::fs::remove_dir_all(root);
 }

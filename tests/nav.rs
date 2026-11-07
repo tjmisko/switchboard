@@ -568,3 +568,42 @@ fn should_mark_provider_rows_not_navigable_when_listing_live_json() {
     assert_eq!((rows[0]["agent"].as_str(), rows[0]["navigable"].as_bool()), (Some("claude"), Some(true)));
     assert_eq!((rows[1]["agent"].as_str(), rows[1]["navigable"].as_bool()), (Some("aider"), Some(false)));
 }
+
+fn custom_target(pid: i32, status: u8) -> switchboard::live::Target {
+    switchboard::live::Target {
+        harness: switchboard::Harness::from_name("aider").unwrap(),
+        title: "aider".into(),
+        ..target(pid, status)
+    }
+}
+
+#[test]
+fn should_visit_custom_rows_with_a_tty_and_skip_those_without_when_cycling() {
+    let view = switchboard::live::LiveView {
+        targets: vec![target(1, 2), custom_target(2, 3), target(3, 2), provider_target(4, 3)],
+        ..Default::default()
+    };
+    let key = |pid| switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 };
+    assert_eq!(switchboard::nav::choose(&view, Some(key(1)), "next"), Some(key(2)));
+    assert_eq!(switchboard::nav::choose(&view, Some(key(2)), "next"), Some(key(3)));
+    assert_eq!(switchboard::nav::choose(&view, Some(key(3)), "next"), Some(key(1)));
+    assert_eq!(switchboard::nav::choose(&view, Some(key(1)), "prev"), Some(key(3)));
+    assert_eq!(switchboard::nav::choose(&view, Some(key(1)), "attention"), Some(key(2)));
+    for command in ["next", "prev", "cycle", "attention"] {
+        for from in [None, Some(1), Some(2), Some(3), Some(4)] {
+            let got = switchboard::nav::choose(&view, from.map(key), command);
+            assert_ne!(got, Some(key(4)), "{command} {from:?}");
+        }
+    }
+}
+
+#[test]
+fn should_list_a_custom_row_with_a_tty_as_navigable_when_listing_live_json() {
+    let view = switchboard::live::LiveView {
+        targets: vec![custom_target(2, 3)],
+        ..Default::default()
+    };
+    let json = view.json();
+    let row = &json["targets"][0];
+    assert_eq!((row["agent"].as_str(), row["navigable"].as_bool()), (Some("aider"), Some(true)));
+}

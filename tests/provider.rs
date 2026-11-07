@@ -273,6 +273,7 @@ impl Rig {
             Default::default(),
             history,
             Default::default(),
+            Default::default(),
         ));
         Rig {
             events,
@@ -799,7 +800,7 @@ async fn should_end_a_bound_row_when_its_process_dies() {
     p.process = Some(bound);
     rig.events.send(Event { at: parsed.at, kind: EventKind::Provided(p) }).await.unwrap();
     assert_eq!(rig.rows().await.len(), 1);
-    tokio::spawn(process::poll_processes(rig.events.clone(), Vec::new(), rig.live.clone()));
+    tokio::spawn(process::poll_processes(rig.events.clone(), Vec::new(), rig.live.clone(), &[]));
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(rig.rows().await.len(), 1);
     child.kill().unwrap();
@@ -812,4 +813,22 @@ async fn should_end_a_bound_row_when_its_process_dies() {
     .unwrap();
     child.wait().unwrap();
     assert!(rig.rows().await.is_empty());
+}
+
+fn discovered(pid: i32, source: &str) -> Process {
+    Process { tty: 40 + pid, ..bound(pid, source) }
+}
+
+#[tokio::test]
+async fn should_leave_a_discovered_custom_row_alive_when_stale_runs_ten_minutes_later() {
+    let mut rig = Rig::new(Switchboard::new());
+    rig.events
+        .send(Event { at: rig.now, kind: EventKind::ProcessDetect(discovered(556, "aider")) })
+        .await
+        .unwrap();
+    rig.tick(600_000).await;
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].key.pid, 556);
+    assert!(rows[0].navigable());
 }

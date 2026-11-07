@@ -160,3 +160,72 @@ fn should_accept_configured_and_built_in_names_and_reject_others() {
     assert!(Harness::configured("aider", &[]).is_none());
     assert!(Source::parse("aider").is_some());
 }
+
+mod common;
+use common::{Pty, Tool};
+
+fn customs_for(tool: &Tool, words: &str) -> Vec<Custom> {
+    let (customs, skipped) = parse_customs(&format!("pbtool {} {words}\n", tool.comm));
+    assert!(skipped.is_empty());
+    customs
+}
+
+fn found(customs: &[Custom], pid: i32) -> Option<switchboard::Process> {
+    switchboard::process::scan_harnesses(customs)
+        .unwrap()
+        .into_iter()
+        .find(|p| p.pid == pid)
+}
+
+#[test]
+fn should_adopt_a_custom_process_with_its_name_and_tty_when_it_runs_on_a_pty() {
+    let tool = Tool::sleep();
+    let customs = customs_for(&tool, "");
+    let pty = Pty::spawn(&tool, &["300"], &[]);
+    let process = found(&customs, pty.pid).expect("adopted");
+    assert_eq!(process.harness.name(), "pbtool");
+    assert_ne!(process.tty, 0);
+}
+
+#[test]
+fn should_not_adopt_a_custom_process_when_it_has_no_controlling_tty() {
+    let tool = Tool::sleep();
+    let customs = customs_for(&tool, "");
+    let mut child = tool.setsid(&["300"]);
+    let pid = child.id() as i32;
+    let adopted = found(&customs, pid);
+    let snap = switchboard::process::key_for_pid(pid).and_then(|k| switchboard::process::snapshot(k, &customs));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(adopted.is_none());
+    assert!(snap.is_none());
+}
+
+#[test]
+fn should_not_adopt_a_custom_process_when_its_argv_holds_a_listed_word() {
+    let tool = Tool::sh();
+    let customs = customs_for(&tool, "--message");
+    let pty = Pty::spawn(&tool, &["-c", "read x", "--message"], &[]);
+    assert!(found(&customs, pty.pid).is_none());
+    let plain = customs_for(&tool, "");
+    assert!(found(&plain, pty.pid).is_some());
+}
+
+#[test]
+fn should_not_adopt_anything_new_when_customs_are_empty() {
+    let tool = Tool::sleep();
+    let pty = Pty::spawn(&tool, &["300"], &[]);
+    assert!(found(&[], pty.pid).is_none());
+}
+
+#[test]
+fn should_snapshot_a_custom_key_on_a_pty_and_refuse_it_without_customs() {
+    let tool = Tool::sleep();
+    let customs = customs_for(&tool, "");
+    let pty = Pty::spawn(&tool, &["300"], &[]);
+    let key = switchboard::process::key_for_pid(pty.pid).unwrap();
+    let process = switchboard::process::snapshot(key, &customs).unwrap();
+    assert_eq!(process.harness.name(), "pbtool");
+    assert_ne!(process.tty, 0);
+    assert!(switchboard::process::snapshot(key, &[]).is_none());
+}

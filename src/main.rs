@@ -47,6 +47,11 @@ async fn main() -> ExitCode {
 }
 
 async fn daemon() -> io::Result<()> {
+    let (customs, skipped) = switchboard::harness::load_customs()?;
+    for (line, reason) in skipped {
+        eprintln!("switchboard: providers line {line} skipped: {reason}");
+    }
+    let customs: &'static [switchboard::harness::Custom] = Box::leak(customs.into_boxed_slice());
     let _runtime_lock = claim(&config::runtime_dir())?;
     let _state_lock = claim(&config::state_dir())?;
     let hooks = bind_datagram(&config::hooks_socket())?;
@@ -71,7 +76,7 @@ async fn daemon() -> io::Result<()> {
     let rescan = Arc::new(Notify::new());
 
     let (link, remotes) = switchboard::remote::start(federation::load_hosts()?);
-    let mut sources = spawn_sources(hooks, providers, &board, &events, &live, &rescan);
+    let mut sources = spawn_sources(hooks, providers, &board, &events, &live, &rescan, customs);
     sources.extend(remotes);
     let mut worker = tokio::spawn(ingest::run(
         board,
@@ -81,6 +86,7 @@ async fn daemon() -> io::Result<()> {
         rescan,
         history,
         flushed,
+        customs,
     ));
     spawn_readers(commands, &live, queries, &events, link).await?;
 
@@ -155,6 +161,7 @@ fn spawn_sources(
     events: &mpsc::Sender<Event>,
     live: &watch::Receiver<Arc<LiveView>>,
     rescan: &Arc<Notify>,
+    customs: &'static [switchboard::harness::Custom],
 ) -> Vec<AbortHandle> {
     let restored = board
         .agents()
@@ -169,6 +176,7 @@ fn spawn_sources(
             events.clone(),
             restored,
             live.clone(),
+            customs,
         ))
         .abort_handle(),
         tokio::spawn(wm::poll_window_manager(events.clone())).abort_handle(),

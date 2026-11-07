@@ -187,7 +187,7 @@ fn root(harness: Harness) -> Option<ProcessKey> {
 }
 
 fn root_by_cwd(harness: Harness, cwd: &std::path::Path) -> Option<ProcessKey> {
-    let mut matches = process::scan_harnesses()?
+    let mut matches = process::scan_harnesses(&[])?
         .into_iter()
         .filter(|p| p.harness == harness && p.cwd.as_deref() == Some(cwd));
     let only = matches.next()?;
