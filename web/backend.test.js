@@ -171,3 +171,48 @@ test("should intersect and subtract spans when inputs overlap, touch, nest, are 
   assert.deepEqual(subtract([[0, 1]], []), [[0, 1]]);
   assert.deepEqual(subtract([[8, 12], [0, 4]], [[3, 9]]), [[0, 3], [9, 12]]);
 });
+
+function suspendedFixture(segments, before) {
+  const raw = fixture();
+  raw.lanes[0].segments = segments;
+  raw.lanes[0].children = [];
+  if (before !== undefined) raw.lanes[0].before = before;
+  return raw;
+}
+const adaptedIntervals = (raw) => adaptSwitchboardTimeline(raw, raw.t0 + 10000).lanes[0].intervals;
+
+test("should set underlying to the previous status when a suspended segment follows working", () => {
+  const intervals = adaptedIntervals(suspendedFixture([[1000, 1], [1000, 5], [null, 2]]));
+  assert.equal(intervals[1].underlying, "working");
+  assert.equal("underlying" in intervals[0], false);
+  assert.equal("underlying" in intervals[2], false);
+});
+
+test("should take underlying from before when the lane opens suspended", () => {
+  const intervals = adaptedIntervals(suspendedFixture([[1000, 5], [null, 1]], 3));
+  assert.equal(intervals[0].underlying, "permission");
+});
+
+test("should leave underlying unset when a suspended segment follows unknown or opens the lane", () => {
+  assert.equal("underlying" in adaptedIntervals(suspendedFixture([[1000, 0], [1000, 5]]))[1], false);
+  assert.equal("underlying" in adaptedIntervals(suspendedFixture([[1000, 5]]))[0], false);
+});
+
+test("should ignore before when it is not a known non-suspended status", () => {
+  for (const before of ["x", 99, 5, null, -1, "length", 1.5]) {
+    const intervals = adaptedIntervals(suspendedFixture([[1000, 5], [null, 1]], before));
+    assert.equal("underlying" in intervals[0], false, String(before));
+  }
+});
+
+test("should not count a suspended-over-working stretch as work", () => {
+  const data = adaptSwitchboardTimeline(suspendedFixture([[1000, 1], [1000, 5]]), suspendedFixture([]).t0 + 2000);
+  assert.equal(data.summary.by_status.working, 1000 * 1e6);
+  assert.equal(data.summary.by_status.suspended, 1000 * 1e6);
+  assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 1000);
+});
+
+test("should give the open suspended tail an underlying status when the lane is live", () => {
+  const intervals = adaptedIntervals(suspendedFixture([[1000, 2], [null, 5]]));
+  assert.equal(intervals[1].underlying, "idle");
+});

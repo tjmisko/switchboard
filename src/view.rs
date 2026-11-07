@@ -447,6 +447,11 @@ fn build(
             };
             let start = runs[0].start.max(window.start);
             let end = runs.last().unwrap().end.map(|end| end.min(window.end));
+            let before = (runs[0].status == 5)
+                .then(|| spans.settled.iter().chain(&spans.hot).rfind(|run| run.end == Some(runs[0].start)))
+                .flatten()
+                .map(|run| run.status)
+                .filter(|status| *status != 0 && *status != 5);
             let mut segments = Vec::new();
             for run in runs {
                 let a = run.start.max(window.start);
@@ -594,10 +599,14 @@ fn build(
                 .into_iter()
                 .map(|(offset, length, _)| json!([offset, length]))
                 .collect();
-            lanes.push(json!({"id": id, "pid": agent.process.pid, "starttime": agent.process.starttime,
+            let mut lane = json!({"id": id, "pid": agent.process.pid, "starttime": agent.process.starttime,
                 "agent": agent.process.harness.process_name(), "source": "local", "project": agent.project,
                 "start": start - window.start, "end": end.map(|end| end - window.start),
-                "segments": segments, "children": children, "focus": focus, "suspect": false }));
+                "segments": segments, "children": children, "focus": focus, "suspect": false });
+            if let Some(status) = before {
+                lane["before"] = json!(status);
+            }
+            lanes.push(lane);
         }
     }
     attention.sort_unstable();
