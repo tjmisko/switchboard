@@ -39,27 +39,11 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
-fn config_home() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        })
-}
-
 pub fn mode() -> io::Result<String> {
     let path = config::state_dir().join("display-mode");
-    let old = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state")
-        })
-        .join("switchboard/display-mode");
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            std::fs::read_to_string(old).unwrap_or_else(|_| "chips".into())
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => "chips".into(),
         Err(error) => return Err(error),
     };
     if matches!(text.trim(), "chips" | "circles") {
@@ -96,7 +80,7 @@ pub fn set_mode(requested: &str) -> io::Result<String> {
 }
 
 pub fn projects() -> Value {
-    std::fs::read(config_home().join("switchboard/projects.json"))
+    std::fs::read(crate::names::path())
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or(Value::Null)
@@ -456,10 +440,15 @@ pub async fn run() -> io::Result<()> {
     let owner = process::key_for_pid(std::process::id() as i32)
         .ok_or_else(|| io::Error::other("publisher identity"))?;
     let notify = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC)?;
+    let names_dir = crate::names::path()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let _ = std::fs::create_dir_all(&names_dir);
     for path in [
         &dir,
         &state,
-        &config_home().join("switchboard"),
+        &names_dir,
         &PathBuf::from("/tmp/hypr-float-center"),
     ] {
         if path.is_dir() {
@@ -481,7 +470,7 @@ pub async fn run() -> io::Result<()> {
     let mut daemon: Option<AsyncFd<OwnedFd>> = None;
     let mut daemon_key = None;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let combined = config_home()
+    let combined = config::config_home()
         .join("waybar/.switchboard-combined-v1")
         .exists();
     let no_launch = std::env::var_os("SWITCHBOARD_WAYBAR_NO_LAUNCH").is_some();
@@ -540,7 +529,7 @@ pub async fn run() -> io::Result<()> {
             if wants_bottom && child.is_none() {
                 let config = std::env::var_os("SWITCHBOARD_WAYBAR_CONFIG")
                     .map(PathBuf::from)
-                    .unwrap_or_else(|| config_home().join("waybar/claude.switchboard.jsonc"));
+                    .unwrap_or_else(|| config::config_home().join("waybar/claude.switchboard.jsonc"));
                 let mut cmd = tokio::process::Command::new("waybar");
                 cmd.args(["-c"]).arg(config).kill_on_drop(true);
                 child = Some(cmd.spawn()?);

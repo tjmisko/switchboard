@@ -27,6 +27,7 @@ const HISTORY_DRAIN: Duration = Duration::from_secs(2);
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    config::adopt_legacy();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--version") {
         println!("{} {}", env!("CARGO_BIN_NAME"), switchboard::VERSION);

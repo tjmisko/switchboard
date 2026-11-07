@@ -181,7 +181,13 @@ async fn should_carry_snapshots_end_to_end_when_a_child_runs_switchboard_stream(
         "targets": [{"pid": 42, "starttime": 100, "boot": BOOT, "title": "t", "project": "p", "status": 2, "observed_at": 1}]});
     std::fs::write(dir.join("live.json"), view.to_string()).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_switchboard"));
-    command.arg("stream").env("SWITCHBOARD_RUNTIME_DIR", &dir);
+    command
+        .arg("stream")
+        .env("SWITCHBOARD_RUNTIME_DIR", &dir)
+        .env("HOME", &dir)
+        .env("XDG_CONFIG_HOME", &dir)
+        .env_remove("SWITCHBOARD_PROJECTS")
+        .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS");
     let (tx, mut rx) = mpsc::channel(4);
     let task = tokio::spawn(async move { remote::session("alpha", command, &tx).await });
     let message = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
@@ -203,6 +209,10 @@ fn should_exit_with_an_error_when_the_daemon_is_not_running() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .arg("stream")
         .env("SWITCHBOARD_RUNTIME_DIR", &dir)
+        .env("HOME", &dir)
+        .env("XDG_CONFIG_HOME", &dir)
+        .env_remove("SWITCHBOARD_PROJECTS")
+        .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
         .output()
         .unwrap();
     assert!(!output.status.success());

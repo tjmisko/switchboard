@@ -768,6 +768,8 @@ impl Daemon {
         }
         let child = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
             .envs(env(root))
+            .env_remove("SWITCHBOARD_PROJECTS")
+            .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
@@ -779,6 +781,8 @@ impl Daemon {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
             .arg("list")
             .envs(env(&self.root))
+            .env_remove("SWITCHBOARD_PROJECTS")
+            .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
             .output()
             .ok()?;
         if !output.status.success() {
@@ -817,6 +821,8 @@ fn env(root: &Path) -> Vec<(&'static str, PathBuf)> {
         ("SWITCHBOARD_CODEX_INDEX", root.join("codex.jsonl")),
         ("SWITCHBOARD_CODEX", "/bin/false".into()),
         ("SWITCHBOARD_HOSTS", root.join("hosts")),
+        ("HOME", root.into()),
+        ("XDG_CONFIG_HOME", root.into()),
     ]
 }
 
