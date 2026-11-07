@@ -114,6 +114,7 @@ smoke() {
         out=$("$dir/$b" --version </dev/null) || die "$b --version failed"
         [[ $out == "$b $ver" ]] || die "$b reports '$out', expected '$b $ver'"
     done
+    [[ -f $dir/switchboard.lua && -f $dir/switchboard.ts ]] || die "missing integration files in $dir"
     [[ -f $dir/$module ]] || return 0
     python3 - "$dir/$module" "$ver" <<'PY' || die "module check failed for $dir/$module"
 import ctypes, sys

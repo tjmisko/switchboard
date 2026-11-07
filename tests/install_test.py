@@ -224,13 +224,23 @@ done
         self.assertEqual(self.current(), "releases/0.1.0+aaa")
         self.assertEqual([p.name for p in (self.root / "releases").iterdir()], ["0.1.0+aaa"])
 
-    def test_should_leave_a_reused_release_untouched_when_the_same_version_installs_again(self):
+    def test_should_refuse_and_leave_a_reused_release_untouched_when_it_lacks_integration_files(self):
         self.put("aaa")
         gone = self.root / "releases/0.1.0+aaa/switchboard.lua"
         gone.unlink()
-        out = self.put("aaa")
-        self.assertIn("already current", out.stdout)
+        result = self.install("--from", str(self.source(self.full("aaa"))), "--revision", "aaa", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing integration files", result.stderr)
         self.assertFalse(gone.exists())
+
+    def test_should_refuse_rollback_and_keep_current_when_the_previous_release_lacks_integration_files(self):
+        self.put("aaa")
+        self.put("bbb")
+        (self.root / "releases/0.1.0+aaa/switchboard.ts").unlink()
+        result = self.install("--rollback", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing integration files", result.stderr)
+        self.assertEqual(self.current(), "releases/0.1.0+bbb")
 
     def test_should_leave_current_unchanged_and_no_stage_when_a_binary_reports_the_wrong_version(self):
         self.put("aaa")
