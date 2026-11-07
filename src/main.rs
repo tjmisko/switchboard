@@ -47,9 +47,15 @@ async fn main() -> ExitCode {
 }
 
 async fn daemon() -> io::Result<()> {
+    let (customs, skipped) = switchboard::harness::load_customs()?;
+    for (line, reason) in skipped {
+        eprintln!("switchboard: providers line {line} skipped: {reason}");
+    }
+    let customs: &'static [switchboard::harness::Custom] = Box::leak(customs.into_boxed_slice());
     let _runtime_lock = claim(&config::runtime_dir())?;
     let _state_lock = claim(&config::state_dir())?;
     let hooks = bind_datagram(&config::hooks_socket())?;
+    let providers = bind_datagram(&config::providers_socket())?;
     let commands = bind_listener(&config::commands_socket())?;
     let flushed = switchboard::history::Flushed::default();
     let (history, journal, writer) =
@@ -70,7 +76,7 @@ async fn daemon() -> io::Result<()> {
     let rescan = Arc::new(Notify::new());
 
     let (link, remotes) = switchboard::remote::start(federation::load_hosts()?);
-    let mut sources = spawn_sources(hooks, &board, &events, &live, &rescan);
+    let mut sources = spawn_sources(hooks, providers, &board, &events, &live, &rescan, customs);
     sources.extend(remotes);
     let mut worker = tokio::spawn(ingest::run(
         board,
@@ -80,6 +86,7 @@ async fn daemon() -> io::Result<()> {
         rescan,
         history,
         flushed,
+        customs,
     ));
     spawn_readers(commands, &live, queries, &events, link).await?;
 
@@ -149,23 +156,27 @@ fn remove_stale(path: &Path) -> io::Result<()> {
 
 fn spawn_sources(
     hooks: UnixDatagram,
+    providers: UnixDatagram,
     board: &Switchboard,
     events: &mpsc::Sender<Event>,
     live: &watch::Receiver<Arc<LiveView>>,
     rescan: &Arc<Notify>,
+    customs: &'static [switchboard::harness::Custom],
 ) -> Vec<AbortHandle> {
     let restored = board
         .agents()
-        .filter(|a| a.ended_at.is_none())
+        .filter(|a| a.ended_at.is_none() && !a.process.process_key().provided())
         .map(|a| (a.process.process_key(), a.spans.is_suspended()))
         .collect();
     let (backfills, requests) = mpsc::unbounded_channel();
     vec![
         tokio::spawn(collector::run(hooks, events.clone())).abort_handle(),
+        tokio::spawn(switchboard::provider::listen(providers, events.clone(), customs)).abort_handle(),
         tokio::spawn(process::poll_processes(
             events.clone(),
             restored,
             live.clone(),
+            customs,
         ))
         .abort_handle(),
         tokio::spawn(wm::poll_window_manager(events.clone())).abort_handle(),

@@ -141,3 +141,82 @@ fn should_reject_a_process_suspend_record_when_it_is_truncated_before_the_flag()
     let bytes = wire::encode(&suspend_event(true)).unwrap();
     assert!(wire::decode(&bytes[..bytes.len() - 1]).is_err());
 }
+
+fn external_detect(source: &str) -> Event {
+    Event {
+        at: 9,
+        kind: EventKind::ProcessDetect(Process {
+            pid: 42,
+            ppid: 0,
+            tty: 0,
+            harness: Harness::from_name(source).unwrap(),
+            cwd: None,
+            state: procfs::process::ProcState::Sleeping,
+            starttime: 100,
+            boot: 1,
+        }),
+    }
+}
+
+#[test]
+fn should_roundtrip_process_detect_when_harness_is_external() {
+    let event = external_detect("aider");
+    let bytes = wire::encode(&event).unwrap();
+    let decoded = wire::decode(&bytes).unwrap();
+    assert_eq!(format!("{event:?}"), format!("{decoded:?}"));
+    let EventKind::ProcessDetect(p) = decoded.kind else {
+        panic!("not a detect");
+    };
+    assert_eq!(p.harness.name(), "aider");
+}
+
+#[test]
+fn should_reject_process_detect_when_external_source_tag_is_missing() {
+    let mut bytes = wire::encode(&external_detect("aider")).unwrap();
+    bytes.truncate(bytes.len() - 3 - "aider".len());
+    assert!(wire::decode(&bytes).is_err());
+}
+
+#[test]
+fn should_reject_process_detect_when_external_source_is_invalid() {
+    let good = wire::encode(&external_detect("aider")).unwrap();
+    for bad in [&b"AIDER"[..], b"claude", b"ai der", b"", &[0xff; 5]] {
+        let mut bytes = good[..good.len() - 5].to_vec();
+        bytes.extend((bad.len() as u16).to_le_bytes());
+        bytes.extend(bad);
+        let at = good.len() - 5 - 3;
+        assert_eq!(bytes[at], 2);
+        assert!(wire::decode(&bytes).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn should_reject_process_detect_when_harness_byte_is_unknown() {
+    let mut bytes = wire::encode(&external_detect("aider")).unwrap();
+    let at = 1 + 1 + 8 + 4 + 8 + 16 + 4 + 4;
+    assert_eq!(bytes[at], 3);
+    bytes[at] = 4;
+    assert!(wire::decode(&bytes).is_err());
+}
+
+#[test]
+fn should_decode_old_rows_when_harness_is_a_builtin_without_a_source_tag() {
+    let event = Event {
+        at: 9,
+        kind: EventKind::ProcessDetect(Process {
+            pid: 42,
+            ppid: 0,
+            tty: 5,
+            harness: Harness::Pi,
+            cwd: None,
+            state: procfs::process::ProcState::Sleeping,
+            starttime: 100,
+            boot: 1,
+        }),
+    };
+    let bytes = wire::encode(&event).unwrap();
+    let EventKind::ProcessDetect(p) = wire::decode(&bytes).unwrap().kind else {
+        panic!("not a detect");
+    };
+    assert_eq!(p.harness, Harness::Pi);
+}

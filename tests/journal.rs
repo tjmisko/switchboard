@@ -450,7 +450,7 @@ fn ingest(board: Switchboard) -> Ingest {
     let (views, live) = tokio::sync::watch::channel(Default::default());
     let (queries, query_inbox) = tokio::sync::mpsc::channel(1);
     let (history, written) = std::sync::mpsc::channel();
-    let task = tokio::spawn(switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), history, Default::default()));
+    let task = tokio::spawn(switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), history, Default::default(), Default::default()));
     Ingest { events, queries, live, written, task }
 }
 

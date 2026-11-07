@@ -1,0 +1,141 @@
+#![allow(dead_code)]
+
+use std::{
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::atomic::{AtomicU32, Ordering},
+    time::{Duration, Instant},
+};
+
+static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+const SCRIPT: &str = "import os,pty,sys\npid,fd=pty.fork()\nif pid==0:\n    os.execv(sys.argv[1],sys.argv[1:])\nprint(pid,flush=True)\nos.waitpid(pid,0)\n";
+
+pub struct Tool {
+    pub dir: PathBuf,
+    pub comm: String,
+    pub bin: PathBuf,
+}
+
+impl Tool {
+    pub fn copy_of(source: &str) -> Tool {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let comm = format!("sbp{}x{n}", std::process::id() % 1_000_000);
+        assert!(comm.len() <= 15);
+        let dir = std::env::temp_dir().join(format!("switchboard-tool-{comm}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join(&comm);
+        std::fs::copy(source, &bin).unwrap();
+        Tool { dir, comm, bin }
+    }
+
+    pub fn sleep() -> Tool {
+        Tool::copy_of("/bin/sleep")
+    }
+
+    pub fn sh() -> Tool {
+        Tool::copy_of("/bin/sh")
+    }
+
+    pub fn setsid(&self, args: &[&str]) -> Child {
+        let child = Command::new("setsid")
+            .arg(&self.bin)
+            .args(args)
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        wait_for_comm(child.id() as i32, &self.comm);
+        child
+    }
+}
+
+impl Drop for Tool {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+pub fn wait_for_comm(pid: i32, comm: &str) {
+    let started = Instant::now();
+    loop {
+        let now = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+        if now.trim() == comm {
+            return;
+        }
+        assert!(started.elapsed() < Duration::from_secs(5), "{pid} never became {comm}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+pub struct Pty {
+    python: Child,
+    pub pid: i32,
+}
+
+impl Pty {
+    pub fn spawn(tool: &Tool, args: &[&str], env: &[(&str, PathBuf)]) -> Pty {
+        let mut python = Command::new("python3")
+            .args(["-I", "-c", SCRIPT])
+            .arg(&tool.bin)
+            .args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .envs(env.iter().map(|(k, v)| (*k, v)))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(python.stdout.as_mut().unwrap()).read_line(&mut line).unwrap();
+        let pid: i32 = line.trim().parse().unwrap();
+        wait_for_comm(pid, &tool.comm);
+        Pty { python, pid }
+    }
+
+    pub fn signal(&self, signal: rustix::process::Signal) {
+        let pid = rustix::process::Pid::from_raw(self.pid).unwrap();
+        let _ = rustix::process::kill_process(pid, signal);
+    }
+
+    pub fn finish(&mut self) {
+        self.signal(rustix::process::Signal::KILL);
+        let _ = self.python.wait();
+    }
+
+    pub fn wait(&mut self) {
+        let _ = self.python.wait();
+    }
+}
+
+impl Drop for Pty {
+    fn drop(&mut self) {
+        self.signal(rustix::process::Signal::CONT);
+        self.signal(rustix::process::Signal::KILL);
+        let _ = self.python.kill();
+        let _ = self.python.wait();
+    }
+}
+
+pub fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("switchboard-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+pub fn within(limit: Duration, mut ready: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !ready() {
+        assert!(started.elapsed() < limit, "not ready within {limit:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+pub fn path_of(dir: &Path, name: &str) -> PathBuf {
+    dir.join(name)
+}

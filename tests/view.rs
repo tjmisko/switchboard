@@ -173,3 +173,46 @@ fn should_count_suspended_time_under_status_5_when_before_is_sent() {
     let data = suspended_lane(window(30, 45), false);
     assert_eq!(data["summary"]["by_status"]["5"], 10);
 }
+
+#[test]
+fn should_label_a_history_ghost_with_its_source_when_the_stored_harness_is_external() {
+    let mut stored = switchboard::stored::Stored::default();
+    for (pid, harness) in [(1, "aider"), (2, "claude"), (3, "bogus Name")] {
+        stored.agents.push(switchboard::stored::AgentRow {
+            key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 },
+            harness: harness.into(),
+            project: "p".into(),
+            title: "t".into(),
+            session: Some("s".into()),
+            observed_at: 10,
+            ended_at: None,
+        });
+        stored.runs.push(switchboard::stored::RunRow {
+            key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 },
+            session: "s".into(),
+            start: 10,
+            end: 20,
+            status: 1,
+        });
+    }
+    let history = History {
+        version: 1,
+        generated_at: 20,
+        agents: Vec::new(),
+        usage: Vec::new(),
+        activity: Vec::new(),
+        focus: Vec::new(),
+    };
+    let data = switchboard::view::envelope_stored(history, &window(0, 30), &stored);
+    let agent = |pid: i64| {
+        data["lanes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["pid"] == pid)
+            .map(|l| l["agent"].clone())
+    };
+    assert_eq!(agent(1), Some("aider".into()));
+    assert_eq!(agent(2), Some("claude".into()));
+    assert_eq!(agent(3), Some("claude".into()));
+}

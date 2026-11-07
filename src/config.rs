@@ -42,6 +42,10 @@ pub fn hooks_socket() -> PathBuf {
     runtime_dir().join("hooks.sock")
 }
 
+pub fn providers_socket() -> PathBuf {
+    runtime_dir().join("providers.sock")
+}
+
 pub fn feed_path() -> PathBuf {
     runtime_dir().join("live.json")
 }
@@ -111,6 +115,12 @@ pub fn hosts_path() -> PathBuf {
     std::env::var_os("SWITCHBOARD_HOSTS")
         .map(PathBuf::from)
         .unwrap_or_else(|| config_dir().join("hosts"))
+}
+
+pub fn providers_path() -> PathBuf {
+    std::env::var_os("SWITCHBOARD_PROVIDERS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| config_dir().join("providers"))
 }
 
 pub fn history_path() -> PathBuf {

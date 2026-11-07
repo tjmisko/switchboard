@@ -3,7 +3,7 @@ use crate::{
     history::{Flushed, Record},
     journal,
     live::LiveView,
-    process,
+    process, provider,
     switchboard::Switchboard,
 };
 use std::{io, sync::Arc};
@@ -24,16 +24,23 @@ pub async fn run(
     rescan: Arc<tokio::sync::Notify>,
     history: std::sync::mpsc::Sender<Record>,
     flushed: Flushed,
+    customs: &'static [crate::harness::Custom],
 ) -> io::Result<()> {
     let mut persisted = true;
     let mut reconciliation = Vec::new();
+    let mut heard = provider::Heard::new();
+    let started = chrono::Utc::now().timestamp_millis();
     for agent in board.agents().filter(|a| a.ended_at.is_none()) {
         let key = agent.process.process_key();
+        if key.provided() {
+            heard.insert(key, started);
+            continue;
+        }
         if key.boot != process::boot_id() || process::definitely_dead(key) {
             reconciliation.push(Event::now(EventKind::ProcessDeath(key)));
         }
     }
-    apply(&mut board, reconciliation, &history, &rescan, &mut persisted, &flushed);
+    apply(&mut board, reconciliation, &mut heard, &history, &rescan, &mut persisted, &flushed);
     let mut version = 1;
     let mut generated_at = chrono::Utc::now().timestamp_millis();
     views.send_replace(Arc::new(LiveView::new(
@@ -68,7 +75,7 @@ pub async fn run(
             let found = tokio::task::spawn_blocking(move || {
                 unknown
                     .into_iter()
-                    .filter_map(|key| process::snapshot(key).map(|p| (key, p)))
+                    .filter_map(|key| process::snapshot(key, customs).map(|p| (key, p)))
                     .collect::<std::collections::HashMap<_, _>>()
             })
             .await
@@ -104,7 +111,7 @@ pub async fn run(
                 tokio::task::yield_now().await;
                 continue;
             }
-            let (dirty, at) = apply(&mut board, batch, &history, &rescan, &mut persisted, &flushed);
+            let (dirty, at) = apply(&mut board, batch, &mut heard, &history, &rescan, &mut persisted, &flushed);
             if dirty {
                 version += 1;
                 generated_at = at;
@@ -126,6 +133,7 @@ pub async fn run(
 fn apply(
     board: &mut Switchboard,
     batch: Vec<Event>,
+    heard: &mut provider::Heard,
     history: &std::sync::mpsc::Sender<Record>,
     rescan: &tokio::sync::Notify,
     persisted: &mut bool,
@@ -136,6 +144,17 @@ fn apply(
     let mut entries = Vec::new();
     for event in batch {
         at = at.max(event.at);
+        let event = match event.kind {
+            EventKind::Provided(provided) => {
+                for expanded in provider::expand(board, heard, provided, event.at) {
+                    dirty |= journal::apply(board, expanded, &mut entries);
+                }
+                continue;
+            }
+            kind => Event { at: event.at, kind },
+        };
+        let tick = matches!(event.kind, EventKind::Tick);
+        let tick_at = event.at;
         if matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::Rescan)
             || matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::RunEnd
             && h.writer.is_empty()
@@ -146,6 +165,11 @@ fn apply(
             rescan.notify_one();
         }
         dirty |= journal::apply(board, event, &mut entries);
+        if tick {
+            for ended in provider::stale(board, heard, tick_at) {
+                dirty |= journal::apply(board, ended, &mut entries);
+            }
+        }
     }
     if !entries.is_empty() {
         *persisted &= history.send(Record::Journal(entries)).is_ok();

@@ -314,6 +314,7 @@ fn ring_status(status: u8, suspended: bool) -> u8 {
 pub fn attention_target(rows: &[Target], focused: Option<ProcessKey>) -> Option<ProcessKey> {
     let rows: Vec<(ProcessKey, u8)> = rows
         .iter()
+        .filter(|t| t.navigable())
         .map(|t| (t.key, ring_status(t.status, t.suspended)))
         .collect();
     attention_pick(&rows, focused.as_ref())
@@ -356,10 +357,11 @@ pub fn choose_any(
     }
     let rows: Vec<(RowId, u8)> = federation::merge(&view.targets, remote)
         .into_iter()
-        .map(|m| match m {
-            federation::Merged::Local(_, t) => (RowId::Local(t.key), ring_status(t.status, t.suspended)),
+        .filter_map(|m| match m {
+            federation::Merged::Local(_, t) if !t.navigable() => None,
+            federation::Merged::Local(_, t) => Some((RowId::Local(t.key), ring_status(t.status, t.suspended))),
             federation::Merged::Remote(r) => {
-                (RowId::Remote(r.key.clone()), ring_status(r.status, r.suspended))
+                Some((RowId::Remote(r.key.clone()), ring_status(r.status, r.suspended)))
             }
         })
         .collect();
@@ -391,7 +393,8 @@ pub fn choose_any(
 }
 
 pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> Option<ProcessKey> {
-    let rows = &view.targets;
+    let rows: Vec<Target> = view.targets.iter().filter(|t| t.navigable()).cloned().collect();
+    let rows = &rows;
     if rows.is_empty() {
         return None;
     }
@@ -797,10 +800,13 @@ pub async fn serve(
                     let received = crate::collector::RECEIVED.load(std::sync::atomic::Ordering::Relaxed);
                     let dropped = crate::collector::DROPPED.load(std::sync::atomic::Ordering::Relaxed);
                     let malformed = crate::collector::MALFORMED.load(std::sync::atomic::Ordering::Relaxed);
+                    let provider_received = crate::provider::RECEIVED.load(std::sync::atomic::Ordering::Relaxed);
+                    let provider_rejected = crate::provider::REJECTED.load(std::sync::atomic::Ordering::Relaxed);
                     let _ = req.reply.send(format!("{}\n", serde_json::json!({"samples": confirmations.samples, "failures": confirmations.failures, "superseded": confirmations.superseded, "stale_route": stale_route,
                         "max_queue": max_queue, "route_count": map.routes.len(),
                         "routes": map.routes.iter().map(|(tty,r)| serde_json::json!({"tty": tty, "pane": r.wezterm_ids().map(|i| i.2), "window": r.wezterm_ids().map(|i| i.1), "address": r.window.address})).collect::<Vec<_>>(),
-                        "received": received, "dropped": dropped, "malformed": malformed})));
+                        "received": received, "dropped": dropped, "malformed": malformed,
+                        "provider_received": provider_received, "provider_rejected": provider_rejected})));
                     continue;
                 }
                 if req.text.starts_with("pane-state ") {

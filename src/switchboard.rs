@@ -43,7 +43,8 @@ impl Switchboard {
             | EventKind::Placement(_)
             | EventKind::HerdrStatus(_)
             | EventKind::Activity { .. }
-            | EventKind::Focus(_) => None,
+            | EventKind::Focus(_)
+            | EventKind::Provided(_) => None,
         };
         let at = event.at;
         let mut changed = self.apply_inner(event);
@@ -330,7 +331,7 @@ impl Switchboard {
                 self.focus_new.push((at, target));
                 true
             }
-            EventKind::Usage(_) => false,
+            EventKind::Usage(_) | EventKind::Provided(_) => false,
         }
     }
 
@@ -420,7 +421,7 @@ impl Switchboard {
             };
             out.agents.push(AgentRow {
                 key,
-                harness: agent.process.harness.process_name().into(),
+                harness: agent.process.harness.name().into(),
                 project: agent.project.clone(),
                 title: agent.title.clone(),
                 session: agent.session.clone(),

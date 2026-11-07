@@ -1,6 +1,6 @@
 use crate::{
     events::{Action, Event, EventKind, Hook, Usage},
-    harness::Harness,
+    harness::{Custom, Harness},
     process::{self, ProcessKey},
     wire,
 };
@@ -140,12 +140,13 @@ pub struct Ancestor {
 pub fn pick_root(
     ancestors: impl Iterator<Item = Ancestor>,
     harness: Harness,
+    customs: &[Custom],
 ) -> Option<ProcessKey> {
     for ancestor in ancestors {
         if ancestor.app_server {
             return None;
         }
-        let Ok(found) = Harness::from_str(&ancestor.comm) else {
+        let Some((found, _)) = Harness::from_comm(&ancestor.comm, customs) else {
             continue;
         };
         return (found == harness).then_some(ancestor.key);
@@ -182,12 +183,12 @@ fn ancestors() -> impl Iterator<Item = Ancestor> {
     })
 }
 
-fn root(harness: Harness) -> Option<ProcessKey> {
-    pick_root(ancestors(), harness)
+fn root(harness: Harness, customs: &[Custom]) -> Option<ProcessKey> {
+    pick_root(ancestors(), harness, customs)
 }
 
-fn root_by_cwd(harness: Harness, cwd: &std::path::Path) -> Option<ProcessKey> {
-    let mut matches = process::scan_harnesses()?
+fn root_by_cwd(harness: Harness, cwd: &std::path::Path, customs: &[Custom]) -> Option<ProcessKey> {
+    let mut matches = process::scan_harnesses(customs)?
         .into_iter()
         .filter(|p| p.harness == harness && p.cwd.as_deref() == Some(cwd));
     let only = matches.next()?;
@@ -206,15 +207,24 @@ pub fn main() {
     if args.len() != 2 {
         return;
     }
-    let Ok(harness) = Harness::from_str(&args[0]) else {
+    let customs = crate::harness::load_customs()
+        .map(|(customs, _)| customs)
+        .unwrap_or_default();
+    let Some(harness) = Harness::configured(&args[0], &customs) else {
         return;
     };
-    let Ok(payload) = serde_json::from_slice::<Value>(&bytes) else {
+    let Ok(mut payload) = serde_json::from_slice::<Value>(&bytes) else {
         return;
     };
-    let key = root(harness).or_else(|| {
+    if let Harness::External(source) = harness
+        && let Some(id) = payload.get("session_id").and_then(Value::as_str)
+        && !id.is_empty()
+    {
+        payload["session_id"] = format!("{}:{id}", source.as_str()).into();
+    }
+    let key = root(harness, &customs).or_else(|| {
         let cwd = payload.get("cwd")?.as_str()?;
-        root_by_cwd(harness, std::path::Path::new(cwd))
+        root_by_cwd(harness, std::path::Path::new(cwd), &customs)
     });
     let Ok(socket) = UnixDatagram::unbound() else {
         return;

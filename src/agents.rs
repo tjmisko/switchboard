@@ -17,7 +17,7 @@ pub struct Agent {
 impl Agent {
     pub fn new(process: Process, at: i64) -> Self {
         Self {
-            title: process.harness.process_name().to_string(),
+            title: process.harness.name().to_string(),
             project: process
                 .cwd
                 .as_deref()

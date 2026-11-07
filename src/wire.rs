@@ -42,7 +42,11 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::Usage(_) => USAGE_KIND,
         EventKind::Activity { .. } => 7,
         EventKind::ProcessSuspend { .. } => 8,
-        EventKind::Placement(_) | EventKind::Named { .. } | EventKind::HerdrStatus(_) | EventKind::Focus(_) => {
+        EventKind::Placement(_)
+        | EventKind::Named { .. }
+        | EventKind::HerdrStatus(_)
+        | EventKind::Focus(_)
+        | EventKind::Provided(_) => {
             return Err(invalid());
         }
     };
@@ -57,6 +61,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 Harness::Claude => 0,
                 Harness::Codex => 1,
                 Harness::Pi => 2,
+                Harness::External(_) => 3,
             });
             use procfs::process::ProcState::*;
             out.push(match p.state {
@@ -74,6 +79,9 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             });
             if let Some(cwd) = &p.cwd {
                 field(&mut out, 1, cwd.as_os_str().as_bytes())?;
+            }
+            if let Harness::External(source) = &p.harness {
+                field(&mut out, 2, source.as_str().as_bytes())?;
             }
         }
         EventKind::ProcessDeath(k) => key(&mut out, *k),
@@ -118,7 +126,8 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         | EventKind::Placement(_)
         | EventKind::Named { .. }
         | EventKind::HerdrStatus(_)
-        | EventKind::Focus(_) => {}
+        | EventKind::Focus(_)
+        | EventKind::Provided(_) => {}
         EventKind::Activity { active } => out.push(u8::from(*active)),
         EventKind::ProcessSuspend { key: k, suspended } => {
             key(&mut out, *k);
@@ -222,15 +231,20 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let k = r.key()?;
             let ppid = i32::from_le_bytes(r.take()?);
             let tty = i32::from_le_bytes(r.take()?);
-            let harness = match r.byte()? {
-                0 => Harness::Claude,
-                1 => Harness::Codex,
-                2 => Harness::Pi,
-                _ => return Err(invalid()),
-            };
+            let harness = r.byte()?;
             let state =
                 procfs::process::ProcState::from_char(r.byte()? as char).ok_or_else(invalid)?;
             let fields = r.fields()?;
+            let harness = match harness {
+                0 => Harness::Claude,
+                1 => Harness::Codex,
+                2 => Harness::Pi,
+                3 => text(&fields, 2)?
+                    .and_then(|s| crate::harness::Source::parse(&s))
+                    .map(Harness::External)
+                    .ok_or_else(invalid)?,
+                _ => return Err(invalid()),
+            };
             let cwd = fields
                 .get(&1)
                 .map(|b| PathBuf::from(std::ffi::OsString::from_vec(b.to_vec())));

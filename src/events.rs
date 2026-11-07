@@ -30,6 +30,19 @@ pub enum EventKind {
     HerdrStatus(std::collections::HashMap<i32, u8>),
     Activity { active: bool },
     Focus(Focus),
+    Provided(Provided),
+}
+
+#[derive(Debug, Clone)]
+pub struct Provided {
+    pub source: crate::harness::Source,
+    pub session: String,
+    pub action: Option<Action>,
+    pub label: Option<String>,
+    pub cwd: Option<std::path::PathBuf>,
+    pub claim: Option<(i32, u64)>,
+    pub process: Option<Process>,
+    pub received: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
