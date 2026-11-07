@@ -64,3 +64,16 @@ fn should_pluralize_children_only_when_count_is_not_one() {
         assert!(out.frame["sessions"][0]["tooltip_markup"].as_str().unwrap().contains(text), "{n}");
     }
 }
+
+#[test]
+fn should_render_the_suspended_class_and_grey_tooltip_when_a_live_row_has_status_5() {
+    let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
+    let view = json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
+        "title":"task", "project":"pro", "agent":"claude", "cwd":"/tmp/elsewhere",
+        "status":5, "tty":1, "observed_at":0, "children":0}]});
+    let out = waybar::presentation(&view, &json!({}), "circles", true, true, owner, 120000);
+    assert_eq!(out.frame["sessions"][0]["classes"], json!(["suspended"]));
+    let rendered = format!("{} {}", out.frame, out.slots.iter().map(|s| s.to_string()).collect::<String>());
+    let seen = rendered.contains("#9399b2'>● suspended") || out.ini.contains("#9399b2'>● suspended");
+    assert!(seen, "{rendered}");
+}

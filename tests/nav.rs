@@ -439,3 +439,39 @@ mod idle_hint {
         assert!(!hints.observe(7, true, WORKING, 0, t0 + 20 * SECS, 120_000));
     }
 }
+
+fn target(pid: i32, status: u8) -> switchboard::live::Target {
+    switchboard::live::Target {
+        key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 },
+        tty: pid,
+        title: String::new(),
+        project: String::new(),
+        session: None,
+        observed_at: 0,
+        status,
+        status_since: 0,
+        harness: switchboard::Harness::Claude,
+        cwd: None,
+        children: 0,
+        children_seen: 0,
+        place: None,
+    }
+}
+
+#[test]
+fn should_leave_a_suspended_session_out_of_the_attention_ring_when_other_sessions_need_attention() {
+    let view = switchboard::live::LiveView {
+        targets: vec![target(1, 5), target(2, 3), target(3, 2)],
+        ..Default::default()
+    };
+    let key = |pid| switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 };
+    let mut seen = Vec::new();
+    let mut at = Some(key(2));
+    for _ in 0..4 {
+        at = switchboard::nav::choose(&view, at, "attention");
+        seen.push(at.unwrap().pid);
+    }
+    assert!(!seen.contains(&1), "{seen:?}");
+    assert_eq!(switchboard::nav::choose(&view, Some(key(3)), "next"), Some(key(1)));
+    assert_eq!(switchboard::nav::choose(&view, Some(key(2)), "prev"), Some(key(1)));
+}
