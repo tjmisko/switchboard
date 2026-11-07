@@ -49,3 +49,27 @@ fn should_print_the_override_and_not_migrate_when_switchboard_projects_is_set() 
     );
     assert!(!cfg.join("switchboard").exists());
 }
+
+#[test]
+fn should_print_the_switchboard_path_and_copy_the_legacy_file_when_only_the_legacy_file_exists() {
+    let cfg = temp("legacy");
+    fs::create_dir_all(cfg.join("switchboard")).unwrap();
+    let legacy = cfg.join("switchboard/projects.json");
+    fs::write(&legacy, r#"{"projects": {"/x": {"canonical": "ex"}}}"#).unwrap();
+    let out = names_path(&cfg, None);
+    assert!(out.status.success());
+    let new = cfg.join("switchboard/projects.json");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), new.to_str().unwrap());
+    assert_eq!(fs::read(&new).unwrap(), fs::read(&legacy).unwrap());
+}
+
+#[test]
+fn should_keep_the_switchboard_file_when_both_exist() {
+    let cfg = temp("both");
+    fs::create_dir_all(cfg.join("switchboard")).unwrap();
+    fs::create_dir_all(cfg.join("switchboard")).unwrap();
+    fs::write(cfg.join("switchboard/projects.json"), "{\"old\":1}").unwrap();
+    fs::write(cfg.join("switchboard/projects.json"), "{\"new\":1}").unwrap();
+    names_path(&cfg, None);
+    assert_eq!(fs::read(cfg.join("switchboard/projects.json")).unwrap(), b"{\"new\":1}");
+}

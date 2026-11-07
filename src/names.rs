@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, Once},
     time::SystemTime,
 };
 
@@ -74,7 +74,15 @@ pub fn path() -> PathBuf {
     if let Some(path) = std::env::var_os("SWITCHBOARD_PROJECTS") {
         return path.into();
     }
-    crate::config::config_dir().join("projects.json")
+    static ADOPT: Once = Once::new();
+    let path = crate::config::config_dir().join("projects.json");
+    ADOPT.call_once(|| {
+        let old = crate::config::legacy_config_dir().join("projects.json");
+        if let Err(error) = crate::config::adopt(&path, &old) {
+            eprintln!("projects.json: cannot copy {}: {error}", old.display());
+        }
+    });
+    path
 }
 
 type Cached = (PathBuf, Option<SystemTime>, Names);

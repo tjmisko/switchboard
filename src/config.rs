@@ -2,10 +2,12 @@ use std::{
     ffi::OsString,
     io,
     net::SocketAddr,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 pub const NAME: &str = "switchboard";
+const LEGACY: &str = "switchboard";
 
 pub fn runtime_dir() -> PathBuf {
     std::env::var_os("SWITCHBOARD_RUNTIME_DIR")
@@ -59,6 +61,35 @@ pub fn config_home() -> PathBuf {
 
 pub fn config_dir() -> PathBuf {
     config_home().join(NAME)
+}
+
+pub fn legacy_config_dir() -> PathBuf {
+    config_home().join(LEGACY)
+}
+
+pub fn adopt(new: &Path, old: &Path) -> io::Result<bool> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    if new == old || new.symlink_metadata().is_ok() {
+        return Ok(false);
+    }
+    if !old.metadata().is_ok_and(|m| m.is_file()) {
+        return Ok(false);
+    }
+    if let Some(parent) = new.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = new.with_extension(format!(
+        "{}.{}.adopt",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let linked = std::fs::copy(old, &tmp).and_then(|_| std::fs::hard_link(&tmp, new));
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 pub fn hosts_path() -> PathBuf {
