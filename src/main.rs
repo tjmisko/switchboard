@@ -157,7 +157,7 @@ fn spawn_sources(
     let restored = board
         .agents()
         .filter(|a| a.ended_at.is_none())
-        .map(|a| a.process.process_key())
+        .map(|a| (a.process.process_key(), a.spans.is_suspended()))
         .collect();
     let (backfills, requests) = mpsc::unbounded_channel();
     vec![

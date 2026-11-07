@@ -17,6 +17,7 @@ pub fn kept(kind: &EventKind) -> bool {
         kind,
         EventKind::ProcessDetect(_)
             | EventKind::ProcessDeath(_)
+            | EventKind::ProcessSuspend { .. }
             | EventKind::SessionStart { .. }
             | EventKind::Hook(_)
             | EventKind::Tick

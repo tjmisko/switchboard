@@ -19,6 +19,7 @@ impl Event {
 pub enum EventKind {
     ProcessDetect(Process),
     ProcessDeath(ProcessKey),
+    ProcessSuspend { key: ProcessKey, suspended: bool },
     SessionStart { key: ProcessKey, session: String },
     Hook(Hook),
     Tick,

@@ -213,13 +213,46 @@ async fn watch_death(key: ProcessKey, pidfd: AsyncFd<OwnedFd>, deaths: mpsc::Sen
     }
 }
 
+pub fn suspended(state: ProcState) -> bool {
+    state == ProcState::Stopped
+}
+
+pub fn suspensions(
+    processes: &[Process],
+    watched: &HashSet<ProcessKey>,
+    stopped: &mut HashSet<ProcessKey>,
+) -> Vec<(ProcessKey, bool)> {
+    let mut changes = Vec::new();
+    for p in processes {
+        let key = p.process_key();
+        if !watched.contains(&key) {
+            continue;
+        }
+        let now = suspended(p.state);
+        if now == stopped.contains(&key) {
+            continue;
+        }
+        if now {
+            stopped.insert(key);
+        } else {
+            stopped.remove(&key);
+        }
+        changes.push((key, now));
+    }
+    changes
+}
+
 pub async fn poll_processes(
     tx: mpsc::Sender<Event>,
-    restored: Vec<ProcessKey>,
+    restored: Vec<(ProcessKey, bool)>,
     views: tokio::sync::watch::Receiver<std::sync::Arc<crate::live::LiveView>>,
 ) {
     let (deaths_tx, mut deaths_rx) = mpsc::channel::<ProcessKey>(64);
-    let mut watched: HashSet<ProcessKey> = restored.into_iter().collect();
+    let mut watched: HashSet<ProcessKey> = restored.iter().map(|(key, _)| *key).collect();
+    let mut stopped: HashSet<ProcessKey> = restored
+        .into_iter()
+        .filter_map(|(key, suspended)| suspended.then_some(key))
+        .collect();
     for key in &watched {
         if let Some(pidfd) = open_watch(*key) {
             tokio::spawn(watch_death(*key, pidfd, deaths_tx.clone()));
@@ -240,10 +273,11 @@ pub async fn poll_processes(
                 let dead = tokio::task::spawn_blocking(move || keys.into_iter().filter(|key| definitely_dead(*key)).collect::<Vec<_>>()).await.unwrap_or_default();
                 for key in dead {
                     watched.remove(&key);
+                    stopped.remove(&key);
                     if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() { return; }
                 }
                 let Ok(Some(processes)) = tokio::task::spawn_blocking(scan_harnesses).await else { continue };
-                for p in processes {
+                for p in &processes {
                     let key = p.process_key();
                     if watched.contains(&key) {
                         continue;
@@ -254,13 +288,19 @@ pub async fn poll_processes(
                     watched.insert(key);
                     if let Some(pidfd) = pidfd { tokio::spawn(watch_death(key, pidfd, deaths_tx.clone())); }
 
-                    if tx.send(Event::now(EventKind::ProcessDetect(p))).await.is_err() {
+                    if tx.send(Event::now(EventKind::ProcessDetect(p.clone()))).await.is_err() {
+                        return;
+                    }
+                }
+                for (key, suspended) in suspensions(&processes, &watched, &mut stopped) {
+                    if tx.send(Event::now(EventKind::ProcessSuspend { key, suspended })).await.is_err() {
                         return;
                     }
                 }
             }
             Some(key) = deaths_rx.recv() => {
                 if !watched.remove(&key) { continue; }
+                stopped.remove(&key);
                 if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() {
                     return;
                 }

@@ -251,6 +251,10 @@ pub fn presentation(
             if row["stale"] == true {
                 classes.push("stale");
             }
+            let suspended = row["suspended"] == true || row["status"] == 5;
+            if suspended && status != "suspended" {
+                classes.push("suspended");
+            }
             let (project, full, task) = display_name(row, names);
             let label = if task.is_empty() {
                 project.clone()
@@ -273,8 +277,13 @@ pub fn presentation(
                 _ => "#9399b2",
             };
             let cwd = row["cwd"].as_str().unwrap_or_default();
+            let state = if suspended && status != "suspended" {
+                format!("{status} · suspended")
+            } else {
+                format!("{status} · {age}m")
+            };
             let tooltip = format!(
-                "<span variant='small-caps'>{}</span>  <span foreground='#9399b2'>{}</span>\n<span foreground='{colour}'>● {status} · {age}m</span>\n{}\n<span foreground='#9399b2'>up {up}m · pid {} · {}</span>",
+                "<span variant='small-caps'>{}</span>  <span foreground='#9399b2'>{}</span>\n<span foreground='{colour}'>● {state}</span>\n{}\n<span foreground='#9399b2'>up {up}m · pid {} · {}</span>",
                 escape(&full.to_lowercase()),
                 escape(cwd),
                 escape(&task),
@@ -286,8 +295,8 @@ pub fn presentation(
             );
             let select = selector(row);
             sessions.push(json!({"key": select, "index": index, "pid": row["pid"], "label": label, "status": status,
-                "classes": classes, "focused": row["focused"] == true, "navigable": row["navigable"].as_bool().unwrap_or_else(|| row["tty"].as_i64().is_some_and(|tty| tty != 0)),
-                "focus_selector": select, "tooltip": format!("{label}\n{status}"), "tooltip_markup": tooltip}));
+                "classes": classes, "suspended": suspended, "focused": row["focused"] == true, "navigable": row["navigable"].as_bool().unwrap_or_else(|| row["tty"].as_i64().is_some_and(|tty| tty != 0)),
+                "focus_selector": select, "tooltip": if suspended && status != "suspended" { format!("{label}\n{status} · suspended") } else { format!("{label}\n{status}") }, "tooltip_markup": tooltip}));
             let fitted: String = task.chars().take(36).collect();
             slots.push(json!({"text": format!("<span size='90%'><b>{}</b>{}</span>", escape(&project), if fitted.is_empty() { String::new() } else { format!(" {}{}", escape(&fitted), if fitted != task { "…" } else { "" }) }),
                 "tooltip": tooltip, "class": classes, "alt": classes[0], "selector": select}));

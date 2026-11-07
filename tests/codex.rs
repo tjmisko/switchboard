@@ -52,6 +52,7 @@ fn root(harness: Harness, session: Option<&str>) -> Target {
         session: session.map(str::to_owned),
         observed_at: 0,
         status: 1,
+        suspended: false,
         status_since: 0,
         harness,
         cwd: None,

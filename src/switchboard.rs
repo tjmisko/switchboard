@@ -32,7 +32,9 @@ impl Switchboard {
     pub fn apply(&mut self, event: Event) -> bool {
         let affected = match &event.kind {
             EventKind::ProcessDetect(p) => Some(p.process_key()),
-            EventKind::ProcessDeath(k) | EventKind::SessionStart { key: k, .. } => Some(*k),
+            EventKind::ProcessDeath(k)
+            | EventKind::ProcessSuspend { key: k, .. }
+            | EventKind::SessionStart { key: k, .. } => Some(*k),
             EventKind::Hook(h) => h.key.or_else(|| self.sessions.get(&h.session).copied()),
             EventKind::Tick => None,
             EventKind::ChildObserved(c) => Some(c.key),
@@ -104,6 +106,16 @@ impl Switchboard {
                 a.spans.close(event.at);
                 true
             }
+            EventKind::ProcessSuspend { key, suspended } => {
+                let Some(a) = self
+                    .agents
+                    .iter_mut()
+                    .find(|a| a.process.process_key() == key && a.ended_at.is_none())
+                else {
+                    return false;
+                };
+                a.spans.set_suspended(suspended, event.at)
+            }
             EventKind::SessionStart { key, session } => {
                 let Some(target) = self
                     .agents
@@ -131,11 +143,9 @@ impl Switchboard {
                         return false;
                     }
                     self.dirty.insert(other);
-                    old.spans.close(event.at);
-                    old.spans
-                        .project(old.session_started_at, Some(event.at), self.horizon);
-                    old.previous
-                        .push((session.clone(), std::mem::take(&mut old.spans)));
+                    let mut archived = old.spans.rotate(event.at);
+                    archived.project(old.session_started_at, Some(event.at), self.horizon);
+                    old.previous.push((session.clone(), archived));
                     old.session = None;
                     old.session_started_at = event.at;
                     old.session_bound_at = event.at;
@@ -158,10 +168,9 @@ impl Switchboard {
                     if self.sessions.get(&old) == Some(&key) {
                         self.sessions.remove(&old);
                     }
-                    a.spans.close(event.at);
-                    a.spans
-                        .project(a.session_started_at, Some(event.at), self.horizon);
-                    a.previous.push((old, std::mem::take(&mut a.spans)));
+                    let mut archived = a.spans.rotate(event.at);
+                    archived.project(a.session_started_at, Some(event.at), self.horizon);
+                    a.previous.push((old, archived));
                     a.session_started_at = event.at;
                 }
                 self.sessions.insert(session.clone(), key);
@@ -222,7 +231,7 @@ impl Switchboard {
                     changed = true;
                 }
                 if hook.action == Action::SessionEnd {
-                    agent.spans.close(event.at);
+                    agent.spans.close_session(event.at);
                     return true;
                 }
                 changed |= agent.spans.heartbeat(&hook.writer, event.at);
@@ -451,7 +460,9 @@ impl Switchboard {
     pub fn owner(&self, event: &Event) -> Option<ProcessKey> {
         match &event.kind {
             EventKind::ProcessDetect(p) => Some(p.process_key()),
-            EventKind::ProcessDeath(k) | EventKind::SessionStart { key: k, .. } => Some(*k),
+            EventKind::ProcessDeath(k)
+            | EventKind::ProcessSuspend { key: k, .. }
+            | EventKind::SessionStart { key: k, .. } => Some(*k),
             EventKind::ChildObserved(c) => Some(c.key),
             EventKind::Named { key, .. } => Some(*key),
             EventKind::Hook(h) => h
