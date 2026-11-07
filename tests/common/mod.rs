@@ -26,7 +26,7 @@ impl Tool {
         let dir = std::env::temp_dir().join(format!("switchboard-tool-{comm}"));
         std::fs::create_dir_all(&dir).unwrap();
         let bin = dir.join(&comm);
-        std::fs::copy(source, &bin).unwrap();
+        std::os::unix::fs::symlink(std::fs::canonicalize(source).unwrap(), &bin).unwrap();
         Tool { dir, comm, bin }
     }
 
