@@ -716,12 +716,12 @@ fn starttime(pid: i32) -> u64 {
 fn should_bind_to_a_live_child_when_pid_and_starttime_match() {
     let mut child = spawn_sleep();
     let pid = child.id() as i32;
-    let p = process::bind(aider(), pid, starttime(pid), Some("/tmp".into())).unwrap();
+    let p = process::bind(aider(), pid, starttime(pid), Some("/tmp".into()), &[]).unwrap();
     assert_eq!(p.process_key(), process::key_for_pid(pid).unwrap());
     assert!(!p.process_key().provided());
     assert_eq!((p.tty, p.harness.name()), (0, "aider"));
     assert_eq!(p.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
-    let found = process::bind(aider(), pid, starttime(pid), None).unwrap();
+    let found = process::bind(aider(), pid, starttime(pid), None, &[]).unwrap();
     assert!(found.cwd.is_some());
     child.kill().unwrap();
     child.wait().unwrap();
@@ -732,14 +732,14 @@ fn should_not_bind_when_starttime_mismatches_the_pid_is_dead_foreign_or_invalid(
     let mut child = spawn_sleep();
     let pid = child.id() as i32;
     let real = starttime(pid);
-    assert!(process::bind(aider(), pid, real + 1, None).is_none());
-    assert!(process::bind(aider(), pid, 0, None).is_none());
+    assert!(process::bind(aider(), pid, real + 1, None, &[]).is_none());
+    assert!(process::bind(aider(), pid, 0, None, &[]).is_none());
     child.kill().unwrap();
     child.wait().unwrap();
-    assert!(process::bind(aider(), pid, real, None).is_none());
-    assert!(process::bind(aider(), 1, starttime(1), None).is_none());
+    assert!(process::bind(aider(), pid, real, None, &[]).is_none());
+    assert!(process::bind(aider(), 1, starttime(1), None, &[]).is_none());
     for pid in [0, -1, i32::MIN, i32::MAX] {
-        assert!(process::bind(aider(), pid, 1, None).is_none(), "{pid}");
+        assert!(process::bind(aider(), pid, 1, None, &[]).is_none(), "{pid}");
     }
 }
 
@@ -755,7 +755,7 @@ fn should_not_bind_when_the_process_is_a_zombie() {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(process::bind(aider(), pid, real, None).is_none());
+    assert!(process::bind(aider(), pid, real, None, &[]).is_none());
     child.wait().unwrap();
 }
 
@@ -782,7 +782,7 @@ fn should_not_bind_when_the_comm_is_a_builtin_harness() {
         std::thread::sleep(Duration::from_millis(10));
     }
     let real = starttime(pid);
-    let bound = process::bind(aider(), pid, real, None);
+    let bound = process::bind(aider(), pid, real, None, &[]);
     child.kill().unwrap();
     child.wait().unwrap();
     let _ = std::fs::remove_dir_all(dir);
@@ -793,7 +793,7 @@ fn should_not_bind_when_the_comm_is_a_builtin_harness() {
 async fn should_end_a_bound_row_when_its_process_dies() {
     let mut child = spawn_sleep();
     let pid = child.id() as i32;
-    let bound = process::bind(aider(), pid, starttime(pid), None).unwrap();
+    let bound = process::bind(aider(), pid, starttime(pid), None, &[]).unwrap();
     let mut rig = Rig::new(Switchboard::new());
     let parsed = provider::parse(start(&rig, "aider", "a", "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
     let EventKind::Provided(mut p) = parsed.kind else { panic!() };
@@ -831,4 +831,81 @@ async fn should_leave_a_discovered_custom_row_alive_when_stale_runs_ten_minutes_
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].key.pid, 556);
     assert!(rows[0].navigable());
+}
+
+fn provided_with(rig: &Rig, id: &str, process: Option<Process>) -> Event {
+    let parsed = provider::parse(start(rig, "aider", id, "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
+    let EventKind::Provided(mut p) = parsed.kind else { panic!() };
+    p.process = process;
+    Event { at: parsed.at, kind: EventKind::Provided(p) }
+}
+
+#[tokio::test]
+async fn should_join_a_discovered_custom_row_when_a_datagram_binds_its_pid() {
+    let mut rig = Rig::new(Switchboard::new());
+    let row = discovered(556, "aider");
+    rig.events.send(Event { at: rig.now, kind: EventKind::ProcessDetect(row.clone()) }).await.unwrap();
+    rig.events.send(provided_with(&rig, "abc", Some(row))).await.unwrap();
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].key.pid, 556);
+    assert_eq!(rows[0].session.as_deref(), Some("aider:abc"));
+    assert!(rows[0].navigable());
+    assert_eq!(rows[0].status, 1);
+}
+
+#[tokio::test]
+async fn should_land_a_pidless_datagram_on_the_hook_bound_row_when_the_session_is_already_held() {
+    let mut rig = Rig::new(Switchboard::new());
+    let row = discovered(556, "aider");
+    let key = row.process_key();
+    rig.events.send(Event { at: rig.now, kind: EventKind::ProcessDetect(row) }).await.unwrap();
+    let hook = |action| Event {
+        at: rig.now - 100,
+        kind: EventKind::Hook(switchboard::events::Hook {
+            key: Some(key),
+            session: "aider:abc".into(),
+            writer: String::new(),
+            correlation: None,
+            action,
+            user_input: false,
+            label: None,
+            tool: None,
+            hint: false,
+        }),
+    };
+    rig.events.send(hook(Action::SessionStart)).await.unwrap();
+    rig.events.send(hook(Action::RunEnd)).await.unwrap();
+    assert_eq!(rig.rows().await[0].status, 2);
+    rig.events.send(provided_with(&rig, "abc", None)).await.unwrap();
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].key, key);
+    assert_eq!(rows[0].status, 1);
+}
+
+#[tokio::test]
+async fn should_not_count_discovered_custom_rows_against_the_socket_row_cap() {
+    let mut rig = Rig::new(Switchboard::new());
+    rig.events
+        .send(Event { at: rig.now, kind: EventKind::ProcessDetect(discovered(556, "aider")) })
+        .await
+        .unwrap();
+    for i in 0..provider::PROVIDER_SESSIONS {
+        rig.send(start(&rig, "aider", &format!("s{i}"), "RunStart", 0)).await;
+    }
+    assert_eq!(rig.rows().await.len(), provider::PROVIDER_SESSIONS + 1);
+    rig.send(start(&rig, "aider", "over", "RunStart", 0)).await;
+    assert_eq!(rig.rows().await.len(), provider::PROVIDER_SESSIONS + 1);
+}
+
+#[tokio::test]
+async fn should_not_count_tty_bound_rows_when_many_custom_processes_are_discovered() {
+    let mut rig = Rig::new(Switchboard::new());
+    for pid in 0..(provider::PROVIDER_SESSIONS as i32 + 8) {
+        let event = Event { at: rig.now, kind: EventKind::ProcessDetect(discovered(600 + pid, "aider")) };
+        rig.events.send(event).await.unwrap();
+    }
+    rig.send(start(&rig, "aider", "socket", "RunStart", 0)).await;
+    assert_eq!(rig.rows().await.len(), provider::PROVIDER_SESSIONS + 9);
 }

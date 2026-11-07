@@ -362,3 +362,36 @@ fn should_refuse_to_start_naming_the_file_when_the_providers_file_is_not_utf8() 
     assert!(!root.join("run/providers.sock").exists());
     let _ = std::fs::remove_dir_all(root);
 }
+
+fn datagram(source: &str, id: &str, pid: i32) -> Value {
+    json!({"v": 1, "source": source, "session_id": id, "event": "RunStart",
+        "pid": pid, "starttime": switchboard::process::key_for_pid(pid).unwrap().starttime})
+}
+
+#[test]
+fn should_join_the_discovered_row_when_a_datagram_names_the_configured_source_and_pid() {
+    let tool = Tool::sleep();
+    let daemon = Daemon::start_with("custom-join", Some(&providers_for(&tool)));
+    let pty = Pty::spawn(&tool, &["300"], &[]);
+    daemon.send_json(datagram("pbtool", "abc", pty.pid));
+    within(THREE, || daemon.row(pty.pid).is_some_and(|r| r["session"] == "pbtool:abc"));
+    let row = daemon.row(pty.pid).unwrap();
+    assert_eq!(row["navigable"], true);
+    assert_ne!(row["tty"], 0);
+    let list = daemon.command("list").unwrap();
+    let count = list["targets"].as_array().unwrap().iter().filter(|t| t["pid"] == pty.pid).count();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn should_not_let_another_source_claim_a_configured_process() {
+    let tool = Tool::sleep();
+    let daemon = Daemon::start_with("custom-claim", Some(&providers_for(&tool)));
+    let pty = Pty::spawn(&tool, &["300"], &[]);
+    within(THREE, || daemon.row(pty.pid).is_some());
+    daemon.send_json(datagram("other", "abc", pty.pid));
+    within(THREE, || daemon.row(i32::MAX).is_some());
+    assert_eq!(daemon.row(i32::MAX).unwrap()["agent"], "other");
+    assert_eq!(daemon.row(pty.pid).unwrap()["agent"], "pbtool");
+    assert_ne!(daemon.row(pty.pid).unwrap()["session"], "other:abc");
+}

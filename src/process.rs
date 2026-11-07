@@ -6,7 +6,6 @@ use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::collections::HashSet;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::time::Duration;
 use tokio::io::unix::AsyncFd;
 use tokio::sync::mpsc;
@@ -101,6 +100,7 @@ pub fn bind(
     pid: i32,
     starttime: u64,
     cwd: Option<PathBuf>,
+    customs: &[Custom],
 ) -> Option<Process> {
     if pid <= 0 || pid == PROVIDER_PID {
         return None;
@@ -117,13 +117,15 @@ pub fn bind(
     if p.uid().ok()? != rustix::process::getuid().as_raw() {
         return None;
     }
-    if Harness::from_str(&stat.comm).is_ok() {
-        return None;
-    }
+    let tty = match Harness::from_comm(&stat.comm, customs) {
+        Some((Harness::External(found), _)) if found == source => stat.tty_nr,
+        Some(_) => return None,
+        None => 0,
+    };
     Some(Process {
         pid,
         ppid: stat.ppid,
-        tty: 0,
+        tty,
         harness: Harness::External(source),
         cwd: cwd.or_else(|| p.cwd().ok()),
         state,

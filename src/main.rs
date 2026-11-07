@@ -171,7 +171,7 @@ fn spawn_sources(
     let (backfills, requests) = mpsc::unbounded_channel();
     vec![
         tokio::spawn(collector::run(hooks, events.clone())).abort_handle(),
-        tokio::spawn(switchboard::provider::listen(providers, events.clone())).abort_handle(),
+        tokio::spawn(switchboard::provider::listen(providers, events.clone(), customs)).abort_handle(),
         tokio::spawn(process::poll_processes(
             events.clone(),
             restored,

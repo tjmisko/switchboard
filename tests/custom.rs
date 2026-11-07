@@ -229,3 +229,57 @@ fn should_snapshot_a_custom_key_on_a_pty_and_refuse_it_without_customs() {
     assert_ne!(process.tty, 0);
     assert!(switchboard::process::snapshot(key, &[]).is_none());
 }
+
+fn tty_nr(pid: i32) -> i32 {
+    procfs::process::Process::new(pid).unwrap().stat().unwrap().tty_nr
+}
+
+fn pbtool() -> Source {
+    Source::parse("pbtool").unwrap()
+}
+
+#[test]
+fn should_bind_with_the_real_tty_when_the_datagram_source_is_the_configured_name() {
+    let tool = Tool::sleep();
+    let customs = customs_for(&tool, "");
+    let pty = Pty::spawn(&tool, &["300"], &[]);
+    let key = switchboard::process::key_for_pid(pty.pid).unwrap();
+    let bound = switchboard::process::bind(pbtool(), pty.pid, key.starttime, None, &customs).unwrap();
+    assert_ne!(tty_nr(pty.pid), 0);
+    assert_eq!(bound.tty, tty_nr(pty.pid));
+    assert_eq!(bound.harness.name(), "pbtool");
+    assert_eq!(bound.process_key(), key);
+}
+
+#[test]
+fn should_refuse_to_bind_when_the_comm_is_configured_under_another_name() {
+    let tool = Tool::sleep();
+    let (customs, _) = parse_customs(&format!("other {}\n", tool.comm));
+    let pty = Pty::spawn(&tool, &["300"], &[]);
+    let key = switchboard::process::key_for_pid(pty.pid).unwrap();
+    assert!(switchboard::process::bind(pbtool(), pty.pid, key.starttime, None, &customs).is_none());
+}
+
+#[test]
+fn should_bind_with_tty_zero_when_the_comm_is_not_configured() {
+    let tool = Tool::sleep();
+    let pty = Pty::spawn(&tool, &["300"], &[]);
+    let key = switchboard::process::key_for_pid(pty.pid).unwrap();
+    for customs in [Vec::new(), parse_customs("other somethingelse\n").0] {
+        let bound = switchboard::process::bind(pbtool(), pty.pid, key.starttime, None, &customs).unwrap();
+        assert_eq!(bound.tty, 0);
+    }
+}
+
+#[test]
+fn should_bind_with_tty_zero_when_the_configured_process_has_no_controlling_tty() {
+    let tool = Tool::sleep();
+    let customs = customs_for(&tool, "");
+    let mut child = tool.setsid(&["300"]);
+    let pid = child.id() as i32;
+    let key = switchboard::process::key_for_pid(pid).unwrap();
+    let bound = switchboard::process::bind(pbtool(), pid, key.starttime, None, &customs);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(bound.unwrap().tty, 0);
+}

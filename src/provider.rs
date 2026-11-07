@@ -1,7 +1,7 @@
 use crate::{
     Harness, Process, Switchboard,
     events::{Action, Event, EventKind, Hook, Provided},
-    harness::Source,
+    harness::{Custom, Source},
     process::{PROVIDER_BOOT, PROVIDER_PID, ProcessKey},
 };
 use serde_json::Value;
@@ -208,7 +208,11 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
         None => {
             let rows = board
                 .agents()
-                .filter(|a| a.ended_at.is_none() && matches!(a.process.harness, Harness::External(_)))
+                .filter(|a| {
+                    a.ended_at.is_none()
+                        && a.process.tty == 0
+                        && matches!(a.process.harness, Harness::External(_))
+                })
                 .count();
             if rows >= PROVIDER_SESSIONS {
                 reject("too many provider sessions");
@@ -269,7 +273,11 @@ fn reject(reason: &str) {
     }
 }
 
-pub async fn listen(socket: UnixDatagram, tx: mpsc::Sender<Event>) -> io::Result<()> {
+pub async fn listen(
+    socket: UnixDatagram,
+    tx: mpsc::Sender<Event>,
+    customs: &'static [Custom],
+) -> io::Result<()> {
     let mut bytes = vec![0; PROVIDER_MAX + 1];
     loop {
         let n = socket.recv(&mut bytes).await?;
@@ -286,7 +294,9 @@ pub async fn listen(socket: UnixDatagram, tx: mpsc::Sender<Event>) -> io::Result
         {
             let (source, cwd) = (provided.source, provided.cwd.clone());
             provided.process =
-                tokio::task::spawn_blocking(move || crate::process::bind(source, pid, starttime, cwd))
+                tokio::task::spawn_blocking(move || {
+                    crate::process::bind(source, pid, starttime, cwd, customs)
+                })
                     .await
                     .ok()
                     .flatten();
