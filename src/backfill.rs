@@ -94,7 +94,7 @@ pub fn pause_after(sent: u64) -> Option<Duration> {
 }
 
 pub fn marker_dir() -> PathBuf {
-    config::runtime_dir().join("backfill-workflows")
+    config::runtime_dir().join("backfill-workflows-v2")
 }
 
 pub fn read_marker(dir: &Path, session: &str) -> Option<i64> {
@@ -188,11 +188,14 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
         });
     }
     if let (Some(id), Some((start, last))) = (run_id, bounds) {
+        let snapshot = crate::workflows::snapshot(&request.dir, id);
+        let terminal = snapshot.is_some();
         let snapshot_time = std::fs::metadata(request.dir.join("workflows").join(format!("{id}.json")))
             .ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
         let start = snapshot.as_ref().and_then(|v| v["startTime"].as_i64()).unwrap_or(start).min(start);
         let end = if terminal { snapshot_time.or(Some(last)) } else if now() - last > 30 * 60_000 { Some(last) } else { None };
         let run = crate::workflows::Run { session: request.session.clone(), id: id.into(),
+            updated_at: now(),
             label: snapshot.as_ref().and_then(|v| v["workflowName"].as_str()).unwrap_or("workflow").chars().take(128).collect(),
             start, last_activity: end.unwrap_or(last).max(last), end,
             status: snapshot.as_ref().and_then(|v| v["status"].as_str()).unwrap_or(if end.is_none() { "running" } else { "unknown" }).into() };

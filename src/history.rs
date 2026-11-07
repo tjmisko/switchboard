@@ -79,6 +79,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         CREATE TABLE IF NOT EXISTS workflows (
             session TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL,
             start INTEGER NOT NULL, last_activity INTEGER NOT NULL, end INTEGER, status TEXT NOT NULL,
+            updated_at INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (session, id)
         );
         CREATE TABLE IF NOT EXISTS workflow_workers (
@@ -182,7 +183,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 fn has_suspect_column(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row(
@@ -201,6 +202,8 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if !has_suspect_column(conn)? {
         conn.execute_batch("ALTER TABLE children ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0")?;
     }
+    let updated: i64 = conn.query_row("SELECT count(*) FROM pragma_table_info('workflows') WHERE name='updated_at'", [], |row| row.get(0))?;
+    if updated == 0 { conn.execute_batch("ALTER TABLE workflows ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0")?; }
     conn.execute_batch("INSERT OR IGNORE INTO workflows (session,id,name,start,last_activity,end,status)
         SELECT session,id,label,start,end,end,'unknown' FROM children WHERE id GLOB 'wf_*'")?;
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -356,11 +359,11 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
     let tx = conn.transaction()?;
     for incoming in &settled.workflows {
         let mut run = incoming.clone();
-        let old = tx.query_row("SELECT session,id,name,start,last_activity,end,status FROM workflows WHERE session=?1 AND id=?2",
+        let old = tx.query_row("SELECT session,id,name,start,last_activity,end,status,updated_at FROM workflows WHERE session=?1 AND id=?2",
             params![run.session, run.id], workflow_row).optional()?;
         if let Some(mut old) = old { old.merge(run); run = old; }
-        tx.execute("INSERT OR REPLACE INTO workflows (session,id,name,start,last_activity,end,status) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-            params![run.session, run.id, run.label, run.start, run.last_activity, run.end, run.status])?;
+        tx.execute("INSERT OR REPLACE INTO workflows (session,id,name,start,last_activity,end,status,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![run.session, run.id, run.label, run.start, run.last_activity, run.end, run.status, run.updated_at])?;
     }
     for worker in &settled.workers {
         tx.execute("INSERT INTO workflow_workers (session,id,workflow,description,phase) VALUES (?1,?2,?3,?4,?5)
@@ -457,7 +460,7 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
 
 fn workflow_row(row: &rusqlite::Row) -> rusqlite::Result<crate::workflows::Run> {
     Ok(crate::workflows::Run { session: row.get(0)?, id: row.get(1)?, label: row.get(2)?,
-        start: row.get(3)?, last_activity: row.get(4)?, end: row.get(5)?, status: row.get(6)? })
+        start: row.get(3)?, last_activity: row.get(4)?, end: row.get(5)?, status: row.get(6)?, updated_at: row.get(7)? })
 }
 
 pub fn read_stored(
@@ -469,12 +472,15 @@ pub fn read_stored(
     let mut workflows: HashMap<(String, String), crate::workflows::Run> = children.iter()
         .filter(|c| c.id.starts_with("wf_"))
         .map(|c| ((c.session.clone(), c.id.clone()), crate::workflows::Run {
+            updated_at: 0,
             session: c.session.clone(), id: c.id.clone(), label: c.label.clone(), start: c.start,
             last_activity: c.end, end: Some(c.end), status: "unknown".into() })).collect();
     let has_table = |table: &str| conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [table], |r| r.get::<_, i64>(0)).map(|n| n > 0);
     if has_table("workflows")? {
-        let mut query = conn.prepare_cached("SELECT session,id,name,start,last_activity,end,status FROM workflows
-            WHERE start < ?2 AND coalesce(end,last_activity+120000) > ?1")?;
+        let updated = conn.query_row("SELECT count(*) FROM pragma_table_info('workflows') WHERE name='updated_at'", [], |row| row.get::<_,i64>(0))?;
+        let sql = format!("SELECT session,id,name,start,last_activity,end,status,{} FROM workflows
+            WHERE start < ?2 AND coalesce(end,last_activity+120000) > ?1", if updated > 0 { "updated_at" } else { "0" });
+        let mut query = conn.prepare_cached(&sql)?;
         for run in query.query_map(params![window_start, window_end], workflow_row)? {
             let run = run?;
             workflows.insert((run.session.clone(), run.id.clone()), run);

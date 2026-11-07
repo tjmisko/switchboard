@@ -290,11 +290,16 @@ impl Switchboard {
                 }) else {
                     return false;
                 };
-                agent.spans.observe(c)
+                if c.id.starts_with("wf_") {
+                    let mut run = crate::workflows::Run::legacy(&c);
+                    run.updated_at = event.at;
+                    agent.spans.observe_workflow(run)
+                } else { agent.spans.observe(c) }
             }
-            EventKind::WorkflowObserved { key, run } => {
+            EventKind::WorkflowObserved { key, mut run } => {
                 let Some(agent) = self.agents.iter_mut().find(|a| a.process.process_key() == key
                     && a.session.as_deref() == Some(&run.session) && a.ended_at.is_none()) else { return false; };
+                run.updated_at = event.at;
                 agent.spans.observe_workflow(run)
             }
             EventKind::WorkerObserved { child, worker } => {

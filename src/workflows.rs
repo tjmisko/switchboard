@@ -13,6 +13,7 @@ pub struct Run {
     pub last_activity: i64,
     pub end: Option<i64>,
     pub status: String,
+    pub updated_at: i64,
 }
 
 impl Run {
@@ -24,17 +25,14 @@ impl Run {
             start: c.start,
             last_activity: c.last_activity,
             end: c.end,
-            status: if c.end.is_some() {
-                "unknown"
-            } else {
-                "running"
-            }
-            .into(),
+            updated_at: c.last_activity,
+            status: if c.end.is_some() { "ended" } else { "running" }.into(),
         }
     }
 
     pub fn merge(&mut self, mut next: Self) -> bool {
-        if next.last_activity < self.last_activity
+        if next.updated_at < self.updated_at
+            || (next.updated_at == self.updated_at && next.last_activity < self.last_activity)
             || (next.status == "unknown" && self.end.is_none())
             || (next.last_activity == self.last_activity
                 && self.end.is_some()
@@ -60,7 +58,8 @@ impl Run {
 
     pub fn json(&self) -> Value {
         json!({"session": self.session, "id": self.id, "name": self.label,
-            "start": self.start, "last_activity": self.last_activity, "end": self.end, "status": self.status})
+            "start": self.start, "last_activity": self.last_activity, "end": self.end, "status": self.status,
+            "updated_at": self.updated_at})
     }
 
     pub fn parse(v: &Value) -> Option<Self> {
@@ -75,11 +74,13 @@ impl Run {
         let id = v["id"].as_str()?.to_owned();
         let label = v["name"].as_str()?.to_owned();
         let status = v["status"].as_str()?.to_owned();
+        let updated_at = v["updated_at"].as_i64().unwrap_or(0);
         if !safe_id(&session)
             || !safe_id(&id)
             || !id.starts_with("wf_")
             || label.len() > 512
             || start < 0
+            || updated_at < 0
             || last_activity < start
             || end.is_some_and(|e| e < start)
             || !matches!(
@@ -91,6 +92,7 @@ impl Run {
                     | "unknown"
                     | "stalled"
                     | "interrupted"
+                    | "ended"
             )
         {
             return None;
@@ -103,6 +105,7 @@ impl Run {
             last_activity,
             end,
             status,
+            updated_at,
         })
     }
 }

@@ -362,6 +362,7 @@ impl Scanner {
                     out.push(Event {
                         at,
                         kind: EventKind::WorkflowObserved { key: root.key, run: crate::workflows::Run {
+                            updated_at: at,
                             session: session.clone(),
                             id: run.into(),
                             label: open.label,
@@ -419,6 +420,7 @@ impl Scanner {
                 out.push(Event {
                     at,
                     kind: EventKind::WorkflowObserved { key: root.key, run: crate::workflows::Run {
+                        updated_at: at,
                         session: session.clone(),
                         id: run.into(),
                         label,

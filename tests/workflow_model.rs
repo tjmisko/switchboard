@@ -69,6 +69,7 @@ fn workflow(at: i64, end: Option<i64>) -> Event {
                     "running"
                 }
                 .into(),
+                updated_at: at,
             },
         },
     }
@@ -251,6 +252,97 @@ fn replaying_legacy_workflow_children_keeps_status_without_creating_work() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn legacy_completion_closes_the_run_and_unrelated_worker_hooks_do_not_reopen_it() {
+    let mut board = board();
+    board.apply(workflow(10, None));
+    board.apply(Event {
+        at: 80,
+        kind: EventKind::ChildObserved(ChildObservation {
+            key: KEY,
+            session: "s".into(),
+            id: "wf_x".into(),
+            label: "workflow".into(),
+            start: 10,
+            last_activity: 80,
+            end: Some(80),
+        }),
+    });
+    assert_eq!(
+        board.agents().next().unwrap().spans.workflows["wf_x"].status,
+        "ended"
+    );
+    let mut hook = root(Action::ToolStart, 1000);
+    let EventKind::Hook(ref mut value) = hook.kind else {
+        unreachable!()
+    };
+    value.writer = "unrelated".into();
+    value.tool = Some("Bash".into());
+    value.correlation = Some("call".into());
+    board.apply(hook);
+    assert_eq!(board.agents().next().unwrap().spans.status(), 2);
+    assert_eq!(
+        board.agents().next().unwrap().spans.workflows["wf_x"].end,
+        Some(80)
+    );
+}
+
+#[test]
+fn a_new_completion_observation_beats_an_estimated_heartbeat_but_an_old_completion_does_not_beat_resume()
+ {
+    let mut board = board();
+    board.apply(workflow(10, None));
+    board.apply(worker("impl", 20, Some(30), "Implement"));
+    let mut hook = root(Action::ToolStart, 1000);
+    let EventKind::Hook(ref mut value) = hook.kind else {
+        unreachable!()
+    };
+    value.writer = "impl".into();
+    value.tool = Some("Bash".into());
+    value.correlation = Some("call".into());
+    board.apply(hook);
+    assert_eq!(
+        board.agents().next().unwrap().spans.workflows["wf_x"].last_activity,
+        1000
+    );
+    let mut completed = workflow(80, Some(80));
+    completed.at = 2000;
+    board.apply(completed);
+    assert_eq!(board.agents().next().unwrap().spans.status(), 2);
+    board.apply(workflow(3000, None));
+    board.apply(workflow(80, Some(80)));
+    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(
+        board.agents().next().unwrap().spans.workflows["wf_x"].end,
+        None
+    );
+}
+
+#[test]
+fn upgraded_history_can_replace_a_replayed_running_record_with_its_real_completion() {
+    let path = common::temp("workflow-model-upgrade-v7").join("history.sqlite");
+    let db = switchboard::history::open(&path).unwrap();
+    db.execute_batch("INSERT INTO workflows (session,id,name,start,last_activity,status) VALUES ('s','wf_x','workflow',10,1000,'running');
+        ALTER TABLE workflows DROP COLUMN updated_at; PRAGMA user_version=7;").unwrap();
+    drop(db);
+    let mut db = switchboard::history::open(&path).unwrap();
+    let EventKind::WorkflowObserved { mut run, .. } = workflow(80, Some(80)).kind else {
+        unreachable!()
+    };
+    run.updated_at = 2000;
+    switchboard::history::write_settled(
+        &mut db,
+        &switchboard::stored::Settled {
+            workflows: vec![run],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let stored = switchboard::history::read_stored(&db, 0, 2000).unwrap();
+    assert_eq!(stored.workflows[0].status, "completed");
+    assert_eq!(stored.workflows[0].end, Some(80));
 }
 
 #[test]

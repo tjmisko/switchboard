@@ -227,6 +227,7 @@ impl Spans {
         for run in self.workflows.values_mut().filter(|run| run.end.is_none()) {
             run.end = Some(at.min(run.last_activity.saturating_add(120_000)).max(run.start));
             run.status = "interrupted".into();
+            run.updated_at = at;
             self.workflow_updates.push(run.clone());
         }
         if let Some(run) = self.herdr.last_mut().filter(|s| s.end.is_none()) {
@@ -534,10 +535,11 @@ impl Spans {
         let mut changed = false;
         let workflow_id = self.workers.get(writer).map(|worker| worker.workflow.as_str());
         for run in self.workflows.values_mut() {
-            if (workflow_id.is_none() || workflow_id == Some(run.id.as_str()))
+            if workflow_id == Some(run.id.as_str())
                 && matches!(run.status.as_str(), "running" | "stalled")
                 && at > run.last_activity && at - run.last_activity <= 30 * 60_000 {
                 run.last_activity = at;
+                run.updated_at = at;
                 run.end = None;
                 run.status = "running".into();
                 self.workflow_updates.push(run.clone());
@@ -787,6 +789,7 @@ impl Spans {
             if at >= stop {
                 run.end = Some(stop.max(run.start));
                 run.status = "stalled".into();
+                run.updated_at = at;
                 self.workflow_updates.push(run.clone());
                 changed = true;
             }

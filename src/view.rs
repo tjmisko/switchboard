@@ -384,6 +384,7 @@ fn build(
         .map(|run| ((run.session.clone(), run.id.clone()), run.clone())).collect();
     for record in finished.iter().filter(|c| c.id.starts_with("wf_")) {
         workflows.entry((record.session.clone(), record.id.clone())).or_insert_with(|| crate::workflows::Run {
+            updated_at: 0,
             session: record.session.clone(), id: record.id.clone(), label: record.label.clone(), start: record.start,
             last_activity: record.end, end: Some(record.end), status: "unknown".into() });
     }
