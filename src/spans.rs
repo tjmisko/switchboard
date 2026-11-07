@@ -15,6 +15,7 @@ pub struct Spans {
     pub activity: Vec<Span>,
     pub attention: Vec<Span>,
     pub limits: Vec<Span>,
+    pub suspended: Vec<Span>,
     edges: HashMap<(String, bool, Option<String>), (i64, bool)>,
     stopped: HashMap<String, i64>,
     pending: HashMap<String, Vec<(String, String, i64)>>,
@@ -63,8 +64,14 @@ pub struct StatusSpan {
 }
 
 impl Spans {
+    pub fn is_suspended(&self) -> bool {
+        self.suspended.iter().any(|s| s.end.is_none())
+    }
+
     pub fn status(&self) -> u8 {
-        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none()) {
+        if self.is_suspended() {
+            5
+        } else if let Some(run) = self.herdr.last().filter(|s| s.end.is_none()) {
             run.status
         } else if self.attention.iter().any(|s| s.end.is_none()) {
             3
@@ -100,6 +107,7 @@ impl Spans {
                 .collect::<Vec<_>>()
         };
         let mut found: Vec<Evidence> = Vec::new();
+        found.extend(open(&self.suspended, "suspended", 5));
         if let Some(run) = self.herdr.last().filter(|s| s.end.is_none()) {
             found.push(Evidence {
                 kind: "herdr",
@@ -155,6 +163,28 @@ impl Spans {
         true
     }
 
+    pub fn set_suspended(&mut self, suspended: bool, at: i64) -> bool {
+        let open = self.suspended.last_mut().filter(|s| s.end.is_none());
+        match (open, suspended) {
+            (Some(_), true) | (None, false) => return false,
+            (Some(span), false) => span.end = Some(at.max(span.start)),
+            (None, true) => {
+                let floor = self.suspended.last().and_then(|s| s.end).unwrap_or(at);
+                if self.suspended.len() >= 256 {
+                    self.suspended.remove(0);
+                }
+                self.suspended.push(Span {
+                    start: at.max(floor),
+                    end: None,
+                    writer: String::new(),
+                    correlation: None,
+                    user_input: false,
+                });
+            }
+        }
+        true
+    }
+
     pub fn close(&mut self, at: i64) {
         let before = self.open_children();
         let waiting = self.open_attention();
@@ -172,6 +202,7 @@ impl Spans {
             .iter_mut()
             .chain(self.attention.iter_mut())
             .chain(self.limits.iter_mut())
+            .chain(self.suspended.iter_mut())
         {
             if span.end.is_some() {
                 continue;
@@ -733,7 +764,7 @@ impl Spans {
                 points.push(at.max(start));
             }
         }
-        for span in &self.limits {
+        for span in self.limits.iter().chain(&self.suspended) {
             points.push(span.start.max(start));
             if let Some(at) = span.end {
                 points.push(at.max(start));
@@ -754,7 +785,9 @@ impl Spans {
                 break;
             }
             let contains = |s: &&Span| s.start <= at && s.end.is_none_or(|end| end > at);
-            let status = if let Some(run) = self
+            let status = if self.suspended.iter().any(|s| contains(&s)) {
+                5
+            } else if let Some(run) = self
                 .herdr
                 .iter()
                 .find(|s| s.start <= at && s.end.is_none_or(|end| end > at))

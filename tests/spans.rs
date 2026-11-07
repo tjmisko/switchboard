@@ -460,3 +460,190 @@ fn should_replace_sent_runs_when_revisions_are_merged_in_the_history_thread() {
     assert_no_overlap(&stored_runs(&conn));
     assert_eq!(stored_runs(&conn), expected);
 }
+
+fn plain(action: Action, writer: &str, call: Option<&str>) -> Hook {
+    Hook {
+        key: None,
+        session: "s".into(),
+        writer: writer.into(),
+        correlation: call.map(str::to_owned),
+        action,
+        user_input: false,
+        label: None,
+        tool: None,
+        hint: false,
+    }
+}
+
+fn statuses(spans: &mut Spans, end: Option<i64>) -> Vec<(i64, Option<i64>, u8)> {
+    spans.project(0, end, i64::MAX);
+    spans
+        .settled
+        .iter()
+        .chain(&spans.hot)
+        .map(|r| (r.start, r.end, r.status))
+        .collect()
+}
+
+fn running() -> Spans {
+    let mut spans = Spans::default();
+    spans.apply(&plain(Action::RunStart, "", None), 1000);
+    spans
+}
+
+#[test]
+fn should_report_suspended_when_the_process_is_stopped_mid_turn() {
+    let mut spans = running();
+    assert!(spans.set_suspended(true, 2000));
+    assert_eq!(spans.status(), 5);
+    assert!(spans.is_suspended());
+}
+
+#[test]
+fn should_return_to_working_when_a_suspended_mid_turn_process_resumes() {
+    let mut spans = running();
+    spans.set_suspended(true, 2000);
+    assert!(spans.set_suspended(false, 3000));
+    assert_eq!(spans.status(), 1);
+    assert_eq!(
+        statuses(&mut spans, Some(4000)),
+        vec![(0, Some(1000), 0), (1000, Some(2000), 1), (2000, Some(3000), 5), (3000, Some(4000), 1)]
+    );
+}
+
+#[test]
+fn should_return_to_permission_when_a_process_suspended_at_a_permission_prompt_resumes() {
+    let mut spans = Spans::default();
+    spans.apply(&plain(Action::AttentionRaise, "", Some("c")), 1000);
+    spans.set_suspended(true, 2000);
+    spans.set_suspended(false, 3000);
+    let runs: Vec<u8> = statuses(&mut spans, Some(4000)).iter().map(|r| r.2).collect();
+    assert_eq!(runs, vec![0, 3, 5, 3]);
+}
+
+#[test]
+fn should_return_to_idle_when_a_process_suspended_while_idle_resumes() {
+    let mut spans = running();
+    spans.apply(&plain(Action::RunEnd, "", None), 1500);
+    spans.set_suspended(true, 2000);
+    spans.set_suspended(false, 3000);
+    let runs: Vec<u8> = statuses(&mut spans, Some(4000)).iter().map(|r| r.2).collect();
+    assert_eq!(runs, vec![0, 1, 2, 5, 2]);
+}
+
+#[test]
+fn should_outrank_herdr_when_a_herdr_pane_reports_working_while_the_process_is_stopped() {
+    let mut spans = Spans::default();
+    spans.set_herdr(Some(1), 1000);
+    spans.set_suspended(true, 2000);
+    assert_eq!(spans.status(), 5);
+    spans.set_suspended(false, 3000);
+    assert_eq!(spans.status(), 1);
+}
+
+#[test]
+fn should_outrank_usage_limit_and_attention_when_stopped() {
+    let mut spans = running();
+    spans.apply(&plain(Action::RunLimited, "", None), 2000);
+    assert_eq!(spans.status(), 6);
+    spans.set_suspended(true, 3000);
+    assert_eq!(spans.status(), 5);
+    let mut spans = Spans::default();
+    spans.apply(&plain(Action::AttentionRaise, "", Some("c")), 1000);
+    assert_eq!(spans.status(), 3);
+    spans.set_suspended(true, 2000);
+    assert_eq!(spans.status(), 5);
+}
+
+#[test]
+fn should_ignore_a_second_suspend_when_already_suspended() {
+    let mut spans = running();
+    assert!(spans.set_suspended(true, 2000));
+    assert!(!spans.set_suspended(true, 2500));
+    assert_eq!(spans.suspended.len(), 1);
+    assert_eq!(spans.suspended[0].start, 2000);
+}
+
+#[test]
+fn should_ignore_a_resume_when_not_suspended() {
+    let mut spans = running();
+    assert!(!spans.set_suspended(false, 2000));
+    assert!(spans.suspended.is_empty());
+    assert_eq!(spans.status(), 1);
+}
+
+#[test]
+fn should_clamp_the_start_to_the_previous_end_when_a_suspend_arrives_earlier_than_the_last_resume() {
+    let mut spans = Spans::default();
+    spans.set_suspended(true, 2000);
+    spans.set_suspended(false, 3000);
+    spans.set_suspended(true, 2500);
+    assert_eq!(spans.suspended[1].start, 3000);
+    spans.set_suspended(false, 2600);
+    assert_eq!(spans.suspended[1].end, Some(3000));
+}
+
+#[test]
+fn should_close_the_suspended_span_at_death_when_the_process_dies_while_stopped() {
+    let mut spans = running();
+    spans.set_suspended(true, 2000);
+    spans.close(5000);
+    assert_eq!(spans.suspended[0].end, Some(5000));
+    assert!(!spans.is_suspended());
+    assert_eq!(spans.status(), 0);
+}
+
+#[test]
+fn should_keep_at_most_256_intervals_when_a_process_flaps_between_stopped_and_running() {
+    let mut spans = Spans::default();
+    for i in 0..300 {
+        spans.set_suspended(true, i * 2);
+        spans.set_suspended(false, i * 2 + 1);
+    }
+    assert_eq!(spans.suspended.len(), 256);
+    assert_eq!(spans.suspended[0].start, 88);
+}
+
+#[test]
+fn should_agree_between_status_and_the_last_projected_run_when_suspended_over_each_status() {
+    let build: Vec<fn(&mut Spans)> = vec![
+        |s| {
+            s.apply(&plain(Action::RunStart, "", None), 1000);
+        },
+        |s| {
+            s.apply(&plain(Action::RunStart, "", None), 1000);
+            s.apply(&plain(Action::RunEnd, "", None), 1500);
+        },
+        |s| {
+            s.apply(&plain(Action::AttentionRaise, "", Some("c")), 1000);
+        },
+        |s| {
+            s.apply(&plain(Action::RunStart, "", None), 1000);
+            s.apply(&plain(Action::RunStart, "kid", None), 1100);
+            s.apply(&plain(Action::RunEnd, "", None), 1200);
+        },
+        |s| {
+            s.apply(&plain(Action::RunStart, "", None), 1000);
+            s.apply(&plain(Action::RunLimited, "", None), 1500);
+        },
+    ];
+    for setup in build {
+        let mut spans = Spans::default();
+        setup(&mut spans);
+        spans.set_suspended(true, 2000);
+        let last = statuses(&mut spans, None).last().copied().unwrap();
+        assert_eq!(last.2, spans.status());
+        assert_eq!(last.2, 5);
+    }
+}
+
+#[test]
+fn should_list_suspended_as_the_deciding_evidence_when_explaining_a_stopped_process() {
+    let mut spans = running();
+    spans.set_suspended(true, 2000);
+    let e = spans.explain();
+    assert_eq!(e.status, 5);
+    let deciding = e.deciding.unwrap();
+    assert_eq!((deciding.kind, deciding.status, deciding.start), ("suspended", 5, 2000));
+    assert_eq!(e.rest[0].kind, "activity");
+}
