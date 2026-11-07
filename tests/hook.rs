@@ -6,6 +6,9 @@ use switchboard::{
 };
 use serde_json::json;
 
+mod common;
+use common::{Pty, Tool, temp};
+
 #[test]
 fn whitelist_provider_payload_and_keep_call_ownership() {
     let payload = json!({"session_id":"test", "agent_id":"child", "tool_name":"AskUserQuestion", "tool_use_id":"call",
@@ -208,7 +211,7 @@ fn should_bind_to_the_inner_claude_when_an_outer_claudes_shell_spawned_it() {
         ancestor(20, "bash", 1, false),
         ancestor(10, "claude", 1, false),
     ];
-    let key = hook::pick_root(chain.into_iter(), Harness::Claude).unwrap();
+    let key = hook::pick_root(chain.into_iter(), Harness::Claude, &[]).unwrap();
     assert_eq!(key.pid, 30);
 }
 
@@ -219,7 +222,7 @@ fn should_return_none_when_the_nearest_harness_is_another_kind() {
         ancestor(20, "bash", 1, false),
         ancestor(10, "claude", 1, false),
     ];
-    assert!(hook::pick_root(chain.into_iter(), Harness::Claude).is_none());
+    assert!(hook::pick_root(chain.into_iter(), Harness::Claude, &[]).is_none());
 }
 
 #[test]
@@ -229,7 +232,7 @@ fn should_fall_back_to_cwd_when_a_codex_app_server_is_an_ancestor() {
         ancestor(20, "codex", 0, true),
         ancestor(10, "codex", 1, false),
     ];
-    assert!(hook::pick_root(chain.into_iter(), Harness::Codex).is_none());
+    assert!(hook::pick_root(chain.into_iter(), Harness::Codex, &[]).is_none());
 }
 
 #[test]
@@ -240,7 +243,7 @@ fn should_still_find_a_root_through_sh_and_bash_wrappers() {
         ancestor(20, "sh", 1, false),
         ancestor(10, "claude", 1, false),
     ];
-    let key = hook::pick_root(chain.into_iter(), Harness::Claude).unwrap();
+    let key = hook::pick_root(chain.into_iter(), Harness::Claude, &[]).unwrap();
     assert_eq!(key.pid, 10);
 }
 
@@ -252,6 +255,181 @@ fn should_not_bind_a_detached_inner_claudes_hook_to_the_outer_claude() {
         ancestor(20, "bash", 1, false),
         ancestor(10, "claude", 1, false),
     ];
-    let key = hook::pick_root(chain.into_iter(), Harness::Claude).unwrap();
+    let key = hook::pick_root(chain.into_iter(), Harness::Claude, &[]).unwrap();
     assert_eq!(key.pid, 30);
+}
+
+fn pbtool(comm: &str) -> Vec<switchboard::harness::Custom> {
+    let (customs, skipped) = switchboard::harness::parse_customs(&format!("pbtool {comm}\n"));
+    assert!(skipped.is_empty());
+    customs
+}
+
+fn custom_harness(customs: &[switchboard::harness::Custom]) -> Harness {
+    Harness::configured("pbtool", customs).unwrap()
+}
+
+#[test]
+fn should_pick_a_custom_root_when_the_first_harness_ancestor_has_the_configured_comm() {
+    let customs = pbtool("pbcomm");
+    let chain = vec![
+        ancestor(40, "switchboard-hook", 0, false),
+        ancestor(30, "pbcomm", 1, false),
+        ancestor(10, "claude", 1, false),
+    ];
+    let key = hook::pick_root(chain.into_iter(), custom_harness(&customs), &customs).unwrap();
+    assert_eq!(key.pid, 30);
+}
+
+#[test]
+fn should_return_no_root_when_the_first_harness_ancestor_is_a_different_harness() {
+    let customs = pbtool("pbcomm");
+    let chain = vec![ancestor(30, "pbcomm", 1, false), ancestor(10, "claude", 1, false)];
+    assert!(hook::pick_root(chain.into_iter(), Harness::Claude, &customs).is_none());
+    let chain = vec![ancestor(30, "claude", 1, false), ancestor(10, "pbcomm", 1, false)];
+    assert!(hook::pick_root(chain.into_iter(), custom_harness(&customs), &customs).is_none());
+}
+
+#[test]
+fn should_skip_non_harness_ancestors_before_a_custom_root() {
+    let customs = pbtool("pbcomm");
+    let chain = vec![
+        ancestor(40, "sh", 1, false),
+        ancestor(30, "sh", 1, false),
+        ancestor(10, "pbcomm", 1, false),
+    ];
+    let key = hook::pick_root(chain.into_iter(), custom_harness(&customs), &customs).unwrap();
+    assert_eq!(key.pid, 10);
+}
+
+#[test]
+fn should_not_match_a_custom_comm_when_the_customs_are_empty() {
+    let customs = pbtool("pbcomm");
+    let chain = vec![ancestor(10, "pbcomm", 1, false)];
+    assert!(hook::pick_root(chain.into_iter(), custom_harness(&customs), &[]).is_none());
+}
+
+struct Rig {
+    root: std::path::PathBuf,
+    socket: std::os::unix::net::UnixDatagram,
+}
+
+impl Rig {
+    fn new(name: &str, providers: &str) -> Rig {
+        let root = temp(name);
+        std::fs::create_dir_all(root.join("run")).unwrap();
+        std::fs::write(root.join("providers"), providers).unwrap();
+        let socket = std::os::unix::net::UnixDatagram::bind(root.join("run/hooks.sock")).unwrap();
+        socket.set_read_timeout(Some(std::time::Duration::from_millis(400))).unwrap();
+        Rig { root, socket }
+    }
+
+    fn env(&self) -> Vec<(&'static str, std::path::PathBuf)> {
+        vec![
+            ("SWITCHBOARD_RUNTIME_DIR", self.root.join("run")),
+            ("XDG_RUNTIME_DIR", self.root.join("run")),
+            ("SWITCHBOARD_PROVIDERS", self.root.join("providers")),
+            ("HOME", self.root.clone()),
+            ("XDG_CONFIG_HOME", self.root.clone()),
+        ]
+    }
+
+    fn run(&self, name: &str, payload: &str) -> std::process::Output {
+        use std::io::Write;
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard-hook"))
+            .args([name, "RunStart"])
+            .env_clear()
+            .envs(self.env())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    fn receive(&self) -> Option<switchboard::events::Hook> {
+        let mut bytes = vec![0; 70000];
+        let n = self.socket.recv(&mut bytes).ok()?;
+        match switchboard::wire::decode(&bytes[..n]).unwrap().kind {
+            EventKind::Hook(hook) => Some(hook),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+const PAYLOAD: &str = r#"{"session_id":"abc","cwd":"/nonexistent-switchboard-cwd"}"#;
+
+#[test]
+fn should_exit_silently_without_sending_when_the_name_is_unconfigured_miscased_or_malformed() {
+    let rig = Rig::new("hook-silent", "pbtool pbcomm\n");
+    for name in ["goose", "Pbtool", "PBTOOL", "pbtool:x", "", "pb tool", "../pbtool"] {
+        let output = rig.run(name, PAYLOAD);
+        assert!(output.status.success(), "{name:?}");
+        assert!(output.stdout.is_empty() && output.stderr.is_empty(), "{name:?}");
+        assert!(rig.receive().is_none(), "{name:?}");
+    }
+}
+
+#[test]
+fn should_send_a_prefixed_session_without_a_key_when_no_custom_ancestor_or_cwd_match_exists() {
+    let rig = Rig::new("hook-nokey", "pbtool pbcomm\n");
+    assert!(rig.run("pbtool", PAYLOAD).status.success());
+    let hook = rig.receive().unwrap();
+    assert_eq!(hook.session, "pbtool:abc");
+    assert!(hook.key.is_none());
+}
+
+#[test]
+fn should_keep_the_session_unprefixed_when_the_name_is_built_in() {
+    let rig = Rig::new("hook-builtin", "pbtool pbcomm\n");
+    assert!(rig.run("claude", PAYLOAD).status.success());
+    assert_eq!(rig.receive().unwrap().session, "abc");
+}
+
+#[test]
+fn should_drop_the_event_when_the_prefixed_session_id_exceeds_256_bytes() {
+    let rig = Rig::new("hook-long", "pbtool pbcomm\n");
+    let fits = format!(r#"{{"session_id":"{}"}}"#, "a".repeat(249));
+    let over = format!(r#"{{"session_id":"{}"}}"#, "a".repeat(250));
+    assert!(rig.run("pbtool", &fits).status.success());
+    assert_eq!(rig.receive().unwrap().session.len(), 256);
+    assert!(rig.run("pbtool", &over).status.success());
+    assert!(rig.receive().is_none());
+}
+
+#[test]
+fn should_send_nothing_when_the_payload_is_hostile_for_a_custom_name() {
+    let rig = Rig::new("hook-hostile", "pbtool pbcomm\n");
+    for payload in ["", "[]", "null", "{\"session_id\":5}", "{\"session_id\":\"\"}", "{", "\"x\""] {
+        let output = rig.run("pbtool", payload);
+        assert!(output.status.success(), "{payload:?}");
+        assert!(output.stdout.is_empty() && output.stderr.is_empty(), "{payload:?}");
+        assert!(rig.receive().is_none(), "{payload:?}");
+    }
+}
+
+#[test]
+fn should_send_a_hook_with_the_custom_root_key_when_run_under_the_custom_comm_on_a_pty() {
+    let tool = Tool::sh();
+    let rig = Rig::new("hook-pty", &format!("pbtool {}\n", tool.comm));
+    let payload = rig.root.join("payload.json");
+    std::fs::write(&payload, PAYLOAD).unwrap();
+    let script = format!(
+        "'{}' pbtool RunStart < '{}'; read x",
+        env!("CARGO_BIN_EXE_switchboard-hook"),
+        payload.display()
+    );
+    let pty = Pty::spawn(&tool, &["-c", &script], &rig.env());
+    let hook = rig.receive().expect("hook datagram");
+    let key = switchboard::process::key_for_pid(pty.pid).unwrap();
+    assert_eq!(hook.session, "pbtool:abc");
+    assert_eq!(hook.key, Some(key));
 }
