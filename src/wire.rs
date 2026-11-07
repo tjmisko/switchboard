@@ -42,7 +42,11 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::Usage(_) => USAGE_KIND,
         EventKind::Activity { .. } => 7,
         EventKind::ProcessSuspend { .. } => 8,
-        EventKind::Placement(_) | EventKind::Named { .. } | EventKind::HerdrStatus(_) | EventKind::Focus(_) => {
+        EventKind::Placement(_)
+        | EventKind::Named { .. }
+        | EventKind::HerdrStatus(_)
+        | EventKind::Focus(_)
+        | EventKind::Provided(_) => {
             return Err(invalid());
         }
     };
@@ -122,7 +126,8 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         | EventKind::Placement(_)
         | EventKind::Named { .. }
         | EventKind::HerdrStatus(_)
-        | EventKind::Focus(_) => {}
+        | EventKind::Focus(_)
+        | EventKind::Provided(_) => {}
         EventKind::Activity { active } => out.push(u8::from(*active)),
         EventKind::ProcessSuspend { key: k, suspended } => {
             key(&mut out, *k);
