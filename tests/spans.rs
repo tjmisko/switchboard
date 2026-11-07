@@ -678,6 +678,14 @@ fn should_ignore_process_suspend_when_the_key_is_unknown_or_the_agent_has_ended(
     assert!(board.agents().all(|a| !a.spans.is_suspended()));
 }
 
+fn assert_rotated_suspension(board: &Switchboard, pid: i32) {
+    let a = board.agents().find(|a| a.process.pid == pid).unwrap();
+    let mut archived = a.previous.last().unwrap().1.clone();
+    let runs = statuses(&mut archived, Some(T + 3_000));
+    assert_eq!(runs.last(), Some(&(T + 2_000, Some(T + 3_000), 5)), "{runs:?}");
+    assert_eq!(a.spans.suspended[0].start, T + 3_000);
+}
+
 #[test]
 fn should_keep_the_session_suspended_when_a_session_start_rotation_lands_after_the_suspend() {
     let mut board = board_of(vec![
@@ -687,9 +695,10 @@ fn should_keep_the_session_suspended_when_a_session_start_rotation_lands_after_t
         root(42, "s2", Action::SessionStart, 3_000),
     ]);
     assert_eq!(live_status(&board).0, 5);
+    assert_rotated_suspension(&board, 42);
     assert!(board.apply(suspend(42, false, 4_000)));
     assert_eq!(live_status(&board).0, 0);
-    let mut board = board_of(vec![
+    let board = board_of(vec![
         detect(42, 1, 0),
         root(42, "s1", Action::RunStart, 1_000),
         detect(43, 2, 0),
@@ -699,6 +708,7 @@ fn should_keep_the_session_suspended_when_a_session_start_rotation_lands_after_t
     ]);
     let a = board.agents().find(|a| a.process.pid == 42).unwrap();
     assert!(a.spans.is_suspended());
+    assert_rotated_suspension(&board, 42);
 }
 
 #[test]
@@ -777,4 +787,26 @@ fn should_not_overlap_suspended_spans_when_a_session_end_arrives_earlier_than_th
         last_end = s.end.unwrap_or(i64::MAX);
     }
     assert_eq!(spans.suspended.iter().filter(|s| s.end.is_none()).count(), 1);
+}
+
+#[test]
+fn should_carry_an_open_suspension_into_the_new_spans_when_rotating() {
+    let mut spans = running();
+    spans.set_suspended(true, 2000);
+    let old = spans.rotate(3000);
+    assert_eq!(old.suspended.last().unwrap().end, Some(3000));
+    assert!(!old.is_suspended());
+    assert_eq!(spans.suspended.len(), 1);
+    assert_eq!((spans.suspended[0].start, spans.suspended[0].end), (3000, None));
+}
+
+#[test]
+fn should_carry_nothing_when_rotating_a_span_list_that_is_not_suspended() {
+    let mut spans = running();
+    spans.set_suspended(true, 2000);
+    spans.set_suspended(false, 2500);
+    let old = spans.rotate(3000);
+    assert!(spans.suspended.is_empty());
+    assert_eq!(old.suspended.len(), 1);
+    assert!(!old.is_suspended());
 }

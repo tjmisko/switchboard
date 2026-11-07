@@ -143,18 +143,12 @@ impl Switchboard {
                         return false;
                     }
                     self.dirty.insert(other);
-                    let suspended = old.spans.is_suspended();
-                    old.spans.close(event.at);
-                    old.spans
-                        .project(old.session_started_at, Some(event.at), self.horizon);
-                    old.previous
-                        .push((session.clone(), std::mem::take(&mut old.spans)));
+                    let mut archived = old.spans.rotate(event.at);
+                    archived.project(old.session_started_at, Some(event.at), self.horizon);
+                    old.previous.push((session.clone(), archived));
                     old.session = None;
                     old.session_started_at = event.at;
                     old.session_bound_at = event.at;
-                    if suspended {
-                        old.spans.set_suspended(true, event.at);
-                    }
                     old.spans.project(event.at, None, self.horizon);
                 }
                 let Some(a) = self
@@ -174,15 +168,10 @@ impl Switchboard {
                     if self.sessions.get(&old) == Some(&key) {
                         self.sessions.remove(&old);
                     }
-                    let suspended = a.spans.is_suspended();
-                    a.spans.close(event.at);
-                    a.spans
-                        .project(a.session_started_at, Some(event.at), self.horizon);
-                    a.previous.push((old, std::mem::take(&mut a.spans)));
+                    let mut archived = a.spans.rotate(event.at);
+                    archived.project(a.session_started_at, Some(event.at), self.horizon);
+                    a.previous.push((old, archived));
                     a.session_started_at = event.at;
-                    if suspended {
-                        a.spans.set_suspended(true, event.at);
-                    }
                 }
                 self.sessions.insert(session.clone(), key);
                 a.session = Some(session);

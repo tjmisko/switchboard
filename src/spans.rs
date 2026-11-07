@@ -199,6 +199,14 @@ impl Spans {
         self.set_suspended(suspended, at);
     }
 
+    pub fn rotate(&mut self, at: i64) -> Spans {
+        let mut old = std::mem::take(self);
+        old.close_session(at);
+        self.suspended
+            .extend(old.suspended.pop_if(|s| s.end.is_none()));
+        old
+    }
+
     fn close_raw(&mut self, at: i64) {
         if let Some(run) = self.herdr.last_mut().filter(|s| s.end.is_none()) {
             run.end = Some(at.max(run.start));
