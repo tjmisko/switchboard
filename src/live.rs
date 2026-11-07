@@ -19,6 +19,12 @@ pub struct Target {
     pub place: Option<crate::events::Place>,
 }
 
+impl Target {
+    pub fn navigable(&self) -> bool {
+        !matches!(self.harness, crate::harness::Harness::External(_))
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct LiveView {
     pub version: u64,
@@ -76,7 +82,7 @@ impl LiveView {
                 "status_name": status_name(t.status),
                 "suspended": t.suspended,
                 "status_since": t.status_since,
-                "agent": t.harness.name(), "children": t.children, "children_seen": t.children_seen,
+                "agent": t.harness.name(), "navigable": t.navigable(), "children": t.children, "children_seen": t.children_seen,
                 "cwd": t.cwd,
                 "workspace": t.place.map(|p| p.workspace),
             })).collect::<Vec<_>>()})

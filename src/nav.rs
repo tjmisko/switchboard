@@ -314,6 +314,7 @@ fn ring_status(status: u8, suspended: bool) -> u8 {
 pub fn attention_target(rows: &[Target], focused: Option<ProcessKey>) -> Option<ProcessKey> {
     let rows: Vec<(ProcessKey, u8)> = rows
         .iter()
+        .filter(|t| t.navigable())
         .map(|t| (t.key, ring_status(t.status, t.suspended)))
         .collect();
     attention_pick(&rows, focused.as_ref())
@@ -356,10 +357,11 @@ pub fn choose_any(
     }
     let rows: Vec<(RowId, u8)> = federation::merge(&view.targets, remote)
         .into_iter()
-        .map(|m| match m {
-            federation::Merged::Local(_, t) => (RowId::Local(t.key), ring_status(t.status, t.suspended)),
+        .filter_map(|m| match m {
+            federation::Merged::Local(_, t) if !t.navigable() => None,
+            federation::Merged::Local(_, t) => Some((RowId::Local(t.key), ring_status(t.status, t.suspended))),
             federation::Merged::Remote(r) => {
-                (RowId::Remote(r.key.clone()), ring_status(r.status, r.suspended))
+                Some((RowId::Remote(r.key.clone()), ring_status(r.status, r.suspended)))
             }
         })
         .collect();
@@ -391,7 +393,8 @@ pub fn choose_any(
 }
 
 pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> Option<ProcessKey> {
-    let rows = &view.targets;
+    let rows: Vec<Target> = view.targets.iter().filter(|t| t.navigable()).cloned().collect();
+    let rows = &rows;
     if rows.is_empty() {
         return None;
     }

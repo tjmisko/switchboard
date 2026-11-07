@@ -497,3 +497,74 @@ fn should_never_pick_a_suspended_permission_row_when_cycling_in_attention_mode()
     assert_eq!(switchboard::nav::choose_any(&view, &[], Some(&id(2)), "next", false), Some(id(3)));
     assert_eq!(switchboard::nav::choose_any(&view, &[], Some(&id(3)), "next", false), Some(id(1)));
 }
+
+fn provider_target(pid: i32, status: u8) -> switchboard::live::Target {
+    switchboard::live::Target {
+        harness: switchboard::Harness::from_name("aider").unwrap(),
+        session: Some(format!("aider:{pid}")),
+        title: "aider".into(),
+        tty: 0,
+        ..target(pid, status)
+    }
+}
+
+#[test]
+fn should_skip_provider_rows_when_cycling_next_prev_cycle_and_attention() {
+    let view = switchboard::live::LiveView {
+        targets: vec![target(1, 2), provider_target(2, 3), target(3, 2), provider_target(4, 3)],
+        ..Default::default()
+    };
+    let key = |pid| switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 };
+    let id = |pid| switchboard::federation::RowId::Local(key(pid));
+    for command in ["next", "prev", "cycle", "attention"] {
+        for from in [None, Some(1), Some(2), Some(3), Some(4)] {
+            let got = switchboard::nav::choose(&view, from.map(key), command).map(|k| k.pid);
+            assert!(matches!(got, Some(1 | 3) | None), "{command} {from:?} {got:?}");
+            let got = switchboard::nav::choose_any(&view, &[], from.map(id).as_ref(), command, false);
+            assert_ne!(got, Some(id(2)), "{command} {from:?}");
+            assert_ne!(got, Some(id(4)), "{command} {from:?}");
+        }
+    }
+    assert_eq!(switchboard::nav::choose(&view, Some(key(1)), "next"), Some(key(3)));
+    assert_eq!(switchboard::nav::choose(&view, Some(key(1)), "attention"), Some(key(3)));
+}
+
+#[test]
+fn should_return_none_when_focusing_a_provider_row_by_selector_or_session() {
+    let view = switchboard::live::LiveView {
+        targets: vec![target(1, 2), provider_target(2, 3)],
+        ..Default::default()
+    };
+    let boot = u128::MAX;
+    for command in [
+        "focus 2:1".to_string(),
+        format!("focus boot:{boot:032x}:pid:2:start:1"),
+        "focus aider:2".to_string(),
+    ] {
+        assert_eq!(switchboard::nav::choose(&view, None, &command), None, "{command}");
+    }
+    assert!(switchboard::nav::choose(&view, None, "focus 1:1").is_some());
+}
+
+#[test]
+fn should_return_none_when_only_provider_rows_are_live() {
+    let view = switchboard::live::LiveView {
+        targets: vec![provider_target(2, 3)],
+        ..Default::default()
+    };
+    for command in ["next", "prev", "cycle", "attention"] {
+        assert_eq!(switchboard::nav::choose(&view, None, command), None, "{command}");
+    }
+}
+
+#[test]
+fn should_mark_provider_rows_not_navigable_when_listing_live_json() {
+    let view = switchboard::live::LiveView {
+        targets: vec![target(1, 2), provider_target(2, 3)],
+        ..Default::default()
+    };
+    let json = view.json();
+    let rows = json["targets"].as_array().unwrap();
+    assert_eq!((rows[0]["agent"].as_str(), rows[0]["navigable"].as_bool()), (Some("claude"), Some(true)));
+    assert_eq!((rows[1]["agent"].as_str(), rows[1]["navigable"].as_bool()), (Some("aider"), Some(false)));
+}
