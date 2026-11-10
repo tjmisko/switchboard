@@ -19,20 +19,38 @@ impl Event {
 pub enum EventKind {
     ProcessDetect(Process),
     ProcessDeath(ProcessKey),
-    ProcessSuspend { key: ProcessKey, suspended: bool },
-    SessionStart { key: ProcessKey, session: String },
+    ProcessSuspend {
+        key: ProcessKey,
+        suspended: bool,
+    },
+    SessionStart {
+        key: ProcessKey,
+        session: String,
+    },
     Hook(Hook),
     Tick,
     CodexTitle(CodexTitle),
+    CodexState(crate::codex::recovery::State),
     AttentionAnswered(AttentionAnswered),
     ChildObserved(ChildObservation),
-    WorkflowObserved { key: ProcessKey, run: crate::workflows::Run },
-    WorkerObserved { child: ChildObservation, worker: crate::workflows::Worker },
+    WorkflowObserved {
+        key: ProcessKey,
+        run: crate::workflows::Run,
+    },
+    WorkerObserved {
+        child: ChildObservation,
+        worker: crate::workflows::Worker,
+    },
     Usage(Usage),
     Placement(std::collections::HashMap<i32, Place>),
-    Named { key: ProcessKey, name: String },
+    Named {
+        key: ProcessKey,
+        name: String,
+    },
     HerdrStatus(std::collections::HashMap<i32, u8>),
-    Activity { active: bool },
+    Activity {
+        active: bool,
+    },
     Focus(Focus),
     Provided(Provided),
 }

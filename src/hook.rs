@@ -223,6 +223,9 @@ pub fn main() {
         payload["session_id"] = format!("{}:{id}", source.as_str()).into();
     }
     let key = root(harness, &customs).or_else(|| {
+        if harness == Harness::Codex {
+            return None;
+        }
         let cwd = payload.get("cwd")?.as_str()?;
         root_by_cwd(harness, std::path::Path::new(cwd), &customs)
     });

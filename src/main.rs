@@ -1,7 +1,7 @@
 use switchboard::{
-    backfill, collector, config, federation,
+    backfill, collector, config,
     events::{Event, EventKind, Focus},
-    feed, ingest,
+    federation, feed, ingest,
     live::LiveView,
     nav, process, scan,
     switchboard::Switchboard,
@@ -189,6 +189,7 @@ fn spawn_sources(
         .abort_handle(),
         tokio::spawn(backfill::supervise(requests, backfill::marker_dir())).abort_handle(),
         tokio::spawn(switchboard::codex::run(live.clone(), events.clone())).abort_handle(),
+        tokio::spawn(switchboard::codex::recovery::run(live.clone(), events.clone())).abort_handle(),
         tokio::spawn(clock(events.clone())).abort_handle(),
         tokio::spawn(switchboard::announce::run(live.clone())).abort_handle(),
     ]
@@ -242,7 +243,11 @@ async fn record_focus(mut edges: watch::Receiver<Focus>, events: mpsc::WeakSende
         let Some(events) = events.upgrade() else {
             return;
         };
-        if events.send(Event::now(EventKind::Focus(target))).await.is_err() {
+        if events
+            .send(Event::now(EventKind::Focus(target)))
+            .await
+            .is_err()
+        {
             return;
         }
         drop(events);

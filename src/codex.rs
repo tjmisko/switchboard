@@ -4,6 +4,7 @@ use crate::{
     limit,
     live::{LiveView, Target},
 };
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -15,9 +16,13 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
+    net::UnixStream,
     process::Command,
     sync::{mpsc, watch},
 };
+use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
+
+pub mod recovery;
 
 const MAX_LINE: u64 = 1024 * 1024;
 const MAX_ID: usize = 200;
@@ -50,7 +55,14 @@ pub enum Observation {
 }
 
 pub fn allowed_request(method: &str) -> bool {
-    matches!(method, "initialize" | "thread/turns/list" | "thread/read")
+    matches!(
+        method,
+        "initialize"
+            | "thread/turns/list"
+            | "thread/read"
+            | "thread/loaded/list"
+            | "mcpServerStatus/list"
+    )
 }
 
 pub fn request(id: u64, method: &str, params: Value) -> io::Result<Vec<u8>> {
@@ -212,17 +224,15 @@ impl Observer {
                     EventKind::Hook(hook(Action::RunLimited))
                 }
                 Observation::TurnFailed { .. } => EventKind::Hook(hook(Action::RunFailed)),
-                Observation::Tokens { total, tokens, .. } => {
-                    EventKind::Usage(Usage {
-                        at,
-                        key: root.key,
-                        session: thread.clone(),
-                        message: format!("{turn}:{total}"),
-                        model: String::new(),
-                        tokens: *tokens,
-                        cost_micros: None,
-                    })
-                }
+                Observation::Tokens { total, tokens, .. } => EventKind::Usage(Usage {
+                    at,
+                    key: root.key,
+                    session: thread.clone(),
+                    message: format!("{turn}:{total}"),
+                    model: String::new(),
+                    tokens: *tokens,
+                    cost_micros: None,
+                }),
             };
             out.push(Event { at, kind });
         }
@@ -261,32 +271,116 @@ fn roots(views: &watch::Receiver<Arc<LiveView>>) -> Vec<Target> {
 
 pub async fn session<R, W>(
     reader: R,
-    mut writer: W,
+    writer: W,
     views: &watch::Receiver<Arc<LiveView>>,
     tx: &mpsc::Sender<Event>,
     observer: &mut Observer,
     poll: Duration,
 ) -> io::Result<()>
 where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
+    R: AsyncRead + Unpin + Send,
+    W: AsyncWrite + Unpin + Send,
 {
-    let mut reader = BufReader::new(reader);
-    let mut buffer = Vec::new();
-    writer.write_all(&initialize()?).await?;
+    session_transport(
+        JsonLineTransport {
+            reader: BufReader::new(reader),
+            writer,
+            buffer: Vec::new(),
+        },
+        views,
+        tx,
+        observer,
+        poll,
+    )
+    .await
+}
+
+trait JsonRpcTransport {
+    async fn send(&mut self, message: &[u8]) -> io::Result<()>;
+    async fn receive(&mut self) -> io::Result<Option<Value>>;
+}
+
+struct JsonLineTransport<R, W> {
+    reader: BufReader<R>,
+    writer: W,
+    buffer: Vec<u8>,
+}
+
+impl<R, W> JsonRpcTransport for JsonLineTransport<R, W>
+where
+    R: AsyncRead + Unpin + Send,
+    W: AsyncWrite + Unpin + Send,
+{
+    async fn send(&mut self, message: &[u8]) -> io::Result<()> {
+        self.writer.write_all(message).await
+    }
+
+    async fn receive(&mut self) -> io::Result<Option<Value>> {
+        line(&mut self.reader, &mut self.buffer).await
+    }
+}
+
+struct WebSocketTransport<S>(WebSocketStream<S>);
+
+impl<S> JsonRpcTransport for WebSocketTransport<S>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    async fn send(&mut self, message: &[u8]) -> io::Result<()> {
+        let text = std::str::from_utf8(message)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        self.0
+            .send(Message::Text(text.into()))
+            .await
+            .map_err(io::Error::other)
+    }
+
+    async fn receive(&mut self) -> io::Result<Option<Value>> {
+        loop {
+            match self.0.next().await {
+                Some(Ok(Message::Text(text))) => return Ok(serde_json::from_str(&text).ok()),
+                Some(Ok(Message::Binary(bytes))) => return Ok(serde_json::from_slice(&bytes).ok()),
+                Some(Ok(Message::Ping(_))) => self.0.flush().await.map_err(io::Error::other)?,
+                Some(Ok(Message::Pong(_) | Message::Frame(_))) => continue,
+                Some(Ok(Message::Close(_))) | None => {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+                Some(Err(error)) => return Err(io::Error::other(error)),
+            }
+        }
+    }
+}
+
+async fn session_transport<T>(
+    mut transport: T,
+    views: &watch::Receiver<Arc<LiveView>>,
+    tx: &mpsc::Sender<Event>,
+    observer: &mut Observer,
+    poll: Duration,
+) -> io::Result<()>
+where
+    T: JsonRpcTransport + Send,
+{
+    transport.send(&initialize()?).await?;
     tokio::time::timeout(HANDSHAKE, async {
         loop {
-            if line(&mut reader, &mut buffer)
-                .await?
-                .is_some_and(|m| m["id"] == 1 && m.get("method").is_none())
+            if let Some(message) = transport.receive().await?
+                && message["id"] == 1
+                && message.get("method").is_none()
             {
+                if message.get("error").is_some() {
+                    return Err(io::Error::other(format!(
+                        "initialize: {}",
+                        message["error"]
+                    )));
+                }
                 return Ok::<(), io::Error>(());
             }
         }
     })
     .await
     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "initialize timed out"))??;
-    writer.write_all(&initialized()).await?;
+    transport.send(&initialized()).await?;
     let mut next_id = 2u64;
     let mut pending: HashMap<u64, String> = HashMap::new();
     let mut ticker = tokio::time::interval(poll);
@@ -299,13 +393,13 @@ where
                     if pending.len() >= MAX_PENDING {
                         break;
                     }
-                    let params = json!({"threadId": thread, "limit": 1, "sortDirection": "desc", "itemsView": "summary"});
-                    writer.write_all(&request(next_id, "thread/turns/list", params)?).await?;
+                    let params = json!({"threadId": thread, "limit": 1, "sortDirection": "desc", "itemsView": "full"});
+                    transport.send(&request(next_id, "thread/turns/list", params)?).await?;
                     pending.insert(next_id, thread);
                     next_id += 1;
                 }
             }
-            message = line(&mut reader, &mut buffer) => {
+            message = transport.receive() => {
                 let Some(message) = message? else { continue };
                 let now = chrono::Utc::now().timestamp_millis();
                 let observed = if message.get("method").is_some() {
@@ -326,23 +420,48 @@ where
 fn socket() -> PathBuf {
     std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex"))
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex")
+        })
         .join("app-server-control/app-server-control.sock")
 }
 
-async fn connect(views: &watch::Receiver<Arc<LiveView>>, tx: &mpsc::Sender<Event>, observer: &mut Observer) -> io::Result<()> {
-    let binary = std::env::var_os("SWITCHBOARD_CODEX").unwrap_or_else(|| "codex".into());
-    let mut child = Command::new(binary)
-        .args(["app-server", "proxy"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?;
-    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        return Err(io::Error::other("proxy pipes unavailable"));
-    };
-    session(stdout, stdin, views, tx, observer, POLL).await
+async fn connect(
+    views: &watch::Receiver<Arc<LiveView>>,
+    tx: &mpsc::Sender<Event>,
+    observer: &mut Observer,
+) -> io::Result<()> {
+    if let Some(binary) = std::env::var_os("SWITCHBOARD_CODEX") {
+        let mut child = Command::new(binary)
+            .args(["app-server", "proxy"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            return Err(io::Error::other("proxy pipes unavailable"));
+        };
+        return session(stdout, stdin, views, tx, observer, POLL).await;
+    }
+    let websocket = websocket().await?;
+    session_transport(WebSocketTransport(websocket), views, tx, observer, POLL).await
+}
+
+async fn websocket() -> io::Result<WebSocketStream<UnixStream>> {
+    tokio::time::timeout(HANDSHAKE, async {
+        let stream = UnixStream::connect(socket()).await?;
+        let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+            .max_message_size(Some(MAX_LINE as usize))
+            .max_frame_size(Some(MAX_LINE as usize));
+        let (websocket, _) =
+            tokio_tungstenite::client_async_with_config("ws://localhost/rpc", stream, Some(config))
+                .await
+                .map_err(io::Error::other)?;
+        Ok(websocket)
+    })
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "WebSocket handshake timed out"))?
 }
 
 pub async fn run(mut views: watch::Receiver<Arc<LiveView>>, tx: mpsc::Sender<Event>) {
@@ -357,8 +476,14 @@ pub async fn run(mut views: watch::Receiver<Arc<LiveView>>, tx: mpsc::Sender<Eve
             continue;
         }
         let started = tokio::time::Instant::now();
-        if connect(&views, &tx, &mut observer).await.is_err() && tx.is_closed() {
-            return;
+        if let Err(error) = connect(&views, &tx, &mut observer).await {
+            if tx.is_closed() {
+                return;
+            }
+            eprintln!(
+                "switchboard: Codex observer: {error}; retry in {}s",
+                backoff.as_secs()
+            );
         }
         backoff = if started.elapsed() > Duration::from_secs(60) {
             Duration::from_secs(2)

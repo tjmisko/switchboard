@@ -116,6 +116,12 @@ fn named_board_for(tag: &str, harness: Harness) -> (std::path::PathBuf, Switchbo
         at: 1,
         kind: EventKind::ProcessDetect(p),
     });
+    if harness == Harness::Codex {
+        board.apply(Event {
+            at: 2,
+            kind: EventKind::SessionStart { key, session: "session".into() },
+        });
+    }
     board.apply(Event {
         at: 2,
         kind: EventKind::Hook(Hook {

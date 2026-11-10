@@ -40,7 +40,15 @@ pub async fn run(
             reconciliation.push(Event::now(EventKind::ProcessDeath(key)));
         }
     }
-    apply(&mut board, reconciliation, &mut heard, &history, &rescan, &mut persisted, &flushed);
+    apply(
+        &mut board,
+        reconciliation,
+        &mut heard,
+        &history,
+        &rescan,
+        &mut persisted,
+        &flushed,
+    );
     let mut version = 1;
     let mut generated_at = chrono::Utc::now().timestamp_millis();
     views.send_replace(Arc::new(LiveView::new(
@@ -63,6 +71,26 @@ pub async fn run(
                 break;
             };
             events.push(event);
+        }
+        let recovered: Vec<_> = events
+            .iter()
+            .filter_map(|event| match &event.kind {
+                EventKind::CodexState(s) => Some(s.key),
+                _ => None,
+            })
+            .collect();
+        if !recovered.is_empty() {
+            let valid: std::collections::HashSet<_> = tokio::task::spawn_blocking(move || {
+                recovered
+                    .into_iter()
+                    .filter(|key| crate::codex::recovery::live(*key))
+                    .collect()
+            })
+            .await
+            .map_err(io::Error::other)?;
+            events.retain(
+                |event| !matches!(&event.kind, EventKind::CodexState(s) if !valid.contains(&s.key)),
+            );
         }
         let unknown: std::collections::HashSet<_> = events
             .iter()
@@ -104,14 +132,25 @@ pub async fn run(
                 .partition(|event| matches!(event.kind, EventKind::Usage(_)));
             for event in reports {
                 if let EventKind::Usage(usage) = event.kind {
-                    let _ = history.send(Record::Usage { at: event.at, usage });
+                    let _ = history.send(Record::Usage {
+                        at: event.at,
+                        usage,
+                    });
                 }
             }
             if batch.is_empty() {
                 tokio::task::yield_now().await;
                 continue;
             }
-            let (dirty, at) = apply(&mut board, batch, &mut heard, &history, &rescan, &mut persisted, &flushed);
+            let (dirty, at) = apply(
+                &mut board,
+                batch,
+                &mut heard,
+                &history,
+                &rescan,
+                &mut persisted,
+                &flushed,
+            );
             if dirty {
                 version += 1;
                 generated_at = at;
