@@ -41,13 +41,15 @@ WezTerm only; no window manager is needed. The runtime directory defaults to
 `~/Library/Caches/switchboard` unless `SWITCHBOARD_RUNTIME_DIR` or
 `XDG_RUNTIME_DIR` is set.
 
-Install with `cargo install --path .`, then run the daemon and the menu-bar board
-under launchd. `scripts/install-launchd.sh` writes both LaunchAgents from
+Install with `cargo install --path .` and sign with `scripts/sign-macos.sh`
+(see Accessibility below), then run the daemon and the menu-bar board under
+launchd. `scripts/install-launchd.sh` writes both LaunchAgents from
 `examples/` with the installed binary's path and loads them; `--uninstall`
 removes them. The daemon's plist sets `PATH` so it finds Homebrew's `wezterm`,
 and both load only in the Aqua session, which raising and hotkeys need:
 
 ```sh
+cargo install --path . && scripts/sign-macos.sh
 scripts/install-launchd.sh
 ```
 
@@ -68,12 +70,15 @@ way (every 100 ms for a second after a focus, every 500 ms otherwise) and
 confirms focus. A GUI without a socket in `~/.local/share/wezterm` is not
 navigable.
 
-Grant it in System Settings > Privacy & Security > Accessibility. The daemon
-asks once at start and logs which binary to add:
+Grant it in System Settings > Privacy & Security > Accessibility (named Device
+Control and Data Access on macOS 27). The daemon asks once at start and logs
+which binary to add:
 
-- Started by launchd, `~/.cargo/bin/switchboard` needs its own entry. A rebuild
-  changes the ad-hoc signature, so remove and re-add the entry if it stops
-  working after `cargo install`.
+- Started by launchd, `~/.cargo/bin/switchboard` needs its own entry. The grant is
+  tied to the binary's signature, and `cargo install` signs ad hoc, which
+  changes with every build. Run `scripts/sign-macos.sh` after each install: it
+  signs both binaries with a self-signed `switchboard local signing` identity
+  (created in the login keychain on first use), so the grant survives rebuilds.
 - Started from a terminal that holds the grant (WezTerm does), the daemon
   inherits it and needs no entry of its own.
 

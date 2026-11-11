@@ -222,7 +222,8 @@ fn announce_accessibility() {
     }
     let exe = exe.map_or_else(|| "switchboard".into(), |p| p.display().to_string());
     eprintln!(
-        "switchboard: grant Accessibility to {exe} in System Settings > Privacy & Security > Accessibility; \
+        "switchboard: grant Accessibility to {exe} in System Settings > Privacy & Security > Accessibility \
+         (Device Control and Data Access on macOS 27); \
          until then focus raises the whole app, not the window"
     );
 }
