@@ -41,7 +41,7 @@ WezTerm only; no window manager is needed. The runtime directory defaults to
 `~/Library/Caches/switchboard` unless `SWITCHBOARD_RUNTIME_DIR` or
 `XDG_RUNTIME_DIR` is set.
 
-Install with `cargo install --path .`, then run the daemon and the hotkeys
+Install with `cargo install --path .`, then run the daemon and the menu-bar board
 under launchd. `scripts/install-launchd.sh` writes both LaunchAgents from
 `examples/` with the installed binary's path and loads them; `--uninstall`
 removes them. The daemon's plist sets `PATH` so it finds Homebrew's `wezterm`,
@@ -101,7 +101,9 @@ the default follows `SWITCHBOARD_RUNTIME_DIR`, then `XDG_RUNTIME_DIR/switchboard
 macOS has no compositor to bind keys, so `switchboard keys` registers them itself
 and sends each press to the daemon, as `switchboard next` would. It needs no
 Accessibility or Input Monitoring permission. `scripts/install-launchd.sh`
-runs it as `com.switchboard.keys` beside the daemon.
+runs `switchboard ui` as `com.switchboard.ui` beside the daemon; it registers the same
+hotkeys and shows the board, and replaces the old `com.switchboard.keys` agent, which the
+installer removes. `switchboard keys` still runs the hotkeys alone, by hand.
 
 Bindings come from `$SWITCHBOARD_KEYS`, else `$XDG_CONFIG_HOME/switchboard/keys`, else
 `~/.config/switchboard/keys`. One per line, `MODS+KEY COMMAND...`; `#` starts a
@@ -122,7 +124,7 @@ another app already owns is logged and skipped; `switchboard keys` exits nonzero
 when none register. A command goes straight to the daemon's command socket, so
 only daemon commands work (`next`, `prev`, `attention`, `focus`, `mode`);
 CLI-only ones such as `bar` fail at press time and are logged. If the daemon
-runs with `SWITCHBOARD_RUNTIME_DIR`, set the same value in the keys plist. Presses
+runs with `SWITCHBOARD_RUNTIME_DIR`, set the same value in the ui plist. Presses
 made while the daemon is busy are dropped rather than replayed later.
 
 The defaults avoid `cmd`, which is what a compositor's `SUPER` maps to: Cmd+A
