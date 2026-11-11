@@ -44,6 +44,11 @@ pub fn user_var(value: &str) -> Option<Vec<u8>> {
     Some(format!("\x1b]1337;SetUserVar=SWITCHBOARD_SESSION={}\x07", base64(value.as_bytes())).into_bytes())
 }
 
+/// Asks the WezTerm Lua integration to raise the window holding this pane.
+pub fn focus_var(nonce: &str) -> Vec<u8> {
+    format!("\x1b]1337;SetUserVar=SWITCHBOARD_FOCUS={}\x07", base64(nonce.as_bytes())).into_bytes()
+}
+
 pub use crate::sys::tty_path;
 
 pub fn write_to(path: &PathBuf, bytes: &[u8]) -> std::io::Result<()> {

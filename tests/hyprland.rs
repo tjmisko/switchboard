@@ -244,7 +244,7 @@ fn should_find_no_instance_when_every_lock_names_a_dead_pid() {
     let dead = env.instance("old", DEAD_PID);
     std::fs::write(dead.join(".socket.sock"), b"").unwrap();
     assert_eq!(hyprland_instance(), None);
-    assert_eq!(Wm::detect(), Wm::None);
+    assert_ne!(Wm::detect(), Wm::Hyprland);
 }
 
 #[test]

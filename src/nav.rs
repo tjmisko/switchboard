@@ -59,6 +59,26 @@ impl Route {
     }
 }
 
+/// Mux windows a WezTerm GUI shows, as far as the routes know.
+pub fn gui_windows(routes: &HashMap<i32, Route>, gui: i64) -> usize {
+    routes
+        .values()
+        .filter_map(|r| match r.wezterm_ids()? {
+            (Some(g), window, _) if g == gui => Some(window),
+            _ => None,
+        })
+        .collect::<std::collections::HashSet<u64>>()
+        .len()
+}
+
+/// Native app activation cannot tell a GUI's several mux windows apart.
+fn multi_window(routes: &HashMap<i32, Route>, route: &Route) -> bool {
+    let Some((Some(gui), _, _)) = route.wezterm_ids() else {
+        return false;
+    };
+    Wm::detect().app_granular() && gui_windows(routes, gui) > 1
+}
+
 fn hint_matches(hint: &WindowHint, window: &Window) -> bool {
     match hint {
         WindowHint::Tag(tag) => {
@@ -416,6 +436,7 @@ async fn focus(
     tty: i32,
     route: &Route,
     received: Instant,
+    raise_window: bool,
 ) -> io::Result<u128> {
     let stat = crate::sys::stat(key.pid)?
         .ok_or_else(|| io::Error::other("process lifetime ended"))?;
@@ -425,13 +446,32 @@ async fn focus(
     {
         return Err(io::Error::other("process lifetime ended"));
     }
-    dispatch(route, received).await
+    dispatch(route, received, raise_window).await
 }
 
-async fn dispatch(route: &Route, received: Instant) -> io::Result<u128> {
+/// Best effort: only a WezTerm that loads `integrations/wezterm/switchboard.lua` answers.
+async fn raise_window(route: &Route) {
+    let Some(pane) = route.chain.iter().find(|p| matches!(p.handle, PaneHandle::WezTerm { .. })) else {
+        return;
+    };
+    let tty = pane.tty;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let _ = tokio::task::spawn_blocking(move || {
+        let path = crate::announce::tty_path(tty)?;
+        crate::announce::write_to(&path, &crate::announce::focus_var(&nonce.to_string())).ok()
+    })
+    .await;
+}
+
+async fn dispatch(route: &Route, received: Instant, raise: bool) -> io::Result<u128> {
     let panes = async {
         for pane in &route.chain {
             pane.terminal.activate(&pane.handle).await?;
+        }
+        if raise {
+            raise_window(route).await;
         }
         Ok::<(), io::Error>(())
     };
@@ -903,8 +943,9 @@ pub async fn serve(
                             Some((route, stale)) => {
                                 stale_route += u64::from(stale);
                                 address = Some(route.window.address.clone());
+                                let raise = multi_window(&map.routes, route);
                                 let route = route.clone();
-                                Box::pin(async move { focus(key, tty, &route, received).await })
+                                Box::pin(async move { focus(key, tty, &route, received, raise).await })
                             }
                             None => Box::pin(async { Err(io::Error::other("terminal/window route unavailable")) }),
                         };
@@ -923,7 +964,8 @@ pub async fn serve(
                             (_, None) => Box::pin(async { Err(io::Error::other("terminal/window route unavailable")) }),
                             (_, Some(route)) => {
                                 address = Some(route.window.address.clone());
-                                Box::pin(async move { dispatch(&route, received).await })
+                                let raise = multi_window(&map.routes, &route);
+                                Box::pin(async move { dispatch(&route, received, raise).await })
                             }
                         };
                         (work, key.pid, None, Some(key.clone()))

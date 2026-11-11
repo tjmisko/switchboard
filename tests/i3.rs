@@ -248,7 +248,7 @@ fn should_route_by_title_marker_when_an_i3_window_has_no_pid() {
 #[test]
 fn should_detect_i3_when_only_a_socket_variable_is_set() {
     let env = Env::new();
-    assert_eq!(Wm::detect(), Wm::None);
+    assert_ne!(Wm::detect(), Wm::I3);
     env.set("I3SOCK", &env.socket());
     assert_eq!(Wm::detect(), Wm::I3);
 }

@@ -321,12 +321,24 @@ pub fn parse_wezterm_panes(
     out
 }
 
-async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
+pub fn wezterm_socket_dir() -> Option<std::path::PathBuf> {
     use std::path::{Path, PathBuf};
-    let base = std::env::var_os("WEZTERM_UNIX_SOCKET")
+    std::env::var_os("WEZTERM_UNIX_SOCKET")
         .map(PathBuf::from)
         .and_then(|p| p.parent().map(Path::to_path_buf))
-        .or_else(|| std::env::var_os("XDG_RUNTIME_DIR").map(|p| PathBuf::from(p).join("wezterm")));
+        .or_else(crate::sys::wezterm_socket_dir)
+}
+
+/// Join panes to their GUI's window by pid, for a window manager that cannot see titles.
+pub fn pin_to_app(panes: &mut [Pane], gui: i32) {
+    for pane in panes {
+        pane.window = WindowHint::Pid(gui);
+    }
+}
+
+async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
+    let base = wezterm_socket_dir();
+    let app_granular = crate::wm::Wm::detect().app_granular();
     let mut tasks = tokio::task::JoinSet::new();
     let mut pids = std::collections::HashSet::new();
     for window in windows {
@@ -354,8 +366,13 @@ async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
                         .find(|c| c["pid"].as_i64() == Some(pid))?["focused_pane_id"]
                         .as_u64()
                 });
-            let panes =
-                list.map(|list| parse_wezterm_panes(&list, Some(pid), socket.as_deref(), focused_pane));
+            let panes = list.map(|list| {
+                let mut panes = parse_wezterm_panes(&list, Some(pid), socket.as_deref(), focused_pane);
+                if app_granular {
+                    pin_to_app(&mut panes, pid as i32);
+                }
+                panes
+            });
             last_good_panes(&format!("wezterm:{pid}"), panes)
         });
     }

@@ -15,7 +15,29 @@ pub async fn watch_layout(
     match Wm::detect() {
         Wm::I3 => watch_i3(changed).await,
         Wm::X11 => crate::x11::watch_layout(changed, active).await,
+        Wm::MacOS => watch_frontmost(active).await,
         Wm::Hyprland | Wm::None => watch_hyprland(changed, active).await,
+    }
+}
+
+/// macOS has no focus event stream a daemon without a run loop can hear, so the
+/// front-most application is sampled; one window-list read costs under a millisecond.
+async fn watch_frontmost(active: tokio::sync::watch::Sender<Option<String>>) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tick.tick().await;
+        let Ok(pid) = tokio::task::spawn_blocking(crate::sys::frontmost_pid).await else {
+            continue;
+        };
+        let address = pid.map(app_address);
+        active.send_if_modified(|old| {
+            if *old == address {
+                return false;
+            }
+            *old = address;
+            true
+        });
     }
 }
 
@@ -115,6 +137,8 @@ pub enum Wm {
     Hyprland,
     X11,
     I3,
+    /// One window per WezTerm GUI process: titles are unreadable without Screen Recording.
+    MacOS,
     None,
 }
 
@@ -141,6 +165,9 @@ impl Wm {
         if hyprland_instance().is_some() {
             return Wm::Hyprland;
         }
+        if cfg!(target_os = "macos") {
+            return Wm::MacOS;
+        }
         if std::env::var_os("DISPLAY").is_some() {
             return Wm::X11;
         }
@@ -148,7 +175,12 @@ impl Wm {
     }
 
     pub fn reports_focus(self) -> bool {
-        self == Wm::Hyprland
+        matches!(self, Wm::Hyprland | Wm::MacOS)
+    }
+
+    /// Windows stand for whole applications, so panes join them by GUI pid.
+    pub fn app_granular(self) -> bool {
+        self == Wm::MacOS
     }
 
     pub fn available(self) -> bool {
@@ -156,7 +188,7 @@ impl Wm {
             Wm::Hyprland => event_socket().is_some_and(|path| path.exists()),
             Wm::X11 => crate::x11::available(),
             Wm::I3 => i3_socket().is_some_and(|path| path.exists()),
-            Wm::None => true,
+            Wm::MacOS | Wm::None => true,
         }
     }
 
@@ -174,6 +206,13 @@ impl Wm {
             }
             Wm::X11 => crate::x11::windows().await,
             Wm::I3 => Ok(parse_i3_windows(&i3_tree().await?)),
+            Wm::MacOS => tokio::task::spawn_blocking(|| {
+                let dir = crate::terminal::wezterm_socket_dir().ok_or_else(|| io::Error::other("no wezterm socket dir"))?;
+                let alive = |pid| crate::sys::stat(pid).is_ok_and(|stat| stat.is_some());
+                Ok(macos_windows(&dir, crate::sys::frontmost_pid(), alive))
+            })
+            .await
+            .map_err(io::Error::other)?,
             Wm::None => Ok(Vec::new()),
         }
     }
@@ -191,6 +230,10 @@ impl Wm {
                 .into_iter()
                 .find(|w| w.focused)
                 .map(|w| w.address)),
+            Wm::MacOS => Ok(tokio::task::spawn_blocking(crate::sys::frontmost_pid)
+                .await
+                .map_err(io::Error::other)?
+                .map(app_address)),
             Wm::None => Ok(None),
         }
     }
@@ -200,9 +243,51 @@ impl Wm {
             Wm::Hyprland => focus_hyprland(address).await,
             Wm::X11 => crate::x11::focus(address).await,
             Wm::I3 => focus_i3(address).await,
+            Wm::MacOS => {
+                let pid = parse_app_address(address).ok_or_else(|| io::Error::other("invalid window address"))?;
+                tokio::task::spawn_blocking(move || crate::sys::activate_app(pid))
+                    .await
+                    .map_err(io::Error::other)?
+            }
             Wm::None => Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported")),
         }
     }
+}
+
+pub fn app_address(pid: i32) -> String {
+    format!("pid:{pid}")
+}
+
+pub fn parse_app_address(address: &str) -> Option<i32> {
+    let digits = address.strip_prefix("pid:")?;
+    if digits.is_empty() || digits.len() > 10 || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|pid| *pid > 0)
+}
+
+/// A window per WezTerm GUI that has a socket in `dir` and a live process.
+pub fn macos_windows(dir: &std::path::Path, frontmost: Option<i32>, alive: impl Fn(i32) -> bool) -> Vec<Window> {
+    let mut pids: Vec<i32> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.strip_prefix("gui-sock-")?.parse().ok())
+        .filter(|pid| *pid > 0 && alive(*pid))
+        .collect();
+    pids.sort_unstable();
+    pids.into_iter()
+        .map(|pid| Window {
+            address: app_address(pid),
+            pid,
+            class: "wezterm".into(),
+            title: String::new(),
+            tag: None,
+            workspace: 0,
+            at: (0, 0),
+            focused: frontmost == Some(pid),
+        })
+        .collect()
 }
 
 static TILED: std::sync::LazyLock<std::sync::Mutex<Tiled>> =
