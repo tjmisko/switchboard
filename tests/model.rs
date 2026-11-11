@@ -12,7 +12,7 @@ fn process(pid: i32, starttime: u64) -> Process {
         tty: 1,
         harness: Harness::Claude,
         cwd: None,
-        state: procfs::process::ProcState::Running,
+        state: switchboard::sys::ProcState::Running,
         starttime,
         boot: 1,
     }

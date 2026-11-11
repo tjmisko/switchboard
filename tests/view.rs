@@ -13,7 +13,7 @@ fn maintained_projection_clips_midnight_and_preserves_open_tails() {
         tty: 1,
         harness: Harness::Claude,
         cwd: None,
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
     };

@@ -27,6 +27,6 @@
     "left_col": 0,
     "top_row": 0,
     "is_active": true,
-    "tty_name": "/dev/full"
+    "tty_name": "/dev/tty"
   }
 ]

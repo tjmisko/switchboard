@@ -17,7 +17,7 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
         tty: 1,
         harness: Harness::Claude,
         cwd: Some("/tmp/project".into()),
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
     };
@@ -106,7 +106,7 @@ fn named_board_for(tag: &str, harness: Harness) -> (std::path::PathBuf, Switchbo
         tty: 1,
         harness,
         cwd: Some("/tmp/project".into()),
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
     };
@@ -756,7 +756,7 @@ fn detected_board(tag: &str) -> (std::path::PathBuf, Switchboard) {
         tty: 1,
         harness: Harness::Claude,
         cwd: Some("/tmp/project".into()),
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
     };

@@ -1,7 +1,6 @@
 use crate::Harness;
 use crate::events::{Event, EventKind};
-use procfs::process::ProcState;
-use rustix::process::{Pid, PidfdFlags, pidfd_open};
+use crate::sys::{self, ProcState};
 use std::collections::HashSet;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
@@ -10,7 +9,7 @@ use std::time::Duration;
 use tokio::io::unix::AsyncFd;
 use tokio::sync::mpsc;
 
-/// Passive snapshot of one process read during a /proc scan.
+/// Passive snapshot of one process read during a process scan.
 /// Just owns its data, no kernel handles or resources
 #[derive(Debug, Clone)]
 pub struct Process {
@@ -44,14 +43,7 @@ pub struct ProcessKey {
     pub boot: u128,
 }
 
-pub fn boot_id() -> u128 {
-    static BOOT: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
-    *BOOT.get_or_init(|| {
-        let value =
-            std::fs::read_to_string("/proc/sys/kernel/random/boot_id").expect("read boot identity");
-        u128::from_str_radix(&value.trim().replace('-', ""), 16).expect("parse boot identity")
-    })
-}
+pub use crate::sys::boot_id;
 
 pub fn key_for_pid(pid: i32) -> Option<ProcessKey> {
     Some(ProcessKey {
@@ -65,24 +57,23 @@ pub fn snapshot(key: ProcessKey) -> Option<Process> {
     if key.boot != boot_id() {
         return None;
     }
-    let p = procfs::process::Process::new(key.pid).ok()?;
-    let stat = p.stat().ok()?;
-    if stat.starttime != key.starttime || stat.tty_nr == 0 {
+    let stat = sys::stat(key.pid).ok()??;
+    if stat.starttime != key.starttime || stat.tty == 0 {
         return None;
     }
-    let state = stat.state().ok()?;
-    if matches!(state, ProcState::Dead | ProcState::Zombie) {
+    if matches!(stat.state, ProcState::Dead | ProcState::Zombie) {
         return None;
     }
+    let (harness, _) = identify(key.pid, &stat.comm)?;
     Some(Process {
         pid: key.pid,
         starttime: key.starttime,
         boot: key.boot,
         ppid: stat.ppid,
-        tty: stat.tty_nr,
-        harness: Harness::from_str(&stat.comm).ok()?,
-        cwd: p.cwd().ok(),
-        state,
+        tty: stat.tty,
+        harness,
+        cwd: sys::cwd(key.pid),
+        state: stat.state,
     })
 }
 
@@ -90,14 +81,24 @@ pub fn definitely_dead(key: ProcessKey) -> bool {
     if key.boot != boot_id() {
         return true;
     }
-    match procfs::process::Process::new(key.pid).and_then(|p| p.stat()) {
-        Ok(stat) => {
+    match sys::stat(key.pid) {
+        Ok(Some(stat)) => {
             stat.starttime != key.starttime
-                || matches!(stat.state(), Ok(ProcState::Dead | ProcState::Zombie))
+                || matches!(stat.state, ProcState::Dead | ProcState::Zombie)
         }
-        Err(procfs::ProcError::NotFound(_)) => true,
-        _ => false,
+        Ok(None) => true,
+        Err(_) => false,
     }
+}
+
+/// Harness for a process, by `comm` first and then `argv[0]`. Returns the
+/// command line when it had to be read, so callers need not read it twice.
+pub fn identify(pid: i32, comm: &str) -> Option<(Harness, Option<Vec<String>>)> {
+    if let Ok(harness) = Harness::from_str(comm) {
+        return Some((harness, None));
+    }
+    let args = sys::cmdline(pid)?;
+    Some((Harness::from_argv0(&args)?, Some(args)))
 }
 
 pub fn interactive(harness: Harness, args: &[String]) -> bool {
@@ -131,7 +132,7 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
 }
 
 /// Return a vector of harness-like processes.
-/// - Depends on matching harness comm name.
+/// - Depends on matching the harness name in comm, or in `argv[0]`.
 ///
 /// # Note
 ///
@@ -139,24 +140,17 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
 /// between the directory listing and the stat read. If
 /// the race condition is encountered, the processes is skipped.
 pub fn scan_harnesses() -> Option<Vec<Process>> {
-    let all = procfs::process::all_processes().ok()?;
     let mut out = Vec::new();
-    for entry in all {
-        let Ok(process) = entry else { continue };
-        let Ok(stat) = process.stat() else { continue };
-        let Ok(harness) = Harness::from_str(&stat.comm) else {
+    for pid in sys::pids() {
+        let Ok(Some(stat)) = sys::stat(pid) else { continue };
+        if stat.tty == 0 || matches!(stat.state, ProcState::Zombie | ProcState::Dead) {
+            continue;
+        }
+        let Some((harness, args)) = identify(pid, &stat.comm) else {
             continue;
         };
-        let Ok(state) = stat.state() else { continue };
-        if matches!(state, ProcState::Zombie | ProcState::Dead) {
-            continue;
-        }
-        if stat.tty_nr == 0 {
-            continue;
-        }
-        if process
-            .cmdline()
-            .ok()
+        if args
+            .or_else(|| sys::cmdline(pid))
             .is_some_and(|args| !interactive(harness, &args))
         {
             continue;
@@ -164,10 +158,10 @@ pub fn scan_harnesses() -> Option<Vec<Process>> {
         out.push(Process {
             pid: stat.pid,
             ppid: stat.ppid,
-            tty: stat.tty_nr,
+            tty: stat.tty,
             harness,
-            cwd: process.cwd().ok(),
-            state,
+            cwd: sys::cwd(pid),
+            state: stat.state,
             starttime: stat.starttime,
             boot: boot_id(),
         });
@@ -179,32 +173,16 @@ pub fn scan_harnesses() -> Option<Vec<Process>> {
 }
 
 fn read_starttime(pid: i32) -> Option<u64> {
-    procfs::process::Process::new(pid)
-        .ok()?
-        .stat()
-        .ok()
-        .map(|stat| stat.starttime)
+    sys::stat(pid).ok()?.map(|stat| stat.starttime)
 }
 
-/// Open a watch on the file using pidfd_open. When the pidfd
-/// becomes readable, the process is no longer alive.
-///
-/// # References
-/// - See `man 2 pidfd_open` for details.
-fn open_watch(key: ProcessKey) -> Option<AsyncFd<OwnedFd>> {
+/// Open a watch on the process. When it becomes readable,
+/// the process is no longer alive. See `sys::watch_exit`.
+pub fn open_watch(key: ProcessKey) -> Option<AsyncFd<OwnedFd>> {
     if key.boot != boot_id() {
         return None;
     }
-    let pid = Pid::from_raw(key.pid)?;
-    let fd = pidfd_open(pid, PidfdFlags::NONBLOCK).ok()?;
-    // (starttime, pid) keys the process. Mismatch indicates
-    // a new process has replaced the one we were watching on this pid
-    if read_starttime(key.pid) != Some(key.starttime) {
-        return None;
-    }
-    // Register with tokio reactor. Registration failures
-    // remain outside of watched fds.
-    AsyncFd::new(fd).ok()
+    sys::watch_exit(key.pid, key.starttime)
 }
 
 async fn watch_death(key: ProcessKey, pidfd: AsyncFd<OwnedFd>, deaths: mpsc::Sender<ProcessKey>) {

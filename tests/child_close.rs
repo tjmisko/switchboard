@@ -35,7 +35,7 @@ fn process() -> Process {
         tty: 1,
         harness: Harness::Claude,
         cwd: Some("/tmp/project".into()),
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
     }

@@ -19,7 +19,7 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             tty: 34816,
             harness: Harness::Claude,
             cwd: Some("/tmp/α".into()),
-            state: procfs::process::ProcState::Sleeping,
+            state: switchboard::sys::ProcState::Sleeping,
             starttime: 100,
             boot: 1,
         }),
@@ -106,4 +106,31 @@ fn should_roundtrip_the_hint_flag_when_it_is_set() {
         panic!("not a hook");
     };
     assert!(h.hint);
+}
+
+#[test]
+fn should_round_trip_every_process_state_when_encoding_a_detect() {
+    use switchboard::sys::ProcState;
+    for letter in "RSDZTtXKWPI".chars() {
+        let state = ProcState::from_char(letter).unwrap();
+        let event = Event {
+            at: 1,
+            kind: EventKind::ProcessDetect(Process {
+                pid: 42,
+                ppid: 1,
+                tty: 7,
+                harness: Harness::Codex,
+                cwd: None,
+                state,
+                starttime: 100,
+                boot: 1,
+            }),
+        };
+        let bytes = wire::encode(&event).unwrap();
+        let EventKind::ProcessDetect(back) = wire::decode(&bytes).unwrap().kind else {
+            panic!("not a detect");
+        };
+        assert_eq!(back.state, state);
+        assert_eq!(bytes[bytes.len() - 1] as char, letter);
+    }
 }

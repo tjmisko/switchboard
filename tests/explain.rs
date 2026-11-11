@@ -30,7 +30,7 @@ fn agent(pid: i32, starttime: u64, at: i64) -> Agent {
             tty: 1,
             harness: Harness::Claude,
             cwd: Some("/work/demo".into()),
-            state: procfs::process::ProcState::Sleeping,
+            state: switchboard::sys::ProcState::Sleeping,
             starttime,
             boot: 1,
         },

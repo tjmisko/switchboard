@@ -27,6 +27,7 @@ pub mod scan;
 pub mod spans;
 pub mod stored;
 pub mod stream;
+pub mod sys;
 pub mod switchboard;
 pub mod terminal;
 pub mod transcript;

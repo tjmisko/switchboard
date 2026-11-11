@@ -23,7 +23,7 @@ fn process(pid: i32) -> Process {
         tty: 1,
         harness: Harness::Claude,
         cwd: None,
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
     }

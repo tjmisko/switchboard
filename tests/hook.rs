@@ -191,6 +191,7 @@ fn ancestor(pid: i32, comm: &str, tty_nr: i32, app_server: bool) -> Ancestor {
             boot: 1,
         },
         comm: comm.to_owned(),
+        args: Vec::new(),
         tty_nr,
         app_server,
     }

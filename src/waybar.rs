@@ -1,16 +1,13 @@
 use crate::{
     config,
     process::{self, ProcessKey},
+    sys,
 };
-use rustix::{
-    fs::inotify,
-    process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal},
-};
+use rustix::process::Signal;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     io,
-    mem::MaybeUninit,
     os::{fd::OwnedFd, unix::fs::PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
@@ -372,8 +369,7 @@ pub fn live_owner(view: &Value) -> Option<ProcessKey> {
 }
 
 fn open_pidfd(key: ProcessKey) -> io::Result<OwnedFd> {
-    let pid = Pid::from_raw(key.pid).ok_or_else(|| io::Error::other("invalid PID"))?;
-    let fd = pidfd_open(pid, PidfdFlags::NONBLOCK)?;
+    let fd = sys::pidfd_open(key.pid)?;
     if process::key_for_pid(key.pid) != Some(key) {
         return Err(io::Error::other("process lifetime ended"));
     }
@@ -387,7 +383,7 @@ fn ready(dir: &Path) -> Option<(ProcessKey, OwnedFd)> {
     if key.starttime != start.parse::<u64>().ok()? {
         return None;
     }
-    let stat = procfs::process::Process::new(key.pid).ok()?.stat().ok()?;
+    let stat = sys::stat(key.pid).ok()??;
     if stat.comm != "waybar" {
         return None;
     }
@@ -400,13 +396,10 @@ pub fn slot(index: usize) -> io::Result<String> {
     }
     let dir = config::runtime_dir();
     if index == 0 {
-        let stat = procfs::process::Process::myself()
-            .and_then(|p| p.stat())
-            .map_err(io::Error::other)?;
+        let stat = sys::stat(std::process::id() as i32)?
+            .ok_or_else(|| io::Error::other("own process is missing"))?;
         if let Some(parent) = process::key_for_pid(stat.ppid)
-            && procfs::process::Process::new(parent.pid)
-                .and_then(|p| p.stat())
-                .is_ok_and(|s| s.comm == "waybar")
+            && sys::stat(parent.pid).is_ok_and(|s| s.is_some_and(|s| s.comm == "waybar"))
         {
             atomic(
                 &dir.join("waybar.ready"),
@@ -417,31 +410,14 @@ pub fn slot(index: usize) -> io::Result<String> {
     std::fs::read_to_string(dir.join(format!("slot-{index}.json")))
 }
 
-fn drain(fd: &OwnedFd) -> io::Result<bool> {
-    let mut buf = [MaybeUninit::uninit(); 8192];
-    let mut events = inotify::Reader::new(fd, &mut buf);
-    let mut changed = false;
-    loop {
-        match events.next() {
-            Ok(event) => {
-                changed |= event.file_name().is_none_or(|name| {
-                    matches!(
-                        name.to_bytes(),
-                        b"live.json"
-                            | b"display-mode"
-                            | b"waybar.ready"
-                            | b"waybar-hidden"
-                            | b"projects.json"
-                            | b"waybar.refresh"
-                    )
-                });
-            }
-            Err(rustix::io::Errno::AGAIN) => break,
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(changed)
-}
+const WATCHED_FILES: &[&[u8]] = &[
+    b"live.json",
+    b"display-mode",
+    b"waybar.ready",
+    b"waybar-hidden",
+    b"projects.json",
+    b"waybar.refresh",
+];
 
 pub async fn run() -> io::Result<()> {
     let dir = config::runtime_dir();
@@ -455,25 +431,15 @@ pub async fn run() -> io::Result<()> {
         .map_err(|_| io::Error::other("Waybar publisher already running"))?;
     let owner = process::key_for_pid(std::process::id() as i32)
         .ok_or_else(|| io::Error::other("publisher identity"))?;
-    let notify = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC)?;
-    for path in [
-        &dir,
-        &state,
-        &config_home().join("switchboard"),
-        &PathBuf::from("/tmp/hypr-float-center"),
-    ] {
-        if path.is_dir() {
-            inotify::add_watch(
-                &notify,
-                path,
-                inotify::WatchFlags::MOVED_TO
-                    | inotify::WatchFlags::CLOSE_WRITE
-                    | inotify::WatchFlags::CREATE
-                    | inotify::WatchFlags::DELETE,
-            )?;
-        }
-    }
-    let notify = AsyncFd::new(notify)?;
+    let notify = sys::watch_dirs(
+        &[
+            &dir,
+            &state,
+            &config_home().join("switchboard"),
+            Path::new("/tmp/hypr-float-center"),
+        ],
+        WATCHED_FILES,
+    )?;
     let mut files = HashMap::<PathBuf, Vec<u8>>::new();
     let mut dirty = [true; 10];
     let mut previous_ready = None;
@@ -492,9 +458,7 @@ pub async fn run() -> io::Result<()> {
             .unwrap_or(Value::Null);
         let key = live_owner(&view);
         if key != daemon_key {
-            daemon = key
-                .and_then(|key| open_pidfd(key).ok())
-                .and_then(|fd| AsyncFd::new(fd).ok());
+            daemon = key.and_then(process::open_watch);
             daemon_key = key;
         }
         let mode = mode()?;
@@ -563,7 +527,7 @@ pub async fn run() -> io::Result<()> {
                     && previous["starttime"] == key.starttime
                     && previous["visible"] == true;
                 if shown != wants_bottom {
-                    pidfd_send_signal(&fd, Signal::USR2)?;
+                    sys::pidfd_send_signal(&fd, Signal::USR2)?;
                     atomic(
                         &dir.join("bottom-visible.json"),
                         json!({"pid":key.pid,"starttime":key.starttime,"visible":wants_bottom})
@@ -576,7 +540,7 @@ pub async fn run() -> io::Result<()> {
                 for (index, pending) in dirty.iter_mut().enumerate() {
                     if *pending {
                         let signal = unsafe { Signal::from_raw_unchecked(35 + index as i32) };
-                        if pidfd_send_signal(&fd, signal).is_ok() {
+                        if sys::pidfd_send_signal(&fd, signal).is_ok() {
                             *pending = false;
                         }
                     }
@@ -584,11 +548,8 @@ pub async fn run() -> io::Result<()> {
             }
         }
         tokio::select! {
-            result = notify.readable() => {
-                let mut guard = result?;
-                let changed = drain(notify.get_ref())?;
-                guard.clear_ready();
-                if !changed { continue; }
+            result = notify.changed() => {
+                if !result? { continue; }
             },
             _ = async { match daemon.as_ref() { Some(fd) => { let _ = fd.readable().await; }, None => std::future::pending().await } } => { daemon = None; daemon_key = None; },
             _ = tokio::time::sleep(Duration::from_secs(2)) => {},

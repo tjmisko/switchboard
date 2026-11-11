@@ -784,7 +784,7 @@ fn run(
     if let Some(replay) = replay {
         let _ = replay.send(recover(path, &mut conn));
     }
-    lower_priority();
+    crate::sys::lower_thread_priority();
     let mut pending = Pending::default();
     let mut imports: Vec<PathBuf> = Vec::new();
     let mut delay = retry;
@@ -1066,16 +1066,6 @@ fn flush_into(
     *pending = Pending::default();
     Ok(())
 }
-
-#[cfg(target_os = "linux")]
-fn lower_priority() {
-    if let Err(error) = rustix::process::setpriority_process(Some(rustix::thread::gettid()), 19) {
-        eprintln!("switchboard: history writer priority unchanged: {error}");
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn lower_priority() {}
 
 #[cfg(test)]
 mod tests {

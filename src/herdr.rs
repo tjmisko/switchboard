@@ -153,8 +153,8 @@ pub fn tty_from_info(result: &Value, resolve: impl Fn(&str) -> Option<i32>) -> O
         return tty.starts_with("/dev/pts/").then(|| resolve(tty)).flatten();
     }
     let pid = i32::try_from(info["shell_pid"].as_u64()?).ok()?;
-    let stat = procfs::process::Process::new(pid).ok()?.stat().ok()?;
-    (stat.tty_nr != 0).then_some(stat.tty_nr)
+    let stat = crate::sys::stat(pid).ok()??;
+    (stat.tty != 0).then_some(stat.tty)
 }
 
 pub fn parse_ss(text: &str) -> Vec<UnixSocket> {
@@ -261,44 +261,29 @@ pub fn topology(procs: &[HerdrProc], sockets: &[UnixSocket]) -> Vec<Server> {
 }
 
 fn processes() -> Vec<HerdrProc> {
-    use procfs::process::FDTarget;
-    let Ok(all) = procfs::process::all_processes() else {
-        return Vec::new();
-    };
+    use crate::sys;
     let mut out = Vec::new();
-    for proc in all.flatten() {
-        let Ok(stat) = proc.stat() else {
+    for pid in sys::pids() {
+        let Ok(Some(stat)) = sys::stat(pid) else {
             continue;
         };
         if stat.comm != "herdr" {
             continue;
         }
-        let sockets = proc
-            .fd()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|fd| match fd.target {
-                FDTarget::Socket(inode) => Some(inode),
-                _ => None,
-            })
-            .collect();
         out.push(HerdrProc {
             pid: stat.pid,
-            tty: stat.tty_nr,
+            tty: stat.tty,
             starttime: stat.starttime,
-            sockets,
+            sockets: sys::socket_inodes(pid).into_iter().collect(),
         });
     }
     out
 }
 
 pub fn running() -> bool {
-    let Ok(all) = procfs::process::all_processes() else {
-        return false;
-    };
-    all.flatten()
-        .any(|p| p.stat().is_ok_and(|s| s.comm == "herdr"))
+    crate::sys::pids()
+        .into_iter()
+        .any(|pid| crate::sys::stat(pid).is_ok_and(|s| s.is_some_and(|s| s.comm == "herdr")))
 }
 
 static TTYS: Mutex<Option<HashMap<(PathBuf, String), i32>>> = Mutex::new(None);

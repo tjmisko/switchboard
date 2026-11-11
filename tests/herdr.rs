@@ -517,7 +517,7 @@ fn process(pid: i32, tty: i32) -> Process {
         tty,
         harness: Harness::Claude,
         cwd: None,
-        state: procfs::process::ProcState::Running,
+        state: switchboard::sys::ProcState::Running,
         starttime: 1,
         boot: 1,
     }

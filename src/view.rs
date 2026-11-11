@@ -237,7 +237,7 @@ fn ghost(row: &crate::stored::AgentRow, episodes: &Episodes) -> Agent {
         tty: 0,
         harness: row.harness.parse().unwrap_or(crate::Harness::Claude),
         cwd: None,
-        state: procfs::process::ProcState::Sleeping,
+        state: crate::sys::ProcState::Sleeping,
         starttime: row.key.starttime,
         boot: row.key.boot,
     };

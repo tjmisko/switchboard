@@ -94,14 +94,14 @@ impl Session {
         self.children.push(child);
         let (pid, tty_name) = line.trim().split_once(' ').unwrap();
         let pid: i32 = pid.parse().unwrap();
-        let stat = procfs::process::Process::new(pid).unwrap().stat().unwrap();
+        let stat = switchboard::sys::stat(pid).unwrap().unwrap();
         Agent {
             key: ProcessKey {
                 pid,
                 starttime: stat.starttime,
                 boot: boot_id(),
             },
-            tty: stat.tty_nr,
+            tty: stat.tty,
             tty_name: tty_name.into(),
         }
     }
@@ -535,7 +535,7 @@ fn should_reply_in_command_order_when_an_instant_error_follows_a_slow_success() 
     let first = session.agent();
     let second = session.agent();
     let unrouted = session.agent();
-    desktop(&session, &[&first, &second], "$(case \"$*\" in *' 10') echo 0.5;; *) echo 0;; esac)");
+    desktop(&session, &[&first, &second], "$(case \"$*\" in (*' 10') echo 0.5;; (*) echo 0;; esac)");
     let rt = runtime();
     let compositor = compositor(&rt, &session, clients(&[&first, &second]));
     let daemon = daemon(&rt, &session, &[&first, &second, &unrouted]);

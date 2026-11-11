@@ -1,14 +1,25 @@
-use std::{io, net::SocketAddr, path::PathBuf};
+use std::{ffi::OsString, io, net::SocketAddr, path::PathBuf};
 
 pub fn runtime_dir() -> PathBuf {
-    std::env::var_os("SWITCHBOARD_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("XDG_RUNTIME_DIR")
-                .map(PathBuf::from)
-                .expect("XDG_RUNTIME_DIR or SWITCHBOARD_RUNTIME_DIR must be set")
-                .join("switchboard")
-        })
+    resolve_runtime_dir(
+        std::env::var_os("SWITCHBOARD_RUNTIME_DIR"),
+        std::env::var_os("XDG_RUNTIME_DIR"),
+        crate::sys::runtime_base,
+    )
+    .expect("SWITCHBOARD_RUNTIME_DIR, XDG_RUNTIME_DIR, or a system runtime directory must be available")
+}
+
+/// `SWITCHBOARD_RUNTIME_DIR`, else `XDG_RUNTIME_DIR/switchboard`, else the system base `/switchboard`.
+pub fn resolve_runtime_dir(
+    explicit: Option<OsString>,
+    xdg: Option<OsString>,
+    system_base: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(dir) = explicit {
+        return Some(PathBuf::from(dir));
+    }
+    let base = xdg.map(PathBuf::from).or_else(system_base)?;
+    Some(base.join("switchboard"))
 }
 
 pub fn state_dir() -> PathBuf {

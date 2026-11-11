@@ -96,7 +96,7 @@ fn should_keep_the_agent_unchanged_when_only_usage_arrives() {
         tty: 1,
         harness: Harness::Pi,
         cwd: None,
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
     };

@@ -417,11 +417,10 @@ async fn focus(
     route: &Route,
     received: Instant,
 ) -> io::Result<u128> {
-    let stat = procfs::process::Process::new(key.pid)
-        .and_then(|p| p.stat())
-        .map_err(io::Error::other)?;
+    let stat = crate::sys::stat(key.pid)?
+        .ok_or_else(|| io::Error::other("process lifetime ended"))?;
     if stat.starttime != key.starttime
-        || stat.tty_nr != tty
+        || stat.tty != tty
         || key.boot != crate::process::boot_id()
     {
         return Err(io::Error::other("process lifetime ended"));

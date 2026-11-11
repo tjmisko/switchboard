@@ -80,7 +80,7 @@ pub fn hyprland_instance() -> Option<std::path::PathBuf> {
             let dir = entry.path();
             let lock = std::fs::read_to_string(dir.join("hyprland.lock")).ok()?;
             let pid: i32 = lock.lines().next()?.trim().parse().ok()?;
-            let alive = std::path::Path::new("/proc").join(pid.to_string()).exists();
+            let alive = crate::sys::stat(pid).is_ok_and(|stat| stat.is_some());
             if !alive || !dir.join(".socket.sock").exists() {
                 return None;
             }

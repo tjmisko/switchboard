@@ -404,7 +404,7 @@ fn board_with_running_codex() -> switchboard::Switchboard {
         tty: 1,
         harness: Harness::Codex,
         cwd: None,
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
     };

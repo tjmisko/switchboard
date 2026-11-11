@@ -17,11 +17,7 @@ pub fn read_live_view() -> Option<Value> {
     Some(view)
 }
 
-pub fn hostname() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|name| name.trim().to_owned())
-        .unwrap_or_default()
-}
+pub use crate::sys::hostname;
 
 pub fn snapshot_line(view: &Value, hostname: &str) -> String {
     let mut view = view.clone();

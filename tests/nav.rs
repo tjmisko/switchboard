@@ -52,7 +52,7 @@ fn waybar_selectors_reject_a_different_boot() {
         tty: 1,
         harness: Harness::Claude,
         cwd: None,
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 100,
         boot: 1,
     };

@@ -57,20 +57,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 Harness::Codex => 1,
                 Harness::Pi => 2,
             });
-            use procfs::process::ProcState::*;
-            out.push(match p.state {
-                Running => b'R',
-                Sleeping => b'S',
-                Waiting => b'D',
-                Zombie => b'Z',
-                Stopped => b'T',
-                Tracing => b't',
-                Dead => b'X',
-                Wakekill => b'K',
-                Waking => b'W',
-                Parked => b'P',
-                Idle => b'I',
-            });
+            out.push(p.state.to_char() as u8);
             if let Some(cwd) = &p.cwd {
                 field(&mut out, 1, cwd.as_os_str().as_bytes())?;
             }
@@ -224,7 +211,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 _ => return Err(invalid()),
             };
             let state =
-                procfs::process::ProcState::from_char(r.byte()? as char).ok_or_else(invalid)?;
+                crate::sys::ProcState::from_char(r.byte()? as char).ok_or_else(invalid)?;
             let fields = r.fields()?;
             let cwd = fields
                 .get(&1)

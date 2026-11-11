@@ -44,6 +44,7 @@ fn should_name_the_host_and_lifetime_when_building_the_session_value() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_decode_pts_numbers_when_the_tty_is_a_unix98_slave() {
     assert_eq!(announce::tty_path(34819).unwrap().to_str(), Some("/dev/pts/3"));

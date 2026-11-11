@@ -7,7 +7,7 @@ fn process(cwd: &str) -> Process {
         tty: 1,
         harness: Harness::Claude,
         cwd: Some(cwd.into()),
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
     }

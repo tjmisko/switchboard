@@ -441,35 +441,21 @@ pub fn parse_kitty_panes(
 }
 
 fn process_tty(pid: i32) -> Option<i32> {
-    let tty = procfs::process::Process::new(pid).ok()?.stat().ok()?.tty_nr;
+    let tty = crate::sys::stat(pid).ok()??.tty;
     (tty != 0).then_some(tty)
 }
 
 fn kitty_sockets(pid: i32) -> Vec<std::path::PathBuf> {
-    use procfs::process::FDTarget;
     let mut out = Vec::new();
-    if let Ok(process) = procfs::process::Process::new(pid)
-        && let Ok(fds) = process.fd()
-    {
-        let inodes: std::collections::HashSet<u64> = fds
-            .flatten()
-            .filter_map(|fd| match fd.target {
-                FDTarget::Socket(inode) => Some(inode),
-                _ => None,
-            })
-            .collect();
-        for entry in procfs::net::unix().into_iter().flatten() {
-            if entry.state == procfs::net::UnixState::UNCONNECTED
-                && entry.socket_type == 1
-                && inodes.contains(&entry.inode)
-                && let Some(path) = entry.path
-            {
-                out.push(path);
-            }
-            if out.len() >= 4 {
-                break;
-            }
-        }
+    let inodes = crate::sys::socket_inodes(pid);
+    if !inodes.is_empty() {
+        let listeners = crate::sys::unix_listeners();
+        out.extend(
+            inodes
+                .iter()
+                .filter_map(|inode| listeners.get(inode).cloned())
+                .take(4),
+        );
     }
     if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
         let path = std::path::PathBuf::from(runtime).join(format!("omarchy-kitty-{pid}"));
@@ -654,7 +640,9 @@ fn cached_scan(pid: i32) -> PtyScan {
     {
         return scan.clone();
     }
-    let scan = scan_pty_owner(std::path::Path::new("/proc"), pid);
+    let scan = crate::sys::proc_root()
+        .map(|root| scan_pty_owner(root, pid))
+        .unwrap_or_default();
     cache.retain(|_, (at, _)| at.elapsed() < SCAN_TTL);
     cache.insert(pid, (Instant::now(), scan.clone()));
     scan
@@ -708,46 +696,16 @@ pub fn pty_owner_panes(
     }
     out
 }
-pub fn parse_unix_listeners(table: &str) -> std::collections::HashMap<u64, std::path::PathBuf> {
-    const LISTENING: u32 = 0x10000;
-    let mut out = std::collections::HashMap::new();
-    for line in table.lines().skip(1) {
-        let mut fields = line.splitn(8, ' ');
-        let (Some(flags), Some(inode), Some(path)) = (
-            fields.nth(3).and_then(|f| u32::from_str_radix(f, 16).ok()),
-            fields.nth(2).and_then(|f| f.parse::<u64>().ok()),
-            fields.next(),
-        ) else {
-            continue;
-        };
-        if flags & LISTENING == 0 || !path.starts_with('/') {
-            continue;
-        }
-        out.insert(inode, std::path::PathBuf::from(path));
-    }
-    out
-}
+pub use crate::sys::parse_unix_listeners;
 
 fn tmux_sockets() -> Vec<std::path::PathBuf> {
-    let Ok(table) = std::fs::read_to_string("/proc/net/unix") else {
-        return Vec::new();
-    };
-    let listeners = parse_unix_listeners(&table);
+    let listeners = crate::sys::unix_listeners();
     let mut out = Vec::new();
-    let Ok(all) = procfs::process::all_processes() else {
-        return out;
-    };
-    for process in all.flatten() {
-        if !process.stat().is_ok_and(|s| s.comm.starts_with("tmux")) {
+    for pid in crate::sys::pids() {
+        if !crate::sys::stat(pid).is_ok_and(|s| s.is_some_and(|s| s.comm.starts_with("tmux"))) {
             continue;
         }
-        let Ok(fds) = process.fd() else {
-            continue;
-        };
-        for fd in fds.flatten() {
-            let procfs::process::FDTarget::Socket(inode) = fd.target else {
-                continue;
-            };
+        for inode in crate::sys::socket_inodes(pid) {
             let Some(path) = listeners.get(&inode) else {
                 continue;
             };

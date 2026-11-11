@@ -44,11 +44,7 @@ pub fn user_var(value: &str) -> Option<Vec<u8>> {
     Some(format!("\x1b]1337;SetUserVar=SWITCHBOARD_SESSION={}\x07", base64(value.as_bytes())).into_bytes())
 }
 
-pub fn tty_path(tty_nr: i32) -> Option<PathBuf> {
-    let major = (tty_nr >> 8) & 0xfff;
-    let minor = (tty_nr & 0xff) | ((tty_nr >> 12) & 0xfff00);
-    (136..=143).contains(&major).then(|| PathBuf::from(format!("/dev/pts/{}", minor + (major - 136) * 256)))
-}
+pub use crate::sys::tty_path;
 
 pub fn write_to(path: &PathBuf, bytes: &[u8]) -> std::io::Result<()> {
     let mut tty = std::fs::OpenOptions::new()
@@ -65,7 +61,7 @@ fn announce_one(key: ProcessKey, tty: i32, hostname: &str) {
     if crate::process::key_for_pid(key.pid) != Some(key) {
         return;
     }
-    let Ok(environ) = std::fs::read(format!("/proc/{}/environ", key.pid)) else {
+    let Some(environ) = crate::sys::environ(key.pid) else {
         return;
     };
     let (Some(path), Some(bytes)) = (tty_path(tty), user_var(&session_value(hostname, key))) else {
