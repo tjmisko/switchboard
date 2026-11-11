@@ -1,6 +1,6 @@
 # switchboard
 
-Linux agent discovery, keyboard navigation, and a local timeline.
+Linux and macOS agent discovery, keyboard navigation, and a local timeline.
 
 ## Run
 
@@ -34,6 +34,27 @@ compositor event confirms focus within 500 ms.
 
 Current Hyprland uses Lua dispatch; older builds use the legacy fallback. See
 the [Hyprland CLI documentation](https://wiki.hypr.land/configuring/core/advanced-configuration/using-hyprctl/).
+
+## macOS
+
+WezTerm only; no window manager is needed. The runtime directory defaults to
+`confstr(_CS_DARWIN_USER_TEMP_DIR)/switchboard` unless `SWITCHBOARD_RUNTIME_DIR` or
+`XDG_RUNTIME_DIR` is set.
+
+Run under launchd. Edit the absolute paths in the plist first:
+
+```sh
+cp examples/switchboard.plist ~/Library/LaunchAgents/com.switchboard.daemon.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.switchboard.daemon.plist
+```
+
+Install hooks with `scripts/install-hooks.sh claude`. For WezTerm, run
+`scripts/install-hooks.sh wezterm` and add the Lua it prints to `wezterm.lua`.
+Open `http://127.0.0.1:8788` for the dashboard. `switchboard watch` is the terminal
+UI.
+
+Window raising is app level: focus activates the WezTerm GUI process that owns
+the pane. A WezTerm GUI without a `gui-sock-PID` socket is not navigable.
 
 ## Hooks and consumers
 
