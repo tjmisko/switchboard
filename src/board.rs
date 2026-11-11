@@ -442,6 +442,9 @@ pub fn menu(model: &Model, mode: Mode, attention: Option<&str>, dashboard: bool)
     entries
 }
 
+/// What a drawn frame depends on: feed version, display mode, and publisher identity.
+type Shown = (Option<u64>, Mode, Option<(i32, u64)>);
+
 /// Re-reads `live.json` when it changes and renders when what is drawn changes.
 pub struct Board {
     feed: PathBuf,
@@ -450,7 +453,7 @@ pub struct Board {
     measure: Box<dyn Fn(&str) -> f64>,
     stamp: Option<(SystemTime, u64, u64)>,
     view: Value,
-    shown: Option<(Option<u64>, Mode, Option<(i32, u64)>)>,
+    shown: Option<Shown>,
 }
 
 impl Board {
