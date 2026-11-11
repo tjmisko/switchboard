@@ -57,7 +57,7 @@ Navigation is app level. Each WezTerm GUI process with a live
 `~/.local/share/wezterm/gui-sock-PID` socket is one window (`pid:PID`), because
 window titles are unreadable without Screen Recording permission, so the title
 tag is not needed. A GUI without a socket is not navigable. Focus runs
-`wezterm cli activate-pane` and raises the app with `NSRunningApplication`; the
+`wezterm cli activate-pane` and raises the app with `SetFrontProcessWithOptions`; the
 front-most app is read from the window list (every 100 ms for a second after a
 focus, every 500 ms otherwise) and confirms focus. An app with no window on
 screen is never reported as front-most.
@@ -66,10 +66,16 @@ Pane focus inside a GUI comes from `wezterm cli list-clients`.
 `activate-pane` cannot make another mux window of the same GUI key. When a GUI
 has several windows, focus also writes an `SWITCHBOARD_FOCUS` user variable to the
 pane's tty. Load `integrations/wezterm/switchboard.lua` (see `install-hooks.sh
-wezterm`) and it calls `window:focus()` (WezTerm 20230712 or later) for local
-panes whose value carries the secret in `focus-token` (mode 0600, in the
+wezterm`) and it calls `window:focus()` (WezTerm 20230712 or later) for panes
+whose value carries the secret in `focus-token` (mode 0600, in the
 runtime directory); other output cannot steal focus. Without it,
 focus raises the app but may leave another of its windows in front.
+
+`switchboard.setup` takes `focus_token_file` to override where the secret is read;
+the default follows `SWITCHBOARD_RUNTIME_DIR`, then `XDG_RUNTIME_DIR/switchboard`, then
+`~/Library/Caches/switchboard`. A WezTerm launched from the Dock does not see a
+`SWITCHBOARD_RUNTIME_DIR` you set in a shell or launchd plist for the daemon, so set
+`focus_token_file` there too. A missing file is logged as a warning.
 
 ## Hooks and consumers
 

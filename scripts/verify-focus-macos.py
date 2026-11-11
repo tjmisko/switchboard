@@ -1,6 +1,8 @@
 """Raise check for macOS: put Finder in front, run `switchboard focus`, expect the
 throwaway WezTerm GUI in front. Needs an unlocked desktop and a release build
-(`cargo build --release --bins --examples`). Starts only its own processes."""
+(`cargo build --release --bins --examples`). Starts only its own processes. The
+throwaway GUI has three agents in two mux windows, so the multi-window raise
+(`SWITCHBOARD_FOCUS`, answered by `switchboard.lua`) is exercised too."""
 import json
 import os
 import plistlib
@@ -38,6 +40,11 @@ def until(check, timeout):
     return None
 
 
+def focused_pane(cli):
+    clients = json.loads(run("wezterm", "cli", "list-clients", "--format", "json", env=cli))
+    return clients[0]["focused_pane_id"] if clients else None
+
+
 def targets():
     return json.loads(run(SWITCHBOARD, "list"))["targets"]
 
@@ -62,7 +69,6 @@ def main():
     original = front()
     try:
         procs.append(subprocess.Popen([SWITCHBOARD], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-        before = set(SOCKETS.glob("gui-sock-*"))
         agent = ["bash", "-c", "exec -a claude sleep 120"]
         gui = subprocess.Popen(["wezterm", "--config-file", str(WORK / "wez.lua"), "start",
                                 "--always-new-process", "--"] + agent, env=ENV,
@@ -73,14 +79,15 @@ def main():
             sys.exit("throwaway GUI never opened its socket")
         cli = {**ENV, "WEZTERM_UNIX_SOCKET": str(socket)}
         run("wezterm", "cli", "split-pane", "--right", "--", *agent, env=cli)
+        run("wezterm", "cli", "spawn", "--new-window", "--", *agent, env=cli)
         mine = lambda: [t for t in targets() if t["tty"] in {p["tty"] for p in panes()}]
         panes = lambda: [{"tty": os.stat(p["tty_name"]).st_rdev, "id": p["pane_id"], "active": p["is_active"]}
                          for p in json.loads(run("wezterm", "cli", "list", "--format", "json", env=cli))]
-        if not until(lambda: len(mine()) == 2, 10):
-            sys.exit("daemon did not find both fake agents")
-        routed = lambda: sum(r["address"] == f"pid:{gui.pid}" for r in json.loads(run(SWITCHBOARD, "metrics"))["routes"]) == 2
+        if not until(lambda: len(mine()) == 3, 10):
+            sys.exit("daemon did not find all three fake agents")
+        routed = lambda: sum(r["address"] == f"pid:{gui.pid}" for r in json.loads(run(SWITCHBOARD, "metrics"))["routes"]) == 3
         if not until(routed, 10):
-            sys.exit("daemon did not route both panes")
+            sys.exit("daemon did not route all three panes")
         failures = 0
         for target in mine() * 2:
             run("open", "-a", "Finder")
@@ -89,12 +96,14 @@ def main():
             reply = run(SWITCHBOARD, "focus", f"{target['pid']}:{target['starttime']}")
             dispatch = (time.perf_counter() - start) * 1000
             raised = until(lambda: front() == gui.pid, 2)
+            pane = next(p["id"] for p in panes() if p["tty"] == target["tty"])
+            switched = until(lambda: pane in [p["id"] for p in panes() if p["active"]] and focused_pane(cli) == pane, 2)
             active = [p["id"] for p in panes() if p["active"]]
-            ok = reply == "ok" and raised is not None
+            ok = reply == "ok" and raised is not None and switched is not None
             failures += not ok
             print(f"{'PASS' if ok else 'FAIL'} focus pid={target['pid']} reply={reply!r} "
                   f"dispatch={dispatch:.0f}ms raised={'%.0fms' % (raised * 1000) if raised is not None else 'never'} "
-                  f"active_panes={active} front={front()} gui={gui.pid}")
+                  f"pane={pane} active_panes={active} focused_pane_id={focused_pane(cli)} front={front()} gui={gui.pid}")
         metrics = json.loads(run(SWITCHBOARD, "metrics"))
         verified = [s["verified_us"] for s in metrics["samples"] if s["verified_us"] is not None]
         print(f"metrics failures={metrics['failures']} verified={len(verified)}/{len(metrics['samples'])} "

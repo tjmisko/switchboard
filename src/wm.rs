@@ -24,10 +24,12 @@ pub async fn watch_layout(
 const HOT_FOR: std::time::Duration = std::time::Duration::from_secs(1);
 
 static HOT_UNTIL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+static HOT: std::sync::LazyLock<tokio::sync::Notify> = std::sync::LazyLock::new(Default::default);
 
 /// Sample the front-most app quickly for a moment: a focus change is about to land.
 pub fn expect_focus_change() {
     *HOT_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now() + HOT_FOR);
+    HOT.notify_one();
 }
 
 fn hot() -> bool {
@@ -46,7 +48,10 @@ async fn watch_frontmost(
 ) {
     loop {
         let wait = if hot() { 100 } else { 500 };
-        tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_millis(wait)) => {}
+            _ = HOT.notified() => {}
+        }
         let Ok(pid) = tokio::task::spawn_blocking(crate::sys::frontmost_pid).await else {
             continue;
         };

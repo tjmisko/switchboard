@@ -38,6 +38,7 @@ unsafe extern "C" {
 const CF_NUMBER_INT_TYPE: isize = 9;
 const WINDOWS_ON_SCREEN_WITHOUT_DESKTOP: u32 = 1 | 16;
 const SET_FRONT_PROCESS_FRONT_WINDOW_ONLY: u32 = 1;
+const SET_FRONT_PROCESS_CAUSED_BY_USER: u32 = 1 << 1;
 
 const QOS_CLASS_UTILITY: u32 = 0x11;
 
@@ -323,7 +324,7 @@ pub fn activate_app(pid: i32) -> io::Result<()> {
     if found != 0 {
         return Err(io::Error::other(format!("no application with pid {pid} ({found})")));
     }
-    let set = unsafe { SetFrontProcessWithOptions(&psn, SET_FRONT_PROCESS_FRONT_WINDOW_ONLY) };
+    let set = unsafe { SetFrontProcessWithOptions(&psn, SET_FRONT_PROCESS_FRONT_WINDOW_ONLY | SET_FRONT_PROCESS_CAUSED_BY_USER) };
     if set != 0 {
         return Err(io::Error::other(format!("activating pid {pid} failed ({set})")));
     }

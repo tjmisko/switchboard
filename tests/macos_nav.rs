@@ -215,3 +215,13 @@ fn should_carry_the_token_and_nonce_when_building_the_raise_request() {
     let value = &bytes["\x1b]1337;SetUserVar=SWITCHBOARD_FOCUS=".len()..bytes.len() - 1];
     assert_eq!(value, "czNjcmV0OjQy");
 }
+
+#[test]
+fn should_not_join_a_pane_when_a_window_claims_a_gui_it_does_not_own() {
+    let dir = socket_dir("claim", &["gui-sock-300"]);
+    let mut windows = macos_windows(&dir, None, |_| true);
+    std::fs::remove_dir_all(dir).unwrap();
+    windows[0].tag = Some("[sbw:200:*]".into());
+    let panes = pinned(200, json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]));
+    assert!(join(&panes, &windows).is_empty());
+}
