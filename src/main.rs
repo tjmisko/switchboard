@@ -196,17 +196,29 @@ async fn clock(events: mpsc::Sender<Event>) {
     }
 }
 
-/// Ask once for the Accessibility grant that lets navigation raise the exact window,
-/// and say which binary to grant when it is missing.
+/// Ask for the Accessibility grant that lets navigation raise the exact window, and
+/// say which binary to grant when it is missing. macOS shows its dialog once per
+/// binary path and build (a marker in the state dir); later starts only check.
 fn announce_accessibility() {
     if !wm::Wm::detect().app_granular() {
         return;
     }
-    if switchboard::sys::ax_trusted(true) {
+    let exe = std::env::current_exe().ok();
+    let stamp = exe.as_ref().map(|exe| {
+        let modified = std::fs::metadata(exe).and_then(|m| m.modified()).ok();
+        let seconds = modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        format!("{} {seconds}", exe.display())
+    });
+    let marker = config::state_dir().join("ax-prompted");
+    let prompt = stamp.as_ref().is_some_and(|stamp| std::fs::read_to_string(&marker).ok().as_ref() != Some(stamp));
+    if prompt && let Some(stamp) = &stamp {
+        let _ = std::fs::write(&marker, stamp);
+    }
+    if switchboard::sys::ax_trusted(prompt) {
         eprintln!("switchboard: Accessibility granted, focus raises the exact terminal window");
         return;
     }
-    let exe = std::env::current_exe().map_or_else(|_| "switchboard".into(), |p| p.display().to_string());
+    let exe = exe.map_or_else(|| "switchboard".into(), |p| p.display().to_string());
     eprintln!(
         "switchboard: grant Accessibility to {exe} in System Settings > Privacy & Security > Accessibility; \
          until then focus raises the whole app, not the window"
