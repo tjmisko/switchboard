@@ -176,11 +176,14 @@ fn arg_max() -> usize {
 }
 
 /// Run `read` over the raw `KERN_PROCARGS2` buffer: argc, exec path, padding, argv, environment.
-/// The buffer is reused per thread; it is `ARG_MAX` long and mostly untouched pages.
+/// The buffer is reused per thread; it is `ARG_MAX` of lazily zeroed pages, so only
+/// the pages the kernel fills become resident.
 fn with_procargs<T>(pid: i32, read: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
     thread_local!(static BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) });
     BUF.with_borrow_mut(|buf| {
-        buf.resize(arg_max(), 0);
+        if buf.is_empty() {
+            *buf = vec![0u8; arg_max()];
+        }
         let mut len = buf.len();
         let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
         let result = unsafe {

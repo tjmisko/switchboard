@@ -706,14 +706,25 @@ pub fn pty_owner_panes(
 pub use crate::sys::parse_unix_listeners;
 
 fn tmux_sockets() -> Vec<std::path::PathBuf> {
+    let Some(root) = crate::sys::proc_root() else {
+        return Vec::new();
+    };
+    let Ok(table) = std::fs::read_to_string(root.join("net/unix")) else {
+        return Vec::new();
+    };
+    let listeners = parse_unix_listeners(&table);
     let mut out = Vec::new();
     for stat in crate::sys::processes() {
         if !stat.comm.starts_with("tmux") {
             continue;
         }
-        for path in crate::sys::listening_unix_paths(stat.pid) {
-            if path.is_absolute() && !out.contains(&path) {
-                out.push(path);
+        let mut inodes: Vec<u64> = crate::sys::socket_inodes(stat.pid).into_iter().collect();
+        inodes.sort_unstable();
+        for inode in inodes {
+            if let Some(path) = listeners.get(&inode)
+                && !out.contains(path)
+            {
+                out.push(path.clone());
             }
         }
         if out.len() >= TMUX_MAX_SOCKETS {
