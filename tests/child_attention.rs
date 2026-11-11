@@ -1,5 +1,6 @@
 use switchboard::{
     events::{Action, ChildObservation, Event, EventKind, Hook},
+    spans::Spans,
     workflows::Worker,
     Harness, Process, Switchboard,
 };
@@ -146,6 +147,20 @@ fn should_clear_the_red_when_a_safety_denied_worker_finishes_without_any_clear_h
 }
 
 #[test]
+fn should_close_the_worker_red_at_its_next_tool_start() {
+    let mut board = board();
+    raise_denied_call(&mut board);
+    board.apply(at(
+        NEXT_CALL_START,
+        hook(WORKER, Action::ToolStart, Some("toolu_next"), Some("Bash")),
+    ));
+    assert_eq!(open_worker_attention(&board), 0);
+    let agent = board.agents().next().unwrap();
+    let span = agent.spans.attention.iter().find(|s| s.writer == WORKER).unwrap();
+    assert_eq!(span.end, Some(NEXT_CALL_START));
+}
+
+#[test]
 fn should_close_the_worker_red_when_its_end_is_seen_with_a_transcript_time_older_than_the_last_hook() {
     let mut board = board();
     raise_denied_call(&mut board);
@@ -190,4 +205,53 @@ fn should_keep_the_first_end_when_a_second_ended_observation_is_older() {
         .find(|s| s.writer == WORKER && s.correlation.as_deref() == Some("artifact"))
         .unwrap();
     assert_eq!(span.end, Some(LAST_TRANSCRIPT_LINE));
+}
+
+fn child(writer: &str, action: Action, call: &str) -> Hook {
+    Hook {
+        key: None,
+        session: "s".into(),
+        writer: writer.into(),
+        correlation: Some(call.into()),
+        action,
+        user_input: false,
+        label: None,
+        tool: Some("Bash".into()),
+        hint: false,
+    }
+}
+
+#[test]
+fn should_keep_a_child_red_when_a_different_child_starts_a_tool() {
+    let mut spans = Spans::default();
+    spans.apply(&child("a", Action::AttentionRaise, "t1"), 100);
+    spans.apply(&child("b", Action::ToolStart, "t2"), 200);
+    assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 1);
+    assert_eq!(spans.status(), 3);
+}
+
+#[test]
+fn should_keep_the_root_red_when_a_child_starts_a_tool() {
+    let mut spans = Spans::default();
+    spans.apply(&child("", Action::AttentionRaise, "t1"), 100);
+    spans.apply(&child("a", Action::ToolStart, "t2"), 200);
+    assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 1);
+    assert_eq!(spans.status(), 3);
+}
+
+#[test]
+fn should_keep_a_child_red_when_its_tool_start_arrives_with_an_earlier_time() {
+    let mut spans = Spans::default();
+    spans.apply(&child("a", Action::AttentionRaise, "t1"), 200);
+    spans.apply(&child("a", Action::ToolStart, "t2"), 100);
+    assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 1);
+}
+
+#[test]
+fn should_not_open_a_child_run_when_a_child_tool_start_closes_its_red() {
+    let mut spans = Spans::default();
+    spans.apply(&child("", Action::RunEnd, "x"), 50);
+    spans.apply(&child("a", Action::AttentionRaise, "t1"), 100);
+    assert!(spans.apply(&child("a", Action::ToolStart, "t2"), 200));
+    assert!(!spans.activity.iter().any(|s| s.writer.is_empty() && s.end.is_none()));
 }

@@ -323,17 +323,17 @@ impl Spans {
                     calls.remove(0);
                 }
                 calls.push((tool.clone(), id.clone(), at));
-                if !hook.writer.is_empty() {
-                    return false;
-                }
                 let mut changed = false;
                 for span in self
                     .attention
                     .iter_mut()
-                    .filter(|s| s.writer.is_empty() && s.end.is_none() && s.start <= at)
+                    .filter(|s| s.writer == hook.writer && s.end.is_none() && s.start <= at)
                 {
                     span.end = Some(at);
                     changed = true;
+                }
+                if !hook.writer.is_empty() {
+                    return changed;
                 }
                 return self.resume_root(at) || changed;
             }
