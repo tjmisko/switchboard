@@ -435,6 +435,9 @@ pub fn read_stored(
     window_start: i64,
     window_end: i64,
 ) -> rusqlite::Result<Stored> {
+    // One snapshot: a writer committing between the queries must not split them.
+    let snapshot = conn.unchecked_transaction()?;
+    let conn = &snapshot;
     let mut agents = conn.prepare_cached(
         "SELECT pid, starttime, boot, harness, project, title, session, observed_at, ended_at
         FROM agents a WHERE EXISTS (
