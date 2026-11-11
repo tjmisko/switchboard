@@ -81,6 +81,41 @@ the default follows `SWITCHBOARD_RUNTIME_DIR`, then `XDG_RUNTIME_DIR/switchboard
 `SWITCHBOARD_RUNTIME_DIR` you set in a shell or launchd plist for the daemon, so set
 `focus_token_file` there too. A missing file is logged as a warning.
 
+### Hotkeys
+
+macOS has no compositor to bind keys, so `switchboard keys` registers them itself
+and sends each press to the daemon, as `switchboard next` would. It needs no
+Accessibility or Input Monitoring permission. Run it under launchd beside the
+daemon:
+
+```sh
+cp examples/switchboard-keys.plist ~/Library/LaunchAgents/com.switchboard.keys.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.switchboard.keys.plist
+```
+
+Bindings come from `$SWITCHBOARD_KEYS`, else `$XDG_CONFIG_HOME/switchboard/keys`, else
+`~/.config/switchboard/keys`. One per line, `MODS+KEY COMMAND...`; `#` starts a
+comment. Without the file the defaults apply:
+
+```
+ctrl+alt+right next
+ctrl+alt+left  prev
+ctrl+alt+a     attention
+```
+
+Modifiers are `cmd`, `ctrl`, `alt` (or `opt`, `option`), and `shift`, and at
+least one is required. Keys are `a`-`z`, `0`-`9`, `left right up down`,
+`f1`-`f20`, `space`, `return` (or `enter`), `tab`, `escape`, and
+``- = [ ] ; ' , . / \ ` `` on an ANSI layout. Names ignore case. A bad line or a
+repeated combination stops startup with an error naming the line. A combination
+another app already owns is logged and skipped; `switchboard keys` exits nonzero only
+when none register.
+
+The defaults avoid `cmd`, which is what a compositor's `SUPER` maps to: Cmd+A
+is Select All and browsers use Cmd+Alt+Arrow to switch tabs. Hotkeys do not
+fire while Secure Keyboard Entry is active, such as in a password field or a
+terminal with secure input enabled.
+
 ## Hooks and consumers
 
 Put both release binaries on `PATH`. Merge the entries from
