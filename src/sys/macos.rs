@@ -374,7 +374,48 @@ pub fn watch_exit(pid: i32, starttime: u64) -> Option<ExitWatch> {
 
 #[cfg(test)]
 mod tests {
-    use super::split_procargs;
+    use super::*;
+
+    fn record(status: i8, tdev: i32, comm: &[u8]) -> Vec<u8> {
+        let mut record = vec![0u8; KINFO_PROC_SIZE];
+        record[OFFSET_STARTTIME_SEC..][..8].copy_from_slice(&1_700_000_000i64.to_ne_bytes());
+        record[OFFSET_STARTTIME_USEC..][..4].copy_from_slice(&250_000i32.to_ne_bytes());
+        record[OFFSET_STATUS] = status as u8;
+        record[OFFSET_PID..][..4].copy_from_slice(&4242i32.to_ne_bytes());
+        record[OFFSET_PPID..][..4].copy_from_slice(&7i32.to_ne_bytes());
+        record[OFFSET_TDEV..][..4].copy_from_slice(&tdev.to_ne_bytes());
+        record[OFFSET_COMM..][..comm.len()].copy_from_slice(comm);
+        record
+    }
+
+    #[test]
+    fn should_read_every_field_when_the_record_is_a_sleeping_process() {
+        let stat = parse_record(&record(libc::SSLEEP as i8, 0x1000003, b"claude")).unwrap();
+        assert_eq!((stat.pid, stat.ppid, stat.tty), (4242, 7, 0x1000003));
+        assert_eq!(stat.starttime, 1_700_000_000_250_000);
+        assert_eq!((stat.state, stat.comm.as_str()), (ProcState::Sleeping, "claude"));
+    }
+
+    #[test]
+    fn should_skip_the_record_when_the_process_is_still_being_created() {
+        assert!(parse_record(&record(libc::SIDL as i8, 0, b"new")).is_none());
+    }
+
+    #[test]
+    fn should_report_no_tty_when_the_device_is_nodev() {
+        assert_eq!(parse_record(&record(libc::SRUN as i8, NODEV, b"daemon")).unwrap().tty, 0);
+    }
+
+    #[test]
+    fn should_report_a_zombie_when_the_status_is_szomb() {
+        assert_eq!(parse_record(&record(libc::SZOMB as i8, 0, b"dead")).unwrap().state, ProcState::Zombie);
+    }
+
+    #[test]
+    fn should_keep_all_sixteen_comm_bytes_when_the_name_is_unterminated() {
+        let stat = parse_record(&record(libc::SRUN as i8, 0, b"0123456789abcdefg")).unwrap();
+        assert_eq!(stat.comm, "0123456789abcdefg");
+    }
 
     #[test]
     fn should_split_argv_and_environ_when_the_buffer_is_procargs2() {
