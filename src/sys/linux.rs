@@ -95,7 +95,11 @@ pub fn ax_trusted(_prompt: bool) -> bool {
     false
 }
 
-pub fn ax_windows(_pid: i32) -> io::Result<Vec<super::AxWindow>> {
+pub fn ax_windows(_pid: i32, _front: bool) -> io::Result<Vec<super::AxWindow>> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
+}
+
+pub fn ax_focused_title(_pid: i32) -> io::Result<Option<String>> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
 }
 

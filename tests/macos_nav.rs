@@ -2,7 +2,7 @@ use switchboard::{
     nav::{Confirmations, Pending, gui_windows, join, multi_window, raise_tty},
     terminal::{WindowHint, parse_wezterm_panes},
     sys::AxWindow,
-    wm::{Wm, app_address, ax_address, focused_address, macos_windows, macos_windows_ax, parse_app_address, parse_ax_address, title_marker},
+    wm::{Wm, app_address, ax_address, addresses_agree, focused_address, macos_windows, macos_windows_ax, parse_app_address, parse_ax_address, title_marker},
 };
 use serde_json::json;
 use std::{path::PathBuf, time::{Duration, Instant}};
@@ -228,7 +228,7 @@ fn should_not_join_a_pane_when_a_window_claims_a_gui_it_does_not_own() {
 }
 
 fn ax(title: &str, focused: bool, main: bool) -> AxWindow {
-    AxWindow { title: title.into(), minimized: false, focused, main }
+    AxWindow { title: title.into(), focused, main }
 }
 
 /// GUI 100 with two marked windows (0 and 1) and one unmarked, front-most unless said otherwise.
@@ -293,9 +293,10 @@ fn should_focus_the_app_window_when_the_focused_ax_window_has_no_marker() {
 
 #[test]
 fn should_name_the_focused_window_when_the_front_app_has_a_marked_focused_window() {
-    assert_eq!(focused_address(100, &two_marked()), "ax:100:[sbw:100:1]");
-    assert_eq!(focused_address(100, &[ax("scratch", true, false)]), "pid:100");
-    assert_eq!(focused_address(100, &[]), "pid:100");
+    assert_eq!(focused_address(100, Some("sleep [sbw:100:1]")), "ax:100:[sbw:100:1]");
+    assert_eq!(focused_address(100, Some("sleep [sbw:100:1]  ")), "ax:100:[sbw:100:1]");
+    assert_eq!(focused_address(100, Some("scratch")), "pid:100");
+    assert_eq!(focused_address(100, None), "pid:100");
 }
 
 #[test]
@@ -357,7 +358,6 @@ fn should_confirm_only_the_target_window_when_two_windows_share_a_gui() {
     let mut c = Confirmations::default();
     c.begin(Pending::new(b.clone(), 42, 900, start), Some(&a), start);
     assert!(!c.confirm(&a, start));
-    assert!(!c.confirm(&app_address(100), start));
     assert!(c.confirm(&b, start + Duration::from_millis(80)));
     assert_eq!(c.samples[0]["verified_us"], 80_000);
 }
@@ -368,4 +368,74 @@ fn should_fail_to_focus_when_an_ax_address_is_malformed() {
     for bad in ["ax:", "ax:5:", "ax:x:[sbw:1:1]"] {
         assert!(rt.block_on(Wm::MacOS.focus(bad)).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn should_agree_across_granularity_when_one_address_is_app_level_for_the_same_app() {
+    assert!(addresses_agree("pid:100", "ax:100:[sbw:100:1]"));
+    assert!(addresses_agree("ax:100:[sbw:100:1]", "pid:100"));
+    assert!(addresses_agree("pid:100", "pid:100"));
+    assert!(addresses_agree("ax:100:[sbw:100:1]", "ax:100:[sbw:100:1]"));
+    assert!(!addresses_agree("pid:100", "ax:200:[sbw:200:1]"));
+    assert!(!addresses_agree("ax:100:[sbw:100:1]", "pid:200"));
+    assert!(!addresses_agree("ax:100:[sbw:100:1]", "ax:100:[sbw:100:2]"));
+    assert!(!addresses_agree("pid:100", "pid:200"));
+    assert!(!addresses_agree("pid:100", "0x100"));
+}
+
+#[test]
+fn should_confirm_an_app_level_focus_when_a_window_of_that_app_comes_front() {
+    let start = Instant::now();
+    let mut c = Confirmations::default();
+    c.begin(Pending::new(app_address(100), 42, 900, start), Some(&app_address(7)), start);
+    assert!(c.confirm(&ax_address(100, "[sbw:100:3]"), start + Duration::from_millis(60)));
+    let mut c = Confirmations::default();
+    c.begin(Pending::new(app_address(100), 42, 900, start), Some(&ax_address(100, "[sbw:100:3]")), start);
+    assert_eq!(c.samples.len(), 1);
+}
+
+#[test]
+fn should_confirm_a_window_focus_when_the_focused_window_has_no_marker() {
+    let start = Instant::now();
+    let mut c = Confirmations::default();
+    c.begin(Pending::new(ax_address(100, "[sbw:100:3]"), 42, 900, start), Some(&app_address(7)), start);
+    assert!(!c.confirm(&app_address(7), start));
+    assert!(c.confirm(&app_address(100), start + Duration::from_millis(60)));
+}
+
+#[test]
+fn should_use_the_app_level_route_when_the_active_ax_window_has_no_route_of_its_own() {
+    let windows = ax_windows(Some(100), vec![ax("a [sbw:100:0]", true, true)]);
+    let panes = pinned(100, json!([{"tty_name":"/dev/tty", "pane_id":9, "window_id":7}]));
+    let routes = join(&panes, &windows);
+    let tty = panes[0].tty;
+    assert_eq!(switchboard::nav::route_for_address(&routes, Some("ax:100:[sbw:100:0]"), None), Some(tty));
+    assert_eq!(switchboard::nav::route_for_address(&routes, Some("ax:200:[sbw:200:0]"), None), None);
+}
+
+#[test]
+fn should_join_a_pane_to_the_app_window_when_two_ax_windows_share_a_marker() {
+    let windows = ax_windows(None, vec![ax("a [sbw:100:0]", false, false), ax("b [sbw:100:0]", false, false)]);
+    let panes = pinned(100, json!([{"tty_name":"/dev/tty", "pane_id":1, "window_id":0}]));
+    let routes = join(&panes, &windows);
+    assert_eq!(routes[&panes[0].tty].window.address, "pid:100");
+}
+
+#[test]
+fn should_still_focus_when_the_raise_fails_after_the_app_activated() {
+    use std::cell::RefCell;
+    let calls = RefCell::new(Vec::new());
+    let raise_fails = |pid: i32, marker: &str| {
+        calls.borrow_mut().push(format!("raise {pid} {marker}"));
+        Err(std::io::Error::other("no such window"))
+    };
+    let activate = |pid: i32| {
+        calls.borrow_mut().push(format!("activate {pid}"));
+        Ok(())
+    };
+    assert!(switchboard::wm::focus_with("ax:100:[sbw:100:1]", activate, raise_fails).is_ok());
+    assert_eq!(*calls.borrow(), ["raise 100 [sbw:100:1]", "activate 100"]);
+    let activate_fails = |_: i32| Err(std::io::Error::other("no app"));
+    assert!(switchboard::wm::focus_with("ax:100:[sbw:100:1]", activate_fails, |_, _| Ok(())).is_err());
+    assert!(switchboard::wm::focus_with("pid:100", activate, |_, _| Err(std::io::Error::other("unused"))).is_ok());
 }

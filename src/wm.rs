@@ -40,8 +40,9 @@ fn hot() -> bool {
 }
 
 /// macOS has no focus event stream a daemon without a run loop can hear, so the
-/// front-most application and its focused window are sampled: every 100 ms while a focus change is expected,
-/// every 500 ms otherwise. One window-list read costs under a millisecond.
+/// front-most application and, for a terminal, its focused window are sampled: every
+/// 100 ms while a focus change is expected, every 500 ms otherwise. A sample is one
+/// window-list read, plus two Accessibility requests when a terminal is in front.
 async fn watch_frontmost(
     changed: std::sync::Arc<tokio::sync::Notify>,
     active: tokio::sync::watch::Sender<Option<String>>,
@@ -236,8 +237,9 @@ impl Wm {
             Wm::I3 => Ok(parse_i3_windows(&i3_tree().await?)),
             Wm::MacOS => tokio::task::spawn_blocking(|| {
                 let dir = crate::terminal::wezterm_socket_dir().ok_or_else(|| io::Error::other("no wezterm socket dir"))?;
-                let ax = |pid| crate::sys::ax_windows(pid).unwrap_or_default();
-                Ok(macos_windows_ax(&dir, crate::sys::frontmost_pid(), is_ax_terminal, ax))
+                let frontmost = crate::sys::frontmost_pid();
+                let ax = |pid| crate::sys::ax_windows(pid, frontmost == Some(pid)).unwrap_or_default();
+                Ok(macos_windows_ax(&dir, frontmost, is_ax_terminal, ax))
             })
             .await
             .map_err(io::Error::other)?,
@@ -330,9 +332,24 @@ fn focused_marker(ax: &[crate::sys::AxWindow]) -> Option<&str> {
     title_marker(&window.title)
 }
 
-/// Address of the focused window of a front-most terminal; app level when it is unmarked.
-pub fn focused_address(pid: i32, ax: &[crate::sys::AxWindow]) -> String {
-    focused_marker(ax).map_or_else(|| app_address(pid), |marker| ax_address(pid, marker))
+/// Address of the focused window of a front-most terminal, from its title; app
+/// level when the window is unmarked or unknown.
+pub fn focused_address(pid: i32, title: Option<&str>) -> String {
+    title
+        .and_then(title_marker)
+        .map_or_else(|| app_address(pid), |marker| ax_address(pid, marker))
+}
+
+/// Whether the front-most window `active` satisfies a focus aimed at `pending`. The
+/// two may differ in granularity: an app-level address stands for any window of its
+/// app, and an unmarked focused window can only be told apart at app level.
+pub fn addresses_agree(pending: &str, active: &str) -> bool {
+    if pending == active {
+        return true;
+    }
+    let app_of = |address: &str| parse_app_address(address).or_else(|| parse_ax_address(address).map(|(pid, _)| pid));
+    let one_app_level = parse_app_address(pending).is_some() != parse_app_address(active).is_some();
+    one_app_level && app_of(pending).is_some() && app_of(pending) == app_of(active)
 }
 
 /// The front-most window: a terminal's focused window, else the front-most app.
@@ -342,16 +359,32 @@ fn frontmost_address() -> Option<String> {
     if !is_ax_terminal(pid) {
         return Some(app_address(pid));
     }
-    Some(focused_address(pid, &crate::sys::ax_windows(pid).unwrap_or_default()))
+    let title = crate::sys::ax_focused_title(pid).ok().flatten();
+    Some(focused_address(pid, title.as_deref()))
 }
 
+/// Raise the window, then activate the app, so the app's previous main window does
+/// not flash in front. A raise that fails is logged, not fatal: the pane switch
+/// and the activation still happened, and focus confirmation reports what landed.
 fn focus_macos(address: &str) -> io::Result<()> {
+    focus_with(address, crate::sys::activate_app, crate::sys::ax_raise)
+}
+
+pub fn focus_with(
+    address: &str,
+    activate: impl Fn(i32) -> io::Result<()>,
+    raise: impl Fn(i32, &str) -> io::Result<()>,
+) -> io::Result<()> {
     if let Some((pid, marker)) = parse_ax_address(address) {
-        crate::sys::activate_app(pid)?;
-        return crate::sys::ax_raise(pid, marker);
+        let raised = raise(pid, marker);
+        activate(pid)?;
+        if let Err(error) = raised {
+            eprintln!("switchboard: raising {address} failed, the app is in front: {error}");
+        }
+        return Ok(());
     }
     let pid = parse_app_address(address).ok_or_else(|| io::Error::other("invalid window address"))?;
-    crate::sys::activate_app(pid)
+    activate(pid)
 }
 
 /// An app-level window per WezTerm GUI that has a socket in `dir` and a live process.

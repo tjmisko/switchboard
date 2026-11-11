@@ -81,7 +81,6 @@ pub struct Stat {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AxWindow {
     pub title: String,
-    pub minimized: bool,
     pub focused: bool,
     pub main: bool,
 }

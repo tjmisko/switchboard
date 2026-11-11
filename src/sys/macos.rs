@@ -19,6 +19,7 @@ unsafe extern "C" {
     fn SetFrontProcessWithOptions(psn: *const [u32; 2], options: u32) -> i32;
     fn AXIsProcessTrustedWithOptions(options: CfRef) -> u8;
     fn AXUIElementCreateApplication(pid: i32) -> CfRef;
+    fn AXUIElementCreateSystemWide() -> CfRef;
     fn AXUIElementCopyAttributeValue(element: CfRef, attribute: CfRef, value: *mut CfRef) -> i32;
     fn AXUIElementSetAttributeValue(element: CfRef, attribute: CfRef, value: CfRef) -> i32;
     fn AXUIElementPerformAction(element: CfRef, action: CfRef) -> i32;
@@ -390,17 +391,21 @@ pub fn ax_trusted(prompt: bool) -> bool {
     }
 }
 
-/// The application's Accessibility element, with the request timeout set.
+/// The application's Accessibility element. The first call sets the request timeout
+/// on the system-wide element, which is the default for every element of the process,
+/// so one hung terminal cannot stall dispatch.
 fn ax_application(pid: i32) -> io::Result<Owned> {
-    if !ax_trusted(false) {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Accessibility not granted"));
-    }
+    static TIMEOUT: std::sync::Once = std::sync::Once::new();
+    TIMEOUT.call_once(|| {
+        // SAFETY: Create rule; `Owned` releases it.
+        let system = Owned(unsafe { AXUIElementCreateSystemWide() });
+        unsafe { AXUIElementSetMessagingTimeout(system.0, AX_TIMEOUT_SECONDS) };
+    });
     // SAFETY: Create rule; `Owned` releases it.
     let app = Owned(unsafe { AXUIElementCreateApplication(pid) });
     if app.0.is_null() {
         return Err(io::Error::other(format!("no accessibility element for pid {pid}")));
     }
-    unsafe { AXUIElementSetMessagingTimeout(app.0, AX_TIMEOUT_SECONDS) };
     Ok(app)
 }
 
@@ -441,16 +446,22 @@ fn ax_bool(element: CfRef, name: &str) -> bool {
     unsafe { CFGetTypeID(value.0) == CFBooleanGetTypeID() && CFBooleanGetValue(value.0) != 0 }
 }
 
-fn ax_windows_of(app: &Owned) -> io::Result<Owned> {
-    ax_attribute(app.0, "AXWindows").map_err(|status| match status {
+fn ax_error(attribute: &str, status: i32) -> io::Error {
+    match status {
         AX_API_DISABLED => io::Error::new(io::ErrorKind::PermissionDenied, "Accessibility not granted"),
-        status => io::Error::other(format!("AXWindows status {status}")),
-    })
+        status => io::Error::other(format!("{attribute} status {status}")),
+    }
+}
+
+fn ax_windows_of(app: &Owned) -> io::Result<Owned> {
+    ax_attribute(app.0, "AXWindows").map_err(|status| ax_error("AXWindows", status))
 }
 
 /// Windows of an application, minimized ones included, in front-to-back order.
-/// Needs the Accessibility grant; without it the error is `PermissionDenied`.
-pub fn ax_windows(pid: i32) -> io::Result<Vec<super::AxWindow>> {
+/// `focused` and `main` are read only when `front`: they cost two requests a window
+/// and only matter for the front-most app. Without the Accessibility grant the
+/// error is `PermissionDenied`.
+pub fn ax_windows(pid: i32, front: bool) -> io::Result<Vec<super::AxWindow>> {
     let app = ax_application(pid)?;
     let list = ax_windows_of(&app)?;
     // SAFETY: elements are borrowed from `list`, which outlives the loop.
@@ -459,11 +470,31 @@ pub fn ax_windows(pid: i32) -> io::Result<Vec<super::AxWindow>> {
         .map(|i| unsafe { CFArrayGetValueAtIndex(list.0, i) })
         .map(|window| super::AxWindow {
             title: ax_string(window, "AXTitle").unwrap_or_default(),
-            minimized: ax_bool(window, "AXMinimized"),
-            focused: ax_bool(window, "AXFocused"),
-            main: ax_bool(window, "AXMain"),
+            focused: front && ax_bool(window, "AXFocused"),
+            main: front && ax_bool(window, "AXMain"),
         })
         .collect())
+}
+
+/// Title of the window that has the keyboard in `pid`: its focused window, else its
+/// main window. Two requests, for polling the front-most app.
+pub fn ax_focused_title(pid: i32) -> io::Result<Option<String>> {
+    let app = ax_application(pid)?;
+    let window = match ax_attribute(app.0, "AXFocusedWindow") {
+        Ok(window) => window,
+        Err(AX_API_DISABLED) => return Err(ax_error("AXFocusedWindow", AX_API_DISABLED)),
+        Err(_) => match ax_attribute(app.0, "AXMainWindow") {
+            Ok(window) => window,
+            Err(AX_API_DISABLED) => return Err(ax_error("AXMainWindow", AX_API_DISABLED)),
+            Err(_) => return Ok(None),
+        },
+    };
+    Ok(ax_string(window.0, "AXTitle"))
+}
+
+/// Whether a window title ends with the marker, ignoring trailing whitespace.
+fn title_has_marker(title: &str, marker: &str) -> bool {
+    title.trim_end().ends_with(marker)
 }
 
 /// Bring the window whose title ends with `title_suffix` to the front of its app:
@@ -475,7 +506,7 @@ pub fn ax_raise(pid: i32, title_suffix: &str) -> io::Result<()> {
     // SAFETY: elements are borrowed from `list`, which outlives the loop.
     let windows = (0..unsafe { CFArrayGetCount(list.0) }).map(|i| unsafe { CFArrayGetValueAtIndex(list.0, i) });
     for window in windows {
-        if !ax_string(window, "AXTitle").is_some_and(|title| title.ends_with(title_suffix)) {
+        if !ax_string(window, "AXTitle").is_some_and(|title| title_has_marker(&title, title_suffix)) {
             continue;
         }
         // SAFETY: `window` is live; the attribute and action names are owned for the calls.
@@ -1265,10 +1296,18 @@ mod tests {
     #[test]
     fn should_list_windows_or_refuse_when_asking_about_our_own_process() {
         // Fine either way: a session with no grant refuses, one with it answers.
-        match ax_windows(std::process::id() as i32) {
+        match ax_windows(std::process::id() as i32, true) {
             Ok(_) => assert!(ax_trusted(false)),
             Err(error) => assert!(!ax_trusted(false) || error.kind() != io::ErrorKind::PermissionDenied),
         }
+    }
+
+    #[test]
+    fn should_match_the_marker_when_the_title_ends_with_it_and_trailing_whitespace() {
+        assert!(title_has_marker("sleep [sbw:1:2]", "[sbw:1:2]"));
+        assert!(title_has_marker("sleep [sbw:1:2] \t ", "[sbw:1:2]"));
+        assert!(!title_has_marker("[sbw:1:2] sleep", "[sbw:1:2]"));
+        assert!(!title_has_marker("[sbw:1:22]", "[sbw:1:2]"));
     }
 
     #[test]

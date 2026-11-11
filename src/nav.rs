@@ -123,13 +123,13 @@ fn resolve(
     seen: &mut Vec<i32>,
 ) -> Option<Route> {
     let WindowHint::HostTty(host) = &pane.window else {
-        let mut matches: Vec<&Window> = windows.iter().filter(|w| hint_matches(&pane.window, w)).collect();
-        // The app-level window also matches; an exact window beats it.
-        if matches.len() > 1 {
-            matches.retain(|w| !is_app_wildcard(w));
-        }
-        let [window] = matches[..] else {
-            return None;
+        // The app-level window also matches; a single exact window beats it, and
+        // when several exact windows claim the pane (equal markers) it stands in.
+        let (wild, exact): (Vec<&Window>, Vec<&Window>) =
+            windows.iter().filter(|w| hint_matches(&pane.window, w)).partition(|w| is_app_wildcard(w));
+        let window = match (&exact[..], &wild[..]) {
+            ([window], _) | (_, [window]) => *window,
+            _ => return None,
         };
         return Some(Route {
             chain: vec![pane.clone()],
@@ -155,11 +155,16 @@ pub fn route_for_address(
     current: Option<i32>,
 ) -> Option<i32> {
     let address = address?;
-    let mut ttys: Vec<i32> = routes
-        .iter()
-        .filter(|(_, route)| route.window.address == address)
-        .map(|(tty, _)| *tty)
-        .collect();
+    let on = |address: &str| -> Vec<i32> {
+        routes.iter().filter(|(_, route)| route.window.address == address).map(|(tty, _)| *tty).collect()
+    };
+    let mut ttys = on(address);
+    // A window Accessibility names but no pane claims may still be a window of an app-level route
+    if ttys.is_empty()
+        && let Some((pid, _)) = crate::wm::parse_ax_address(address)
+    {
+        ttys = on(&crate::wm::app_address(pid));
+    }
     ttys.sort_unstable();
     if ttys.len() <= 1 {
         return ttys.first().copied().or(current);
@@ -559,7 +564,7 @@ impl Confirmations {
             self.superseded += 1;
             self.record(old.dispatch_us, None, old.pid);
         }
-        if active == Some(next.address.as_str()) {
+        if active.is_some_and(|active| crate::wm::addresses_agree(&next.address, active)) {
             self.record(next.dispatch_us, Some(now.duration_since(next.received).as_micros()), next.pid);
             return;
         }
@@ -567,7 +572,7 @@ impl Confirmations {
     }
 
     pub fn confirm(&mut self, address: &str, now: Instant) -> bool {
-        if self.pending.as_ref().is_none_or(|p| p.address != address) {
+        if self.pending.as_ref().is_none_or(|p| !crate::wm::addresses_agree(&p.address, address)) {
             return false;
         }
         let Some(p) = self.pending.take() else {
