@@ -7,9 +7,19 @@ repo=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 agents=$HOME/Library/LaunchAgents
 domain=gui/$(id -u)
 
+# bootout returns before launchd finishes removing the job; bootstrapping
+# again too early fails with "Input/output error".
+unload() {
+  launchctl bootout "$domain/$1" 2>/dev/null || true
+  for _ in $(seq 50); do
+    launchctl print "$domain/$1" >/dev/null 2>&1 || return 0
+    sleep 0.1
+  done
+}
+
 if [ "${1:-}" = --uninstall ]; then
   for label in com.switchboard.daemon com.switchboard.ui com.switchboard.keys; do
-    launchctl bootout "$domain/$label" 2>/dev/null || true
+    unload "$label"
     rm -f "$agents/$label.plist"
   done
   echo "removed com.switchboard.daemon, com.switchboard.ui and com.switchboard.keys"
@@ -20,14 +30,14 @@ bin=${1:-$(command -v switchboard || true)}
 [ -x "$bin" ] || { echo "no switchboard binary; run cargo install --path . or pass its path" >&2; exit 1; }
 mkdir -p "$agents"
 # com.switchboard.keys is replaced by com.switchboard.ui, which registers the hotkeys itself.
-launchctl bootout "$domain/com.switchboard.keys" 2>/dev/null || true
+unload com.switchboard.keys
 rm -f "$agents/com.switchboard.keys.plist"
 for pair in switchboard:com.switchboard.daemon switchboard-ui:com.switchboard.ui; do
   example=${pair%%:*} label=${pair#*:}
   sed -e "s#/Users/YOU/Projects/switchboard/target/release/switchboard#$bin#" -e "s#/Users/YOU#$HOME#" \
     "$repo/examples/$example.plist" >| "$agents/$label.plist"
   plutil -lint -s "$agents/$label.plist"
-  launchctl bootout "$domain/$label" 2>/dev/null || true
+  unload "$label"
   launchctl bootstrap "$domain" "$agents/$label.plist"
   echo "loaded $label from $agents/$label.plist"
 done
