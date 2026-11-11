@@ -10,7 +10,10 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::{
@@ -21,6 +24,11 @@ use tokio::{
 
 // Every test here replaces PATH and the runtime directory, so they run one at a time.
 static LOCK: Mutex<()> = Mutex::new(());
+
+// The daemon keeps the last good wezterm pane list per GUI pid for 10 s in a process-wide
+// table. One GUI pid per test keeps a refresh that fails under load from serving the
+// previous test's panes.
+static NEXT_GUI: AtomicU32 = AtomicU32::new(4242);
 
 const VARS: [&str; 6] = [
     "PATH",
@@ -45,6 +53,7 @@ time.sleep(120)
 ";
 
 struct Session {
+    gui: u32,
     dir: PathBuf,
     saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
     children: Vec<Child>,
@@ -52,6 +61,7 @@ struct Session {
 }
 
 struct Agent {
+    gui: u32,
     key: ProcessKey,
     tty: i32,
     tty_name: String,
@@ -74,6 +84,7 @@ impl Session {
             std::env::set_var("HYPRLAND_INSTANCE_SIGNATURE", "sig");
         }
         Session {
+            gui: NEXT_GUI.fetch_add(1, Ordering::Relaxed),
             dir,
             saved,
             children: Vec::new(),
@@ -96,6 +107,7 @@ impl Session {
         let pid: i32 = pid.parse().unwrap();
         let stat = switchboard::sys::stat(pid).unwrap().unwrap();
         Agent {
+            gui: self.gui,
             key: ProcessKey {
                 pid,
                 starttime: stat.starttime,
@@ -158,7 +170,7 @@ fn target(agent: &Agent) -> Target {
     }
 }
 
-// One wezterm GUI (pid 4242) with one single-pane window per agent. Pane ids start at 10.
+// One wezterm GUI (pid `Session::gui`) with one single-pane window per agent. Pane ids start at 10.
 fn desktop(session: &Session, agents: &[&Agent], activate_seconds: &str) {
     let panes: Vec<_> = agents
         .iter()
@@ -186,8 +198,8 @@ fn clients_focusing(agents: &[&Agent], focused: Option<usize>) -> String {
     let clients: Vec<_> = (0..agents.len())
         .map(|i| {
             serde_json::json!({
-                "address": format!("0x{}", i + 1), "pid": 4242, "mapped": true,
-                "class": "org.wezfurlong.wezterm", "title": format!("t [sbw:4242:{i}]"),
+                "address": format!("0x{}", i + 1), "pid": agents[i].gui, "mapped": true,
+                "class": "org.wezfurlong.wezterm", "title": format!("t [sbw:{}:{i}]", agents[i].gui),
                 "workspace": {"id": 1}, "at": [0, 0], "focusHistoryID": if focused == Some(i) { 0 } else { 5 },
             })
         })
@@ -472,7 +484,7 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_pane_state_lands_mid_bu
             replies.push(tokio::spawn(async move { nav::client(&socket, "next").await }));
             tokio::time::sleep(Duration::from_millis(60)).await;
         }
-        assert_eq!(nav::client(&daemon.socket, "pane-state 4242 1 11 true").await.unwrap(), "ok\n");
+        assert_eq!(nav::client(&daemon.socket, &format!("pane-state {} 1 11 true", first.gui)).await.unwrap(), "ok\n");
         for reply in replies {
             assert_eq!(reply.await.unwrap().unwrap(), "ok\n");
         }
@@ -598,7 +610,8 @@ fn should_answer_other_commands_when_a_pane_bind_is_waiting_on_the_hub() {
     rt.block_on(async {
         wait_for_routes(&daemon.socket, 1).await;
         let socket = daemon.socket.clone();
-        let bind = tokio::spawn(async move { nav::client(&socket, "pane-bind box:x 4242 0 10").await });
+        let command = format!("pane-bind box:x {} 0 10", first.gui);
+        let bind = tokio::spawn(async move { nav::client(&socket, &command).await });
         tokio::time::sleep(Duration::from_millis(100)).await;
         let started = Instant::now();
         let metrics = nav::client(&daemon.socket, "metrics").await.unwrap();
