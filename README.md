@@ -38,7 +38,7 @@ the [Hyprland CLI documentation](https://wiki.hypr.land/configuring/core/advance
 ## macOS
 
 WezTerm only; no window manager is needed. The runtime directory defaults to
-`confstr(_CS_DARWIN_USER_TEMP_DIR)/switchboard` unless `SWITCHBOARD_RUNTIME_DIR` or
+`~/Library/Caches/switchboard` unless `SWITCHBOARD_RUNTIME_DIR` or
 `XDG_RUNTIME_DIR` is set.
 
 Run under launchd. Edit the absolute paths in the plist first:
