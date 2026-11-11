@@ -11,20 +11,13 @@ use tokio::io::unix::AsyncFd;
 
 pub type ExitWatch = AsyncFd<OwnedFd>;
 
-type Object = *mut c_void;
 type CfRef = *const c_void;
 
-#[link(name = "objc")]
+#[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
-    fn objc_getClass(name: *const c_char) -> Object;
-    fn sel_registerName(name: *const c_char) -> Object;
-    fn objc_msgSend();
-    fn objc_autoreleasePoolPush() -> *mut c_void;
-    fn objc_autoreleasePoolPop(pool: *mut c_void);
+    fn GetProcessForPID(pid: i32, psn: *mut [u32; 2]) -> i32;
+    fn SetFrontProcessWithOptions(psn: *const [u32; 2], options: u32) -> i32;
 }
-
-#[link(name = "AppKit", kind = "framework")]
-unsafe extern "C" {}
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -44,7 +37,7 @@ unsafe extern "C" {
 
 const CF_NUMBER_INT_TYPE: isize = 9;
 const WINDOWS_ON_SCREEN_WITHOUT_DESKTOP: u32 = 1 | 16;
-const ACTIVATE_ALL_WINDOWS_IGNORING_OTHERS: usize = 1 | 2;
+const SET_FRONT_PROCESS_FRONT_WINDOW_ONLY: u32 = 1;
 
 const QOS_CLASS_UTILITY: u32 = 0x11;
 
@@ -298,9 +291,10 @@ fn number(dict: CfRef, key: CfRef) -> Option<i32> {
     read.then_some(out)
 }
 
-/// Owner of the front-most normal window. `NSWorkspace.frontmostApplication` goes
-/// stale in a process with no run loop; the window list is always current and
-/// needs no permission for owner pids.
+/// Owner of the front-most normal window. An application with no window on screen
+/// is never reported as front-most, so a windowless Finder reads as the app below it.
+/// `NSWorkspace.frontmostApplication` goes stale in a process with no run loop; the
+/// window list is always current and needs no permission for owner pids.
 pub fn frontmost_pid() -> Option<i32> {
     let list = unsafe { CGWindowListCopyWindowInfo(WINDOWS_ON_SCREEN_WITHOUT_DESKTOP, 0) };
     if list.is_null() {
@@ -317,33 +311,20 @@ pub fn frontmost_pid() -> Option<i32> {
     pid.filter(|pid| *pid > 0)
 }
 
-/// Raise an application above the others, as `NSRunningApplication` does for a
-/// process that has no run loop.
+/// Raise an application above the others. `NSRunningApplication.activate` stalls
+/// about a second on any thread but the main one, which a tokio daemon cannot lend;
+/// these deprecated process-manager calls take under a millisecond from any thread.
 pub fn activate_app(pid: i32) -> io::Result<()> {
-    type Lookup = unsafe extern "C" fn(Object, Object, i32) -> Object;
-    type Activate = unsafe extern "C" fn(Object, Object, usize) -> i8;
-    let pool = unsafe { objc_autoreleasePoolPush() };
-    let activated = unsafe {
-        let lookup = std::mem::transmute::<unsafe extern "C" fn(), Lookup>(objc_msgSend);
-        let activate = std::mem::transmute::<unsafe extern "C" fn(), Activate>(objc_msgSend);
-        let app = lookup(
-            objc_getClass(c"NSRunningApplication".as_ptr()),
-            sel_registerName(c"runningApplicationWithProcessIdentifier:".as_ptr()),
-            pid,
-        );
-        if app.is_null() {
-            Err(io::Error::other(format!("no application with pid {pid}")))
-        } else {
-            let sent = activate(
-                app,
-                sel_registerName(c"activateWithOptions:".as_ptr()),
-                ACTIVATE_ALL_WINDOWS_IGNORING_OTHERS,
-            );
-            if sent != 0 { Ok(()) } else { Err(io::Error::other(format!("activating pid {pid} failed"))) }
-        }
-    };
-    unsafe { objc_autoreleasePoolPop(pool) };
-    activated
+    let mut psn = [0u32; 2];
+    let found = unsafe { GetProcessForPID(pid, &mut psn) };
+    if found != 0 {
+        return Err(io::Error::other(format!("no application with pid {pid} ({found})")));
+    }
+    let set = unsafe { SetFrontProcessWithOptions(&psn, SET_FRONT_PROCESS_FRONT_WINDOW_ONLY) };
+    if set != 0 {
+        return Err(io::Error::other(format!("activating pid {pid} failed ({set})")));
+    }
+    Ok(())
 }
 
 pub fn proc_root() -> Option<&'static Path> {
