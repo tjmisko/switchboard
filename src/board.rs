@@ -156,7 +156,6 @@ pub fn layout(widths: &[f64], gap: f64) -> (Vec<Segment>, f64) {
     (segments, (x - gap).max(0.))
 }
 
-/// The segment under `x`; the gaps between segments belong to none.
 /// The segment under `x`; a click in a gap goes to the nearer neighbour, so
 /// only clicks outside the row miss.
 pub fn hit(segments: &[Segment], x: f64) -> Option<usize> {
@@ -447,8 +446,9 @@ pub fn menu(model: &Model, mode: Mode, attention: Option<&str>, dashboard: bool)
     entries
 }
 
-/// What a drawn frame depends on: feed version, display mode, and publisher identity.
-type Shown = (Option<u64>, Mode, Option<(i32, u64)>);
+/// What a drawn frame depends on: feed version, display mode, publisher identity, and
+/// when the project names last changed, so a rename redraws.
+type Shown = (Option<u64>, Mode, Option<(i32, u64)>, Option<SystemTime>);
 
 /// Re-reads `live.json` when it changes and renders when what is drawn changes.
 pub struct Board {
@@ -501,6 +501,7 @@ impl Board {
             self.view["version"].as_u64(),
             mode,
             owner.map(|o| (o.pid, o.starttime)),
+            std::fs::metadata(waybar::projects_path()).and_then(|m| m.modified()).ok(),
         );
         if self.shown == Some(key) {
             return None;
@@ -535,13 +536,12 @@ pub fn run() -> io::Result<()> {
     );
     let (press, act) = (commands.clone(), commands);
     let hotkeys: Vec<(u32, u32)> = bindings.iter().map(|b| (b.modifiers, b.keycode)).collect();
-    sys::run_ui(sys::Hooks {
-        hotkeys,
-        on_press: Box::new(move |index| {
-            if let Some(binding) = bindings.get(index) {
-                let _ = press.try_send(binding.command.clone());
-            }
-        }),
+    let on_press = move |index: usize| {
+        if let Some(binding) = bindings.get(index) {
+            let _ = press.try_send(binding.command.clone());
+        }
+    };
+    sys::run_ui(&hotkeys, on_press, sys::Hooks {
         poll: Box::new(move || board.poll(current_mode())),
         act: Box::new(move |action| match action {
             Action::Focus(selector) => {
@@ -841,7 +841,7 @@ mod tests {
     fn should_render_only_when_the_version_or_mode_changes_when_polling() {
         let path = scratch("poll");
         write_view(&path, 1, std::process::id() as i32);
-        let mut board = Board::new(path.clone(), None, false, Box::new(chars_owned));
+        let mut board = Board::new(path.clone(), None, false, Box::new(chars));
         let first = board.poll(Mode::Circles).expect("first frame");
         assert_eq!(first.segments.len(), 1);
         assert!(board.poll(Mode::Circles).is_none());
@@ -853,14 +853,10 @@ mod tests {
         assert!(board.poll(Mode::Chips).is_none());
     }
 
-    fn chars_owned(text: &str) -> f64 {
-        chars(text)
-    }
-
     #[test]
     fn should_show_down_when_the_file_is_missing_or_the_publisher_is_dead() {
         let path = scratch("down");
-        let mut board = Board::new(path.clone(), None, true, Box::new(chars_owned));
+        let mut board = Board::new(path.clone(), None, true, Box::new(chars));
         let missing = board.poll(Mode::Circles).expect("frame without a file");
         assert!(missing.segments.is_empty());
         assert_eq!(missing.tooltip, "switchboard is not running");
@@ -880,7 +876,7 @@ mod tests {
     fn should_attach_the_menu_when_polling() {
         let path = scratch("menu");
         write_view(&path, 1, std::process::id() as i32);
-        let mut board = Board::new(path, Some("ctrl+alt+a".into()), true, Box::new(chars_owned));
+        let mut board = Board::new(path, Some("ctrl+alt+a".into()), true, Box::new(chars));
         let frame = board.poll(Mode::Circles).unwrap();
         assert_eq!(titles(&frame.menu)[0], "proj  ·  idle");
         assert!(titles(&frame.menu).contains(&"Attention  (ctrl+alt+a)".into()));

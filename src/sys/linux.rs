@@ -232,7 +232,7 @@ pub fn run_hotkeys(_keys: &[(u32, u32)], _on_press: impl Fn(usize) + 'static) ->
     ))
 }
 
-pub fn run_ui(_hooks: Hooks) -> io::Result<()> {
+pub fn run_ui(_hotkeys: &[(u32, u32)], _on_press: impl Fn(usize) + 'static, _hooks: Hooks) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "the menu-bar board is macOS only; use the Waybar module",

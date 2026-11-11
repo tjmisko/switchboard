@@ -755,13 +755,6 @@ struct Size {
     height: f64,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Rect {
-    origin: Point,
-    size: Size,
-}
-
 #[link(name = "CoreText", kind = "framework")]
 unsafe extern "C" {
     fn CTFontCreateUIFontForLanguage(kind: u32, size: f64, language: CfRef) -> CfRef;
@@ -1016,7 +1009,10 @@ pub fn open_url(url: &str) -> io::Result<()> {
 
 /// Everything the status item callbacks reach; touched only on the main thread.
 struct Ui {
-    hooks: Hooks,
+    poll: Box<dyn FnMut() -> Option<crate::board::Frame>>,
+    act: std::rc::Rc<dyn Fn(crate::board::Action)>,
+    /// Set while the menu is on screen; the item keeps its length then.
+    menu_open: bool,
     item: Id,
     button: Id,
     target: Id,
@@ -1033,32 +1029,37 @@ fn with_ui<T>(body: impl FnOnce(&mut Ui) -> T) -> Option<T> {
     UI.with_borrow_mut(|ui| ui.as_mut().map(body))
 }
 
-/// Poll for a new frame and put it on the status item.
+/// Poll for a new frame and put it on the status item. State is read and written
+/// inside `with_ui`; AppKit is called outside it, since a call can re-enter a callback.
 fn refresh() {
     with_pool(|| {
-        with_ui(|ui| {
-            let Some(mut frame) = (ui.hooks.poll)() else {
-                return;
-            };
-            draw_labels(&mut frame.image, &frame.labels, frame.scale);
-            // SAFETY: AppKit calls on the main thread with objects `run_ui` retained.
-            unsafe {
-                let image = ns_image(&frame.image, frame.scale);
-                if !image.is_null() {
-                    send!((); ui.button, "setImage:", image => Id);
-                    release(image);
-                }
-                let length = frame.width_points() + 2. * BUTTON_PAD;
-                send!((); ui.item, "setLength:", length => f64);
-                send!((); ui.button, "setToolTip:", ns_string(&frame.tooltip) => Id);
+        let Some((item, button, mut frame, menu_open)) =
+            with_ui(|ui| Some((ui.item, ui.button, (ui.poll)()?, ui.menu_open))).flatten()
+        else {
+            return;
+        };
+        draw_labels(&mut frame.image, &frame.labels, frame.scale);
+        // SAFETY: AppKit calls on the main thread with objects `run_ui` retained.
+        unsafe {
+            let image = ns_image(&frame.image, frame.scale);
+            if !image.is_null() {
+                send!((); button, "setImage:", image => Id);
+                release(image);
             }
-            ui.frame = Some(frame);
-        });
+            if !menu_open {
+                let length = frame.width_points() + 2. * BUTTON_PAD;
+                send!((); item, "setLength:", length => f64);
+            }
+            send!((); button, "setToolTip:", ns_string(&frame.tooltip) => Id);
+        }
+        with_ui(|ui| ui.frame = Some(frame));
     });
 }
 
 fn act(action: crate::board::Action) {
-    with_ui(|ui| (ui.hooks.act)(action));
+    if let Some(act) = with_ui(|ui| ui.act.clone()) {
+        act(action);
+    }
     refresh();
 }
 
@@ -1076,13 +1077,16 @@ extern "C" fn status_clicked(_this: Id, _selector: Id, button: Id) {
             }
             let kind = send!(usize; event, "type");
             let flags = send!(usize; event, "modifierFlags");
-            // The event delivered to a status item action carries no usable
-            // location, so read the pointer and the item's window directly.
+            // The event delivered to a status item action carries no usable location, so
+            // convert the pointer from screen to button coordinates. Only 16-byte
+            // `Point`s cross `objc_msgSend`; a `Rect` return needs `_stret` on x86_64.
             let pointer = send!(Point; class(c"NSEvent"), "mouseLocation");
-            let window = send!(Rect; send!(Id; button, "window"), "frame");
+            let window = send!(Id; button, "window");
+            let in_window = send!(Point; window, "convertPointFromScreen:", pointer => Point);
+            let in_button = send!(Point; button, "convertPoint:fromView:", in_window => Point, std::ptr::null_mut() => Id);
             (
                 matches!(kind, RIGHT_MOUSE_DOWN | RIGHT_MOUSE_UP) || flags & CONTROL_KEY != 0,
-                pointer.x - window.origin.x - BUTTON_PAD,
+                in_button.x - BUTTON_PAD,
             )
         };
         let target = with_ui(|ui| {
@@ -1153,7 +1157,9 @@ fn show_menu() {
         with_ui(|ui| ui.menu = actions);
         // A status item shows its menu when clicked; the action does not run while one is set.
         send!((); item, "setMenu:", menu => Id);
+        with_ui(|ui| ui.menu_open = true);
         send!((); button, "performClick:", std::ptr::null_mut() => Id);
+        with_ui(|ui| ui.menu_open = false);
         send!((); item, "setMenu:", std::ptr::null_mut() => Id);
         release(menu);
     }
@@ -1182,10 +1188,10 @@ unsafe fn make_target() -> io::Result<Id> {
 /// Put the board in the menu bar, register the hotkeys, and run AppKit's event
 /// loop on the calling thread, which must be the main thread. Hotkeys that do not
 /// register are logged; the board runs anyway.
-pub fn run_ui(hooks: Hooks) -> io::Result<()> {
-    let Hooks { hotkeys, on_press, poll, act } = hooks;
+pub fn run_ui(hotkeys: &[(u32, u32)], on_press: impl Fn(usize) + 'static, hooks: Hooks) -> io::Result<()> {
+    let Hooks { poll, act } = hooks;
     if !hotkeys.is_empty() {
-        match install_hotkeys("switchboard ui", &hotkeys, on_press) {
+        match install_hotkeys("switchboard ui", hotkeys, on_press) {
             Ok(0) => eprintln!("switchboard ui: no hotkey registered; another process may hold them"),
             Ok(_) => {}
             Err(error) => eprintln!("switchboard ui: hotkeys: {error}"),
@@ -1207,7 +1213,9 @@ pub fn run_ui(hooks: Hooks) -> io::Result<()> {
         send!((); button, "setAction:", sel_registerName(c"statusClicked:".as_ptr()) => Id);
         send!(isize; button, "sendActionOn:", LEFT_MOUSE_UP_MASK | RIGHT_MOUSE_UP_MASK => u64);
         UI.set(Some(Ui {
-            hooks: Hooks { hotkeys: Vec::new(), on_press: Box::new(|_| {}), poll, act },
+            poll,
+            act: act.into(),
+            menu_open: false,
             item,
             button,
             target,

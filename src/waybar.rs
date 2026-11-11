@@ -91,8 +91,12 @@ pub fn set_mode(requested: &str) -> io::Result<String> {
     Ok(next.into())
 }
 
+pub fn projects_path() -> std::path::PathBuf {
+    config_home().join("switchboard/projects.json")
+}
+
 pub fn projects() -> Value {
-    std::fs::read(config_home().join("switchboard/projects.json"))
+    std::fs::read(projects_path())
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or(Value::Null)

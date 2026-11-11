@@ -87,9 +87,6 @@ pub struct AxWindow {
 
 /// What the menu-bar board needs from the host process; see `board::run`.
 pub struct Hooks {
-    /// `(carbon modifiers, keycode)` pairs; none registering is not an error.
-    pub hotkeys: Vec<(u32, u32)>,
-    pub on_press: Box<dyn Fn(usize)>,
     /// Called on every refresh tick; a frame replaces what the bar shows.
     pub poll: Box<dyn FnMut() -> Option<crate::board::Frame>>,
     pub act: Box<dyn Fn(crate::board::Action)>,
