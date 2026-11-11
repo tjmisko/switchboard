@@ -47,6 +47,11 @@ with tempfile.TemporaryDirectory(prefix="switchboard-smoke-") as tmp:
     processes = []
     child, fd = pty.fork()
     if child == 0:
+        if sys.platform != "linux":
+            # macOS has no comm override and its Python launcher drops argv[0];
+            # bash keeps argv[0] as "claude", which discovery matches.
+            script = 'while read -r line; do printf \'{"session_id":"%s","tool_name":"AskUserQuestion","tool_use_id":"call"}\' "$SMOKE_SESSION" | "$SMOKE_HOOK" claude "$line" || exit 1; done'
+            os.execve("/bin/bash", ["claude", "-c", script], dict(env, SMOKE_SESSION=session, SMOKE_HOOK=str(HOOK)))
         ctypes.CDLL(None).prctl(15, b"claude", 0, 0, 0)
         while True:
             line = sys.stdin.readline()
@@ -114,6 +119,9 @@ with tempfile.TemporaryDirectory(prefix="switchboard-smoke-") as tmp:
         wait_for(lambda: subprocess.run([str(DAEMON), "list"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
         wait_for(lambda: row() and row()["status"] == 2)
         os.kill(child, signal.SIGTERM)
+        # macOS holds an exiting pty process until the master drains or closes.
+        os.close(fd)
+        fd = None
         os.waitpid(child, 0)
         child = None
         wait_for(lambda: row() is None)
@@ -129,8 +137,11 @@ with tempfile.TemporaryDirectory(prefix="switchboard-smoke-") as tmp:
     finally:
         if child is not None:
             os.kill(child, signal.SIGTERM)
+            os.close(fd)
+            fd = None
             os.waitpid(child, 0)
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
         for proc in processes:
             if proc.poll() is None:
                 proc.send_signal(signal.SIGINT)
