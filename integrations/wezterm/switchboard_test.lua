@@ -18,11 +18,19 @@ end
 
 local switchboard = dofile(arg[1] or 'switchboard.lua')
 
+local raised = {}
 local function window(id, focused)
-  return { window_id = function() return id end, is_focused = function() return focused end }
+  return {
+    window_id = function() return id end,
+    is_focused = function() return focused end,
+    focus = function() table.insert(raised, 'window ' .. id) end,
+  }
 end
 local function pane(id)
-  return { pane_id = function() return id end }
+  return {
+    pane_id = function() return id end,
+    activate = function() table.insert(raised, 'pane ' .. id) end,
+  }
 end
 
 assert(switchboard.marker(9) == '[sbw:4321:9]')
@@ -79,4 +87,10 @@ fail_run = true
 callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_SESSION', 'box:x')
 assert(#logs == 2 and #ran == before + 2)
 fail_run = false
+
+callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 'bm9uY2U=')
+assert(#raised == 2 and raised[1] == 'window 9' and raised[2] == 'pane 3', 'focus request raises the window and pane')
+assert(#ran == before + 2, 'a focus request runs no child process')
+callbacks['user-var-changed'](nil, nil, 'SWITCHBOARD_FOCUS', 'x')
+assert(#raised == 2, 'a focus request without a window is ignored')
 print('ok')

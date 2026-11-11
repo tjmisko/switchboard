@@ -65,7 +65,15 @@ function M.setup(opts)
   wezterm.on('update-status', report)
 
   wezterm.on('user-var-changed', function(window, pane, name, value)
-    if name ~= 'SWITCHBOARD_SESSION' or not window or not pane then
+    if not window or not pane then
+      return
+    end
+    if name == 'SWITCHBOARD_FOCUS' then
+      window:focus()
+      pane:activate()
+      return
+    end
+    if name ~= 'SWITCHBOARD_SESSION' then
       return
     end
     value = tostring(value or '')
