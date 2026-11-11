@@ -3,18 +3,12 @@ use crate::{
     process::{self, ProcessKey},
     sys,
 };
-#[cfg(target_os = "linux")]
-use rustix::process::Signal;
 use serde_json::{Value, json};
 use std::{
     io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
-#[cfg(target_os = "linux")]
-use std::{collections::HashMap, os::fd::OwnedFd, time::Duration};
-#[cfg(target_os = "linux")]
-use tokio::io::unix::AsyncFd;
 
 pub fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -370,30 +364,6 @@ pub fn live_owner(view: &Value) -> Option<ProcessKey> {
     .then_some(key)
 }
 
-#[cfg(target_os = "linux")]
-fn open_pidfd(key: ProcessKey) -> io::Result<OwnedFd> {
-    let fd = sys::pidfd_open(key.pid)?;
-    if process::key_for_pid(key.pid) != Some(key) {
-        return Err(io::Error::other("process lifetime ended"));
-    }
-    Ok(fd)
-}
-
-#[cfg(target_os = "linux")]
-fn ready(dir: &Path) -> Option<(ProcessKey, OwnedFd)> {
-    let line = std::fs::read_to_string(dir.join("waybar.ready")).ok()?;
-    let (pid, start) = line.trim().split_once(' ')?;
-    let key = process::key_for_pid(pid.parse().ok()?)?;
-    if key.starttime != start.parse::<u64>().ok()? {
-        return None;
-    }
-    let stat = sys::stat(key.pid).ok()??;
-    if stat.comm != "waybar" {
-        return None;
-    }
-    Some((key, open_pidfd(key).ok()?))
-}
-
 pub fn slot(index: usize) -> io::Result<String> {
     if index >= 10 {
         return Err(io::Error::other("Waybar slot must be 0..9"));
@@ -414,158 +384,190 @@ pub fn slot(index: usize) -> io::Result<String> {
     std::fs::read_to_string(dir.join(format!("slot-{index}.json")))
 }
 
+/// The Waybar publisher signals Waybar through pidfds, so it exists on Linux only.
 #[cfg(target_os = "linux")]
-const WATCHED_FILES: &[&[u8]] = &[
-    b"live.json",
-    b"display-mode",
-    b"waybar.ready",
-    b"waybar-hidden",
-    b"projects.json",
-    b"waybar.refresh",
-];
+mod publisher {
+    use super::*;
+    use rustix::process::Signal;
+    use std::{collections::HashMap, os::fd::OwnedFd, time::Duration};
+    use tokio::io::unix::AsyncFd;
 
-#[cfg(target_os = "linux")]
-pub async fn run() -> io::Result<()> {
-    let dir = config::runtime_dir();
-    let state = config::state_dir();
-    for path in [&dir, &state] {
-        std::fs::create_dir_all(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    fn open_pidfd(key: ProcessKey) -> io::Result<OwnedFd> {
+        let fd = sys::pidfd_open(key.pid)?;
+        if process::key_for_pid(key.pid) != Some(key) {
+            return Err(io::Error::other("process lifetime ended"));
+        }
+        Ok(fd)
     }
-    let lock = std::fs::File::create(dir.join("waybar.lock"))?;
-    lock.try_lock()
-        .map_err(|_| io::Error::other("Waybar publisher already running"))?;
-    let owner = process::key_for_pid(std::process::id() as i32)
-        .ok_or_else(|| io::Error::other("publisher identity"))?;
-    let notify = sys::watch_dirs(
-        &[
-            &dir,
-            &state,
-            &config_home().join("switchboard"),
-            Path::new("/tmp/hypr-float-center"),
-        ],
-        WATCHED_FILES,
-    )?;
-    let mut files = HashMap::<PathBuf, Vec<u8>>::new();
-    let mut dirty = [true; 10];
-    let mut previous_ready = None;
-    let mut child: Option<tokio::process::Child> = None;
-    let mut daemon: Option<AsyncFd<OwnedFd>> = None;
-    let mut daemon_key = None;
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let combined = config_home()
-        .join("waybar/.switchboard-combined-v1")
-        .exists();
-    let no_launch = std::env::var_os("SWITCHBOARD_WAYBAR_NO_LAUNCH").is_some();
-    loop {
-        let view: Value = std::fs::read(config::feed_path())
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or(Value::Null);
-        let key = live_owner(&view);
-        if key != daemon_key {
-            daemon = key.and_then(process::open_watch);
-            daemon_key = key;
+
+    fn ready(dir: &Path) -> Option<(ProcessKey, OwnedFd)> {
+        let line = std::fs::read_to_string(dir.join("waybar.ready")).ok()?;
+        let (pid, start) = line.trim().split_once(' ')?;
+        let key = process::key_for_pid(pid.parse().ok()?)?;
+        if key.starttime != start.parse::<u64>().ok()? {
+            return None;
         }
-        let mode = mode()?;
-        let visible = !Path::new("/tmp/hypr-float-center/waybar-hidden").exists();
-        let render = presentation(
-            &view,
-            &projects(),
-            &mode,
-            key.is_some(),
-            visible,
-            owner,
-            chrono::Utc::now().timestamp_millis(),
-        );
-        let wants_bottom =
-            mode == "chips" && visible && !render.frame["sessions"].as_array().unwrap().is_empty();
-        let mut outputs = vec![
-            (
-                dir.join("display.json"),
-                format!("{}\n", render.frame).into_bytes(),
-            ),
-            (dir.join("waybar-circles.ini"), render.ini.into_bytes()),
-        ];
-        for (index, slot) in render.slots.iter().enumerate() {
-            let path = dir.join(format!("slot-{index}.json"));
-            let bytes = format!("{slot}\n").into_bytes();
-            if files.get(&path) != Some(&bytes) {
-                dirty[index] = true;
+        let stat = sys::stat(key.pid).ok()??;
+        if stat.comm != "waybar" {
+            return None;
+        }
+        Some((key, open_pidfd(key).ok()?))
+    }
+
+    const WATCHED_FILES: &[&[u8]] = &[
+        b"live.json",
+        b"display-mode",
+        b"waybar.ready",
+        b"waybar-hidden",
+        b"projects.json",
+        b"waybar.refresh",
+    ];
+
+    pub async fn run() -> io::Result<()> {
+        let dir = config::runtime_dir();
+        let state = config::state_dir();
+        for path in [&dir, &state] {
+            std::fs::create_dir_all(path)?;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+        }
+        let lock = std::fs::File::create(dir.join("waybar.lock"))?;
+        lock.try_lock()
+            .map_err(|_| io::Error::other("Waybar publisher already running"))?;
+        let owner = process::key_for_pid(std::process::id() as i32)
+            .ok_or_else(|| io::Error::other("publisher identity"))?;
+        let notify = sys::watch_dirs(
+            &[
+                &dir,
+                &state,
+                &config_home().join("switchboard"),
+                Path::new("/tmp/hypr-float-center"),
+            ],
+            WATCHED_FILES,
+        )?;
+        let mut files = HashMap::<PathBuf, Vec<u8>>::new();
+        let mut dirty = [true; 10];
+        let mut previous_ready = None;
+        let mut child: Option<tokio::process::Child> = None;
+        let mut daemon: Option<AsyncFd<OwnedFd>> = None;
+        let mut daemon_key = None;
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        let combined = config_home()
+            .join("waybar/.switchboard-combined-v1")
+            .exists();
+        let no_launch = std::env::var_os("SWITCHBOARD_WAYBAR_NO_LAUNCH").is_some();
+        loop {
+            let view: Value = std::fs::read(config::feed_path())
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or(Value::Null);
+            let key = live_owner(&view);
+            if key != daemon_key {
+                daemon = key.and_then(process::open_watch);
+                daemon_key = key;
             }
-            outputs.push((path, bytes));
-        }
-        for (path, bytes) in outputs {
-            if files.get(&path) != Some(&bytes) {
-                atomic(&path, &bytes)?;
-                files.insert(path, bytes);
+            let mode = mode()?;
+            let visible = !Path::new("/tmp/hypr-float-center/waybar-hidden").exists();
+            let render = presentation(
+                &view,
+                &projects(),
+                &mode,
+                key.is_some(),
+                visible,
+                owner,
+                chrono::Utc::now().timestamp_millis(),
+            );
+            let wants_bottom =
+                mode == "chips" && visible && !render.frame["sessions"].as_array().unwrap().is_empty();
+            let mut outputs = vec![
+                (
+                    dir.join("display.json"),
+                    format!("{}\n", render.frame).into_bytes(),
+                ),
+                (dir.join("waybar-circles.ini"), render.ini.into_bytes()),
+            ];
+            for (index, slot) in render.slots.iter().enumerate() {
+                let path = dir.join(format!("slot-{index}.json"));
+                let bytes = format!("{slot}\n").into_bytes();
+                if files.get(&path) != Some(&bytes) {
+                    dirty[index] = true;
+                }
+                outputs.push((path, bytes));
             }
-        }
-        if let Some(process) = child.as_mut()
-            && process.try_wait()?.is_some()
-        {
-            child = None;
-        }
-        if !combined && !no_launch {
-            if wants_bottom && child.is_none() {
-                let config = std::env::var_os("SWITCHBOARD_WAYBAR_CONFIG")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| config_home().join("waybar/claude.switchboard.jsonc"));
-                let mut cmd = tokio::process::Command::new("waybar");
-                cmd.args(["-c"]).arg(config).kill_on_drop(true);
-                child = Some(cmd.spawn()?);
-            } else if !wants_bottom && let Some(mut process) = child.take() {
-                process.kill().await?;
-                process.wait().await?;
-            }
-        }
-        if let Some((key, fd)) = ready(&dir) {
-            if previous_ready != Some(key) {
-                dirty.fill(true);
-                previous_ready = Some(key);
-            }
-            if combined && !no_launch {
-                let previous: Value = std::fs::read(dir.join("bottom-visible.json"))
-                    .ok()
-                    .and_then(|b| serde_json::from_slice(&b).ok())
-                    .unwrap_or(Value::Null);
-                let shown = previous["pid"] == key.pid
-                    && previous["starttime"] == key.starttime
-                    && previous["visible"] == true;
-                if shown != wants_bottom {
-                    sys::pidfd_send_signal(&fd, Signal::USR2)?;
-                    atomic(
-                        &dir.join("bottom-visible.json"),
-                        json!({"pid":key.pid,"starttime":key.starttime,"visible":wants_bottom})
-                            .to_string()
-                            .as_bytes(),
-                    )?;
+            for (path, bytes) in outputs {
+                if files.get(&path) != Some(&bytes) {
+                    atomic(&path, &bytes)?;
+                    files.insert(path, bytes);
                 }
             }
-            if !no_launch {
-                for (index, pending) in dirty.iter_mut().enumerate() {
-                    if *pending {
-                        let signal = unsafe { Signal::from_raw_unchecked(35 + index as i32) };
-                        if sys::pidfd_send_signal(&fd, signal).is_ok() {
-                            *pending = false;
+            if let Some(process) = child.as_mut()
+                && process.try_wait()?.is_some()
+            {
+                child = None;
+            }
+            if !combined && !no_launch {
+                if wants_bottom && child.is_none() {
+                    let config = std::env::var_os("SWITCHBOARD_WAYBAR_CONFIG")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| config_home().join("waybar/claude.switchboard.jsonc"));
+                    let mut cmd = tokio::process::Command::new("waybar");
+                    cmd.args(["-c"]).arg(config).kill_on_drop(true);
+                    child = Some(cmd.spawn()?);
+                } else if !wants_bottom && let Some(mut process) = child.take() {
+                    process.kill().await?;
+                    process.wait().await?;
+                }
+            }
+            if let Some((key, fd)) = ready(&dir) {
+                if previous_ready != Some(key) {
+                    dirty.fill(true);
+                    previous_ready = Some(key);
+                }
+                if combined && !no_launch {
+                    let previous: Value = std::fs::read(dir.join("bottom-visible.json"))
+                        .ok()
+                        .and_then(|b| serde_json::from_slice(&b).ok())
+                        .unwrap_or(Value::Null);
+                    let shown = previous["pid"] == key.pid
+                        && previous["starttime"] == key.starttime
+                        && previous["visible"] == true;
+                    if shown != wants_bottom {
+                        sys::pidfd_send_signal(&fd, Signal::USR2)?;
+                        atomic(
+                            &dir.join("bottom-visible.json"),
+                            json!({"pid":key.pid,"starttime":key.starttime,"visible":wants_bottom})
+                                .to_string()
+                                .as_bytes(),
+                        )?;
+                    }
+                }
+                if !no_launch {
+                    for (index, pending) in dirty.iter_mut().enumerate() {
+                        if *pending {
+                            let signal = unsafe { Signal::from_raw_unchecked(35 + index as i32) };
+                            if sys::pidfd_send_signal(&fd, signal).is_ok() {
+                                *pending = false;
+                            }
                         }
                     }
                 }
             }
+            tokio::select! {
+                result = notify.changed() => {
+                    if !result? { continue; }
+                },
+                _ = async { match daemon.as_ref() { Some(fd) => { let _ = fd.readable().await; }, None => std::future::pending().await } } => { daemon = None; daemon_key = None; },
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {},
+                _ = tokio::signal::ctrl_c() => break,
+                _ = term.recv() => break,
+            }
         }
-        tokio::select! {
-            result = notify.changed() => {
-                if !result? { continue; }
-            },
-            _ = async { match daemon.as_ref() { Some(fd) => { let _ = fd.readable().await; }, None => std::future::pending().await } } => { daemon = None; daemon_key = None; },
-            _ = tokio::time::sleep(Duration::from_secs(2)) => {},
-            _ = tokio::signal::ctrl_c() => break,
-            _ = term.recv() => break,
+        if let Some(mut process) = child {
+            process.kill().await?;
+            process.wait().await?;
         }
+        Ok(())
     }
-    if let Some(mut process) = child {
-        process.kill().await?;
-        process.wait().await?;
-    }
-    Ok(())
 }
+
+#[cfg(target_os = "linux")]
+pub use publisher::run;
