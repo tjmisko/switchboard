@@ -207,3 +207,10 @@ impl DirWatch {
         Ok(changed)
     }
 }
+
+pub fn run_hotkeys(_keys: &[(u32, u32)], _on_press: impl Fn(usize) + 'static) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "global hotkeys are macOS only; bind keys in the compositor",
+    ))
+}

@@ -61,6 +61,29 @@ pub fn hosts_path() -> PathBuf {
         })
 }
 
+pub fn keys_path() -> PathBuf {
+    resolve_keys_path(
+        std::env::var_os("SWITCHBOARD_KEYS"),
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    )
+}
+
+/// `SWITCHBOARD_KEYS`, else `XDG_CONFIG_HOME/switchboard/keys`, else `~/.config/switchboard/keys`.
+pub fn resolve_keys_path(
+    explicit: Option<OsString>,
+    xdg_config: Option<OsString>,
+    home: Option<OsString>,
+) -> PathBuf {
+    if let Some(path) = explicit {
+        return PathBuf::from(path);
+    }
+    xdg_config
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(home.unwrap_or_default()).join(".config"))
+        .join("switchboard/keys")
+}
+
 pub fn history_path() -> PathBuf {
     state_dir().join("history.sqlite")
 }
@@ -120,4 +143,28 @@ pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
         Err(error) => return Err(error),
     }
     Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(explicit: Option<&str>, xdg: Option<&str>, home: Option<&str>) -> PathBuf {
+        resolve_keys_path(explicit.map(Into::into), xdg.map(Into::into), home.map(Into::into))
+    }
+
+    #[test]
+    fn should_prefer_switchboard_keys_when_all_variables_are_set() {
+        assert_eq!(path(Some("/k"), Some("/x"), Some("/h")), PathBuf::from("/k"));
+    }
+
+    #[test]
+    fn should_use_xdg_config_home_when_switchboard_keys_is_unset() {
+        assert_eq!(path(None, Some("/x"), Some("/h")), PathBuf::from("/x/switchboard/keys"));
+    }
+
+    #[test]
+    fn should_use_home_config_when_no_override_is_set() {
+        assert_eq!(path(None, None, Some("/h")), PathBuf::from("/h/.config/switchboard/keys"));
+    }
 }

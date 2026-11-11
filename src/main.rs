@@ -25,12 +25,13 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 const HISTORY_RETRY: Duration = Duration::from_secs(1);
 const HISTORY_DRAIN: Duration = Duration::from_secs(2);
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let result = match args.is_empty() {
-        true => daemon().await,
-        false => switchboard::cli::run(&args).await,
+    // The hotkey run loop needs the real main thread, so it starts before the runtime.
+    let result = match args.as_slice() {
+        [keys] if keys == "keys" => switchboard::keys::run(),
+        _ => tokio::runtime::Runtime::new()
+            .and_then(|runtime| runtime.block_on(serve(&args))),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -38,6 +39,13 @@ async fn main() -> ExitCode {
             eprintln!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+async fn serve(args: &[String]) -> io::Result<()> {
+    match args.is_empty() {
+        true => daemon().await,
+        false => switchboard::cli::run(args).await,
     }
 }
 
