@@ -77,6 +77,21 @@ pub struct Stat {
     pub comm: String,
 }
 
+/// One window of an application as the Accessibility API reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AxWindow {
+    pub title: String,
+    pub focused: bool,
+    pub main: bool,
+}
+
+/// What the menu-bar board needs from the host process; see `board::run`.
+pub struct Hooks {
+    /// Called on every refresh tick; a frame replaces what the bar shows.
+    pub poll: Box<dyn FnMut() -> Option<crate::board::Frame>>,
+    pub act: Box<dyn Fn(crate::board::Action)>,
+}
+
 pub fn boot_id() -> u128 {
     static BOOT: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
     *BOOT.get_or_init(|| {

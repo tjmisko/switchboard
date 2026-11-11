@@ -1,4 +1,4 @@
-use super::{ProcState, Stat};
+use super::{Hooks, ProcState, Stat};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::{CStr, OsStr, c_char, c_int, c_void};
@@ -17,6 +17,14 @@ type CfRef = *const c_void;
 unsafe extern "C" {
     fn GetProcessForPID(pid: i32, psn: *mut [u32; 2]) -> i32;
     fn SetFrontProcessWithOptions(psn: *const [u32; 2], options: u32) -> i32;
+    fn AXIsProcessTrustedWithOptions(options: CfRef) -> u8;
+    fn AXUIElementCreateApplication(pid: i32) -> CfRef;
+    fn AXUIElementCreateSystemWide() -> CfRef;
+    fn AXUIElementCopyAttributeValue(element: CfRef, attribute: CfRef, value: *mut CfRef) -> i32;
+    fn AXUIElementSetAttributeValue(element: CfRef, attribute: CfRef, value: CfRef) -> i32;
+    fn AXUIElementPerformAction(element: CfRef, action: CfRef) -> i32;
+    fn AXUIElementSetMessagingTimeout(element: CfRef, seconds: f32) -> i32;
+    static kAXTrustedCheckOptionPrompt: CfRef;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -26,6 +34,13 @@ unsafe extern "C" {
     fn CFDictionaryGetValue(dict: CfRef, key: CfRef) -> CfRef;
     fn CFNumberGetValue(number: CfRef, kind: isize, out: *mut c_void) -> u8;
     fn CFRelease(object: CfRef);
+    fn CFGetTypeID(object: CfRef) -> usize;
+    fn CFStringGetTypeID() -> usize;
+    fn CFBooleanGetTypeID() -> usize;
+    fn CFBooleanGetValue(boolean: CfRef) -> u8;
+    fn CFStringGetLength(string: CfRef) -> isize;
+    fn CFStringGetMaximumSizeForEncoding(length: isize, encoding: u32) -> isize;
+    fn CFStringGetCString(string: CfRef, buffer: *mut c_char, size: isize, encoding: u32) -> u8;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -331,6 +346,185 @@ pub fn activate_app(pid: i32) -> io::Result<()> {
     Ok(())
 }
 
+/// How long one Accessibility request waits on an app before giving up, so a hung
+/// terminal cannot stall dispatch.
+const AX_TIMEOUT_SECONDS: f32 = 0.25;
+const AX_API_DISABLED: i32 = -25211;
+
+/// A Core Foundation object this code owns, released on drop.
+struct Owned(CfRef);
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: the reference came from a Create or Copy call and is released once.
+            unsafe { CFRelease(self.0) };
+        }
+    }
+}
+
+fn cf_string(text: &str) -> Owned {
+    // SAFETY: the bytes are valid for the call; the string is copied.
+    Owned(unsafe { CFStringCreateWithBytes(std::ptr::null(), text.as_ptr(), text.len() as isize, UTF8, 0) })
+}
+
+/// Whether this process holds the Accessibility grant. With `prompt`, macOS shows its
+/// "would like to control this computer" dialog once when it does not.
+pub fn ax_trusted(prompt: bool) -> bool {
+    if !prompt {
+        // SAFETY: a null options dictionary asks without prompting.
+        return unsafe { AXIsProcessTrustedWithOptions(std::ptr::null()) } != 0;
+    }
+    // SAFETY: the dictionary holds two static CF objects and is released after the call.
+    unsafe {
+        let keys = [kAXTrustedCheckOptionPrompt];
+        let values = [kCFBooleanTrue];
+        let options = Owned(CFDictionaryCreate(
+            std::ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            1,
+            &raw const kCFTypeDictionaryKeyCallBacks,
+            &raw const kCFTypeDictionaryValueCallBacks,
+        ));
+        AXIsProcessTrustedWithOptions(options.0) != 0
+    }
+}
+
+/// The application's Accessibility element. The first call sets the request timeout
+/// on the system-wide element, which is the default for every element of the process,
+/// so one hung terminal cannot stall dispatch.
+fn ax_application(pid: i32) -> io::Result<Owned> {
+    static TIMEOUT: std::sync::Once = std::sync::Once::new();
+    TIMEOUT.call_once(|| {
+        // SAFETY: Create rule; `Owned` releases it.
+        let system = Owned(unsafe { AXUIElementCreateSystemWide() });
+        unsafe { AXUIElementSetMessagingTimeout(system.0, AX_TIMEOUT_SECONDS) };
+    });
+    // SAFETY: Create rule; `Owned` releases it.
+    let app = Owned(unsafe { AXUIElementCreateApplication(pid) });
+    if app.0.is_null() {
+        return Err(io::Error::other(format!("no accessibility element for pid {pid}")));
+    }
+    Ok(app)
+}
+
+/// Copy rule: the caller owns the value. Err carries the AXError.
+fn ax_attribute(element: CfRef, name: &str) -> Result<Owned, i32> {
+    let name = cf_string(name);
+    let mut value = std::ptr::null();
+    // SAFETY: `element` is live for the call and `value` receives an owned reference on success.
+    let status = unsafe { AXUIElementCopyAttributeValue(element, name.0, &mut value) };
+    match (status, value.is_null()) {
+        (0, false) => Ok(Owned(value)),
+        (0, true) => Err(-1),
+        (status, _) => Err(status),
+    }
+}
+
+fn ax_string(element: CfRef, name: &str) -> Option<String> {
+    let value = ax_attribute(element, name).ok()?;
+    // SAFETY: the type is checked before the string calls; the buffer is the size asked for.
+    unsafe {
+        if CFGetTypeID(value.0) != CFStringGetTypeID() {
+            return None;
+        }
+        let size = CFStringGetMaximumSizeForEncoding(CFStringGetLength(value.0), UTF8) + 1;
+        let mut buf = vec![0u8; size as usize];
+        if CFStringGetCString(value.0, buf.as_mut_ptr().cast(), size, UTF8) == 0 {
+            return None;
+        }
+        Some(CStr::from_bytes_until_nul(&buf).ok()?.to_string_lossy().into_owned())
+    }
+}
+
+fn ax_bool(element: CfRef, name: &str) -> bool {
+    let Ok(value) = ax_attribute(element, name) else {
+        return false;
+    };
+    // SAFETY: the type is checked before the boolean read.
+    unsafe { CFGetTypeID(value.0) == CFBooleanGetTypeID() && CFBooleanGetValue(value.0) != 0 }
+}
+
+fn ax_error(attribute: &str, status: i32) -> io::Error {
+    match status {
+        AX_API_DISABLED => io::Error::new(io::ErrorKind::PermissionDenied, "Accessibility not granted"),
+        status => io::Error::other(format!("{attribute} status {status}")),
+    }
+}
+
+fn ax_windows_of(app: &Owned) -> io::Result<Owned> {
+    ax_attribute(app.0, "AXWindows").map_err(|status| ax_error("AXWindows", status))
+}
+
+/// Windows of an application, minimized ones included, in front-to-back order.
+/// `focused` and `main` are read only when `front`: they cost two requests a window
+/// and only matter for the front-most app. Without the Accessibility grant the
+/// error is `PermissionDenied`.
+pub fn ax_windows(pid: i32, front: bool) -> io::Result<Vec<super::AxWindow>> {
+    let app = ax_application(pid)?;
+    let list = ax_windows_of(&app)?;
+    // SAFETY: elements are borrowed from `list`, which outlives the loop.
+    let count = unsafe { CFArrayGetCount(list.0) };
+    Ok((0..count)
+        .map(|i| unsafe { CFArrayGetValueAtIndex(list.0, i) })
+        .map(|window| super::AxWindow {
+            title: ax_string(window, "AXTitle").unwrap_or_default(),
+            focused: front && ax_bool(window, "AXFocused"),
+            main: front && ax_bool(window, "AXMain"),
+        })
+        .collect())
+}
+
+/// Title of the window that has the keyboard in `pid`: its focused window, else its
+/// main window. Two requests, for polling the front-most app.
+pub fn ax_focused_title(pid: i32) -> io::Result<Option<String>> {
+    let app = ax_application(pid)?;
+    let window = match ax_attribute(app.0, "AXFocusedWindow") {
+        Ok(window) => window,
+        Err(AX_API_DISABLED) => return Err(ax_error("AXFocusedWindow", AX_API_DISABLED)),
+        Err(_) => match ax_attribute(app.0, "AXMainWindow") {
+            Ok(window) => window,
+            Err(AX_API_DISABLED) => return Err(ax_error("AXMainWindow", AX_API_DISABLED)),
+            Err(_) => return Ok(None),
+        },
+    };
+    Ok(ax_string(window.0, "AXTitle"))
+}
+
+/// Whether a window title ends with the marker, ignoring trailing whitespace.
+fn title_has_marker(title: &str, marker: &str) -> bool {
+    title.trim_end().ends_with(marker)
+}
+
+/// Bring the window whose title ends with `title_suffix` to the front of its app:
+/// restore it when minimized, raise it, and make it the main window. The caller
+/// activates the app first.
+pub fn ax_raise(pid: i32, title_suffix: &str) -> io::Result<()> {
+    let app = ax_application(pid)?;
+    let list = ax_windows_of(&app)?;
+    // SAFETY: elements are borrowed from `list`, which outlives the loop.
+    let windows = (0..unsafe { CFArrayGetCount(list.0) }).map(|i| unsafe { CFArrayGetValueAtIndex(list.0, i) });
+    for window in windows {
+        if !ax_string(window, "AXTitle").is_some_and(|title| title_has_marker(&title, title_suffix)) {
+            continue;
+        }
+        // SAFETY: `window` is live; the attribute and action names are owned for the calls.
+        unsafe {
+            if ax_bool(window, "AXMinimized") {
+                AXUIElementSetAttributeValue(window, cf_string("AXMinimized").0, kCFBooleanFalse);
+            }
+            let status = AXUIElementPerformAction(window, cf_string("AXRaise").0);
+            if status != 0 {
+                return Err(io::Error::other(format!("AXRaise status {status}")));
+            }
+            AXUIElementSetAttributeValue(window, cf_string("AXMain").0, kCFBooleanTrue);
+        }
+        return Ok(());
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, format!("no window of pid {pid} titled ...{title_suffix}")))
+}
+
 pub fn proc_root() -> Option<&'static Path> {
     None
 }
@@ -476,11 +670,11 @@ fn register_hotkey(index: usize, (modifiers, keycode): (u32, u32)) -> io::Result
     }
 }
 
-/// Register `(carbon modifiers, keycode)` pairs and run AppKit's event loop on
-/// the calling thread, which must be the main thread, calling `on_press(index)`
-/// on each press. Needs no permission, but the process must be in the GUI session.
-/// Pairs that fail to register are logged and skipped; none registering is an error.
-pub fn run_hotkeys(keys: &[(u32, u32)], on_press: impl Fn(usize) + 'static) -> io::Result<()> {
+/// Register `(carbon modifiers, keycode)` pairs, calling `on_press(index)` on each
+/// press once an AppKit event loop runs. Needs no permission, but the process must
+/// be in the GUI session. Pairs that fail to register are logged and skipped; the
+/// result is how many registered.
+fn install_hotkeys(who: &str, keys: &[(u32, u32)], on_press: impl Fn(usize) + 'static) -> io::Result<usize> {
     let context: *mut Box<dyn Fn(usize)> = Box::into_raw(Box::new(Box::new(on_press)));
     let spec = EventTypeSpec {
         class: KEYBOARD_CLASS,
@@ -504,32 +698,542 @@ pub fn run_hotkeys(keys: &[(u32, u32)], on_press: impl Fn(usize) + 'static) -> i
     for (index, key) in keys.iter().enumerate() {
         match register_hotkey(index, *key) {
             Ok(_) => registered += 1,
-            Err(error) => eprintln!("switchboard keys: binding {} not registered: {error}", index + 1),
+            Err(error) => eprintln!("{who}: binding {} not registered: {error}", index + 1),
         }
     }
-    if registered == 0 {
+    eprintln!("{who}: {registered} of {} hotkeys registered", keys.len());
+    Ok(registered)
+}
+
+type Id = *mut c_void;
+
+/// Call an Objective-C method: `send!(Return; receiver, "selector:", arg => Type, ...)`.
+/// The caller vouches that the types are the selector's real signature.
+macro_rules! send {
+    ($ret:ty; $recv:expr, $sel:literal $(, $arg:expr => $t:ty)*) => {{
+        let call: extern "C" fn(Id, Id $(, $t)*) -> $ret =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        call($recv, sel_registerName(concat!($sel, "\0").as_ptr().cast()) $(, $arg)*)
+    }};
+}
+
+unsafe fn class(name: &CStr) -> Id {
+    unsafe { objc_getClass(name.as_ptr()) }
+}
+
+unsafe fn shared_application() -> Id {
+    unsafe { send!(Id; class(c"NSApplication"), "sharedApplication") }
+}
+
+/// Register `(carbon modifiers, keycode)` pairs and run AppKit's event loop on
+/// the calling thread, which must be the main thread, calling `on_press(index)`
+/// on each press. None registering is an error.
+pub fn run_hotkeys(keys: &[(u32, u32)], on_press: impl Fn(usize) + 'static) -> io::Result<()> {
+    if install_hotkeys("switchboard keys", keys, on_press)? == 0 {
         return Err(io::Error::other("no hotkey registered"));
     }
-    eprintln!("switchboard keys: {registered} of {} hotkeys registered", keys.len());
-    // SAFETY: objc_msgSend is cast to each selector's real signature; the
-    // receivers are the NSApplication singleton and its class.
+    // SAFETY: the receiver is the NSApplication singleton.
     unsafe {
-        let send_id: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
-            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        let send_policy: extern "C" fn(*mut c_void, *mut c_void, isize) -> i8 =
-            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        let send_void: extern "C" fn(*mut c_void, *mut c_void) =
-            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        let app = send_id(
-            objc_getClass(c"NSApplication".as_ptr()),
-            sel_registerName(c"sharedApplication".as_ptr()),
+        let app = shared_application();
+        send!(i8; app, "setActivationPolicy:", ACTIVATION_POLICY_PROHIBITED => isize);
+        send!((); app, "run");
+    }
+    Ok(())
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Point {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Size {
+    width: f64,
+    height: f64,
+}
+
+#[link(name = "CoreText", kind = "framework")]
+unsafe extern "C" {
+    fn CTFontCreateUIFontForLanguage(kind: u32, size: f64, language: CfRef) -> CfRef;
+    fn CTLineCreateWithAttributedString(text: CfRef) -> CfRef;
+    fn CTLineGetTypographicBounds(line: CfRef, ascent: *mut f64, descent: *mut f64, leading: *mut f64) -> f64;
+    fn CTLineDraw(line: CfRef, context: CfRef);
+    static kCTFontAttributeName: CfRef;
+    static kCTForegroundColorFromContextAttributeName: CfRef;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFDataCreate(allocator: CfRef, bytes: *const u8, length: isize) -> CfRef;
+    fn CFStringCreateWithBytes(allocator: CfRef, bytes: *const u8, length: isize, encoding: u32, external: u8) -> CfRef;
+    fn CFAttributedStringCreate(allocator: CfRef, text: CfRef, attributes: CfRef) -> CfRef;
+    fn CFDictionaryCreate(
+        allocator: CfRef,
+        keys: *const CfRef,
+        values: *const CfRef,
+        count: isize,
+        key_callbacks: *const u8,
+        value_callbacks: *const u8,
+    ) -> CfRef;
+    fn CFAbsoluteTimeGetCurrent() -> f64;
+    fn CFRunLoopGetMain() -> CfRef;
+    fn CFRunLoopAddTimer(run_loop: CfRef, timer: CfRef, mode: CfRef);
+    fn CFRunLoopTimerCreate(
+        allocator: CfRef,
+        fire: f64,
+        interval: f64,
+        flags: u64,
+        order: isize,
+        callout: extern "C" fn(CfRef, *mut c_void),
+        context: *mut c_void,
+    ) -> CfRef;
+    static kCFBooleanTrue: CfRef;
+    static kCFBooleanFalse: CfRef;
+    static kCFRunLoopCommonModes: CfRef;
+    static kCFTypeDictionaryKeyCallBacks: u8;
+    static kCFTypeDictionaryValueCallBacks: u8;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGColorSpaceCreateWithName(name: CfRef) -> CfRef;
+    fn CGColorSpaceRelease(space: CfRef);
+    fn CGDataProviderCreateWithCFData(data: CfRef) -> CfRef;
+    fn CGDataProviderRelease(provider: CfRef);
+    fn CGImageCreate(
+        width: usize,
+        height: usize,
+        bits_per_component: usize,
+        bits_per_pixel: usize,
+        bytes_per_row: usize,
+        space: CfRef,
+        bitmap_info: u32,
+        provider: CfRef,
+        decode: *const f64,
+        interpolate: u8,
+        intent: i32,
+    ) -> CfRef;
+    fn CGImageRelease(image: CfRef);
+    fn CGBitmapContextCreate(
+        data: *mut c_void,
+        width: usize,
+        height: usize,
+        bits_per_component: usize,
+        bytes_per_row: usize,
+        space: CfRef,
+        bitmap_info: u32,
+    ) -> CfRef;
+    fn CGContextScaleCTM(context: CfRef, sx: f64, sy: f64);
+    fn CGContextSetRGBFillColor(context: CfRef, r: f64, g: f64, b: f64, a: f64);
+    fn CGContextSetTextPosition(context: CfRef, x: f64, y: f64);
+    fn CGContextRelease(context: CfRef);
+    #[cfg(test)]
+    fn CGSessionCopyCurrentDictionary() -> CfRef;
+    static kCGColorSpaceSRGB: CfRef;
+}
+
+#[link(name = "objc")]
+unsafe extern "C" {
+    fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra: usize) -> Id;
+    fn objc_registerClassPair(class: Id);
+    fn class_addMethod(class: Id, selector: Id, imp: *const c_void, types: *const c_char) -> u8;
+}
+
+const UTF8: u32 = 0x0800_0100;
+const FONT_SYSTEM: u32 = 2;
+/// `kCGImageAlphaPremultipliedLast` with the default byte order: R, G, B, A in memory.
+const PREMULTIPLIED_LAST: u32 = 1;
+const ACTIVATION_POLICY_ACCESSORY: isize = 1;
+const VARIABLE_LENGTH: f64 = -1.;
+const LEFT_MOUSE_UP_MASK: u64 = 1 << 2;
+const RIGHT_MOUSE_UP_MASK: u64 = 1 << 4;
+const RIGHT_MOUSE_DOWN: usize = 3;
+const RIGHT_MOUSE_UP: usize = 4;
+const CONTROL_KEY: usize = 1 << 18;
+/// Space on each side of the image inside the status button.
+const BUTTON_PAD: f64 = 4.;
+const REFRESH_SECONDS: f64 = 0.25;
+
+/// A CTLine of `text` in the chip font, drawn in the context's fill color.
+unsafe fn text_line(text: &str) -> CfRef {
+    unsafe {
+        let font = CTFontCreateUIFontForLanguage(FONT_SYSTEM, crate::board::CHIP_FONT, std::ptr::null());
+        let keys = [kCTFontAttributeName, kCTForegroundColorFromContextAttributeName];
+        let values = [font, kCFBooleanTrue];
+        let attributes = CFDictionaryCreate(
+            std::ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            2,
+            &raw const kCFTypeDictionaryKeyCallBacks,
+            &raw const kCFTypeDictionaryValueCallBacks,
         );
-        send_policy(
-            app,
-            sel_registerName(c"setActivationPolicy:".as_ptr()),
-            ACTIVATION_POLICY_PROHIBITED,
+        let string = CFStringCreateWithBytes(std::ptr::null(), text.as_ptr(), text.len() as isize, UTF8, 0);
+        let attributed = CFAttributedStringCreate(std::ptr::null(), string, attributes);
+        let line = CTLineCreateWithAttributedString(attributed);
+        for object in [font, attributes, string, attributed] {
+            CFRelease(object);
+        }
+        line
+    }
+}
+
+/// Width in points of `text` in the chip font.
+pub fn text_width(text: &str) -> f64 {
+    // SAFETY: the line is created and released here.
+    unsafe {
+        let line = text_line(text);
+        let width = CTLineGetTypographicBounds(line, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+        CFRelease(line);
+        width
+    }
+}
+
+/// Draw the labels over the image, vertically centered, with CoreText.
+fn draw_labels(image: &mut crate::board::Image, labels: &[crate::board::Label], scale: f64) {
+    if labels.is_empty() {
+        return;
+    }
+    // SAFETY: the context draws into `image.rgba` and is released before it is used again.
+    unsafe {
+        let space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        let context = CGBitmapContextCreate(
+            image.rgba.as_mut_ptr().cast(),
+            image.width,
+            image.height,
+            8,
+            image.width * 4,
+            space,
+            PREMULTIPLIED_LAST,
         );
-        send_void(app, sel_registerName(c"run".as_ptr()));
+        CGColorSpaceRelease(space);
+        if context.is_null() {
+            return;
+        }
+        CGContextScaleCTM(context, scale, scale);
+        let height = image.height as f64 / scale;
+        for label in labels {
+            let line = text_line(&label.text);
+            let (mut ascent, mut descent) = (0., 0.);
+            CTLineGetTypographicBounds(line, &mut ascent, &mut descent, std::ptr::null_mut());
+            let [r, g, b, a] = label.color.map(|c| f64::from(c) / 255.);
+            CGContextSetRGBFillColor(context, r, g, b, a);
+            CGContextSetTextPosition(context, label.x, (height - ascent - descent) / 2. + descent);
+            CTLineDraw(line, context);
+            CFRelease(line);
+        }
+        CGContextRelease(context);
+    }
+}
+
+/// An owned NSImage of `image`, `scale` pixels per point; null when it is empty.
+unsafe fn ns_image(image: &crate::board::Image, scale: f64) -> Id {
+    if image.width == 0 || image.height == 0 {
+        return std::ptr::null_mut();
+    }
+    unsafe {
+        let data = CFDataCreate(std::ptr::null(), image.rgba.as_ptr(), image.rgba.len() as isize);
+        let provider = CGDataProviderCreateWithCFData(data);
+        CFRelease(data);
+        let space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        let picture = CGImageCreate(
+            image.width,
+            image.height,
+            8,
+            32,
+            image.width * 4,
+            space,
+            PREMULTIPLIED_LAST,
+            provider,
+            std::ptr::null(),
+            0,
+            0,
+        );
+        CGColorSpaceRelease(space);
+        CGDataProviderRelease(provider);
+        if picture.is_null() {
+            return std::ptr::null_mut();
+        }
+        let size = Size {
+            width: image.width as f64 / scale,
+            height: image.height as f64 / scale,
+        };
+        let allocated = send!(Id; class(c"NSImage"), "alloc");
+        let made = send!(Id; allocated, "initWithCGImage:size:", picture => CfRef, size => Size);
+        CGImageRelease(picture);
+        made
+    }
+}
+
+unsafe fn ns_string(text: &str) -> Id {
+    let text = std::ffi::CString::new(text.replace('\0', "")).unwrap_or_default();
+    unsafe { send!(Id; class(c"NSString"), "stringWithUTF8String:", text.as_ptr() => *const c_char) }
+}
+
+unsafe fn release(object: Id) {
+    unsafe { send!((); object, "release") }
+}
+
+/// Run `body` inside an autorelease pool.
+fn with_pool<T>(body: impl FnOnce() -> T) -> T {
+    // SAFETY: a pool is created and drained around the body.
+    unsafe {
+        let pool = send!(Id; send!(Id; class(c"NSAutoreleasePool"), "alloc"), "init");
+        let out = body();
+        send!((); pool, "drain");
+        out
+    }
+}
+
+/// Open `url` with the default application.
+pub fn open_url(url: &str) -> io::Result<()> {
+    with_pool(|| {
+        // SAFETY: plain AppKit calls on the main thread.
+        let opened = unsafe {
+            let url = send!(Id; class(c"NSURL"), "URLWithString:", ns_string(url) => Id);
+            if url.is_null() {
+                return Err(io::Error::other("not a URL"));
+            }
+            let workspace = send!(Id; class(c"NSWorkspace"), "sharedWorkspace");
+            send!(i8; workspace, "openURL:", url => Id)
+        };
+        match opened {
+            0 => Err(io::Error::other("no application opened the URL")),
+            _ => Ok(()),
+        }
+    })
+}
+
+/// Everything the status item callbacks reach; touched only on the main thread.
+struct Ui {
+    poll: Box<dyn FnMut() -> Option<crate::board::Frame>>,
+    act: std::rc::Rc<dyn Fn(crate::board::Action)>,
+    /// Set while the menu is on screen; the item keeps its length then.
+    menu_open: bool,
+    item: Id,
+    button: Id,
+    target: Id,
+    frame: Option<crate::board::Frame>,
+    /// The actions of the menu on screen, by item tag.
+    menu: Vec<Option<crate::board::Action>>,
+}
+
+thread_local! {
+    static UI: RefCell<Option<Ui>> = const { RefCell::new(None) };
+}
+
+fn with_ui<T>(body: impl FnOnce(&mut Ui) -> T) -> Option<T> {
+    UI.with_borrow_mut(|ui| ui.as_mut().map(body))
+}
+
+/// Poll for a new frame and put it on the status item. State is read and written
+/// inside `with_ui`; AppKit is called outside it, since a call can re-enter a callback.
+fn refresh() {
+    with_pool(|| {
+        let Some((item, button, mut frame, menu_open)) =
+            with_ui(|ui| Some((ui.item, ui.button, (ui.poll)()?, ui.menu_open))).flatten()
+        else {
+            return;
+        };
+        draw_labels(&mut frame.image, &frame.labels, frame.scale);
+        // SAFETY: AppKit calls on the main thread with objects `run_ui` retained.
+        unsafe {
+            let image = ns_image(&frame.image, frame.scale);
+            if !image.is_null() {
+                send!((); button, "setImage:", image => Id);
+                release(image);
+            }
+            if !menu_open {
+                let length = frame.width_points() + 2. * BUTTON_PAD;
+                send!((); item, "setLength:", length => f64);
+            }
+            send!((); button, "setToolTip:", ns_string(&frame.tooltip) => Id);
+        }
+        with_ui(|ui| ui.frame = Some(frame));
+    });
+}
+
+fn act(action: crate::board::Action) {
+    if let Some(act) = with_ui(|ui| ui.act.clone()) {
+        act(action);
+    }
+    refresh();
+}
+
+extern "C" fn refresh_fired(_timer: CfRef, _info: *mut c_void) {
+    refresh();
+}
+
+extern "C" fn status_clicked(_this: Id, _selector: Id, button: Id) {
+    with_pool(|| {
+        // SAFETY: AppKit calls on the main thread; the event is the one being delivered.
+        let (menu_wanted, x) = unsafe {
+            let event = send!(Id; shared_application(), "currentEvent");
+            if event.is_null() {
+                return;
+            }
+            let kind = send!(usize; event, "type");
+            let flags = send!(usize; event, "modifierFlags");
+            // The event delivered to a status item action carries no usable location, so
+            // convert the pointer from screen to button coordinates. Only 16-byte
+            // `Point`s cross `objc_msgSend`; a `Rect` return needs `_stret` on x86_64.
+            let pointer = send!(Point; class(c"NSEvent"), "mouseLocation");
+            let window = send!(Id; button, "window");
+            let in_window = send!(Point; window, "convertPointFromScreen:", pointer => Point);
+            let in_button = send!(Point; button, "convertPoint:fromView:", in_window => Point, std::ptr::null_mut() => Id);
+            (
+                matches!(kind, RIGHT_MOUSE_DOWN | RIGHT_MOUSE_UP) || flags & CONTROL_KEY != 0,
+                in_button.x - BUTTON_PAD,
+            )
+        };
+        let target = with_ui(|ui| {
+            let frame = ui.frame.as_ref()?;
+            let index = crate::board::hit(&frame.segments, x)?;
+            frame.targets.get(index).cloned()
+        })
+        .flatten();
+        match target {
+            Some(selector) if !menu_wanted => act(crate::board::Action::Focus(selector)),
+            _ => show_menu(),
+        }
+    });
+}
+
+extern "C" fn menu_chosen(_this: Id, _selector: Id, sender: Id) {
+    // SAFETY: `sender` is the NSMenuItem that was chosen.
+    let tag = unsafe { send!(isize; sender, "tag") };
+    let chosen = with_ui(|ui| usize::try_from(tag).ok().and_then(|tag| ui.menu.get(tag).cloned()))
+        .flatten()
+        .flatten();
+    if let Some(action) = chosen {
+        act(action);
+    }
+}
+
+/// Pop up the menu from the status item; returns when it closes.
+fn show_menu() {
+    let Some((entries, item, button, target)) = with_ui(|ui| {
+        Some((ui.frame.as_ref()?.menu.clone(), ui.item, ui.button, ui.target))
+    })
+    .flatten() else {
+        return;
+    };
+    // SAFETY: AppKit calls on the main thread; every object made here is released.
+    unsafe {
+        let menu = send!(Id; send!(Id; class(c"NSMenu"), "alloc"), "init");
+        send!((); menu, "setAutoenablesItems:", 0 => i8);
+        let mut actions = Vec::new();
+        for (tag, entry) in entries.iter().enumerate() {
+            match entry {
+                crate::board::Entry::Separator => {
+                    send!((); menu, "addItem:", send!(Id; class(c"NSMenuItem"), "separatorItem") => Id);
+                    actions.push(None);
+                }
+                crate::board::Entry::Item(entry) => {
+                    let made = send!(Id; class(c"NSMenuItem"), "alloc");
+                    let chosen = sel_registerName(c"menuChosen:".as_ptr());
+                    let made = send!(Id; made, "initWithTitle:action:keyEquivalent:",
+                        ns_string(&entry.title) => Id, chosen => Id, ns_string("") => Id);
+                    send!((); made, "setTag:", tag as isize => isize);
+                    send!((); made, "setTarget:", target => Id);
+                    send!((); made, "setEnabled:", entry.action.is_some() as i8 => i8);
+                    send!((); made, "setState:", entry.checked as isize => isize);
+                    if let Some(style) = entry.dot {
+                        let dot = ns_image(&crate::board::dot(style, crate::board::SCALE), crate::board::SCALE);
+                        if !dot.is_null() {
+                            send!((); made, "setImage:", dot => Id);
+                            release(dot);
+                        }
+                    }
+                    send!((); menu, "addItem:", made => Id);
+                    release(made);
+                    actions.push(entry.action.clone());
+                }
+            }
+        }
+        with_ui(|ui| ui.menu = actions);
+        // A status item shows its menu when clicked; the action does not run while one is set.
+        send!((); item, "setMenu:", menu => Id);
+        with_ui(|ui| ui.menu_open = true);
+        send!((); button, "performClick:", std::ptr::null_mut() => Id);
+        with_ui(|ui| ui.menu_open = false);
+        send!((); item, "setMenu:", std::ptr::null_mut() => Id);
+        release(menu);
+    }
+}
+
+/// The Objective-C class that receives clicks and menu choices, made once.
+unsafe fn make_target() -> io::Result<Id> {
+    unsafe {
+        let name = c"SwitchboardBoardTarget";
+        let mut class = objc_getClass(name.as_ptr());
+        if class.is_null() {
+            class = objc_allocateClassPair(self::class(c"NSObject"), name.as_ptr(), 0);
+            if class.is_null() {
+                return Err(io::Error::other("cannot create the click target class"));
+            }
+            let clicked: extern "C" fn(Id, Id, Id) = status_clicked;
+            let chosen: extern "C" fn(Id, Id, Id) = menu_chosen;
+            class_addMethod(class, sel_registerName(c"statusClicked:".as_ptr()), clicked as *const c_void, c"v@:@".as_ptr());
+            class_addMethod(class, sel_registerName(c"menuChosen:".as_ptr()), chosen as *const c_void, c"v@:@".as_ptr());
+            objc_registerClassPair(class);
+        }
+        Ok(send!(Id; send!(Id; class, "alloc"), "init"))
+    }
+}
+
+/// Put the board in the menu bar, register the hotkeys, and run AppKit's event
+/// loop on the calling thread, which must be the main thread. Hotkeys that do not
+/// register are logged; the board runs anyway.
+pub fn run_ui(hotkeys: &[(u32, u32)], on_press: impl Fn(usize) + 'static, hooks: Hooks) -> io::Result<()> {
+    let Hooks { poll, act } = hooks;
+    if !hotkeys.is_empty() {
+        match install_hotkeys("switchboard ui", hotkeys, on_press) {
+            Ok(0) => eprintln!("switchboard ui: no hotkey registered; another process may hold them"),
+            Ok(_) => {}
+            Err(error) => eprintln!("switchboard ui: hotkeys: {error}"),
+        }
+    }
+    // SAFETY: AppKit calls on the main thread; the retained objects live for the process.
+    unsafe {
+        let app = shared_application();
+        send!(i8; app, "setActivationPolicy:", ACTIVATION_POLICY_ACCESSORY => isize);
+        let target = make_target()?;
+        let bar = send!(Id; class(c"NSStatusBar"), "systemStatusBar");
+        let item = send!(Id; bar, "statusItemWithLength:", VARIABLE_LENGTH => f64);
+        let button = if item.is_null() { item } else { send!(Id; item, "button") };
+        if button.is_null() {
+            return Err(io::Error::other("no menu bar status item; is there a GUI session?"));
+        }
+        send!(Id; item, "retain");
+        send!((); button, "setTarget:", target => Id);
+        send!((); button, "setAction:", sel_registerName(c"statusClicked:".as_ptr()) => Id);
+        send!(isize; button, "sendActionOn:", LEFT_MOUSE_UP_MASK | RIGHT_MOUSE_UP_MASK => u64);
+        UI.set(Some(Ui {
+            poll,
+            act: act.into(),
+            menu_open: false,
+            item,
+            button,
+            target,
+            frame: None,
+            menu: Vec::new(),
+        }));
+        refresh();
+        let timer = CFRunLoopTimerCreate(
+            std::ptr::null(),
+            CFAbsoluteTimeGetCurrent() + REFRESH_SECONDS,
+            REFRESH_SECONDS,
+            0,
+            0,
+            refresh_fired,
+            std::ptr::null_mut(),
+        );
+        CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+        send!((); app, "run");
     }
     Ok(())
 }
@@ -598,6 +1302,32 @@ mod tests {
     }
 
     #[test]
+    fn should_list_windows_or_refuse_when_asking_about_our_own_process() {
+        // Fine either way: a session with no grant refuses, one with it answers.
+        match ax_windows(std::process::id() as i32, true) {
+            Ok(_) => assert!(ax_trusted(false)),
+            Err(error) => assert!(!ax_trusted(false) || error.kind() != io::ErrorKind::PermissionDenied),
+        }
+    }
+
+    #[test]
+    fn should_match_the_marker_when_the_title_ends_with_it_and_trailing_whitespace() {
+        assert!(title_has_marker("sleep [sbw:1:2]", "[sbw:1:2]"));
+        assert!(title_has_marker("sleep [sbw:1:2] \t ", "[sbw:1:2]"));
+        assert!(!title_has_marker("[sbw:1:2] sleep", "[sbw:1:2]"));
+        assert!(!title_has_marker("[sbw:1:22]", "[sbw:1:2]"));
+    }
+
+    #[test]
+    fn should_not_find_a_window_when_no_title_matches() {
+        if !ax_trusted(false) {
+            return;
+        }
+        let error = ax_raise(std::process::id() as i32, "[sbw:no:such]").unwrap_err();
+        assert_ne!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
     fn should_register_and_unregister_hotkey_when_in_gui_session() {
         if std::env::var_os("SSH_CONNECTION").is_some() {
             return;
@@ -605,5 +1335,61 @@ mod tests {
         // ctrl+alt+shift+cmd+F20, which nothing else uses
         let hotkey = register_hotkey(0, (256 | 512 | 2048 | 4096, 90)).unwrap();
         assert_eq!(unsafe { UnregisterEventHotKey(hotkey) }, 0);
+    }
+
+    #[test]
+    fn should_measure_text_when_drawing_chips() {
+        let (short, long) = (text_width("ab"), text_width("abcdefghij"));
+        assert!(short > 0. && long > short * 3., "{short} {long}");
+        assert_eq!(text_width(""), 0.);
+    }
+
+    #[test]
+    fn should_draw_labels_over_the_shapes_when_chips_have_text() {
+        let mut model_frame = crate::board::render(
+            &crate::board::Model {
+                up: true,
+                sessions: vec![crate::board::Session {
+                    selector: "s".into(),
+                    label: "mm".into(),
+                    short: "mm".into(),
+                    status: "idle".into(),
+                    focused: false,
+                    dim: false,
+                    tooltip: String::new(),
+                }],
+            },
+            crate::board::Mode::Chips,
+            crate::board::SCALE,
+            &text_width,
+        );
+        let plain = model_frame.image.clone();
+        draw_labels(&mut model_frame.image, &model_frame.labels, model_frame.scale);
+        assert_ne!(model_frame.image, plain);
+        // the corner stays transparent
+        assert_eq!(model_frame.image.pixel(0, 0), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn should_make_a_status_image_when_in_gui_session() {
+        // SAFETY: only asks whether a window server session exists.
+        let session = unsafe { CGSessionCopyCurrentDictionary() };
+        if std::env::var_os("SSH_CONNECTION").is_some() || session.is_null() {
+            return;
+        }
+        let frame = crate::board::render(
+            &crate::board::Model { up: false, sessions: vec![] },
+            crate::board::Mode::Circles,
+            crate::board::SCALE,
+            &text_width,
+        );
+        // SAFETY: AppKit objects made and released here; the image is thread-safe to create.
+        unsafe {
+            let image = ns_image(&frame.image, frame.scale);
+            assert!(!image.is_null());
+            let size = send!(Size; image, "size");
+            assert_eq!(size.height, 18.);
+            release(image);
+        }
     }
 }

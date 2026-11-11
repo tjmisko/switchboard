@@ -16,7 +16,22 @@ pub struct Binding {
     pub modifiers: u32,
     /// ANSI-layout `kVK_*` virtual keycode.
     pub keycode: u32,
+    /// The key as written, lowercased.
+    pub key: String,
     pub command: String,
+}
+
+impl Binding {
+    /// The canonical `ctrl+alt+shift+cmd+KEY` spelling.
+    pub fn combo(&self) -> String {
+        let mut parts: Vec<&str> = [(CONTROL, "ctrl"), (OPTION, "alt"), (SHIFT, "shift"), (CMD, "cmd")]
+            .iter()
+            .filter(|(mask, _)| self.modifiers & mask != 0)
+            .map(|(_, name)| *name)
+            .collect();
+        parts.push(&self.key);
+        parts.join("+")
+    }
 }
 
 /// One binding per line, `MODS+KEY COMMAND...`; `#` starts a comment.
@@ -47,7 +62,8 @@ fn parse_line(line: &str) -> Result<Binding, String> {
     let command = command.trim();
     let mut parts: Vec<&str> = combo.split('+').collect();
     let key = parts.pop().unwrap_or_default();
-    let keycode = keycode(&key.to_lowercase()).ok_or_else(|| format!("unknown key {key:?}"))?;
+    let key = key.to_lowercase();
+    let keycode = keycode(&key).ok_or_else(|| format!("unknown key {key:?}"))?;
     let mut modifiers = 0;
     for part in parts {
         modifiers |= match part.to_lowercase().as_str() {
@@ -64,6 +80,7 @@ fn parse_line(line: &str) -> Result<Binding, String> {
     Ok(Binding {
         modifiers,
         keycode,
+        key,
         command: command.into(),
     })
 }
@@ -125,11 +142,7 @@ pub fn load() -> io::Result<Vec<Binding>> {
 /// thread, which must be the process's main thread.
 pub fn run() -> io::Result<()> {
     let bindings = load()?;
-    let socket = config::commands_socket();
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    // At most one press waits behind the one in flight; others are dropped, not replayed late.
-    let (presses, worker) = mpsc::sync_channel::<String>(1);
-    std::thread::spawn(move || dispatch(runtime, socket, worker));
+    let presses = spawn_dispatch("switchboard keys")?;
     let hotkeys: Vec<(u32, u32)> = bindings.iter().map(|b| (b.modifiers, b.keycode)).collect();
     sys::run_hotkeys(&hotkeys, move |index| {
         if let Some(binding) = bindings.get(index) {
@@ -138,7 +151,19 @@ pub fn run() -> io::Result<()> {
     })
 }
 
+/// Start the worker that sends commands to the daemon socket, so the run loop
+/// never waits on the daemon. At most one command waits behind the one in
+/// flight; others are dropped, not replayed late. `who` prefixes log lines.
+pub fn spawn_dispatch(who: &'static str) -> io::Result<mpsc::SyncSender<String>> {
+    let socket = config::commands_socket();
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let (commands, worker) = mpsc::sync_channel::<String>(1);
+    std::thread::spawn(move || dispatch(who, runtime, socket, worker));
+    Ok(commands)
+}
+
 fn dispatch(
+    who: &str,
     runtime: tokio::runtime::Runtime,
     socket: std::path::PathBuf,
     commands: mpsc::Receiver<String>,
@@ -146,10 +171,10 @@ fn dispatch(
     for command in commands {
         match runtime.block_on(nav::client(&socket, &command)) {
             Ok(reply) if reply.starts_with("error:") => {
-                eprintln!("switchboard keys: {command}: {}", reply.trim_end())
+                eprintln!("{who}: {command}: {}", reply.trim_end())
             }
             Ok(_) => {}
-            Err(error) => eprintln!("switchboard keys: {command}: {error}"),
+            Err(error) => eprintln!("{who}: {command}: {error}"),
         }
     }
 }
@@ -254,6 +279,12 @@ mod tests {
     #[test]
     fn should_name_the_line_when_a_line_is_bad() {
         assert!(parse("# c\nctrl+a next\nctrl+nope next").unwrap_err().starts_with("line 3:"));
+    }
+
+    #[test]
+    fn should_spell_the_combo_canonically_when_modifiers_are_written_in_any_order() {
+        assert_eq!(one("Shift+CMD+alt+ctrl+F13 next").combo(), "ctrl+alt+shift+cmd+f13");
+        assert_eq!(one("alt+ctrl+a attention").combo(), "ctrl+alt+a");
     }
 
     #[test]

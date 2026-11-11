@@ -41,7 +41,7 @@ WezTerm only; no window manager is needed. The runtime directory defaults to
 `~/Library/Caches/switchboard` unless `SWITCHBOARD_RUNTIME_DIR` or
 `XDG_RUNTIME_DIR` is set.
 
-Install with `cargo install --path .`, then run the daemon and the hotkeys
+Install with `cargo install --path .`, then run the daemon and the menu-bar board
 under launchd. `scripts/install-launchd.sh` writes both LaunchAgents from
 `examples/` with the installed binary's path and loads them; `--uninstall`
 removes them. The daemon's plist sets `PATH` so it finds Homebrew's `wezterm`,
@@ -58,23 +58,37 @@ without the variable the hooks point at `target/release`. For WezTerm, run
 Open `http://127.0.0.1:8788` for the dashboard. `switchboard watch` is the terminal
 UI.
 
-Navigation is app level. Each WezTerm GUI process with a live
-`~/.local/share/wezterm/gui-sock-PID` socket is one window (`pid:PID`), because
-window titles are unreadable without Screen Recording permission, so the title
-tag is not needed. A GUI without a socket is not navigable. Focus runs
-`wezterm cli activate-pane` and raises the app with `SetFrontProcessWithOptions`; the
-front-most app is read from the window list (every 100 ms for a second after a
-focus, every 500 ms otherwise) and confirms focus. An app with no window on
-screen is never reported as front-most.
-Pane focus inside a GUI comes from `wezterm cli list-clients`.
+Navigation raises the exact window when the daemon has the Accessibility
+grant. WezTerm's window titles end in a marker `[sbw:GUI:WINDOW]` (see
+`integrations/wezterm/switchboard.lua`); switchboard reads each GUI's windows through the
+Accessibility API, joins panes to them by that marker, and focus runs
+`wezterm cli activate-pane`, activates the app, and raises and mains the
+window (restoring it if minimized). The front-most window is read back the same
+way (every 100 ms for a second after a focus, every 500 ms otherwise) and
+confirms focus. A GUI without a socket in `~/.local/share/wezterm` is not
+navigable.
 
-`activate-pane` cannot make another mux window of the same GUI key. When a GUI
-has several windows, focus also writes an `SWITCHBOARD_FOCUS` user variable to the
-pane's tty. Load `integrations/wezterm/switchboard.lua` (see `install-hooks.sh
-wezterm`) and it calls `window:focus()` (WezTerm 20230712 or later) for panes
-whose value carries the secret in `focus-token` (mode 0600, in the
-runtime directory); other output cannot steal focus. Without it,
-focus raises the app but may leave another of its windows in front.
+Grant it in System Settings > Privacy & Security > Accessibility. The daemon
+asks once at start and logs which binary to add:
+
+- Started by launchd, `~/.cargo/bin/switchboard` needs its own entry. A rebuild
+  changes the ad-hoc signature, so remove and re-add the entry if it stops
+  working after `cargo install`.
+- Started from a terminal that holds the grant (WezTerm does), the daemon
+  inherits it and needs no entry of its own.
+
+Without the grant navigation is weaker: each WezTerm GUI is one app-level
+window (`pid:PID`), focus raises the app, and confirmation only proves the
+app is in front, not which of its windows. Windows with no marker, or that
+Accessibility does not list (another Space), are handled the same way.
+`activate-pane` cannot make another mux window of the same GUI key. For those
+app-level routes, when a GUI has several windows, focus also writes an
+`SWITCHBOARD_FOCUS` user variable to the pane's tty. Load `integrations/wezterm/switchboard.lua`
+(see `install-hooks.sh wezterm`) and it calls `window:focus()` (WezTerm
+20230712 or later) for panes whose value carries the secret in `focus-token`
+(mode 0600, in the runtime directory); other output cannot steal focus. It is a
+fallback and is skipped when the window was raised through Accessibility.
+Pane focus inside a GUI comes from `wezterm cli list-clients`.
 
 `switchboard.setup` takes `focus_token_file` to override where the secret is read;
 the default follows `SWITCHBOARD_RUNTIME_DIR`, then `XDG_RUNTIME_DIR/switchboard`, then
@@ -87,7 +101,9 @@ the default follows `SWITCHBOARD_RUNTIME_DIR`, then `XDG_RUNTIME_DIR/switchboard
 macOS has no compositor to bind keys, so `switchboard keys` registers them itself
 and sends each press to the daemon, as `switchboard next` would. It needs no
 Accessibility or Input Monitoring permission. `scripts/install-launchd.sh`
-runs it as `com.switchboard.keys` beside the daemon.
+runs `switchboard ui` as `com.switchboard.ui` beside the daemon; it registers the same
+hotkeys and shows the board, and replaces the old `com.switchboard.keys` agent, which the
+installer removes. `switchboard keys` still runs the hotkeys alone, by hand.
 
 Bindings come from `$SWITCHBOARD_KEYS`, else `$XDG_CONFIG_HOME/switchboard/keys`, else
 `~/.config/switchboard/keys`. One per line, `MODS+KEY COMMAND...`; `#` starts a
@@ -108,7 +124,7 @@ another app already owns is logged and skipped; `switchboard keys` exits nonzero
 when none register. A command goes straight to the daemon's command socket, so
 only daemon commands work (`next`, `prev`, `attention`, `focus`, `mode`);
 CLI-only ones such as `bar` fail at press time and are logged. If the daemon
-runs with `SWITCHBOARD_RUNTIME_DIR`, set the same value in the keys plist. Presses
+runs with `SWITCHBOARD_RUNTIME_DIR`, set the same value in the ui plist. Presses
 made while the daemon is busy are dropped rather than replayed later.
 
 The defaults avoid `cmd`, which is what a compositor's `SUPER` maps to: Cmd+A

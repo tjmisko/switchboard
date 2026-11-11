@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.switchboard.keys</string>
+  <string>com.switchboard.ui</string>
   <key>ProgramArguments</key>
   <array>
     <string>/Users/YOU/Projects/switchboard/target/release/switchboard</string>
-    <string>keys</string>
+    <string>ui</string>
   </array>
   <key>LimitLoadToSessionType</key>
   <string>Aqua</string>
@@ -21,6 +21,6 @@
     <false/>
   </dict>
   <key>StandardErrorPath</key>
-  <string>/Users/YOU/Library/Logs/switchboard-keys.log</string>
+  <string>/Users/YOU/Library/Logs/switchboard-ui.log</string>
 </dict>
 </plist>
