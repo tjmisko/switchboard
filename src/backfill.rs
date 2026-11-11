@@ -7,7 +7,6 @@ use crate::{
 };
 use std::{
     io,
-    os::unix::net::UnixDatagram,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -189,7 +188,7 @@ pub fn emit(request: &BackfillRequest, send: &mut impl FnMut(Event)) {
 
 pub fn run(args: &[String]) -> io::Result<()> {
     let request = BackfillRequest::parse(args)?;
-    let socket = UnixDatagram::unbound()?;
+    let socket = wire::record_sender()?;
     let target = config::hooks_socket();
     let mut sent = 0;
     let mut failed = None;
@@ -200,7 +199,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
         let Ok(bytes) = wire::encode(&event) else {
             return;
         };
-        if let Err(error) = socket.send_to(&bytes, &target) {
+        if let Err(error) = wire::send_record(&socket, &bytes, &target, Duration::from_secs(5)) {
             failed = Some(error);
             return;
         }

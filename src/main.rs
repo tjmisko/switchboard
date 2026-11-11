@@ -133,6 +133,8 @@ fn claim(dir: &Path) -> io::Result<File> {
 fn bind_datagram(path: &Path) -> io::Result<UnixDatagram> {
     remove_stale(path)?;
     let socket = UnixDatagram::bind(path)?;
+    // Best effort: the kernel may clamp it, and the default still works for hooks.
+    let _ = rustix::net::sockopt::set_socket_recv_buffer_size(&socket, switchboard::wire::RECEIVE_BUFFER);
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     Ok(socket)
 }

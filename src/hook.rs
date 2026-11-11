@@ -7,7 +7,6 @@ use crate::{
 use serde_json::Value;
 use std::{
     io::{self, Read},
-    os::unix::net::UnixDatagram,
     str::FromStr,
 };
 
@@ -222,7 +221,7 @@ pub fn main() {
         let cwd = payload.get("cwd")?.as_str()?;
         root_by_cwd(harness, std::path::Path::new(cwd))
     });
-    let Ok(socket) = UnixDatagram::unbound() else {
+    let Ok(socket) = crate::wire::record_sender() else {
         return;
     };
     let _ = socket.set_nonblocking(true);
@@ -236,6 +235,11 @@ pub fn main() {
         let Ok(bytes) = wire::encode(&record) else {
             continue;
         };
-        let _ = socket.send_to(&bytes, crate::config::hooks_socket());
+        let _ = crate::wire::send_record(
+            &socket,
+            &bytes,
+            &crate::config::hooks_socket(),
+            std::time::Duration::from_millis(50),
+        );
     }
 }

@@ -8,7 +8,7 @@ default-run = "switchboard"
 flate2 = "1"
 serde_json = "1"
 chrono = "0.4.45"
-rustix = { version = "1.1.5", features = ["process", "fs", "thread"] }
+rustix = { version = "1.1.5", features = ["process", "fs", "thread", "net"] }
 tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util", "process", "signal", "io-std"] }
 x11rb = "0.13"
 rusqlite = { version = "0.41.1", features = ["bundled"] }

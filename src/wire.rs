@@ -10,6 +10,39 @@ use std::{
 };
 
 pub const MAX_RECORD: usize = 65536;
+/// Receive buffer for the hooks socket, so a backfill burst queues instead of failing.
+pub const RECEIVE_BUFFER: usize = 4 << 20;
+
+/// An unbound datagram socket that can send any record. macOS limits a
+/// datagram to the sender's send buffer, 2 KiB by default.
+pub fn record_sender() -> io::Result<std::os::unix::net::UnixDatagram> {
+    let socket = std::os::unix::net::UnixDatagram::unbound()?;
+    rustix::net::sockopt::set_socket_send_buffer_size(&socket, MAX_RECORD + 1024)?;
+    Ok(socket)
+}
+
+/// Send one record, retrying for up to `patience` while the receiver's queue is
+/// full. Linux blocks a full blocking send; macOS fails it with ENOBUFS.
+pub fn send_record(
+    socket: &std::os::unix::net::UnixDatagram,
+    bytes: &[u8],
+    target: &std::path::Path,
+    patience: std::time::Duration,
+) -> io::Result<()> {
+    let deadline = std::time::Instant::now() + patience;
+    loop {
+        let error = match socket.send_to(bytes, target) {
+            Ok(_) => return Ok(()),
+            Err(error) => error,
+        };
+        let full = error.kind() == io::ErrorKind::WouldBlock
+            || error.raw_os_error() == Some(rustix::io::Errno::NOBUFS.raw_os_error());
+        if !full || std::time::Instant::now() >= deadline {
+            return Err(error);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
 
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid switchboard record")
