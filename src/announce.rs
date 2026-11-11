@@ -46,20 +46,31 @@ pub fn user_var(value: &str) -> Option<Vec<u8>> {
 
 /// Secret the WezTerm Lua integration reads from `runtime_dir/focus-token` (mode 0600), so
 /// only a process that can read it, not any program printing to a pane, can request a raise.
-pub fn focus_token() -> std::io::Result<&'static str> {
-    use std::{io::Read, sync::OnceLock};
-    static TOKEN: OnceLock<String> = OnceLock::new();
-    if let Some(token) = TOKEN.get() {
-        return Ok(token);
-    }
-    let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+/// One token lives for the daemon; the file is rewritten, by rename so a reader never sees
+/// half of it, whenever it has gone missing.
+pub fn focus_token() -> std::io::Result<String> {
+    use std::{io::Read, sync::Mutex};
+    static TOKEN: Mutex<Option<String>> = Mutex::new(None);
+    let mut held = TOKEN.lock().unwrap_or_else(|e| e.into_inner());
     let path = crate::config::runtime_dir().join("focus-token");
-    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path)?;
-    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    let token = match held.take() {
+        Some(token) => token,
+        None => {
+            let mut bytes = [0u8; 16];
+            std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+            bytes.iter().map(|b| format!("{b:02x}")).collect()
+        }
+    };
+    let token = held.insert(token);
+    if std::fs::read_to_string(&path).is_ok_and(|on_disk| on_disk == *token) {
+        return Ok(token.clone());
+    }
+    let temp = path.with_extension(format!("tmp{}", std::process::id()));
+    let _ = std::fs::remove_file(&temp);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
     file.write_all(token.as_bytes())?;
-    Ok(TOKEN.get_or_init(|| token))
+    std::fs::rename(&temp, &path)?;
+    Ok(token.clone())
 }
 
 /// Asks the WezTerm Lua integration to raise the window holding this pane. The nonce makes

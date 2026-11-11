@@ -98,8 +98,9 @@ fn hint_matches(hint: &WindowHint, window: &Window) -> bool {
     match hint {
         WindowHint::Tag(tag) => {
             // An app-granular window stands for every mux window of its GUI: `[sbw:GUI:*]`
-            if let Some(gui) = window.tag.as_deref().and_then(|t| t.strip_suffix(":*]")) {
-                return tag.starts_with(&format!("{gui}:"));
+            // Only the daemon's own window may carry it; a client-set tag must not.
+            if window.tag.as_deref() == Some(format!("[sbw:{}:*]", window.pid).as_str()) {
+                return tag.starts_with(&format!("[sbw:{}:", window.pid));
             }
             let tag = tag.replacen("[sbw:*:", &format!("[sbw:{}:", window.pid), 1);
             window.title.ends_with(&tag) || window.tag.as_deref() == Some(tag.as_str())
@@ -479,7 +480,7 @@ async fn raise_window(route: &Route, raise: bool) {
     let _ = tokio::task::spawn_blocking(move || {
         let token = crate::announce::focus_token().ok()?;
         let path = crate::announce::tty_path(tty)?;
-        crate::announce::write_to(&path, &crate::announce::focus_var(token, &nonce.to_string())).ok()
+        crate::announce::write_to(&path, &crate::announce::focus_var(&token, &nonce.to_string())).ok()
     })
     .await;
 }
