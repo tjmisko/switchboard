@@ -15,8 +15,7 @@ pub fn stat(pid: i32) -> io::Result<Option<Stat>> {
         Err(procfs::ProcError::NotFound(_)) => return Ok(None),
         Err(error) => return Err(io::Error::other(error)),
     };
-    // An unreadable state must not hide the identity: callers still compare starttime
-    let state = ProcState::from_char(stat.state).unwrap_or(ProcState::Sleeping);
+    let state = ProcState::from_char(stat.state).ok_or_else(|| io::Error::other("unknown process state"))?;
     Ok(Some(Stat {
         pid: stat.pid,
         ppid: stat.ppid,
