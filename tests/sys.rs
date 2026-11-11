@@ -1,5 +1,8 @@
 use switchboard::sys;
 use std::os::unix::fs::MetadataExt;
+use switchboard::process;
+use std::io::{BufRead, BufReader};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -22,29 +25,70 @@ fn should_report_the_parent_and_a_stable_start_when_reading_own_stat() {
     assert!(!first.comm.is_empty());
 }
 
+const PTY_CHILD: &str = "import os, pty, fcntl, termios, time
+_, slave = pty.openpty()
+parent = os.getpid()
+if os.fork() == 0:
+    os.setsid()
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+    print(os.getpid(), os.ttyname(slave), flush=True)
+    while os.getppid() == parent:
+        time.sleep(0.2)
+    os._exit(0)
+time.sleep(120)
+";
+
 #[test]
-fn should_match_the_tty_device_when_the_test_has_a_controlling_terminal() {
-    let Ok(terminal) = std::fs::File::open("/dev/tty") else {
-        return;
-    };
-    let output = Command::new("tty").stdin(terminal).output().unwrap();
-    let path = String::from_utf8(output.stdout).unwrap();
-    let Ok(meta) = std::fs::metadata(path.trim()) else {
-        return;
-    };
-    assert_eq!(sys::stat(me()).unwrap().unwrap().tty, meta.rdev() as i32);
+fn should_match_the_slave_device_when_the_child_has_a_controlling_pty() {
+    let mut holder = Command::new("/usr/bin/python3")
+        .args(["-c", PTY_CHILD])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(holder.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let (pid, slave) = line.trim().split_once(' ').unwrap();
+    let stat = sys::stat(pid.parse().unwrap()).unwrap().unwrap();
+    let expected = std::fs::metadata(slave).unwrap().rdev() as i32;
+    holder.kill().unwrap();
+    holder.wait().unwrap();
+    assert_ne!(stat.tty, 0);
+    assert_eq!(stat.tty, expected);
+    assert_eq!(sys::tty_path(stat.tty).as_deref(), Some(std::path::Path::new(slave)));
 }
 
 #[test]
-fn should_report_no_tty_when_the_process_has_no_controlling_terminal() {
-    let mut child = sleeper();
+fn should_report_no_tty_when_the_child_started_a_new_session() {
+    let mut command = Command::new("sleep");
+    command.arg("30").stdin(Stdio::null());
+    unsafe {
+        command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(Into::into));
+    }
+    let mut child = command.spawn().unwrap();
     let stat = sys::stat(child.id() as i32).unwrap().unwrap();
-    let detached = std::fs::File::open("/dev/tty").is_err();
     child.kill().unwrap();
     child.wait().unwrap();
-    if detached {
-        assert_eq!(stat.tty, 0);
+    assert_eq!(stat.tty, 0);
+}
+
+#[test]
+fn should_report_a_dead_lifetime_when_the_child_is_an_unreaped_zombie() {
+    let mut child = Command::new("true").spawn().unwrap();
+    let pid = child.id() as i32;
+    let first = sys::stat(pid).unwrap().unwrap();
+    let key = process::ProcessKey { pid, starttime: first.starttime, boot: sys::boot_id() };
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while sys::stat(pid).unwrap().is_some_and(|stat| stat.state != sys::ProcState::Zombie) {
+        assert!(std::time::Instant::now() < deadline, "child never exited");
+        std::thread::sleep(Duration::from_millis(10));
     }
+    assert!(process::definitely_dead(key));
+    child.wait().unwrap();
+}
+
+#[test]
+fn should_read_the_init_process_when_it_is_not_ours() {
+    assert!(sys::stat(1).unwrap().is_some());
 }
 
 #[test]
@@ -57,7 +101,7 @@ fn should_find_nothing_when_the_pid_belongs_to_a_reaped_child() {
 
 #[test]
 fn should_list_own_pid_when_listing_processes() {
-    assert!(sys::pids().contains(&me()));
+    assert!(sys::processes().iter().any(|stat| stat.pid == me()));
 }
 
 #[test]
@@ -112,8 +156,23 @@ async fn should_signal_the_watch_within_a_second_when_the_process_is_killed() {
 async fn should_refuse_a_watch_when_the_pid_is_reaped() {
     let mut child = Command::new("true").spawn().unwrap();
     let pid = child.id() as i32;
+    let starttime = sys::stat(pid).unwrap().unwrap().starttime;
     child.wait().unwrap();
-    assert!(sys::watch_exit(pid, 1).is_none());
+    assert!(sys::watch_exit(pid, starttime).is_none());
+}
+
+#[tokio::test]
+async fn should_refuse_or_fire_a_watch_when_the_child_is_an_unreaped_zombie() {
+    let mut child = Command::new("true").spawn().unwrap();
+    let pid = child.id() as i32;
+    let starttime = sys::stat(pid).unwrap().unwrap().starttime;
+    std::thread::sleep(Duration::from_millis(200));
+    let watch = sys::watch_exit(pid, starttime);
+    if let Some(watch) = &watch {
+        let ready = tokio::time::timeout(Duration::from_secs(1), watch.readable()).await;
+        assert!(ready.is_ok_and(|ready| ready.is_ok()));
+    }
+    child.wait().unwrap();
 }
 
 #[tokio::test]
@@ -141,7 +200,20 @@ fn should_give_a_host_name_when_asking_for_it() {
 
 #[test]
 fn should_lower_only_the_calling_thread_when_lowering_priority() {
-    std::thread::spawn(sys::lower_thread_priority).join().unwrap();
+    std::thread::spawn(|| {
+        sys::lower_thread_priority();
+        #[cfg(target_os = "macos")]
+        {
+            unsafe extern "C" {
+                fn pthread_get_qos_class_np(thread: libc::pthread_t, class: *mut u32, relative: *mut i32) -> i32;
+            }
+            let (mut class, mut relative) = (0u32, 0i32);
+            let result = unsafe { pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut relative) };
+            assert_eq!((result, class), (0, 0x11));
+        }
+    })
+    .join()
+    .unwrap();
 }
 
 #[test]
