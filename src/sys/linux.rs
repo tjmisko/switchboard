@@ -90,6 +90,19 @@ pub fn activate_app(_pid: i32) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
 }
 
+/// No Accessibility API on Linux; the window manager lists and raises windows.
+pub fn ax_trusted(_prompt: bool) -> bool {
+    false
+}
+
+pub fn ax_windows(_pid: i32) -> io::Result<Vec<super::AxWindow>> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
+}
+
+pub fn ax_raise(_pid: i32, _title_suffix: &str) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
+}
+
 /// Root of the procfs tree, where per-process fd tables can be scanned.
 pub fn proc_root() -> Option<&'static Path> {
     Some(Path::new("/proc"))

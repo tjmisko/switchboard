@@ -17,6 +17,13 @@ type CfRef = *const c_void;
 unsafe extern "C" {
     fn GetProcessForPID(pid: i32, psn: *mut [u32; 2]) -> i32;
     fn SetFrontProcessWithOptions(psn: *const [u32; 2], options: u32) -> i32;
+    fn AXIsProcessTrustedWithOptions(options: CfRef) -> u8;
+    fn AXUIElementCreateApplication(pid: i32) -> CfRef;
+    fn AXUIElementCopyAttributeValue(element: CfRef, attribute: CfRef, value: *mut CfRef) -> i32;
+    fn AXUIElementSetAttributeValue(element: CfRef, attribute: CfRef, value: CfRef) -> i32;
+    fn AXUIElementPerformAction(element: CfRef, action: CfRef) -> i32;
+    fn AXUIElementSetMessagingTimeout(element: CfRef, seconds: f32) -> i32;
+    static kAXTrustedCheckOptionPrompt: CfRef;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -26,6 +33,13 @@ unsafe extern "C" {
     fn CFDictionaryGetValue(dict: CfRef, key: CfRef) -> CfRef;
     fn CFNumberGetValue(number: CfRef, kind: isize, out: *mut c_void) -> u8;
     fn CFRelease(object: CfRef);
+    fn CFGetTypeID(object: CfRef) -> usize;
+    fn CFStringGetTypeID() -> usize;
+    fn CFBooleanGetTypeID() -> usize;
+    fn CFBooleanGetValue(boolean: CfRef) -> u8;
+    fn CFStringGetLength(string: CfRef) -> isize;
+    fn CFStringGetMaximumSizeForEncoding(length: isize, encoding: u32) -> isize;
+    fn CFStringGetCString(string: CfRef, buffer: *mut c_char, size: isize, encoding: u32) -> u8;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -331,6 +345,155 @@ pub fn activate_app(pid: i32) -> io::Result<()> {
     Ok(())
 }
 
+/// How long one Accessibility request waits on an app before giving up, so a hung
+/// terminal cannot stall dispatch.
+const AX_TIMEOUT_SECONDS: f32 = 0.25;
+const AX_API_DISABLED: i32 = -25211;
+
+/// A Core Foundation object this code owns, released on drop.
+struct Owned(CfRef);
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: the reference came from a Create or Copy call and is released once.
+            unsafe { CFRelease(self.0) };
+        }
+    }
+}
+
+fn cf_string(text: &str) -> Owned {
+    // SAFETY: the bytes are valid for the call; the string is copied.
+    Owned(unsafe { CFStringCreateWithBytes(std::ptr::null(), text.as_ptr(), text.len() as isize, UTF8, 0) })
+}
+
+/// Whether this process holds the Accessibility grant. With `prompt`, macOS shows its
+/// "would like to control this computer" dialog once when it does not.
+pub fn ax_trusted(prompt: bool) -> bool {
+    if !prompt {
+        // SAFETY: a null options dictionary asks without prompting.
+        return unsafe { AXIsProcessTrustedWithOptions(std::ptr::null()) } != 0;
+    }
+    // SAFETY: the dictionary holds two static CF objects and is released after the call.
+    unsafe {
+        let keys = [kAXTrustedCheckOptionPrompt];
+        let values = [kCFBooleanTrue];
+        let options = Owned(CFDictionaryCreate(
+            std::ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            1,
+            &raw const kCFTypeDictionaryKeyCallBacks,
+            &raw const kCFTypeDictionaryValueCallBacks,
+        ));
+        AXIsProcessTrustedWithOptions(options.0) != 0
+    }
+}
+
+/// The application's Accessibility element, with the request timeout set.
+fn ax_application(pid: i32) -> io::Result<Owned> {
+    if !ax_trusted(false) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Accessibility not granted"));
+    }
+    // SAFETY: Create rule; `Owned` releases it.
+    let app = Owned(unsafe { AXUIElementCreateApplication(pid) });
+    if app.0.is_null() {
+        return Err(io::Error::other(format!("no accessibility element for pid {pid}")));
+    }
+    unsafe { AXUIElementSetMessagingTimeout(app.0, AX_TIMEOUT_SECONDS) };
+    Ok(app)
+}
+
+/// Copy rule: the caller owns the value. Err carries the AXError.
+fn ax_attribute(element: CfRef, name: &str) -> Result<Owned, i32> {
+    let name = cf_string(name);
+    let mut value = std::ptr::null();
+    // SAFETY: `element` is live for the call and `value` receives an owned reference on success.
+    let status = unsafe { AXUIElementCopyAttributeValue(element, name.0, &mut value) };
+    match (status, value.is_null()) {
+        (0, false) => Ok(Owned(value)),
+        (0, true) => Err(-1),
+        (status, _) => Err(status),
+    }
+}
+
+fn ax_string(element: CfRef, name: &str) -> Option<String> {
+    let value = ax_attribute(element, name).ok()?;
+    // SAFETY: the type is checked before the string calls; the buffer is the size asked for.
+    unsafe {
+        if CFGetTypeID(value.0) != CFStringGetTypeID() {
+            return None;
+        }
+        let size = CFStringGetMaximumSizeForEncoding(CFStringGetLength(value.0), UTF8) + 1;
+        let mut buf = vec![0u8; size as usize];
+        if CFStringGetCString(value.0, buf.as_mut_ptr().cast(), size, UTF8) == 0 {
+            return None;
+        }
+        Some(CStr::from_bytes_until_nul(&buf).ok()?.to_string_lossy().into_owned())
+    }
+}
+
+fn ax_bool(element: CfRef, name: &str) -> bool {
+    let Ok(value) = ax_attribute(element, name) else {
+        return false;
+    };
+    // SAFETY: the type is checked before the boolean read.
+    unsafe { CFGetTypeID(value.0) == CFBooleanGetTypeID() && CFBooleanGetValue(value.0) != 0 }
+}
+
+fn ax_windows_of(app: &Owned) -> io::Result<Owned> {
+    ax_attribute(app.0, "AXWindows").map_err(|status| match status {
+        AX_API_DISABLED => io::Error::new(io::ErrorKind::PermissionDenied, "Accessibility not granted"),
+        status => io::Error::other(format!("AXWindows status {status}")),
+    })
+}
+
+/// Windows of an application, minimized ones included, in front-to-back order.
+/// Needs the Accessibility grant; without it the error is `PermissionDenied`.
+pub fn ax_windows(pid: i32) -> io::Result<Vec<super::AxWindow>> {
+    let app = ax_application(pid)?;
+    let list = ax_windows_of(&app)?;
+    // SAFETY: elements are borrowed from `list`, which outlives the loop.
+    let count = unsafe { CFArrayGetCount(list.0) };
+    Ok((0..count)
+        .map(|i| unsafe { CFArrayGetValueAtIndex(list.0, i) })
+        .map(|window| super::AxWindow {
+            title: ax_string(window, "AXTitle").unwrap_or_default(),
+            minimized: ax_bool(window, "AXMinimized"),
+            focused: ax_bool(window, "AXFocused"),
+            main: ax_bool(window, "AXMain"),
+        })
+        .collect())
+}
+
+/// Bring the window whose title ends with `title_suffix` to the front of its app:
+/// restore it when minimized, raise it, and make it the main window. The caller
+/// activates the app first.
+pub fn ax_raise(pid: i32, title_suffix: &str) -> io::Result<()> {
+    let app = ax_application(pid)?;
+    let list = ax_windows_of(&app)?;
+    // SAFETY: elements are borrowed from `list`, which outlives the loop.
+    let windows = (0..unsafe { CFArrayGetCount(list.0) }).map(|i| unsafe { CFArrayGetValueAtIndex(list.0, i) });
+    for window in windows {
+        if !ax_string(window, "AXTitle").is_some_and(|title| title.ends_with(title_suffix)) {
+            continue;
+        }
+        // SAFETY: `window` is live; the attribute and action names are owned for the calls.
+        unsafe {
+            if ax_bool(window, "AXMinimized") {
+                AXUIElementSetAttributeValue(window, cf_string("AXMinimized").0, kCFBooleanFalse);
+            }
+            let status = AXUIElementPerformAction(window, cf_string("AXRaise").0);
+            if status != 0 {
+                return Err(io::Error::other(format!("AXRaise status {status}")));
+            }
+            AXUIElementSetAttributeValue(window, cf_string("AXMain").0, kCFBooleanTrue);
+        }
+        return Ok(());
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, format!("no window of pid {pid} titled ...{title_suffix}")))
+}
+
 pub fn proc_root() -> Option<&'static Path> {
     None
 }
@@ -604,6 +767,7 @@ unsafe extern "C" {
         context: *mut c_void,
     ) -> CfRef;
     static kCFBooleanTrue: CfRef;
+    static kCFBooleanFalse: CfRef;
     static kCFRunLoopCommonModes: CfRef;
     static kCFTypeDictionaryKeyCallBacks: u8;
     static kCFTypeDictionaryValueCallBacks: u8;
@@ -1096,6 +1260,24 @@ mod tests {
         let (args, env) = split_procargs(&buf).unwrap();
         assert_eq!(args, ["sh"]);
         assert!(env.is_empty());
+    }
+
+    #[test]
+    fn should_list_windows_or_refuse_when_asking_about_our_own_process() {
+        // Fine either way: a session with no grant refuses, one with it answers.
+        match ax_windows(std::process::id() as i32) {
+            Ok(_) => assert!(ax_trusted(false)),
+            Err(error) => assert!(!ax_trusted(false) || error.kind() != io::ErrorKind::PermissionDenied),
+        }
+    }
+
+    #[test]
+    fn should_not_find_a_window_when_no_title_matches() {
+        if !ax_trusted(false) {
+            return;
+        }
+        let error = ax_raise(std::process::id() as i32, "[sbw:no:such]").unwrap_err();
+        assert_ne!(error.kind(), io::ErrorKind::PermissionDenied);
     }
 
     #[test]

@@ -77,6 +77,15 @@ pub struct Stat {
     pub comm: String,
 }
 
+/// One window of an application as the Accessibility API reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AxWindow {
+    pub title: String,
+    pub minimized: bool,
+    pub focused: bool,
+    pub main: bool,
+}
+
 /// What the menu-bar board needs from the host process; see `board::run`.
 pub struct Hooks {
     /// `(carbon modifiers, keycode)` pairs; none registering is not an error.
