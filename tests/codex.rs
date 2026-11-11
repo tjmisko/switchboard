@@ -313,6 +313,9 @@ async fn next(rx: &mut mpsc::Receiver<Event>) -> Event {
 async fn should_handshake_then_stream_notifications_when_the_server_speaks() {
     let (mut fake, mut rx, task) = start(codex_root(), Duration::from_secs(3600));
     fake.handshake().await;
+    // A bound root makes the interval's first tick poll at once; take that write before
+    // hanging up, or the session may meet the closed pipe on a write (BrokenPipe) instead of a read.
+    assert_eq!(fake.request().await["method"], "thread/turns/list");
     fake.say(&limited().to_string()).await;
     fake.say(&tokens().to_string()).await;
     assert_eq!(hook_action(&next(&mut rx).await), Action::RunLimited);
