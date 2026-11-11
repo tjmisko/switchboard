@@ -3,6 +3,7 @@ throwaway WezTerm GUI in front. Needs an unlocked desktop and a release build
 (`cargo build --release --bins --examples`). Starts only its own processes."""
 import json
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -41,7 +42,14 @@ def targets():
     return json.loads(run(SWITCHBOARD, "list"))["targets"]
 
 
+def screen_locked():
+    registry = subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, timeout=10).stdout
+    return bool(plistlib.loads(registry).get("IOConsoleLocked"))
+
+
 def main():
+    if screen_locked():
+        sys.exit("screen locked: an app cannot be raised over the lock screen; unlock and rerun")
     for tool in (SWITCHBOARD, FRONT):
         if not tool.exists():
             sys.exit(f"missing {tool}; run cargo build --release --bins --examples")
