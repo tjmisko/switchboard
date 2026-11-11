@@ -11,6 +11,41 @@ use tokio::io::unix::AsyncFd;
 
 pub type ExitWatch = AsyncFd<OwnedFd>;
 
+type Object = *mut c_void;
+type CfRef = *const c_void;
+
+#[link(name = "objc")]
+unsafe extern "C" {
+    fn objc_getClass(name: *const c_char) -> Object;
+    fn sel_registerName(name: *const c_char) -> Object;
+    fn objc_msgSend();
+    fn objc_autoreleasePoolPush() -> *mut c_void;
+    fn objc_autoreleasePoolPop(pool: *mut c_void);
+}
+
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFArrayGetCount(array: CfRef) -> isize;
+    fn CFArrayGetValueAtIndex(array: CfRef, index: isize) -> CfRef;
+    fn CFDictionaryGetValue(dict: CfRef, key: CfRef) -> CfRef;
+    fn CFNumberGetValue(number: CfRef, kind: isize, out: *mut c_void) -> u8;
+    fn CFRelease(object: CfRef);
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGWindowListCopyWindowInfo(options: u32, window: u32) -> CfRef;
+    static kCGWindowLayer: CfRef;
+    static kCGWindowOwnerPID: CfRef;
+}
+
+const CF_NUMBER_INT_TYPE: isize = 9;
+const WINDOWS_ON_SCREEN_WITHOUT_DESKTOP: u32 = 1 | 16;
+const ACTIVATE_ALL_WINDOWS_IGNORING_OTHERS: usize = 1 | 2;
+
 const QOS_CLASS_UTILITY: u32 = 0x11;
 
 unsafe extern "C" {
@@ -248,6 +283,67 @@ pub fn lower_thread_priority() {
 /// socket does not refresh its access time; `~/Library/Caches` is not swept.
 pub fn runtime_base() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Caches"))
+}
+
+/// Where WezTerm keeps its `gui-sock-PID` sockets when `WEZTERM_UNIX_SOCKET` is unset.
+pub fn wezterm_socket_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share/wezterm"))
+}
+
+fn number(dict: CfRef, key: CfRef) -> Option<i32> {
+    let value = unsafe { CFDictionaryGetValue(dict, key) };
+    let mut out = 0i32;
+    let read = !value.is_null()
+        && unsafe { CFNumberGetValue(value, CF_NUMBER_INT_TYPE, (&raw mut out).cast()) } != 0;
+    read.then_some(out)
+}
+
+/// Owner of the front-most normal window. `NSWorkspace.frontmostApplication` goes
+/// stale in a process with no run loop; the window list is always current and
+/// needs no permission for owner pids.
+pub fn frontmost_pid() -> Option<i32> {
+    let list = unsafe { CGWindowListCopyWindowInfo(WINDOWS_ON_SCREEN_WITHOUT_DESKTOP, 0) };
+    if list.is_null() {
+        return None;
+    }
+    let pid = (0..unsafe { CFArrayGetCount(list) }).find_map(|i| {
+        let window = unsafe { CFArrayGetValueAtIndex(list, i) };
+        if window.is_null() || number(window, unsafe { kCGWindowLayer }) != Some(0) {
+            return None;
+        }
+        number(window, unsafe { kCGWindowOwnerPID })
+    });
+    unsafe { CFRelease(list) };
+    pid.filter(|pid| *pid > 0)
+}
+
+/// Raise an application above the others, as `NSRunningApplication` does for a
+/// process that has no run loop.
+pub fn activate_app(pid: i32) -> io::Result<()> {
+    type Lookup = unsafe extern "C" fn(Object, Object, i32) -> Object;
+    type Activate = unsafe extern "C" fn(Object, Object, usize) -> i8;
+    let pool = unsafe { objc_autoreleasePoolPush() };
+    let activated = unsafe {
+        let lookup = std::mem::transmute::<unsafe extern "C" fn(), Lookup>(objc_msgSend);
+        let activate = std::mem::transmute::<unsafe extern "C" fn(), Activate>(objc_msgSend);
+        let app = lookup(
+            objc_getClass(c"NSRunningApplication".as_ptr()),
+            sel_registerName(c"runningApplicationWithProcessIdentifier:".as_ptr()),
+            pid,
+        );
+        if app.is_null() {
+            Err(io::Error::other(format!("no application with pid {pid}")))
+        } else {
+            let sent = activate(
+                app,
+                sel_registerName(c"activateWithOptions:".as_ptr()),
+                ACTIVATE_ALL_WINDOWS_IGNORING_OTHERS,
+            );
+            if sent != 0 { Ok(()) } else { Err(io::Error::other(format!("activating pid {pid} failed"))) }
+        }
+    };
+    unsafe { objc_autoreleasePoolPop(pool) };
+    activated
 }
 
 pub fn proc_root() -> Option<&'static Path> {
