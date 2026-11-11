@@ -3,15 +3,17 @@ use crate::{
     process::{self, ProcessKey},
     sys,
 };
+#[cfg(target_os = "linux")]
 use rustix::process::Signal;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     io,
-    os::{fd::OwnedFd, unix::fs::PermissionsExt},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    time::Duration,
 };
+#[cfg(target_os = "linux")]
+use std::{collections::HashMap, os::fd::OwnedFd, time::Duration};
+#[cfg(target_os = "linux")]
 use tokio::io::unix::AsyncFd;
 
 pub fn escape(text: &str) -> String {
@@ -368,6 +370,7 @@ pub fn live_owner(view: &Value) -> Option<ProcessKey> {
     .then_some(key)
 }
 
+#[cfg(target_os = "linux")]
 fn open_pidfd(key: ProcessKey) -> io::Result<OwnedFd> {
     let fd = sys::pidfd_open(key.pid)?;
     if process::key_for_pid(key.pid) != Some(key) {
@@ -376,6 +379,7 @@ fn open_pidfd(key: ProcessKey) -> io::Result<OwnedFd> {
     Ok(fd)
 }
 
+#[cfg(target_os = "linux")]
 fn ready(dir: &Path) -> Option<(ProcessKey, OwnedFd)> {
     let line = std::fs::read_to_string(dir.join("waybar.ready")).ok()?;
     let (pid, start) = line.trim().split_once(' ')?;
@@ -410,6 +414,7 @@ pub fn slot(index: usize) -> io::Result<String> {
     std::fs::read_to_string(dir.join(format!("slot-{index}.json")))
 }
 
+#[cfg(target_os = "linux")]
 const WATCHED_FILES: &[&[u8]] = &[
     b"live.json",
     b"display-mode",
@@ -419,6 +424,7 @@ const WATCHED_FILES: &[&[u8]] = &[
     b"waybar.refresh",
 ];
 
+#[cfg(target_os = "linux")]
 pub async fn run() -> io::Result<()> {
     let dir = config::runtime_dir();
     let state = config::state_dir();

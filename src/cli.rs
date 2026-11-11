@@ -37,6 +37,9 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             "display status | display mode chips|circles|toggle",
         )),
         ["waybar", "refresh"] => refresh(),
+        #[cfg(not(target_os = "linux"))]
+        ["waybar", "serve"] => Err(io::Error::from(io::ErrorKind::Unsupported)),
+        #[cfg(target_os = "linux")]
         ["waybar", "serve"] => waybar::run()
             .await
             .map_err(|error| io::Error::other(format!("Waybar publisher: {error}"))),

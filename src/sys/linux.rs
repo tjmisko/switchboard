@@ -1,6 +1,6 @@
-use super::{ProcState, Stat, parse_unix_listeners};
+use super::{ProcState, Stat};
 use rustix::process::{Pid, PidfdFlags, Signal};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::OwnedFd;
@@ -15,7 +15,8 @@ pub fn stat(pid: i32) -> io::Result<Option<Stat>> {
         Err(procfs::ProcError::NotFound(_)) => return Ok(None),
         Err(error) => return Err(io::Error::other(error)),
     };
-    let state = ProcState::from_char(stat.state).ok_or_else(|| io::Error::other("unknown process state"))?;
+    // An unreadable state must not hide the identity: callers still compare starttime
+    let state = ProcState::from_char(stat.state).unwrap_or(ProcState::Sleeping);
     Ok(Some(Stat {
         pid: stat.pid,
         ppid: stat.ppid,
@@ -26,11 +27,15 @@ pub fn stat(pid: i32) -> io::Result<Option<Stat>> {
     }))
 }
 
-pub fn pids() -> Vec<i32> {
+fn pids() -> Vec<i32> {
     let Ok(all) = procfs::process::all_processes() else {
         return Vec::new();
     };
     all.flatten().map(|p| p.pid).collect()
+}
+
+pub fn processes() -> Vec<Stat> {
+    pids().into_iter().filter_map(|pid| stat(pid).ok()?).collect()
 }
 
 pub fn cwd(pid: i32) -> Option<PathBuf> {
@@ -117,11 +122,27 @@ pub fn socket_inodes(pid: i32) -> HashSet<u64> {
         .collect()
 }
 
-/// Listening unix sockets with a filesystem path, keyed by inode.
-pub fn unix_listeners() -> HashMap<u64, PathBuf> {
-    std::fs::read_to_string("/proc/net/unix")
-        .map(|table| parse_unix_listeners(&table))
-        .unwrap_or_default()
+/// Unconnected stream sockets a process holds, in table order. Abstract
+/// sockets keep their leading `@`.
+pub fn listening_unix_paths(pid: i32) -> Vec<PathBuf> {
+    let inodes = socket_inodes(pid);
+    let mut out = Vec::new();
+    if inodes.is_empty() {
+        return out;
+    }
+    for entry in procfs::net::unix().into_iter().flatten() {
+        if entry.state == procfs::net::UnixState::UNCONNECTED
+            && entry.socket_type == 1
+            && inodes.contains(&entry.inode)
+            && let Some(path) = entry.path
+        {
+            out.push(path);
+        }
+        if out.len() >= 4 {
+            break;
+        }
+    }
+    out
 }
 
 /// Inotify watch over directories, reporting only changes to the named files.

@@ -2,11 +2,9 @@ use crate::Harness;
 use crate::events::{Event, EventKind};
 use crate::sys::{self, ProcState};
 use std::collections::HashSet;
-use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
-use tokio::io::unix::AsyncFd;
 use tokio::sync::mpsc;
 
 /// Passive snapshot of one process read during a process scan.
@@ -141,8 +139,8 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
 /// the race condition is encountered, the processes is skipped.
 pub fn scan_harnesses() -> Option<Vec<Process>> {
     let mut out = Vec::new();
-    for pid in sys::pids() {
-        let Ok(Some(stat)) = sys::stat(pid) else { continue };
+    for stat in sys::processes() {
+        let pid = stat.pid;
         if stat.tty == 0 || matches!(stat.state, ProcState::Zombie | ProcState::Dead) {
             continue;
         }
@@ -178,14 +176,14 @@ fn read_starttime(pid: i32) -> Option<u64> {
 
 /// Open a watch on the process. When it becomes readable,
 /// the process is no longer alive. See `sys::watch_exit`.
-pub fn open_watch(key: ProcessKey) -> Option<AsyncFd<OwnedFd>> {
+pub fn open_watch(key: ProcessKey) -> Option<sys::ExitWatch> {
     if key.boot != boot_id() {
         return None;
     }
     sys::watch_exit(key.pid, key.starttime)
 }
 
-async fn watch_death(key: ProcessKey, pidfd: AsyncFd<OwnedFd>, deaths: mpsc::Sender<ProcessKey>) {
+async fn watch_death(key: ProcessKey, pidfd: sys::ExitWatch, deaths: mpsc::Sender<ProcessKey>) {
     if pidfd.readable().await.is_ok() {
         let _ = deaths.send(key).await;
     }

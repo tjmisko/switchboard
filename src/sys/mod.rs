@@ -39,7 +39,7 @@ impl ProcState {
             'Z' => Self::Zombie,
             'T' => Self::Stopped,
             't' => Self::Tracing,
-            'X' => Self::Dead,
+            'X' | 'x' => Self::Dead,
             'K' => Self::Wakekill,
             'W' => Self::Waking,
             'P' => Self::Parked,

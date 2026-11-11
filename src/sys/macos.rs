@@ -1,38 +1,45 @@
 use super::{ProcState, Stat};
-use rustix::process::Signal;
-use std::collections::{HashMap, HashSet};
-use std::ffi::{CStr, OsStr, c_void};
-use std::os::unix::ffi::OsStrExt;
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::ffi::{CStr, OsStr, c_char, c_int, c_void};
 use std::io;
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 
 pub type ExitWatch = AsyncFd<OwnedFd>;
 
-const NODEV: u32 = u32::MAX;
+const QOS_CLASS_UTILITY: u32 = 0x11;
 
-fn unsupported<T>() -> io::Result<T> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
+unsafe extern "C" {
+    fn pthread_set_qos_class_self_np(class: u32, relative_priority: c_int) -> c_int;
+
+    // The thread-safe form of devname; libc declares only the static-buffer one.
+    fn devname_r(dev: libc::dev_t, mode: libc::mode_t, buf: *mut c_char, len: c_int) -> *mut c_char;
 }
 
-fn pidinfo<T>(pid: i32, flavor: libc::c_int) -> io::Result<Option<T>> {
-    let mut info = unsafe { std::mem::zeroed::<T>() };
-    let size = std::mem::size_of::<T>() as libc::c_int;
-    let read = unsafe { libc::proc_pidinfo(pid, flavor, 0, (&raw mut info).cast::<c_void>(), size) };
-    if read == size {
-        return Ok(Some(info));
-    }
-    let error = io::Error::last_os_error();
-    if read == 0 && matches!(error.raw_os_error(), Some(libc::ESRCH) | Some(0)) {
-        return Ok(None);
-    }
-    Err(error)
+/// `sizeof(struct kinfo_proc)`; libc has no binding, so records are read by offset.
+const KINFO_PROC_SIZE: usize = 648;
+const OFFSET_STARTTIME_SEC: usize = 0;
+const OFFSET_STARTTIME_USEC: usize = 8;
+const OFFSET_STATUS: usize = 36;
+const OFFSET_PID: usize = 40;
+const OFFSET_COMM: usize = 243;
+const OFFSET_PPID: usize = 560;
+const OFFSET_TDEV: usize = 572;
+const COMM_LEN: usize = 17;
+const NODEV: i32 = -1;
+const _: () = assert!(OFFSET_COMM + COMM_LEN <= OFFSET_PPID && OFFSET_TDEV + 4 <= KINFO_PROC_SIZE);
+
+fn field<T: Copy>(record: &[u8], offset: usize) -> T {
+    assert!(offset + std::mem::size_of::<T>() <= record.len());
+    unsafe { record.as_ptr().add(offset).cast::<T>().read_unaligned() }
 }
 
-fn state_of(status: u32) -> ProcState {
-    match status {
+fn state_of(status: i8) -> ProcState {
+    match status as u32 {
         libc::SRUN => ProcState::Running,
         libc::SSTOP => ProcState::Stopped,
         libc::SZOMB => ProcState::Zombie,
@@ -40,74 +47,128 @@ fn state_of(status: u32) -> ProcState {
     }
 }
 
-fn c_chars(chars: &[libc::c_char]) -> String {
-    let bytes: Vec<u8> = chars.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
-    String::from_utf8_lossy(&bytes).into_owned()
+/// None for a process still being created (SIDL), which has no stable identity yet.
+fn parse_record(record: &[u8]) -> Option<Stat> {
+    let status = field::<i8>(record, OFFSET_STATUS);
+    if status as u32 == libc::SIDL {
+        return None;
+    }
+    let comm = &record[OFFSET_COMM..OFFSET_COMM + COMM_LEN];
+    let comm = &comm[..comm.iter().position(|b| *b == 0).unwrap_or(COMM_LEN)];
+    let tdev = field::<i32>(record, OFFSET_TDEV);
+    let seconds = field::<i64>(record, OFFSET_STARTTIME_SEC) as u64;
+    let micros = field::<i32>(record, OFFSET_STARTTIME_USEC) as u64;
+    Some(Stat {
+        pid: field(record, OFFSET_PID),
+        ppid: field(record, OFFSET_PPID),
+        tty: if tdev == NODEV { 0 } else { tdev },
+        starttime: seconds * 1_000_000 + micros,
+        state: state_of(status),
+        comm: String::from_utf8_lossy(comm).into_owned(),
+    })
+}
+
+fn sysctl_bytes(mib: &mut [c_int], buf: Option<&mut Vec<u8>>, len: &mut usize) -> io::Result<()> {
+    let (ptr, newp) = match buf {
+        Some(buf) => (buf.as_mut_ptr().cast::<c_void>(), std::ptr::null_mut()),
+        None => (std::ptr::null_mut(), std::ptr::null_mut()),
+    };
+    let result = unsafe { libc::sysctl(mib.as_mut_ptr(), mib.len() as u32, ptr, len, newp, 0) };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// Raw `kinfo_proc` records for a `KERN_PROC` query. The size is asked first and
+/// padded by a tenth; a process list that grows in between retries on ENOMEM.
+fn kinfo_procs(selector: c_int, argument: c_int) -> io::Result<Vec<u8>> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROC, selector, argument];
+    for _ in 0..8 {
+        let mut len = 0;
+        sysctl_bytes(&mut mib, None, &mut len)?;
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        let mut buf = vec![0u8; len + len / 10];
+        let mut len = buf.len();
+        match sysctl_bytes(&mut mib, Some(&mut buf), &mut len) {
+            Ok(()) => {
+                buf.truncate(len / KINFO_PROC_SIZE * KINFO_PROC_SIZE);
+                return Ok(buf);
+            }
+            Err(error) if error.raw_os_error() == Some(libc::ENOMEM) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other("process list kept growing"))
 }
 
 pub fn stat(pid: i32) -> io::Result<Option<Stat>> {
-    let Some(info) = pidinfo::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO)? else {
-        return Ok(None);
-    };
-    Ok(Some(Stat {
-        pid: info.pbi_pid as i32,
-        ppid: info.pbi_ppid as i32,
-        tty: if info.e_tdev == NODEV { 0 } else { info.e_tdev as i32 },
-        starttime: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
-        state: state_of(info.pbi_status),
-        comm: c_chars(&info.pbi_comm),
-    }))
+    let records = kinfo_procs(libc::KERN_PROC_PID, pid)?;
+    Ok(records
+        .as_chunks::<KINFO_PROC_SIZE>()
+        .0
+        .iter()
+        .find_map(|record| parse_record(record))
+        .filter(|stat| stat.pid == pid))
 }
 
-pub fn pids() -> Vec<i32> {
-    let size = std::mem::size_of::<i32>() as libc::c_int;
-    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
-    if count <= 0 {
+/// Every process of the current user, in one call.
+pub fn processes() -> Vec<Stat> {
+    let uid = unsafe { libc::geteuid() } as c_int;
+    let Ok(records) = kinfo_procs(libc::KERN_PROC_UID, uid) else {
         return Vec::new();
-    }
-    let mut pids = vec![0i32; count as usize + 64];
-    let filled = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), pids.len() as libc::c_int * size) };
-    pids.truncate(filled.max(0) as usize);
-    pids.retain(|pid| *pid > 0);
-    pids
+    };
+    records.as_chunks::<KINFO_PROC_SIZE>().0.iter().filter_map(|record| parse_record(record)).collect()
 }
 
 pub fn cwd(pid: i32) -> Option<PathBuf> {
-    let info = pidinfo::<libc::proc_vnodepathinfo>(pid, libc::PROC_PIDVNODEPATHINFO).ok()??;
+    let mut info = unsafe { std::mem::zeroed::<libc::proc_vnodepathinfo>() };
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as c_int;
+    let read = unsafe {
+        libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&raw mut info).cast::<c_void>(), size)
+    };
+    if read != size {
+        return None;
+    }
     let path = unsafe { std::slice::from_raw_parts(info.pvi_cdir.vip_path.as_ptr().cast::<u8>(), 1024) };
     let end = path.iter().position(|b| *b == 0)?;
-    if end == 0 {
-        return None;
-    }
-    Some(PathBuf::from(OsStr::from_bytes(&path[..end])))
+    (end > 0).then(|| PathBuf::from(OsStr::from_bytes(&path[..end])))
 }
 
-/// Raw `KERN_PROCARGS2` buffer: argc, exec path, padding, argv, environment.
-fn procargs(pid: i32) -> Option<Vec<u8>> {
+fn arg_max() -> usize {
     static ARGMAX: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    let max = *ARGMAX.get_or_init(|| {
-        let mut name = [libc::CTL_KERN, libc::KERN_ARGMAX];
-        let mut value = 0 as libc::c_int;
+    *ARGMAX.get_or_init(|| {
+        let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
+        let mut value = 0 as c_int;
         let mut len = std::mem::size_of_val(&value);
         let result = unsafe {
-            libc::sysctl(name.as_mut_ptr(), 2, (&raw mut value).cast(), &mut len, std::ptr::null_mut(), 0)
+            libc::sysctl(mib.as_mut_ptr(), 2, (&raw mut value).cast(), &mut len, std::ptr::null_mut(), 0)
         };
         if result == 0 && value > 0 { value as usize } else { 1 << 20 }
-    });
-    let mut buf = vec![0u8; max];
-    let mut len = buf.len();
-    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
-    let result = unsafe {
-        libc::sysctl(name.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0)
-    };
-    if result != 0 {
-        return None;
-    }
-    buf.truncate(len);
-    Some(buf)
+    })
+}
+
+/// Run `read` over the raw `KERN_PROCARGS2` buffer: argc, exec path, padding, argv, environment.
+/// The buffer is reused per thread; it is `ARG_MAX` long and mostly untouched pages.
+fn with_procargs<T>(pid: i32, read: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
+    thread_local!(static BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) });
+    BUF.with_borrow_mut(|buf| {
+        buf.resize(arg_max(), 0);
+        let mut len = buf.len();
+        let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+        let result = unsafe {
+            libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0)
+        };
+        if result != 0 {
+            return None;
+        }
+        read(&buf[..len])
+    })
 }
 
 /// Split a `KERN_PROCARGS2` buffer into argv and the NUL-terminated environment.
+///
+/// The kernel pads the exec path with NULs, which cannot be told apart from an
+/// empty `argv[0]`; an empty first argument is read as padding and the rest shifts.
 fn split_procargs(buf: &[u8]) -> Option<(Vec<String>, &[u8])> {
     let argc = i32::from_ne_bytes(buf.get(..4)?.try_into().ok()?);
     let mut rest = &buf[4..];
@@ -124,12 +185,11 @@ fn split_procargs(buf: &[u8]) -> Option<(Vec<String>, &[u8])> {
 }
 
 pub fn cmdline(pid: i32) -> Option<Vec<String>> {
-    Some(split_procargs(&procargs(pid)?)?.0)
+    with_procargs(pid, |buf| Some(split_procargs(buf)?.0))
 }
 
 pub fn environ(pid: i32) -> Option<Vec<u8>> {
-    let buf = procargs(pid)?;
-    Some(split_procargs(&buf)?.1.to_vec())
+    with_procargs(pid, |buf| Some(split_procargs(buf)?.1.to_vec()))
 }
 
 pub(super) fn read_boot_id() -> io::Result<String> {
@@ -145,57 +205,61 @@ pub(super) fn read_boot_id() -> io::Result<String> {
     Ok(text.to_string_lossy().into_owned())
 }
 
+fn c_string(chars: &[c_char]) -> String {
+    let bytes: Vec<u8> = chars.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 pub fn hostname() -> String {
-    let mut buf = [0 as libc::c_char; 256];
+    let mut buf = [0 as c_char; 256];
     if unsafe { libc::gethostname(buf.as_mut_ptr(), buf.len()) } != 0 {
         return String::new();
     }
     buf[buf.len() - 1] = 0;
-    c_chars(&buf)
+    c_string(&buf)
 }
 
 pub fn tty_path(tty: i32) -> Option<PathBuf> {
     if tty == 0 {
         return None;
     }
-    let name = unsafe { libc::devname(tty as libc::dev_t, libc::S_IFCHR) };
+    let mut buf = [0 as c_char; 64];
+    let name = unsafe { devname_r(tty as libc::dev_t, libc::S_IFCHR, buf.as_mut_ptr(), buf.len() as c_int) };
     if name.is_null() {
         return None;
     }
-    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    let name = c_string(&buf);
     // devname answers "#C<major>,<minor>" for a device with no node
     let path = PathBuf::from("/dev").join(&name);
-    (!name.starts_with('#') && path.exists()).then_some(path)
+    (!name.is_empty() && !name.starts_with('#') && path.exists()).then_some(path)
 }
 
-/// Background-priority the calling thread. Darwin's thread background class
-/// lowers CPU and disk priority together, the closest match to nice 19.
+/// Lower the calling thread to the utility QoS class. `PRIO_DARWIN_BG` throttles
+/// disk I/O so hard that importing a large log takes minutes, so it is not used.
 pub fn lower_thread_priority() {
-    if unsafe { libc::setpriority(libc::PRIO_DARWIN_THREAD, 0, 1) } != 0 {
-        eprintln!("switchboard: history writer priority unchanged: {}", io::Error::last_os_error());
+    let failed = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0) };
+    if failed != 0 {
+        eprintln!("switchboard: history writer priority unchanged: {}", io::Error::from_raw_os_error(failed));
     }
 }
 
-/// Per-user private temp directory, independent of `TMPDIR`.
+/// Directory for runtime files when `XDG_RUNTIME_DIR` is unset. `/var/folders` temp
+/// files are swept after about three days without access, and connecting to a
+/// socket does not refresh its access time; `~/Library/Caches` is not swept.
 pub fn runtime_base() -> Option<PathBuf> {
-    let mut buf = [0 as libc::c_char; libc::PATH_MAX as usize];
-    let len = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr(), buf.len()) };
-    if len == 0 || len > buf.len() {
-        return None;
-    }
-    Some(PathBuf::from(c_chars(&buf).trim_end_matches('/')))
+    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Caches"))
 }
 
 pub fn proc_root() -> Option<&'static Path> {
     None
 }
 
-pub fn pidfd_open(_pid: i32) -> io::Result<OwnedFd> {
-    unsupported()
+pub fn socket_inodes(_pid: i32) -> HashSet<u64> {
+    HashSet::new()
 }
 
-pub fn pidfd_send_signal(_fd: &OwnedFd, _signal: Signal) -> io::Result<()> {
-    unsupported()
+pub fn listening_unix_paths(_pid: i32) -> Vec<PathBuf> {
+    Vec::new()
 }
 
 /// Watch a process for exit with a kqueue `EVFILT_PROC`/`NOTE_EXIT`; the returned
@@ -215,9 +279,8 @@ pub fn watch_exit(pid: i32, starttime: u64) -> Option<ExitWatch> {
         data: 0,
         udata: std::ptr::null_mut(),
     };
-    let registered = unsafe {
-        libc::kevent(std::os::fd::AsRawFd::as_raw_fd(&kq), &change, 1, std::ptr::null_mut(), 0, std::ptr::null())
-    };
+    let registered =
+        unsafe { libc::kevent(kq.as_raw_fd(), &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
     if registered < 0 {
         return None;
     }
@@ -227,27 +290,6 @@ pub fn watch_exit(pid: i32, starttime: u64) -> Option<ExitWatch> {
     }
     // A kqueue cannot be watched for writability, so register read interest only
     AsyncFd::with_interest(kq, Interest::READABLE).ok()
-}
-
-pub fn socket_inodes(_pid: i32) -> HashSet<u64> {
-    HashSet::new()
-}
-
-pub fn unix_listeners() -> HashMap<u64, PathBuf> {
-    HashMap::new()
-}
-
-/// Directory watching is Linux-only; `watch_dirs` always fails here.
-pub struct DirWatch;
-
-pub fn watch_dirs(_dirs: &[&Path], _names: &'static [&'static [u8]]) -> io::Result<DirWatch> {
-    unsupported()
-}
-
-impl DirWatch {
-    pub async fn changed(&self) -> io::Result<bool> {
-        std::future::pending().await
-    }
 }
 
 #[cfg(test)]

@@ -446,17 +446,7 @@ fn process_tty(pid: i32) -> Option<i32> {
 }
 
 fn kitty_sockets(pid: i32) -> Vec<std::path::PathBuf> {
-    let mut out = Vec::new();
-    let inodes = crate::sys::socket_inodes(pid);
-    if !inodes.is_empty() {
-        let listeners = crate::sys::unix_listeners();
-        out.extend(
-            inodes
-                .iter()
-                .filter_map(|inode| listeners.get(inode).cloned())
-                .take(4),
-        );
-    }
+    let mut out = crate::sys::listening_unix_paths(pid);
     if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
         let path = std::path::PathBuf::from(runtime).join(format!("omarchy-kitty-{pid}"));
         if !out.contains(&path) && path.exists() {
@@ -699,18 +689,14 @@ pub fn pty_owner_panes(
 pub use crate::sys::parse_unix_listeners;
 
 fn tmux_sockets() -> Vec<std::path::PathBuf> {
-    let listeners = crate::sys::unix_listeners();
     let mut out = Vec::new();
-    for pid in crate::sys::pids() {
-        if !crate::sys::stat(pid).is_ok_and(|s| s.is_some_and(|s| s.comm.starts_with("tmux"))) {
+    for stat in crate::sys::processes() {
+        if !stat.comm.starts_with("tmux") {
             continue;
         }
-        for inode in crate::sys::socket_inodes(pid) {
-            let Some(path) = listeners.get(&inode) else {
-                continue;
-            };
-            if !out.contains(path) {
-                out.push(path.clone());
+        for path in crate::sys::listening_unix_paths(stat.pid) {
+            if path.is_absolute() && !out.contains(&path) {
+                out.push(path);
             }
         }
         if out.len() >= TMUX_MAX_SOCKETS {
