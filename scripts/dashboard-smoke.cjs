@@ -8,7 +8,7 @@ function driver() {
   if (process.env.PLAYWRIGHT_MODULE) return require(process.env.PLAYWRIGHT_MODULE);
   try { return require("playwright"); } catch (_) {}
   const cache = path.join(os.homedir(), ".npm/_npx");
-  for (const entry of fs.readdirSync(cache)) {
+  for (const entry of fs.existsSync(cache) ? fs.readdirSync(cache) : []) {
     const module = path.join(cache, entry, "node_modules/playwright");
     if (fs.existsSync(path.join(module, "package.json"))) return require(module);
   }
@@ -16,11 +16,20 @@ function driver() {
 }
 function executable() {
   if (process.env.PLAYWRIGHT_CHROMIUM) return process.env.PLAYWRIGHT_CHROMIUM;
-  const cache = path.join(os.homedir(), ".cache/ms-playwright");
-  for (const entry of fs.readdirSync(cache).filter((name) => name.startsWith("chromium-"))) {
-    for (const suffix of ["chrome-linux/chrome", "chrome-linux-arm64/chrome"]) {
-      const exe = path.join(cache, entry, suffix);
-      if (fs.existsSync(exe)) return exe;
+  const caches = [path.join(os.homedir(), ".cache/ms-playwright"), path.join(os.homedir(), "Library/Caches/ms-playwright")];
+  const suffixes = [
+    "chrome-linux/chrome", "chrome-linux-arm64/chrome",
+    "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+    "chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium",
+    "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+    "chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  ];
+  for (const cache of caches.filter((dir) => fs.existsSync(dir))) {
+    for (const entry of fs.readdirSync(cache).filter((name) => name.startsWith("chromium-"))) {
+      for (const suffix of suffixes) {
+        const exe = path.join(cache, entry, suffix);
+        if (fs.existsSync(exe)) return exe;
+      }
     }
   }
   throw Error("Set PLAYWRIGHT_CHROMIUM to a Chromium executable");
