@@ -27,9 +27,10 @@ const HISTORY_DRAIN: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // The hotkey run loop needs the real main thread, so it starts before the runtime.
+    // The hotkey and menu-bar run loops need the real main thread, so it starts before the runtime.
     let result = match args.as_slice() {
         [keys] if keys == "keys" => switchboard::keys::run(),
+        [ui] if ui == "ui" => switchboard::board::run(),
         _ => tokio::runtime::Runtime::new()
             .and_then(|runtime| runtime.block_on(serve(&args))),
     };

@@ -1,4 +1,4 @@
-use super::{ProcState, Stat};
+use super::{Hooks, ProcState, Stat};
 use rustix::process::{Pid, PidfdFlags, Signal};
 use std::collections::HashSet;
 use std::io;
@@ -213,4 +213,20 @@ pub fn run_hotkeys(_keys: &[(u32, u32)], _on_press: impl Fn(usize) + 'static) ->
         io::ErrorKind::Unsupported,
         "global hotkeys are macOS only; bind keys in the compositor",
     ))
+}
+
+pub fn run_ui(_hooks: Hooks) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "the menu-bar board is macOS only; use the Waybar module",
+    ))
+}
+
+/// Width in points of `text` in the chip font.
+pub fn text_width(text: &str) -> f64 {
+    text.chars().count() as f64 * 6.
+}
+
+pub fn open_url(_url: &str) -> io::Result<()> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
 }
