@@ -196,6 +196,23 @@ async fn clock(events: mpsc::Sender<Event>) {
     }
 }
 
+/// Ask once for the Accessibility grant that lets navigation raise the exact window,
+/// and say which binary to grant when it is missing.
+fn announce_accessibility() {
+    if !wm::Wm::detect().app_granular() {
+        return;
+    }
+    if switchboard::sys::ax_trusted(true) {
+        eprintln!("switchboard: Accessibility granted, focus raises the exact terminal window");
+        return;
+    }
+    let exe = std::env::current_exe().map_or_else(|_| "switchboard".into(), |p| p.display().to_string());
+    eprintln!(
+        "switchboard: grant Accessibility to {exe} in System Settings > Privacy & Security > Accessibility; \
+         until then focus raises the whole app, not the window"
+    );
+}
+
 async fn spawn_readers(
     commands: UnixListener,
     live: &watch::Receiver<Arc<LiveView>>,
@@ -206,6 +223,7 @@ async fn spawn_readers(
     let (focused, focus) = watch::channel(None);
     let (focus_edge, edges) = watch::channel(Focus::None);
     tokio::spawn(record_focus(edges, events.downgrade()));
+    announce_accessibility();
     tokio::spawn(nav::serve(
         commands,
         live.clone(),

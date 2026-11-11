@@ -40,7 +40,7 @@ fn hot() -> bool {
 }
 
 /// macOS has no focus event stream a daemon without a run loop can hear, so the
-/// front-most application is sampled: every 100 ms while a focus change is expected,
+/// front-most application and its focused window are sampled: every 100 ms while a focus change is expected,
 /// every 500 ms otherwise. One window-list read costs under a millisecond.
 async fn watch_frontmost(
     changed: std::sync::Arc<tokio::sync::Notify>,
@@ -52,10 +52,9 @@ async fn watch_frontmost(
             _ = tokio::time::sleep(std::time::Duration::from_millis(wait)) => {}
             _ = HOT.notified() => {}
         }
-        let Ok(pid) = tokio::task::spawn_blocking(crate::sys::frontmost_pid).await else {
+        let Ok(address) = tokio::task::spawn_blocking(frontmost_address).await else {
             continue;
         };
-        let address = pid.map(app_address);
         let modified = active.send_if_modified(|old| {
             if *old == address {
                 return false;
@@ -165,7 +164,8 @@ pub enum Wm {
     Hyprland,
     X11,
     I3,
-    /// One window per WezTerm GUI process: titles are unreadable without Screen Recording.
+    /// A window per marked Accessibility window of each WezTerm GUI, plus one app-level
+    /// window per GUI (`pid:PID`) for what Accessibility cannot list or is not granted.
     MacOS,
     None,
 }
@@ -206,7 +206,7 @@ impl Wm {
         matches!(self, Wm::Hyprland | Wm::MacOS)
     }
 
-    /// Windows stand for whole applications, so panes join them by GUI pid.
+    /// Some windows stand for whole applications, so panes may join them by GUI pid.
     pub fn app_granular(self) -> bool {
         self == Wm::MacOS
     }
@@ -236,10 +236,8 @@ impl Wm {
             Wm::I3 => Ok(parse_i3_windows(&i3_tree().await?)),
             Wm::MacOS => tokio::task::spawn_blocking(|| {
                 let dir = crate::terminal::wezterm_socket_dir().ok_or_else(|| io::Error::other("no wezterm socket dir"))?;
-                let alive = |pid| {
-                    crate::sys::stat(pid).is_ok_and(|stat| stat.is_some_and(|stat| stat.comm.starts_with("wezterm-gui")))
-                };
-                Ok(macos_windows(&dir, crate::sys::frontmost_pid(), alive))
+                let ax = |pid| crate::sys::ax_windows(pid).unwrap_or_default();
+                Ok(macos_windows_ax(&dir, crate::sys::frontmost_pid(), is_ax_terminal, ax))
             })
             .await
             .map_err(io::Error::other)?,
@@ -260,10 +258,9 @@ impl Wm {
                 .into_iter()
                 .find(|w| w.focused)
                 .map(|w| w.address)),
-            Wm::MacOS => Ok(tokio::task::spawn_blocking(crate::sys::frontmost_pid)
+            Wm::MacOS => tokio::task::spawn_blocking(frontmost_address)
                 .await
-                .map_err(io::Error::other)?
-                .map(app_address)),
+                .map_err(io::Error::other),
             Wm::None => Ok(None),
         }
     }
@@ -274,8 +271,8 @@ impl Wm {
             Wm::X11 => crate::x11::focus(address).await,
             Wm::I3 => focus_i3(address).await,
             Wm::MacOS => {
-                let pid = parse_app_address(address).ok_or_else(|| io::Error::other("invalid window address"))?;
-                tokio::task::spawn_blocking(move || crate::sys::activate_app(pid))
+                let address = address.to_owned();
+                tokio::task::spawn_blocking(move || focus_macos(&address))
                     .await
                     .map_err(io::Error::other)?
             }
@@ -296,9 +293,82 @@ pub fn parse_app_address(address: &str) -> Option<i32> {
     digits.parse().ok().filter(|pid| *pid > 0)
 }
 
-/// A window per WezTerm GUI that has a socket in `dir` and a live process. Its tag
-/// `[sbw:GUI:*]` makes it the window of every pane whose title tag names that GUI.
+/// Executable-name prefixes of the terminals whose windows are listed and raised through
+/// Accessibility. The seam for another terminal: add its name here and have its pane
+/// parser put the stable `[sbw:..]` title marker in each pane's `WindowHint::Tag`.
+const AX_TERMINALS: &[&str] = &["wezterm-gui"];
+
+pub fn is_ax_terminal(pid: i32) -> bool {
+    crate::sys::stat(pid)
+        .is_ok_and(|stat| stat.is_some_and(|stat| AX_TERMINALS.iter().any(|name| stat.comm.starts_with(name))))
+}
+
+/// `ax:PID:MARKER`: the window of `pid` whose title ends with `MARKER`. A marker, not
+/// the whole title, because titles change as an agent works and markers do not.
+pub fn ax_address(pid: i32, marker: &str) -> String {
+    format!("ax:{pid}:{marker}")
+}
+
+pub fn parse_ax_address(address: &str) -> Option<(i32, &str)> {
+    let (digits, marker) = address.strip_prefix("ax:")?.split_once(':')?;
+    let pid = parse_app_address(&format!("pid:{digits}"))?;
+    (!marker.is_empty()).then_some((pid, marker))
+}
+
+/// The trailing `[sbw:GUI:WINDOW]` of a window title, if it has one.
+pub fn title_marker(title: &str) -> Option<&str> {
+    let title = title.trim_end();
+    let marker = &title[title.rfind("[sbw:")?..];
+    let (gui, window) = marker.strip_prefix("[sbw:")?.strip_suffix(']')?.split_once(':')?;
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|c| c.is_ascii_digit());
+    (digits(gui) && digits(window)).then_some(marker)
+}
+
+/// Marker of the window that has the keyboard: the focused one, else the main one.
+fn focused_marker(ax: &[crate::sys::AxWindow]) -> Option<&str> {
+    let window = ax.iter().find(|w| w.focused).or_else(|| ax.iter().find(|w| w.main))?;
+    title_marker(&window.title)
+}
+
+/// Address of the focused window of a front-most terminal; app level when it is unmarked.
+pub fn focused_address(pid: i32, ax: &[crate::sys::AxWindow]) -> String {
+    focused_marker(ax).map_or_else(|| app_address(pid), |marker| ax_address(pid, marker))
+}
+
+/// The front-most window: a terminal's focused window, else the front-most app.
+/// Only terminals are asked over Accessibility; other apps are left alone.
+fn frontmost_address() -> Option<String> {
+    let pid = crate::sys::frontmost_pid()?;
+    if !is_ax_terminal(pid) {
+        return Some(app_address(pid));
+    }
+    Some(focused_address(pid, &crate::sys::ax_windows(pid).unwrap_or_default()))
+}
+
+fn focus_macos(address: &str) -> io::Result<()> {
+    if let Some((pid, marker)) = parse_ax_address(address) {
+        crate::sys::activate_app(pid)?;
+        return crate::sys::ax_raise(pid, marker);
+    }
+    let pid = parse_app_address(address).ok_or_else(|| io::Error::other("invalid window address"))?;
+    crate::sys::activate_app(pid)
+}
+
+/// An app-level window per WezTerm GUI that has a socket in `dir` and a live process.
 pub fn macos_windows(dir: &std::path::Path, frontmost: Option<i32>, alive: impl Fn(i32) -> bool) -> Vec<Window> {
+    macos_windows_ax(dir, frontmost, alive, |_| Vec::new())
+}
+
+/// `macos_windows` plus a window for each marked Accessibility window of each GUI.
+/// The app-level window `[sbw:GUI:*]` stays as the fallback for panes whose window
+/// Accessibility does not list (another Space, no grant, no marker); `nav::resolve`
+/// prefers an exact window to it.
+pub fn macos_windows_ax(
+    dir: &std::path::Path,
+    frontmost: Option<i32>,
+    alive: impl Fn(i32) -> bool,
+    ax: impl Fn(i32) -> Vec<crate::sys::AxWindow>,
+) -> Vec<Window> {
     let mut pids: Vec<i32> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -307,18 +377,27 @@ pub fn macos_windows(dir: &std::path::Path, frontmost: Option<i32>, alive: impl 
         .filter(|pid| *pid > 0 && alive(*pid))
         .collect();
     pids.sort_unstable();
-    pids.into_iter()
-        .map(|pid| Window {
-            address: app_address(pid),
+    let mut out = Vec::new();
+    for pid in pids {
+        let ax = ax(pid);
+        let front = frontmost == Some(pid);
+        let focused = if front { focused_marker(&ax) } else { None };
+        let window = |address: String, title: &str, tag: &str, focused: bool| Window {
+            address,
             pid,
             class: "wezterm".into(),
-            title: String::new(),
-            tag: Some(format!("[sbw:{pid}:*]")),
+            title: title.into(),
+            tag: Some(tag.into()),
             workspace: 0,
             at: (0, 0),
-            focused: frontmost == Some(pid),
-        })
-        .collect()
+            focused,
+        };
+        for marker in ax.iter().filter_map(|w| title_marker(&w.title).map(|m| (m, &w.title))) {
+            out.push(window(ax_address(pid, marker.0), marker.1, marker.0, focused == Some(marker.0)));
+        }
+        out.push(window(app_address(pid), "", &format!("[sbw:{pid}:*]"), front && focused.is_none()));
+    }
+    out
 }
 
 static TILED: std::sync::LazyLock<std::sync::Mutex<Tiled>> =

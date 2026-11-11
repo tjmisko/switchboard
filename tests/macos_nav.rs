@@ -1,7 +1,8 @@
 use switchboard::{
     nav::{Confirmations, Pending, gui_windows, join, multi_window, raise_tty},
     terminal::{WindowHint, parse_wezterm_panes},
-    wm::{Wm, app_address, macos_windows, parse_app_address},
+    sys::AxWindow,
+    wm::{Wm, app_address, ax_address, focused_address, macos_windows, macos_windows_ax, parse_app_address, parse_ax_address, title_marker},
 };
 use serde_json::json;
 use std::{path::PathBuf, time::{Duration, Instant}};
@@ -224,4 +225,147 @@ fn should_not_join_a_pane_when_a_window_claims_a_gui_it_does_not_own() {
     windows[0].tag = Some("[sbw:200:*]".into());
     let panes = pinned(200, json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]));
     assert!(join(&panes, &windows).is_empty());
+}
+
+fn ax(title: &str, focused: bool, main: bool) -> AxWindow {
+    AxWindow { title: title.into(), minimized: false, focused, main }
+}
+
+/// GUI 100 with two marked windows (0 and 1) and one unmarked, front-most unless said otherwise.
+fn ax_windows(frontmost: Option<i32>, listed: Vec<AxWindow>) -> Vec<switchboard::wm::Window> {
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = socket_dir(&format!("ax{}", COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)), &["gui-sock-100"]);
+    let windows = macos_windows_ax(&dir, frontmost, |_| true, move |_| listed.clone());
+    std::fs::remove_dir_all(dir).unwrap();
+    windows
+}
+
+fn two_marked() -> Vec<AxWindow> {
+    vec![ax("working [sbp:0] [sbw:100:0]", false, true), ax("sleep [sbw:100:1]", true, false), ax("scratch", false, false)]
+}
+
+#[test]
+fn should_read_the_trailing_marker_when_a_title_carries_one() {
+    assert_eq!(title_marker("◑ Switchboard macOS support [sbp:0] [sbw:67353:0]"), Some("[sbw:67353:0]"));
+    assert_eq!(title_marker("[sbw:1:22]  "), Some("[sbw:1:22]"));
+    for bad in ["", "bash", "x [sbw:1:2] y", "[sbw:*:2]", "[sbw:1:]", "[sbw::2]", "[sbw:1:2", "[sbw:a:2]", "[sbw:1:2:3]"] {
+        assert_eq!(title_marker(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn should_round_trip_an_ax_address_when_it_is_formatted_and_parsed() {
+    for pid in [1, 67353, i32::MAX] {
+        let address = ax_address(pid, "[sbw:67353:5]");
+        assert_eq!(parse_ax_address(&address), Some((pid, "[sbw:67353:5]")));
+    }
+    for bad in ["", "ax:", "ax:5", "ax:5:", "ax:0:[x]", "ax:-1:[x]", "ax:a:[x]", "pid:5", "ax::[x]", "AX:5:[x]"] {
+        assert_eq!(parse_ax_address(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn should_list_a_window_per_marked_ax_window_when_accessibility_answers() {
+    let windows = ax_windows(Some(100), two_marked());
+    let addresses: Vec<&str> = windows.iter().map(|w| w.address.as_str()).collect();
+    assert_eq!(addresses, ["ax:100:[sbw:100:0]", "ax:100:[sbw:100:1]", "pid:100"]);
+    assert_eq!(windows[1].title, "sleep [sbw:100:1]");
+    assert_eq!(windows[1].tag.as_deref(), Some("[sbw:100:1]"));
+    assert_eq!(windows.iter().map(|w| w.focused).collect::<Vec<_>>(), [false, true, false]);
+}
+
+#[test]
+fn should_focus_the_main_window_when_no_ax_window_is_focused() {
+    let windows = ax_windows(Some(100), vec![ax("a [sbw:100:0]", false, true), ax("b [sbw:100:1]", false, false)]);
+    assert_eq!(windows.iter().map(|w| w.focused).collect::<Vec<_>>(), [true, false, false]);
+}
+
+#[test]
+fn should_focus_no_ax_window_when_the_gui_is_not_frontmost() {
+    assert!(ax_windows(Some(7), two_marked()).iter().all(|w| !w.focused));
+}
+
+#[test]
+fn should_focus_the_app_window_when_the_focused_ax_window_has_no_marker() {
+    let windows = ax_windows(Some(100), vec![ax("a [sbw:100:0]", false, false), ax("scratch", true, false)]);
+    assert_eq!(windows.iter().map(|w| w.focused).collect::<Vec<_>>(), [false, true]);
+}
+
+#[test]
+fn should_name_the_focused_window_when_the_front_app_has_a_marked_focused_window() {
+    assert_eq!(focused_address(100, &two_marked()), "ax:100:[sbw:100:1]");
+    assert_eq!(focused_address(100, &[ax("scratch", true, false)]), "pid:100");
+    assert_eq!(focused_address(100, &[]), "pid:100");
+}
+
+#[test]
+fn should_join_each_pane_to_its_own_window_when_one_gui_has_two_marked_windows() {
+    let windows = ax_windows(Some(100), two_marked());
+    let panes = parse_wezterm_panes(
+        &json!([
+            {"tty_name":"/dev/tty", "pane_id":1, "window_id":0},
+            {"tty_name":"/dev/null", "pane_id":2, "window_id":1}
+        ]),
+        Some(100),
+        None,
+        Some(2),
+    );
+    let routes = join(&panes, &windows);
+    let address = |tty: i32| routes[&tty].window.address.as_str();
+    assert_eq!(address(panes[0].tty), "ax:100:[sbw:100:0]");
+    assert_eq!(address(panes[1].tty), "ax:100:[sbw:100:1]");
+    assert!(!routes[&panes[0].tty].focused());
+    assert!(routes[&panes[1].tty].focused());
+}
+
+#[test]
+fn should_join_a_pane_to_the_app_window_when_accessibility_does_not_list_its_window() {
+    let windows = ax_windows(Some(100), two_marked());
+    let panes = pinned(100, json!([{"tty_name":"/dev/tty", "pane_id":9, "window_id":7}]));
+    let routes = join(&panes, &windows);
+    assert_eq!(routes[&panes[0].tty].window.address, "pid:100");
+}
+
+#[test]
+fn should_fall_back_to_app_windows_when_accessibility_lists_nothing_or_no_markers() {
+    let panes = pinned(100, json!([{"tty_name":"/dev/tty", "pane_id":1, "window_id":0}]));
+    for listed in [vec![], vec![ax("bash", true, true)]] {
+        let windows = ax_windows(Some(100), listed);
+        assert_eq!(windows.len(), 1);
+        let routes = join(&panes, &windows);
+        assert_eq!(routes[&panes[0].tty].window.address, "pid:100");
+        assert!(windows[0].focused);
+    }
+}
+
+#[test]
+fn should_not_need_a_window_raise_when_the_route_names_an_ax_window() {
+    let windows = ax_windows(None, two_marked());
+    let panes = pinned(100, json!([
+        {"tty_name":"/dev/tty", "pane_id":1, "window_id":0},
+        {"tty_name":"/dev/null", "pane_id":2, "window_id":1}
+    ]));
+    let routes = join(&panes, &windows);
+    assert_eq!(gui_windows(&routes, 100), 2);
+    assert!(routes.values().all(|route| !multi_window(Wm::MacOS, &routes, route)));
+}
+
+#[test]
+fn should_confirm_only_the_target_window_when_two_windows_share_a_gui() {
+    let start = Instant::now();
+    let (a, b) = (ax_address(100, "[sbw:100:0]"), ax_address(100, "[sbw:100:1]"));
+    let mut c = Confirmations::default();
+    c.begin(Pending::new(b.clone(), 42, 900, start), Some(&a), start);
+    assert!(!c.confirm(&a, start));
+    assert!(!c.confirm(&app_address(100), start));
+    assert!(c.confirm(&b, start + Duration::from_millis(80)));
+    assert_eq!(c.samples[0]["verified_us"], 80_000);
+}
+
+#[test]
+fn should_fail_to_focus_when_an_ax_address_is_malformed() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for bad in ["ax:", "ax:5:", "ax:x:[sbw:1:1]"] {
+        assert!(rt.block_on(Wm::MacOS.focus(bad)).is_err(), "{bad}");
+    }
 }

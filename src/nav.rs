@@ -71,9 +71,10 @@ pub fn gui_windows(routes: &HashMap<i32, Route>, gui: i64) -> usize {
         .len()
 }
 
-/// Native app activation cannot tell a GUI's several mux windows apart.
+/// Native app activation cannot tell a GUI's several mux windows apart; an
+/// Accessibility window address names the window, so only app-level routes need this.
 pub fn multi_window(wm: Wm, routes: &HashMap<i32, Route>, route: &Route) -> bool {
-    if !wm.app_granular() {
+    if !wm.app_granular() || route.window.address.starts_with("ax:") {
         return false;
     }
     let Some((Some(gui), _, _)) = route.wezterm_ids() else {
@@ -94,12 +95,16 @@ pub fn raise_tty(route: &Route, raise: bool) -> Option<i32> {
         .map(|p| p.tty)
 }
 
+fn is_app_wildcard(window: &Window) -> bool {
+    window.tag.as_deref() == Some(format!("[sbw:{}:*]", window.pid).as_str())
+}
+
 fn hint_matches(hint: &WindowHint, window: &Window) -> bool {
     match hint {
         WindowHint::Tag(tag) => {
             // An app-granular window stands for every mux window of its GUI: `[sbw:GUI:*]`
             // Only the daemon's own window may carry it; a client-set tag must not.
-            if window.tag.as_deref() == Some(format!("[sbw:{}:*]", window.pid).as_str()) {
+            if is_app_wildcard(window) {
                 return tag.starts_with(&format!("[sbw:{}:", window.pid));
             }
             let tag = tag.replacen("[sbw:*:", &format!("[sbw:{}:", window.pid), 1);
@@ -118,8 +123,12 @@ fn resolve(
     seen: &mut Vec<i32>,
 ) -> Option<Route> {
     let WindowHint::HostTty(host) = &pane.window else {
-        let mut matches = windows.iter().filter(|w| hint_matches(&pane.window, w));
-        let (Some(window), None) = (matches.next(), matches.next()) else {
+        let mut matches: Vec<&Window> = windows.iter().filter(|w| hint_matches(&pane.window, w)).collect();
+        // The app-level window also matches; an exact window beats it.
+        if matches.len() > 1 {
+            matches.retain(|w| !is_app_wildcard(w));
+        }
+        let [window] = matches[..] else {
             return None;
         };
         return Some(Route {
