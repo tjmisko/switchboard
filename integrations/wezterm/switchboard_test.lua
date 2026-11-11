@@ -1,6 +1,7 @@
 local callbacks = {}
 local ran = {}
 local logs = {}
+local warnings = {}
 local fail_run = false
 
 package.preload['wezterm'] = function()
@@ -13,13 +14,13 @@ package.preload['wezterm'] = function()
       return true, '', ''
     end,
     log_error = function(message) table.insert(logs, message) end,
+    log_warn = function(message) table.insert(warnings, message) end,
   }
 end
 
 local switchboard = dofile(arg[1] or 'switchboard.lua')
 
 local raised = {}
-local domain = 'local'
 local focus_fails = false
 local function window(id, focused)
   return {
@@ -34,7 +35,6 @@ end
 local function pane(id)
   return {
     pane_id = function() return id end,
-    get_domain_name = function() return domain end,
   }
 end
 
@@ -104,10 +104,6 @@ callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 'wr
 callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 's3cret')
 callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 'bm9uY2U=')
 assert(#raised == 1, 'a request without the token is ignored')
-domain = 'SSH:box'
-callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 's3cret:2')
-assert(#raised == 1, 'a request from a non-local pane is ignored')
-domain = 'local'
 focus_fails = true
 local logged = #logs
 callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 's3cret:3')
@@ -117,5 +113,5 @@ callbacks['user-var-changed'](nil, nil, 'SWITCHBOARD_FOCUS', 's3cret:4')
 assert(#raised == 1, 'a focus request without a window is ignored')
 os.remove(token_file)
 callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 's3cret:5')
-assert(#raised == 1, 'a missing token file raises nothing')
+assert(#raised == 1 and #warnings == 1, 'a missing token file raises nothing and warns')
 print('ok')

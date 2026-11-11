@@ -34,22 +34,19 @@ local function default_token_file()
   return dir .. '/focus-token'
 end
 
--- Raise the window of a local pane when the value carries the daemon's secret, which
+-- Raise the window of a pane when the value carries the daemon's secret, which
 -- only a process that can read the 0600 token file knows. `window:focus()` needs
 -- WezTerm 20230712 or later, so a failure is logged and ignored.
 function M.raise(window, pane, value, token_file)
   local file = io.open(token_file, 'r')
   if not file then
+    wezterm.log_warn('switchboard cannot read ' .. tostring(token_file) .. '; window raising is off')
     return false
   end
   local token = file:read('*l')
   file:close()
   value = tostring(value or '')
   if not token or token == '' or value:sub(1, #token + 1) ~= token .. ':' then
-    return false
-  end
-  local ok, domain = pcall(function() return pane:get_domain_name() end)
-  if not ok or domain ~= 'local' then
     return false
   end
   local focused = pcall(function() window:focus() end)
