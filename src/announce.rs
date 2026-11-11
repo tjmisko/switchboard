@@ -44,9 +44,28 @@ pub fn user_var(value: &str) -> Option<Vec<u8>> {
     Some(format!("\x1b]1337;SetUserVar=SWITCHBOARD_SESSION={}\x07", base64(value.as_bytes())).into_bytes())
 }
 
-/// Asks the WezTerm Lua integration to raise the window holding this pane.
-pub fn focus_var(nonce: &str) -> Vec<u8> {
-    format!("\x1b]1337;SetUserVar=SWITCHBOARD_FOCUS={}\x07", base64(nonce.as_bytes())).into_bytes()
+/// Secret the WezTerm Lua integration reads from `runtime_dir/focus-token` (mode 0600), so
+/// only a process that can read it, not any program printing to a pane, can request a raise.
+pub fn focus_token() -> std::io::Result<&'static str> {
+    use std::{io::Read, sync::OnceLock};
+    static TOKEN: OnceLock<String> = OnceLock::new();
+    if let Some(token) = TOKEN.get() {
+        return Ok(token);
+    }
+    let mut bytes = [0u8; 16];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let path = crate::config::runtime_dir().join("focus-token");
+    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path)?;
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    file.write_all(token.as_bytes())?;
+    Ok(TOKEN.get_or_init(|| token))
+}
+
+/// Asks the WezTerm Lua integration to raise the window holding this pane. The nonce makes
+/// each request a changed value.
+pub fn focus_var(token: &str, nonce: &str) -> Vec<u8> {
+    format!("\x1b]1337;SetUserVar=SWITCHBOARD_FOCUS={}\x07", base64(format!("{token}:{nonce}").as_bytes())).into_bytes()
 }
 
 pub use crate::sys::tty_path;

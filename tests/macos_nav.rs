@@ -1,6 +1,6 @@
 use switchboard::{
-    nav::{Confirmations, Pending, gui_windows, join},
-    terminal::{WindowHint, parse_wezterm_panes, pin_to_app},
+    nav::{Confirmations, Pending, gui_windows, join, multi_window, raise_tty},
+    terminal::{WindowHint, parse_wezterm_panes},
     wm::{Wm, app_address, macos_windows, parse_app_address},
 };
 use serde_json::json;
@@ -43,9 +43,7 @@ fn should_focus_no_window_when_the_frontmost_app_is_not_wezterm() {
 }
 
 fn pinned(gui: i32, panes: serde_json::Value) -> Vec<switchboard::terminal::Pane> {
-    let mut panes = parse_wezterm_panes(&panes, Some(i64::from(gui)), None, None);
-    pin_to_app(&mut panes, gui);
-    panes
+    parse_wezterm_panes(&panes, Some(i64::from(gui)), None, None)
 }
 
 #[test]
@@ -53,7 +51,7 @@ fn should_join_a_pane_to_its_own_gui_window_when_the_wm_is_app_granular() {
     let dir = socket_dir("join", &["gui-sock-100", "gui-sock-200"]);
     let windows = macos_windows(&dir, Some(100), |_| true);
     let panes = pinned(200, json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]));
-    assert_eq!(panes[0].window, WindowHint::Pid(200));
+    assert_eq!(panes[0].window, WindowHint::Tag("[sbw:200:0]".into()));
     let routes = join(&panes, &windows);
     assert_eq!(routes.len(), 1);
     let route = routes.values().next().unwrap();
@@ -75,8 +73,7 @@ fn should_join_nothing_when_the_pane_gui_has_no_window() {
 fn should_report_a_focused_route_when_the_gui_is_frontmost_and_the_pane_active() {
     let dir = socket_dir("focused", &["gui-sock-100"]);
     let windows = macos_windows(&dir, Some(100), |_| true);
-    let mut panes = parse_wezterm_panes(&json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]), Some(100), None, Some(3));
-    pin_to_app(&mut panes, 100);
+    let panes = parse_wezterm_panes(&json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]), Some(100), None, Some(3));
     assert!(join(&panes, &windows).values().next().unwrap().focused());
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -161,4 +158,60 @@ fn should_report_a_positive_frontmost_pid_when_a_gui_session_exists() {
 #[test]
 fn should_fail_to_activate_when_the_pid_is_not_an_application() {
     assert!(switchboard::sys::activate_app(i32::MAX).is_err());
+}
+
+fn two_window_routes(name: &str) -> std::collections::HashMap<i32, switchboard::nav::Route> {
+    let dir = socket_dir(name, &["gui-sock-100"]);
+    let windows = macos_windows(&dir, None, |_| true);
+    std::fs::remove_dir_all(dir).unwrap();
+    join(&pinned(100, json!([
+        {"tty_name":"/dev/tty", "pane_id":1, "window_id":0},
+        {"tty_name":"/dev/null", "pane_id":2, "window_id":1}
+    ])), &windows)
+}
+
+#[test]
+fn should_need_a_window_raise_when_an_app_granular_gui_has_several_windows() {
+    let routes = two_window_routes("multi");
+    let route = routes.values().next().unwrap();
+    assert!(multi_window(Wm::MacOS, &routes, route));
+}
+
+#[test]
+fn should_not_need_a_window_raise_when_the_wm_is_not_app_granular() {
+    let routes = two_window_routes("linux");
+    let route = routes.values().next().unwrap();
+    assert!(!multi_window(Wm::Hyprland, &routes, route));
+    assert!(!multi_window(Wm::None, &routes, route));
+}
+
+#[test]
+fn should_not_need_a_window_raise_when_the_gui_has_one_window() {
+    let dir = socket_dir("single", &["gui-sock-100"]);
+    let windows = macos_windows(&dir, None, |_| true);
+    std::fs::remove_dir_all(dir).unwrap();
+    let routes = join(&pinned(100, json!([
+        {"tty_name":"/dev/tty", "pane_id":1, "window_id":0},
+        {"tty_name":"/dev/null", "pane_id":2, "window_id":0}
+    ])), &windows);
+    assert_eq!(gui_windows(&routes, 100), 1);
+    assert!(!multi_window(Wm::MacOS, &routes, routes.values().next().unwrap()));
+}
+
+#[test]
+fn should_write_the_raise_request_to_the_wezterm_pane_tty_only_when_it_is_needed() {
+    let routes = two_window_routes("tty");
+    let route = routes.values().next().unwrap();
+    assert_eq!(raise_tty(route, false), None);
+    assert_eq!(raise_tty(route, true), Some(route.pane().tty));
+}
+
+#[test]
+fn should_carry_the_token_and_nonce_when_building_the_raise_request() {
+    let bytes = String::from_utf8(switchboard::announce::focus_var("s3cret", "42")).unwrap();
+    assert!(bytes.starts_with("\x1b]1337;SetUserVar=SWITCHBOARD_FOCUS="));
+    assert!(bytes.ends_with('\x07'));
+    assert!(!bytes.contains("s3cret"));
+    let value = &bytes["\x1b]1337;SetUserVar=SWITCHBOARD_FOCUS=".len()..bytes.len() - 1];
+    assert_eq!(value, "czNjcmV0OjQy");
 }

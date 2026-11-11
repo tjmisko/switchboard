@@ -19,17 +19,22 @@ end
 local switchboard = dofile(arg[1] or 'switchboard.lua')
 
 local raised = {}
+local domain = 'local'
+local focus_fails = false
 local function window(id, focused)
   return {
     window_id = function() return id end,
     is_focused = function() return focused end,
-    focus = function() table.insert(raised, 'window ' .. id) end,
+    focus = function()
+      if focus_fails then error('old wezterm') end
+      table.insert(raised, 'window ' .. id)
+    end,
   }
 end
 local function pane(id)
   return {
     pane_id = function() return id end,
-    activate = function() table.insert(raised, 'pane ' .. id) end,
+    get_domain_name = function() return domain end,
   }
 end
 
@@ -42,7 +47,11 @@ assert(switchboard.format_window_title('project [sbp:3] [sbw:4321:9]', tab) == '
 assert(switchboard.format_window_title('', tab) == '[sbp:3] [sbw:4321:9]')
 assert(switchboard.format_window_title(nil, nil) == '')
 
-switchboard.setup { bin = '/bin/switchboard' }
+local token_file = os.tmpname()
+local f = io.open(token_file, 'w')
+f:write('s3cret\n')
+f:close()
+switchboard.setup { bin = '/bin/switchboard', focus_token_file = token_file }
 switchboard.setup { bin = '/other' }
 assert(callbacks['update-status'] and callbacks['window-focus-changed'])
 
@@ -88,9 +97,25 @@ callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_SESSION', '
 assert(#logs == 2 and #ran == before + 2)
 fail_run = false
 
-callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 'bm9uY2U=')
-assert(#raised == 2 and raised[1] == 'window 9' and raised[2] == 'pane 3', 'focus request raises the window and pane')
+callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 's3cret:1')
+assert(#raised == 1 and raised[1] == 'window 9', 'a request with the token raises the window')
 assert(#ran == before + 2, 'a focus request runs no child process')
-callbacks['user-var-changed'](nil, nil, 'SWITCHBOARD_FOCUS', 'x')
-assert(#raised == 2, 'a focus request without a window is ignored')
+callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 'wrong:1')
+callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 's3cret')
+callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 'bm9uY2U=')
+assert(#raised == 1, 'a request without the token is ignored')
+domain = 'SSH:box'
+callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 's3cret:2')
+assert(#raised == 1, 'a request from a non-local pane is ignored')
+domain = 'local'
+focus_fails = true
+local logged = #logs
+callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 's3cret:3')
+assert(#raised == 1 and #logs == logged + 1, 'a failing window:focus is logged, not raised')
+focus_fails = false
+callbacks['user-var-changed'](nil, nil, 'SWITCHBOARD_FOCUS', 's3cret:4')
+assert(#raised == 1, 'a focus request without a window is ignored')
+os.remove(token_file)
+callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 's3cret:5')
+assert(#raised == 1, 'a missing token file raises nothing')
 print('ok')

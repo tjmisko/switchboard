@@ -25,6 +25,40 @@ function M.format_window_title(base_title, tab)
   return title .. ' ' .. marker
 end
 
+local function default_token_file()
+  local dir = os.getenv('SWITCHBOARD_RUNTIME_DIR')
+  if not dir or dir == '' then
+    local xdg = os.getenv('XDG_RUNTIME_DIR')
+    dir = (xdg and xdg ~= '') and (xdg .. '/switchboard') or ((os.getenv('HOME') or '') .. '/Library/Caches/switchboard')
+  end
+  return dir .. '/focus-token'
+end
+
+-- Raise the window of a local pane when the value carries the daemon's secret, which
+-- only a process that can read the 0600 token file knows. `window:focus()` needs
+-- WezTerm 20230712 or later, so a failure is logged and ignored.
+function M.raise(window, pane, value, token_file)
+  local file = io.open(token_file, 'r')
+  if not file then
+    return false
+  end
+  local token = file:read('*l')
+  file:close()
+  value = tostring(value or '')
+  if not token or token == '' or value:sub(1, #token + 1) ~= token .. ':' then
+    return false
+  end
+  local ok, domain = pcall(function() return pane:get_domain_name() end)
+  if not ok or domain ~= 'local' then
+    return false
+  end
+  local focused = pcall(function() window:focus() end)
+  if not focused then
+    wezterm.log_error('switchboard window:focus failed')
+  end
+  return focused
+end
+
 function M.setup(opts)
   if installed then
     return
@@ -32,6 +66,7 @@ function M.setup(opts)
   opts = opts or {}
   local bin = opts.bin or 'switchboard'
   assert(type(bin) == 'string' and bin ~= '', 'bin must be a non-empty string')
+  local token_file = opts.focus_token_file or default_token_file()
   installed = true
 
   local last = {}
@@ -69,8 +104,7 @@ function M.setup(opts)
       return
     end
     if name == 'SWITCHBOARD_FOCUS' then
-      window:focus()
-      pane:activate()
+      M.raise(window, pane, value, token_file)
       return
     end
     if name ~= 'SWITCHBOARD_SESSION' then

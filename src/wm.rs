@@ -15,29 +15,52 @@ pub async fn watch_layout(
     match Wm::detect() {
         Wm::I3 => watch_i3(changed).await,
         Wm::X11 => crate::x11::watch_layout(changed, active).await,
-        Wm::MacOS => watch_frontmost(active).await,
+        Wm::MacOS => watch_frontmost(changed, active).await,
         Wm::Hyprland | Wm::None => watch_hyprland(changed, active).await,
     }
 }
 
+/// How long after a dispatch the front-most app is sampled at the fast rate.
+const HOT_FOR: std::time::Duration = std::time::Duration::from_secs(1);
+
+static HOT_UNTIL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Sample the front-most app quickly for a moment: a focus change is about to land.
+pub fn expect_focus_change() {
+    *HOT_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now() + HOT_FOR);
+}
+
+fn hot() -> bool {
+    HOT_UNTIL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|until| std::time::Instant::now() < until)
+}
+
 /// macOS has no focus event stream a daemon without a run loop can hear, so the
-/// front-most application is sampled; one window-list read costs under a millisecond.
-async fn watch_frontmost(active: tokio::sync::watch::Sender<Option<String>>) {
-    let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+/// front-most application is sampled: every 100 ms while a focus change is expected,
+/// every 500 ms otherwise. One window-list read costs under a millisecond.
+async fn watch_frontmost(
+    changed: std::sync::Arc<tokio::sync::Notify>,
+    active: tokio::sync::watch::Sender<Option<String>>,
+) {
     loop {
-        tick.tick().await;
+        let wait = if hot() { 100 } else { 500 };
+        tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
         let Ok(pid) = tokio::task::spawn_blocking(crate::sys::frontmost_pid).await else {
             continue;
         };
         let address = pid.map(app_address);
-        active.send_if_modified(|old| {
+        let modified = active.send_if_modified(|old| {
             if *old == address {
                 return false;
             }
             *old = address;
             true
         });
+        if modified {
+            changed.notify_one();
+        }
     }
 }
 
@@ -208,7 +231,9 @@ impl Wm {
             Wm::I3 => Ok(parse_i3_windows(&i3_tree().await?)),
             Wm::MacOS => tokio::task::spawn_blocking(|| {
                 let dir = crate::terminal::wezterm_socket_dir().ok_or_else(|| io::Error::other("no wezterm socket dir"))?;
-                let alive = |pid| crate::sys::stat(pid).is_ok_and(|stat| stat.is_some());
+                let alive = |pid| {
+                    crate::sys::stat(pid).is_ok_and(|stat| stat.is_some_and(|stat| stat.comm.starts_with("wezterm-gui")))
+                };
                 Ok(macos_windows(&dir, crate::sys::frontmost_pid(), alive))
             })
             .await
@@ -266,7 +291,8 @@ pub fn parse_app_address(address: &str) -> Option<i32> {
     digits.parse().ok().filter(|pid| *pid > 0)
 }
 
-/// A window per WezTerm GUI that has a socket in `dir` and a live process.
+/// A window per WezTerm GUI that has a socket in `dir` and a live process. Its tag
+/// `[sbw:GUI:*]` makes it the window of every pane whose title tag names that GUI.
 pub fn macos_windows(dir: &std::path::Path, frontmost: Option<i32>, alive: impl Fn(i32) -> bool) -> Vec<Window> {
     let mut pids: Vec<i32> = std::fs::read_dir(dir)
         .into_iter()
@@ -282,7 +308,7 @@ pub fn macos_windows(dir: &std::path::Path, frontmost: Option<i32>, alive: impl 
             pid,
             class: "wezterm".into(),
             title: String::new(),
-            tag: None,
+            tag: Some(format!("[sbw:{pid}:*]")),
             workspace: 0,
             at: (0, 0),
             focused: frontmost == Some(pid),
