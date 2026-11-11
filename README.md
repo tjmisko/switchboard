@@ -41,13 +41,14 @@ WezTerm only; no window manager is needed. The runtime directory defaults to
 `~/Library/Caches/switchboard` unless `SWITCHBOARD_RUNTIME_DIR` or
 `XDG_RUNTIME_DIR` is set.
 
-Install with `cargo install --path .` and run under launchd. Edit the absolute
-paths in the plist first. The plist sets `PATH` so the daemon finds Homebrew's
-`wezterm`, and loads only in the Aqua session, which raising needs:
+Install with `cargo install --path .`, then run the daemon and the hotkeys
+under launchd. `scripts/install-launchd.sh` writes both LaunchAgents from
+`examples/` with the installed binary's path and loads them; `--uninstall`
+removes them. The daemon's plist sets `PATH` so it finds Homebrew's `wezterm`,
+and both load only in the Aqua session, which raising and hotkeys need:
 
 ```sh
-cp examples/switchboard.plist ~/Library/LaunchAgents/com.switchboard.daemon.plist
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.switchboard.daemon.plist
+scripts/install-launchd.sh
 ```
 
 Install hooks with
@@ -85,13 +86,8 @@ the default follows `SWITCHBOARD_RUNTIME_DIR`, then `XDG_RUNTIME_DIR/switchboard
 
 macOS has no compositor to bind keys, so `switchboard keys` registers them itself
 and sends each press to the daemon, as `switchboard next` would. It needs no
-Accessibility or Input Monitoring permission. Run it under launchd beside the
-daemon:
-
-```sh
-cp examples/switchboard-keys.plist ~/Library/LaunchAgents/com.switchboard.keys.plist
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.switchboard.keys.plist
-```
+Accessibility or Input Monitoring permission. `scripts/install-launchd.sh`
+runs it as `com.switchboard.keys` beside the daemon.
 
 Bindings come from `$SWITCHBOARD_KEYS`, else `$XDG_CONFIG_HOME/switchboard/keys`, else
 `~/.config/switchboard/keys`. One per line, `MODS+KEY COMMAND...`; `#` starts a
