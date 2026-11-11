@@ -40,6 +40,9 @@ fn config_home() -> PathBuf {
         })
 }
 
+/// What a missing mode file means: the macOS menu bar is too narrow for chips.
+const DEFAULT_MODE: &str = if cfg!(target_os = "macos") { "circles" } else { "chips" };
+
 pub fn mode() -> io::Result<String> {
     let path = config::state_dir().join("display-mode");
     let old = std::env::var_os("XDG_STATE_HOME")
@@ -51,7 +54,7 @@ pub fn mode() -> io::Result<String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            std::fs::read_to_string(old).unwrap_or_else(|_| "chips".into())
+            std::fs::read_to_string(old).unwrap_or_else(|_| DEFAULT_MODE.into())
         }
         Err(error) => return Err(error),
     };
