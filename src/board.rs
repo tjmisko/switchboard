@@ -157,10 +157,15 @@ pub fn layout(widths: &[f64], gap: f64) -> (Vec<Segment>, f64) {
 }
 
 /// The segment under `x`; the gaps between segments belong to none.
+/// The segment under `x`; a click in a gap goes to the nearer neighbour, so
+/// only clicks outside the row miss.
 pub fn hit(segments: &[Segment], x: f64) -> Option<usize> {
-    segments
-        .iter()
-        .position(|s| x >= s.x && x < s.x + s.width)
+    let last = segments.last()?;
+    if !(x >= segments[0].x && x < last.x + last.width) {
+        return None;
+    }
+    let distance = |s: &Segment| (s.x - x).max(x - (s.x + s.width)).max(0.);
+    (0..segments.len()).min_by(|&a, &b| distance(&segments[a]).total_cmp(&distance(&segments[b])))
 }
 
 /// Premultiplied RGBA, row 0 at the top.
@@ -607,9 +612,18 @@ mod tests {
     }
 
     #[test]
-    fn should_find_no_segment_when_x_is_in_a_gap_or_outside() {
+    fn should_pick_the_nearer_segment_when_x_is_in_a_gap() {
         let (segments, _) = layout(&[10., 20., 10.], 4.);
-        for x in [10., 12., 13.9, 34., 48., 100., -0.1, f64::NAN] {
+        assert_eq!(hit(&segments, 11.), Some(0));
+        assert_eq!(hit(&segments, 13.), Some(1));
+        assert_eq!(hit(&segments, 35.), Some(1));
+        assert_eq!(hit(&segments, 37.5), Some(2));
+    }
+
+    #[test]
+    fn should_find_no_segment_when_x_is_outside_the_row() {
+        let (segments, _) = layout(&[10., 20., 10.], 4.);
+        for x in [48., 100., -0.1, f64::NAN] {
             assert_eq!(hit(&segments, x), None, "{x}");
         }
         assert_eq!(hit(&[], 1.), None);

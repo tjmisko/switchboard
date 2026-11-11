@@ -561,6 +561,13 @@ struct Size {
     height: f64,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect {
+    origin: Point,
+    size: Size,
+}
+
 #[link(name = "CoreText", kind = "framework")]
 unsafe extern "C" {
     fn CTFontCreateUIFontForLanguage(kind: u32, size: f64, language: CfRef) -> CfRef;
@@ -874,11 +881,13 @@ extern "C" fn status_clicked(_this: Id, _selector: Id, button: Id) {
             }
             let kind = send!(usize; event, "type");
             let flags = send!(usize; event, "modifierFlags");
-            let at = send!(Point; event, "locationInWindow");
-            let local = send!(Point; button, "convertPoint:fromView:", at => Point, std::ptr::null_mut() => Id);
+            // The event delivered to a status item action carries no usable
+            // location, so read the pointer and the item's window directly.
+            let pointer = send!(Point; class(c"NSEvent"), "mouseLocation");
+            let window = send!(Rect; send!(Id; button, "window"), "frame");
             (
                 matches!(kind, RIGHT_MOUSE_DOWN | RIGHT_MOUSE_UP) || flags & CONTROL_KEY != 0,
-                local.x - BUTTON_PAD,
+                pointer.x - window.origin.x - BUTTON_PAD,
             )
         };
         let target = with_ui(|ui| {
