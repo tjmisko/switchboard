@@ -13,7 +13,7 @@ if [ "${1:-}" = wezterm ]; then
   echo "then return switchboard.format_window_title(tab.active_pane.title, tab) from format-window-title"
   exit 0
 fi
-bin=$repo/target/release/switchboard-hook
+bin=${SWITCHBOARD_HOOK_BIN:-$repo/target/release/switchboard-hook}
 [ -x "$bin" ] || { echo "missing $bin; run cargo build --release" >&2; exit 1; }
 
 provider=${1:-}

@@ -41,14 +41,18 @@ WezTerm only; no window manager is needed. The runtime directory defaults to
 `~/Library/Caches/switchboard` unless `SWITCHBOARD_RUNTIME_DIR` or
 `XDG_RUNTIME_DIR` is set.
 
-Run under launchd. Edit the absolute paths in the plist first:
+Install with `cargo install --path .` and run under launchd. Edit the absolute
+paths in the plist first. The plist sets `PATH` so the daemon finds Homebrew's
+`wezterm`, and loads only in the Aqua session, which raising needs:
 
 ```sh
 cp examples/switchboard.plist ~/Library/LaunchAgents/com.switchboard.daemon.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.switchboard.daemon.plist
 ```
 
-Install hooks with `scripts/install-hooks.sh claude`. For WezTerm, run
+Install hooks with
+`SWITCHBOARD_HOOK_BIN=~/.cargo/bin/switchboard-hook scripts/install-hooks.sh claude`;
+without the variable the hooks point at `target/release`. For WezTerm, run
 `scripts/install-hooks.sh wezterm` and add the Lua it prints to `wezterm.lua`.
 Open `http://127.0.0.1:8788` for the dashboard. `switchboard watch` is the terminal
 UI.
