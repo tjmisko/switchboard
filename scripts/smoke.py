@@ -137,8 +137,9 @@ with tempfile.TemporaryDirectory(prefix="switchboard-smoke-") as tmp:
     finally:
         if child is not None:
             os.kill(child, signal.SIGTERM)
-            os.close(fd)
-            fd = None
+            if fd is not None:
+                os.close(fd)
+                fd = None
             os.waitpid(child, 0)
         if fd is not None:
             os.close(fd)
