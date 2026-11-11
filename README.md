@@ -109,7 +109,11 @@ least one is required. Keys are `a`-`z`, `0`-`9`, `left right up down`,
 ``- = [ ] ; ' , . / \ ` `` on an ANSI layout. Names ignore case. A bad line or a
 repeated combination stops startup with an error naming the line. A combination
 another app already owns is logged and skipped; `switchboard keys` exits nonzero only
-when none register.
+when none register. A command goes straight to the daemon's command socket, so
+only daemon commands work (`next`, `prev`, `attention`, `focus`, `mode`);
+CLI-only ones such as `bar` fail at press time and are logged. If the daemon
+runs with `SWITCHBOARD_RUNTIME_DIR`, set the same value in the keys plist. Presses
+made while the daemon is busy are dropped rather than replayed later.
 
 The defaults avoid `cmd`, which is what a compositor's `SUPER` maps to: Cmd+A
 is Select All and browsers use Cmd+Alt+Arrow to switch tabs. Hotkeys do not

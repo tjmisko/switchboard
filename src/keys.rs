@@ -125,21 +125,26 @@ pub fn load() -> io::Result<Vec<Binding>> {
 /// thread, which must be the process's main thread.
 pub fn run() -> io::Result<()> {
     let bindings = load()?;
-    let (presses, worker) = mpsc::channel::<String>();
-    std::thread::spawn(move || dispatch(worker));
+    let socket = config::commands_socket();
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    // At most one press waits behind the one in flight; others are dropped, not replayed late.
+    let (presses, worker) = mpsc::sync_channel::<String>(1);
+    std::thread::spawn(move || dispatch(runtime, socket, worker));
     let hotkeys: Vec<(u32, u32)> = bindings.iter().map(|b| (b.modifiers, b.keycode)).collect();
     sys::run_hotkeys(&hotkeys, move |index| {
-        let _ = presses.send(bindings[index].command.clone());
+        if let Some(binding) = bindings.get(index) {
+            let _ = presses.try_send(binding.command.clone());
+        }
     })
 }
 
-fn dispatch(commands: mpsc::Receiver<String>) {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("build hotkey runtime");
+fn dispatch(
+    runtime: tokio::runtime::Runtime,
+    socket: std::path::PathBuf,
+    commands: mpsc::Receiver<String>,
+) {
     for command in commands {
-        match runtime.block_on(nav::client(&config::commands_socket(), &command)) {
+        match runtime.block_on(nav::client(&socket, &command)) {
             Ok(reply) if reply.starts_with("error:") => {
                 eprintln!("switchboard keys: {command}: {}", reply.trim_end())
             }

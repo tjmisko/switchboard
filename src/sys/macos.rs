@@ -397,7 +397,7 @@ unsafe extern "C" {
     fn InstallEventHandler(
         target: EventTarget,
         handler: EventHandler,
-        count: u32,
+        count: usize,
         types: *const EventTypeSpec,
         context: *mut c_void,
         out: *mut *mut c_void,
@@ -452,7 +452,7 @@ extern "C" fn hotkey_pressed(_next: *mut c_void, event: *mut c_void, context: *m
             (&raw mut id).cast(),
         )
     };
-    if status == 0 {
+    if status == 0 && id.signature == SIGNATURE {
         // SAFETY: `context` is the leaked `Box<dyn Fn(usize)>` installed by `run_hotkeys`.
         let on_press = unsafe { &*context.cast::<Box<dyn Fn(usize)>>() };
         on_press(id.id as usize);
@@ -516,7 +516,9 @@ pub fn run_hotkeys(keys: &[(u32, u32)], on_press: impl Fn(usize) + 'static) -> i
     unsafe {
         let send_id: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
             std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        let send_policy: extern "C" fn(*mut c_void, *mut c_void, isize) -> bool =
+        let send_policy: extern "C" fn(*mut c_void, *mut c_void, isize) -> i8 =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let send_void: extern "C" fn(*mut c_void, *mut c_void) =
             std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
         let app = send_id(
             objc_getClass(c"NSApplication".as_ptr()),
@@ -527,7 +529,7 @@ pub fn run_hotkeys(keys: &[(u32, u32)], on_press: impl Fn(usize) + 'static) -> i
             sel_registerName(c"setActivationPolicy:".as_ptr()),
             ACTIVATION_POLICY_PROHIBITED,
         );
-        send_id(app, sel_registerName(c"run".as_ptr()));
+        send_void(app, sel_registerName(c"run".as_ptr()));
     }
     Ok(())
 }
