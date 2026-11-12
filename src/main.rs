@@ -87,7 +87,9 @@ async fn daemon() -> io::Result<()> {
     let rescan = Arc::new(Notify::new());
 
     let (link, remotes) = switchboard::remote::start(federation::load_hosts()?);
+    let (samples_tx, samples) = watch::channel(Arc::new(switchboard::nav::PaneSample::empty()));
     let mut sources = spawn_sources(hooks, providers, &board, &events, &live, &rescan, customs);
+    sources.extend(spawn_observers(&live, &samples, &events));
     sources.extend(remotes);
     let mut worker = tokio::spawn(ingest::run(
         board,
@@ -99,7 +101,7 @@ async fn daemon() -> io::Result<()> {
         flushed,
         customs,
     ));
-    spawn_readers(commands, &live, queries, &events, link).await?;
+    spawn_readers(commands, &live, queries, &events, link, samples_tx).await?;
 
     // Receive events or render
     tokio::select! {
@@ -208,6 +210,27 @@ fn spawn_sources(
     ]
 }
 
+fn spawn_observers(
+    live: &watch::Receiver<Arc<LiveView>>,
+    samples: &watch::Receiver<Arc<switchboard::nav::PaneSample>>,
+    events: &mpsc::Sender<Event>,
+) -> Vec<AbortHandle> {
+    vec![
+        tokio::spawn(switchboard::codex::titles::run(
+            live.clone(),
+            samples.clone(),
+            events.downgrade(),
+        ))
+        .abort_handle(),
+        tokio::spawn(switchboard::claude::idle::run(
+            live.clone(),
+            samples.clone(),
+            events.downgrade(),
+        ))
+        .abort_handle(),
+    ]
+}
+
 async fn clock(events: mpsc::Sender<Event>) {
     loop {
         tokio::time::sleep(CLOCK_TICK).await;
@@ -223,6 +246,7 @@ async fn spawn_readers(
     queries: mpsc::Sender<ingest::Query>,
     events: &mpsc::Sender<Event>,
     link: switchboard::remote::Link,
+    samples: watch::Sender<Arc<switchboard::nav::PaneSample>>,
 ) -> io::Result<()> {
     let (focused, focus) = watch::channel(None);
     let (focus_edge, edges) = watch::channel(Focus::None);
@@ -230,8 +254,11 @@ async fn spawn_readers(
     tokio::spawn(nav::serve(
         commands,
         live.clone(),
-        focused,
-        focus_edge,
+        nav::Publish {
+            focused,
+            focus_edge,
+            samples,
+        },
         events.downgrade(),
         queries.clone(),
         link.clone(),

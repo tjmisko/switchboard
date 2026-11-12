@@ -17,6 +17,9 @@ use std::{
     time::{Duration, Instant},
 };
 pub mod focus;
+mod sample;
+
+pub use sample::{PaneSample, PaneTitle};
 
 use focus::{Confirm, FocusStrategy, NO_DESKTOP};
 use tokio::{
@@ -88,56 +91,6 @@ pub fn route_for_address(
         return Some(*tty);
     }
     current.filter(|tty| ttys.contains(tty)).or(ttys.first().copied())
-}
-
-pub fn idle_hint(title: &str) -> bool {
-    title.trim().starts_with('✳')
-}
-
-const HINT_AFTER: Duration = Duration::from_secs(15);
-
-#[derive(Default)]
-pub struct IdleHints {
-    idle_since: HashMap<Location, Instant>,
-    sent: HashMap<Location, i64>,
-}
-
-impl IdleHints {
-    pub fn observe(
-        &mut self,
-        tty: Location,
-        idle: bool,
-        status: Status,
-        status_since: i64,
-        now: Instant,
-        now_ms: i64,
-    ) -> bool {
-        if !idle {
-            self.idle_since.remove(&tty);
-            return false;
-        }
-        let since = *self.idle_since.entry(tty).or_insert(now);
-        if status != Status::Working || now.duration_since(since) < HINT_AFTER {
-            return false;
-        }
-        if now_ms.saturating_sub(status_since) < HINT_AFTER.as_millis() as i64 {
-            return false;
-        }
-        if self.sent.get(&tty) == Some(&status_since) {
-            return false;
-        }
-        self.sent.insert(tty, status_since);
-        true
-    }
-
-    pub fn unsend(&mut self, tty: Location) {
-        self.sent.remove(&tty);
-    }
-
-    pub fn retain(&mut self, live: impl Fn(Location) -> bool) {
-        self.idle_since.retain(|tty, _| live(*tty));
-        self.sent.retain(|tty, _| live(*tty));
-    }
 }
 
 #[derive(Clone)]
@@ -559,6 +512,12 @@ struct Done {
     desktop: (Wm, FocusStrategy),
 }
 
+pub struct Publish {
+    pub focused: watch::Sender<Option<AgentKey>>,
+    pub focus_edge: watch::Sender<crate::events::Focus>,
+    pub samples: watch::Sender<Arc<PaneSample>>,
+}
+
 struct Request {
     text: String,
     reply: oneshot::Sender<String>,
@@ -568,12 +527,12 @@ struct Request {
 pub async fn serve(
     listener: UnixListener,
     mut views: watch::Receiver<Arc<LiveView>>,
-    focused: watch::Sender<Option<AgentKey>>,
-    focus_edge: watch::Sender<crate::events::Focus>,
+    publish: Publish,
     events: mpsc::WeakSender<crate::events::Event>,
     queries: mpsc::Sender<crate::ingest::Query>,
     link: Link,
 ) {
+    let Publish { focused, focus_edge, samples } = publish;
     let (desktop_tx, desktop) = watch::channel(None::<Wm>);
     let (tx, mut rx) = mpsc::channel::<Request>(256);
     tokio::spawn(async move {
@@ -641,154 +600,15 @@ pub async fn serve(
             eprintln!("focus token unavailable, window raising is off: {e}");
         }
     });
-    let hub = link.hub.clone();
     let refresh_tx = maps_tx.clone();
-    let hint_views = views.clone();
-    let refresh_desktop = desktop.clone();
-    tokio::spawn(async move {
-        let mut hints = IdleHints::default();
-        let mut last = None;
-        let mut last_panes = None;
-        let mut last_herdr = None;
-        let mut failure = None;
-        loop {
-            let sampled_at = chrono::Utc::now().timestamp_millis();
-            let wm = *refresh_desktop.borrow();
-            let refreshed = refresh(wm).await;
-            let targets = hint_views.borrow().targets.clone();
-            for target in targets
-                .iter()
-                .filter(|t| t.harness == crate::harness::Harness::Codex)
-            {
-                let Some(session) = &target.session else {
-                    continue;
-                };
-                let route = refreshed
-                    .as_ref()
-                    .ok()
-                    .and_then(|m| m.routes.get(&target.location?));
-                let (pane, blocked) = route.map_or((String::new(), None), |route| {
-                    (
-                        format!("{:?}", route.pane().handle),
-                        crate::codex::title_blocked(&route.pane().title),
-                    )
-                });
-                let Some(events) = events.upgrade() else {
-                    return;
-                };
-                if events
-                    .send(crate::events::Event {
-                        at: sampled_at,
-                        kind: crate::events::EventKind::CodexTitle(crate::events::CodexTitle {
-                            key: target.key,
-                            session: session.clone(),
-                            pane,
-                            blocked,
-                        }),
-                    })
-                    .await
-                    .is_err()
-                {
-                    return;
-                }
-            }
-            let herdr = refreshed
-                .as_ref()
-                .map_or_else(|_| HashMap::new(), |m| m.herdr.clone());
-            if last_herdr.as_ref() != Some(&herdr) {
-                last_herdr = Some(herdr.clone());
-                let event = crate::events::Event::now(crate::events::EventKind::HerdrStatus(herdr));
-                let Some(events) = events.upgrade() else {
-                    return;
-                };
-                if events.try_send(event).is_err() {
-                    last_herdr = None;
-                }
-            }
-            if let Some(map) = publish_refresh(&refresh_tx, refreshed, &mut failure) {
-                let now = Instant::now();
-                let now_ms = chrono::Utc::now().timestamp_millis();
-                let view = hint_views.borrow().clone();
-                hints.retain(|tty| map.routes.contains_key(&tty));
-                for target in &view.targets {
-                    let Some(location) = target.location else {
-                        continue;
-                    };
-                    let Some(route) = map.routes.get(&location) else {
-                        continue;
-                    };
-                    if target.harness != crate::harness::Harness::Claude {
-                        continue;
-                    }
-                    if target.suspended {
-                        continue;
-                    }
-                    let idle = idle_hint(&route.pane().title);
-                    if !hints.observe(location, idle, target.status, target.status_since, now, now_ms) {
-                        continue;
-                    }
-                    let Some(session) = target.session.clone() else {
-                        hints.unsend(location);
-                        continue;
-                    };
-                    let Some(events) = events.upgrade() else {
-                        return;
-                    };
-                    let event = crate::events::Event {
-                        at: now_ms,
-                        kind: crate::events::EventKind::Hook(crate::events::Hook {
-                            key: Some(target.key),
-                            session,
-                            writer: String::new(),
-                            correlation: None,
-                            action: crate::events::Action::RunEnd,
-                            user_input: false,
-                            label: None,
-                            tool: None,
-                            hint: true,
-                        }),
-                    };
-                    if events.try_send(event).is_err() {
-                        hints.unsend(location);
-                    }
-                }
-                let places: HashMap<Location, crate::events::Place> = map
-                    .routes
-                    .iter()
-                    .filter_map(|(tty, route)| Some((*tty, route.place()?)))
-                    .collect();
-                let panes: HashMap<federation::PaneId, Option<crate::events::Place>> = map
-                    .routes
-                    .values()
-                    .filter_map(|route| {
-                        let (gui, window, pane) = route.wezterm_ids()?;
-                        Some(((gui?, window, pane), route.place()))
-                    })
-                    .collect();
-                if last_panes.as_ref() != Some(&panes) {
-                    last_panes = Some(panes.clone());
-                    if hub.try_send(Msg::Panes(panes)).is_err() {
-                        last_panes = None;
-                    }
-                }
-                if last.as_ref() != Some(&places) {
-                    last = Some(places.clone());
-                    let event =
-                        crate::events::Event::now(crate::events::EventKind::Placement(places));
-                    let Some(events) = events.upgrade() else {
-                        return;
-                    };
-                    if events.try_send(event).is_err() {
-                        last = None;
-                    }
-                }
-            }
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
-                _ = changed.notified() => tokio::time::sleep(Duration::from_millis(20)).await,
-            }
-        }
-    });
+    tokio::spawn(watch_routes(
+        refresh_tx,
+        desktop.clone(),
+        changed,
+        samples,
+        events,
+        link.hub.clone(),
+    ));
     let mut map = maps_rx.borrow().clone();
     let mut selected = None;
     let mut selected_remote: Option<RemoteKey> = None;
@@ -1091,6 +911,74 @@ pub async fn serve(
                     Err(e) => { confirmations.failures += 1; format!("error: {e}\n") }
                 });
             }
+        }
+    }
+}
+
+async fn watch_routes(
+    maps: watch::Sender<Arc<Map>>,
+    desktop: watch::Receiver<Option<Wm>>,
+    changed: Arc<tokio::sync::Notify>,
+    samples: watch::Sender<Arc<PaneSample>>,
+    events: mpsc::WeakSender<crate::events::Event>,
+    hub: mpsc::Sender<Msg>,
+) {
+    let mut last = None;
+    let mut last_panes = None;
+    let mut last_herdr = None;
+    let mut failure = None;
+    loop {
+        let sampled_at = chrono::Utc::now().timestamp_millis();
+        let wm = *desktop.borrow();
+        let refreshed = refresh(wm).await;
+        samples.send_replace(Arc::new(PaneSample::from_refresh(sampled_at, &refreshed)));
+        let herdr = refreshed
+            .as_ref()
+            .map_or_else(|_| HashMap::new(), |m| m.herdr.clone());
+        if last_herdr.as_ref() != Some(&herdr) {
+            last_herdr = Some(herdr.clone());
+            let event = crate::events::Event::now(crate::events::EventKind::HerdrStatus(herdr));
+            let Some(events) = events.upgrade() else {
+                return;
+            };
+            if events.try_send(event).is_err() {
+                last_herdr = None;
+            }
+        }
+        if let Some(map) = publish_refresh(&maps, refreshed, &mut failure) {
+            let places: HashMap<Location, crate::events::Place> = map
+                .routes
+                .iter()
+                .filter_map(|(tty, route)| Some((*tty, route.place()?)))
+                .collect();
+            let panes: HashMap<federation::PaneId, Option<crate::events::Place>> = map
+                .routes
+                .values()
+                .filter_map(|route| {
+                    let (gui, window, pane) = route.wezterm_ids()?;
+                    Some(((gui?, window, pane), route.place()))
+                })
+                .collect();
+            if last_panes.as_ref() != Some(&panes) {
+                last_panes = Some(panes.clone());
+                if hub.try_send(Msg::Panes(panes)).is_err() {
+                    last_panes = None;
+                }
+            }
+            if last.as_ref() != Some(&places) {
+                last = Some(places.clone());
+                let event = crate::events::Event::now(crate::events::EventKind::Placement(places));
+                let Some(events) = events.upgrade() else {
+                    return;
+                };
+                if events.try_send(event).is_err() {
+                    last = None;
+                }
+            }
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+            _ = changed.notified() => tokio::time::sleep(Duration::from_millis(20)).await,
         }
     }
 }

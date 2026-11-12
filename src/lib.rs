@@ -5,6 +5,7 @@ pub mod backfill;
 pub mod board;
 pub mod announce;
 pub mod children;
+pub mod claude;
 pub mod cli;
 pub mod codex;
 pub mod collector;
