@@ -510,9 +510,47 @@ async fn dispatch(route: &Route, received: Instant, raise: bool) -> io::Result<u
         }
         Ok::<(), io::Error>(())
     };
-    tokio::try_join!(panes, wm.focus(&route.window.address))?;
+    if wm.app_granular() {
+        // The pane first, so the app activation brings forward the window that holds it.
+        panes.await?;
+        wm.focus(&route.window.address).await?;
+    } else {
+        tokio::try_join!(panes, wm.focus(&route.window.address))?;
+    }
     raise_window(route, raise).await;
     Ok(received.elapsed().as_micros())
+}
+
+/// How long a focus on an app-granular desktop has to land: a Space switch animates for
+/// about 300 ms, and a scripted terminal answers in about 300 ms more.
+pub const VERIFY_FOR: Duration = Duration::from_millis(1500);
+
+/// Whether the route's app is front-most and each pane of its chain has the keyboard
+/// within its terminal: the pane-level check that an app-level address cannot make.
+pub async fn route_landed(route: &Route) -> bool {
+    let front = tokio::task::spawn_blocking(crate::sys::frontmost_pid).await.ok().flatten();
+    if front != Some(route.window.pid) {
+        return false;
+    }
+    for pane in &route.chain {
+        if !pane.terminal.is_active(&pane.handle).await.unwrap_or(false) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Poll `route_landed` until it holds or `until` passes.
+pub async fn verify(route: &Route, until: Instant) -> bool {
+    loop {
+        if route_landed(route).await {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 pub struct Pending {
@@ -571,6 +609,18 @@ impl Confirmations {
         self.pending = Some(next);
     }
 
+    /// Confirm the pending focus dispatched at `received`, after a pane-level check.
+    pub fn confirm_verified(&mut self, received: Instant, now: Instant) -> bool {
+        if self.pending.as_ref().is_none_or(|p| p.received != received) {
+            return false;
+        }
+        let Some(p) = self.pending.take() else {
+            return false;
+        };
+        self.record(p.dispatch_us, Some(now.duration_since(p.received).as_micros()), p.pid);
+        true
+    }
+
     pub fn confirm(&mut self, address: &str, now: Instant) -> bool {
         if self.pending.as_ref().is_none_or(|p| !crate::wm::addresses_agree(&p.address, address)) {
             return false;
@@ -599,6 +649,7 @@ struct Done {
     reply: oneshot::Sender<String>,
     result: io::Result<u128>,
     address: Option<String>,
+    route: Option<Route>,
     pid: i64,
     local: Option<ProcessKey>,
     remote: Option<RemoteKey>,
@@ -788,6 +839,7 @@ pub async fn serve(
     let mut attention_only = false;
     let mut last_completed = Instant::now();
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Done>();
+    let (verified_tx, mut verified_rx) = mpsc::unbounded_channel::<Instant>();
     let mut last_gate: Option<oneshot::Receiver<()>> = None;
     loop {
         let target = match *focused.borrow() {
@@ -830,7 +882,8 @@ pub async fn serve(
             Ok(()) = active_rx.changed() => {
                 map = maps_rx.borrow_and_update().clone();
                 let address = active_rx.borrow_and_update().clone();
-                if let Some(address) = &address {
+                // An app-granular desktop confirms at pane level instead (`verify`).
+                if let Some(address) = address.as_ref().filter(|_| !Wm::detect().app_granular()) {
                     confirmations.confirm(address, Instant::now());
                 }
                 let current = selected.and_then(|k| views.borrow().targets.iter().find(|t| t.key == k).map(|t| t.tty));
@@ -973,6 +1026,7 @@ pub async fn serve(
                     let _ = req.reply.send("error: target unavailable or unknown command\n".into()); continue;
                 };
                 let mut address = None;
+                let mut verify_route = None;
                 let received = req.received;
                 let (work, pid, local, remote_key): (Work, i64, Option<ProcessKey>, Option<RemoteKey>) = match &chosen {
                     RowId::Local(key) => {
@@ -984,6 +1038,7 @@ pub async fn serve(
                             Some((route, stale)) => {
                                 stale_route += u64::from(stale);
                                 address = Some(route.window.address.clone());
+                                verify_route = Some(route.clone());
                                 let raise = multi_window(Wm::detect(), &map.routes, route);
                                 let route = route.clone();
                                 Box::pin(async move { focus(key, tty, &route, received, raise).await })
@@ -1005,6 +1060,7 @@ pub async fn serve(
                             (_, None) => Box::pin(async { Err(io::Error::other("terminal/window route unavailable")) }),
                             (_, Some(route)) => {
                                 address = Some(route.window.address.clone());
+                                verify_route = Some(route.clone());
                                 let raise = multi_window(Wm::detect(), &map.routes, &route);
                                 Box::pin(async move { dispatch(&route, received, raise).await })
                             }
@@ -1023,20 +1079,36 @@ pub async fn serve(
                         let _ = wait.await;
                     }
                     let result = work.await;
-                    let _ = done.send(Done { reply, result, address, pid, local, remote: remote_key, received });
+                    let _ = done.send(Done { reply, result, address, route: verify_route, pid, local, remote: remote_key, received });
                     let _ = release.send(());
                 });
+            },
+            Some(received) = verified_rx.recv() => {
+                confirmations.confirm_verified(received, Instant::now());
             },
             Some(done) = done_rx.recv() => {
                 in_flight -= 1;
                 last_completed = Instant::now();
-                let Done { reply, result, address, pid, local, remote, received } = done;
+                let Done { reply, result, address, route, pid, local, remote, received } = done;
                 let _ = reply.send(match result {
                     Ok(dispatch_us) => {
                         focused.send_if_modified(|old| { let changed = *old != local; *old = local; changed });
                         observed_remote = remote;
-                        match address {
-                            Some(address) if Wm::detect().reports_focus() => {
+                        let wm = Wm::detect();
+                        match (address, route) {
+                            (Some(address), Some(route)) if wm.app_granular() => {
+                                let mut pending = Pending::new(address, pid, dispatch_us, received);
+                                let until = received + VERIFY_FOR;
+                                pending.deadline = until + Duration::from_millis(300);
+                                confirmations.begin(pending, None, Instant::now());
+                                let verified = verified_tx.clone();
+                                tokio::spawn(async move {
+                                    if verify(&route, until).await {
+                                        let _ = verified.send(received);
+                                    }
+                                });
+                            }
+                            (Some(address), _) if wm.reports_focus() => {
                                 let active = active_rx.borrow().clone();
                                 confirmations.begin(Pending::new(address, pid, dispatch_us, received), active.as_deref(), Instant::now());
                             }

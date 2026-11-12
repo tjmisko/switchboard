@@ -218,6 +218,15 @@ impl Terminal {
                 Terminal::WezTerm,
                 PaneHandle::WezTerm {
                     socket,
+                    gui: Some(gui),
+                    pane: id,
+                    ..
+                },
+            ) => Ok(gui_focused_pane(socket.as_deref(), *gui).await? == Some(*id)),
+            (
+                Terminal::WezTerm,
+                PaneHandle::WezTerm {
+                    socket,
                     window,
                     pane: id,
                     ..
@@ -321,6 +330,16 @@ pub fn parse_wezterm_panes(
     out
 }
 
+/// The pane that has the keyboard in GUI `gui`, as its client reports it. Unlike a
+/// pane's `is_active`, which each mux window has one of, this names one pane per GUI.
+pub async fn gui_focused_pane(socket: Option<&std::path::Path>, gui: i64) -> io::Result<Option<u64>> {
+    let clients = wezterm(socket, &["list-clients", "--format", "json"]).await?;
+    let clients: Value = serde_json::from_slice(&clients).map_err(io::Error::other)?;
+    Ok(clients
+        .as_array()
+        .and_then(|cs| cs.iter().find(|c| c["pid"].as_i64() == Some(gui))?["focused_pane_id"].as_u64()))
+}
+
 pub fn wezterm_socket_dir() -> Option<std::path::PathBuf> {
     use std::path::{Path, PathBuf};
     std::env::var_os("WEZTERM_UNIX_SOCKET")
@@ -345,19 +364,9 @@ async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
             .as_ref()
             .map(|base| base.join(format!("gui-sock-{pid}")));
         tasks.spawn(async move {
-            let (list, clients) = tokio::join!(
-                panes_for(socket.as_deref()),
-                wezterm(socket.as_deref(), &["list-clients", "--format", "json"])
-            );
-            let focused_pane = clients
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .and_then(|cs| {
-                    cs.as_array()?
-                        .iter()
-                        .find(|c| c["pid"].as_i64() == Some(pid))?["focused_pane_id"]
-                        .as_u64()
-                });
+            let (list, focused_pane) =
+                tokio::join!(panes_for(socket.as_deref()), gui_focused_pane(socket.as_deref(), pid));
+            let focused_pane = focused_pane.ok().flatten();
             let panes =
                 list.map(|list| parse_wezterm_panes(&list, Some(pid), socket.as_deref(), focused_pane));
             last_good_panes(&format!("wezterm:{pid}"), panes)
