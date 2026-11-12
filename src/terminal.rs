@@ -76,7 +76,6 @@ pub enum PaneHandle {
     },
     /// The tab whose tty is `tty` in the Terminal.app window whose id is `window`.
     AppleTerminal {
-        app: i32,
         window: u64,
         tty: String,
     },

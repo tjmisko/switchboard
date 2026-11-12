@@ -21,7 +21,7 @@ fn should_list_a_pane_per_tab_when_terminal_answers() {
     assert_eq!(panes.len(), 3);
     assert!(panes.iter().all(|p| p.terminal == Terminal::AppleTerminal && p.window == WindowHint::Pid(500)));
     let handles: Vec<_> = panes.iter().map(|p| p.handle.clone()).collect();
-    let handle = |window, tty: &str| PaneHandle::AppleTerminal { app: 500, window, tty: tty.into() };
+    let handle = |window, tty: &str| PaneHandle::AppleTerminal { window, tty: tty.into() };
     assert_eq!(handles, [handle(6890, "/dev/tty"), handle(6890, "/dev/null"), handle(6821, "/dev/zero")]);
     assert_eq!(panes.iter().map(|p| p.tab).collect::<Vec<_>>(), [0, 1, 0]);
 }

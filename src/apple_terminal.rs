@@ -132,7 +132,7 @@ pub fn parse_panes(list: &Value, app: i32) -> Vec<Pane> {
             out.push(Pane {
                 tty,
                 terminal: Terminal::AppleTerminal,
-                handle: PaneHandle::AppleTerminal { app, window, tty: tty_path.into() },
+                handle: PaneHandle::AppleTerminal { window, tty: tty_path.into() },
                 window: WindowHint::Pid(app),
                 focused: front && chosen,
                 tab: t as u64,

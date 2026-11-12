@@ -318,7 +318,7 @@ async fn refresh() -> io::Result<Map> {
     {
         panes.extend(tmux);
     }
-    if crate::apple_terminal::running().is_some()
+    if Terminal::AppleTerminal.available()
         && let Some(apple) =
             crate::terminal::last_good_panes("apple-terminal", Terminal::AppleTerminal.panes(&windows).await)
     {
