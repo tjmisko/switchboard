@@ -365,36 +365,56 @@ fn frontmost_address() -> Option<String> {
     Some(focused_address(pid, title.as_deref()))
 }
 
-/// Raise the window, then activate the app, so the app's previous main window does
-/// not flash in front. A raise that fails is logged, not fatal: the pane switch
-/// and the activation still happened, and focus confirmation reports what landed.
 fn focus_macos(address: &str) -> io::Result<()> {
     focus_with(address, crate::sys::activate_app, |pid, marker| {
-        raise_or_press(pid, marker, crate::sys::ax_raise, crate::sys::ax_press_menu_window)
+        raise_or_press(pid, marker, crate::sys::ax_raise, crate::sys::activate_app, crate::sys::ax_press_menu_window)
     })
 }
 
+/// How a window came forward, which decides whether its app still needs activating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Raised {
+    /// Raised within its app; the app is activated next.
+    InPlace,
+    /// Reached through the Window menu after activating the app, switching Spaces.
+    /// Activating again could bring back the app's window on the old Space.
+    ThroughMenu,
+}
+
 /// Raise a window Accessibility lists; one it does not list is on another Space, where
-/// only its Window menu entry reaches it (and switches Spaces on the way).
+/// only its Window menu entry reaches it. The app is activated before the press,
+/// because an inactive app does not reliably switch Spaces for its window.
 pub fn raise_or_press(
     pid: i32,
     marker: &str,
     raise: impl Fn(i32, &str) -> io::Result<()>,
+    activate: impl Fn(i32) -> io::Result<()>,
     press: impl Fn(i32, &str) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<Raised> {
     match raise(pid, marker) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => press(pid, marker),
-        raised => raised,
+        Ok(()) => Ok(Raised::InPlace),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            activate(pid)?;
+            press(pid, marker)?;
+            Ok(Raised::ThroughMenu)
+        }
+        Err(error) => Err(error),
     }
 }
 
+/// Raise the window, then activate the app, so the app's previous main window does
+/// not flash in front. A raise that fails is logged, not fatal: the pane switch
+/// and the activation still happened, and focus confirmation reports what landed.
 pub fn focus_with(
     address: &str,
     activate: impl Fn(i32) -> io::Result<()>,
-    raise: impl Fn(i32, &str) -> io::Result<()>,
+    raise: impl Fn(i32, &str) -> io::Result<Raised>,
 ) -> io::Result<()> {
     if let Some((pid, marker)) = parse_ax_address(address) {
         let raised = raise(pid, marker);
+        if matches!(raised, Ok(Raised::ThroughMenu)) {
+            return Ok(());
+        }
         activate(pid)?;
         if let Err(error) = raised {
             eprintln!("switchboard: raising {address} failed, the app is in front: {error}");

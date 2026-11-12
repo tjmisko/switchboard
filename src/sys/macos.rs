@@ -551,10 +551,10 @@ const WINDOW_MENU_SEARCH: usize = 3;
 fn with_window_menu<T>(pid: i32, mut visit: impl FnMut(CfRef, &str) -> Option<T>) -> io::Result<Option<T>> {
     let app = ax_application(pid)?;
     let bar = ax_attribute(app.0, "AXMenuBar").map_err(|status| ax_error("AXMenuBar", status))?;
-    let Some(items) = ax_children(bar.0) else {
+    let Some(bar_children) = ax_children(bar.0) else {
         return Ok(None);
     };
-    let items: Vec<CfRef> = array_items(&items).collect();
+    let items: Vec<CfRef> = array_items(&bar_children).collect();
     for item in items.iter().rev().take(WINDOW_MENU_SEARCH) {
         let Some(menus) = ax_children(*item) else {
             continue;

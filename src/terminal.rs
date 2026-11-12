@@ -150,6 +150,11 @@ impl Terminal {
         }
     }
 
+    /// Whether activating a pane also raises its window and activates the app.
+    pub fn raises_own_window(self) -> bool {
+        self == Terminal::AppleTerminal
+    }
+
     pub async fn panes(self, windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
         match self {
             Terminal::WezTerm => wezterm_panes(windows).await,

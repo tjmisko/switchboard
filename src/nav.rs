@@ -519,7 +519,11 @@ async fn dispatch(route: &Route, received: Instant, raise: bool) -> io::Result<u
     if wm.app_granular() {
         // The pane first, so the app activation brings forward the window that holds it.
         panes.await?;
-        wm.focus(&route.window.address).await?;
+        // A terminal that raises its own window has activated itself; activating it
+        // again could bring forward its front window on the current Space instead.
+        if !route.chain.iter().any(|pane| pane.terminal.raises_own_window()) {
+            wm.focus(&route.window.address).await?;
+        }
     } else {
         tokio::try_join!(panes, wm.focus(&route.window.address))?;
     }

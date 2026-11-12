@@ -436,6 +436,6 @@ fn should_still_focus_when_the_raise_fails_after_the_app_activated() {
     assert!(switchboard::wm::focus_with("ax:100:[sbw:100:1]", activate, raise_fails).is_ok());
     assert_eq!(*calls.borrow(), ["raise 100 [sbw:100:1]", "activate 100"]);
     let activate_fails = |_: i32| Err(std::io::Error::other("no app"));
-    assert!(switchboard::wm::focus_with("ax:100:[sbw:100:1]", activate_fails, |_, _| Ok(())).is_err());
+    assert!(switchboard::wm::focus_with("ax:100:[sbw:100:1]", activate_fails, |_, _| Ok(switchboard::wm::Raised::InPlace)).is_err());
     assert!(switchboard::wm::focus_with("pid:100", activate, |_, _| Err(std::io::Error::other("unused"))).is_ok());
 }
