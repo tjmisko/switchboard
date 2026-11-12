@@ -6,6 +6,7 @@ pub struct Agent {
     pub title: String,
     pub project: String,
     pub process: Process,
+    pub location: Option<crate::location::Location>,
     pub observed_at: i64,
     pub ended_at: Option<i64>,
     pub session: Option<String>,
@@ -32,6 +33,7 @@ impl Agent {
                         .map(|p| p.to_string_lossy().into_owned())
                 })
                 .unwrap_or_default(),
+            location: (process.tty != 0).then_some(crate::location::Location::Tty(process.tty)),
             process,
             observed_at: at,
             ended_at: None,

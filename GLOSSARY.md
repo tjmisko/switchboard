@@ -10,6 +10,7 @@ Update this file in the same change that adds or renames a type.
 | Session | `String` id | One conversation, named by the harness's own id. | Held by at most one live agent at a time. An agent holds at most one at a time and may hold several in sequence. |
 | Agent | `Agent` | One running instance of a harness. One row on the bar. | Its key never changes. Once ended it is never revived. |
 | Process | `Process`, `ProcessKey` | An OS process read at one instant, and the identity of its lifetime (pid, start time, boot). | A `ProcessKey` is never reused, even when the pid is. |
+| Location | `Location` | Where an agent can be reached on screen. | Opaque to the core. Two agents never share one. |
 | Pane | `Pane` | The smallest thing a terminal can bring forward by itself: a WezTerm pane, a kitty window, a tmux pane, a Terminal.app tab. | Has exactly one location and one hint for finding its window. |
 | Window | `Window` | A top-level window as the desktop lists it. | Its address is unique within one listing. On macOS one window may stand for a whole app. |
 | Terminal | `Terminal` | A program that owns panes. | Listed in one table. |

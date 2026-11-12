@@ -160,6 +160,12 @@ pub struct Pane {
     pub title: String,
 }
 
+impl Pane {
+    pub fn location(&self) -> crate::location::Location {
+        crate::location::Location::Tty(self.tty)
+    }
+}
+
 impl Terminal {
     pub fn available(self) -> bool {
         match self {

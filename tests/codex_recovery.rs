@@ -425,7 +425,7 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
         });
         let target = Target {
             key,
-            tty: process.tty,
+            location: Some(switchboard::location::Location::Tty(process.tty)),
             title: String::new(),
             project: String::new(),
             session: (mode == Mode::Observer).then(|| "root".into()),

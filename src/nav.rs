@@ -3,6 +3,7 @@ use crate::{
     federation::{self, RemoteKey, RemoteRow, RowId},
     remote::{Link, Msg},
     live::{LiveView, Target},
+    location::Location,
     process::ProcessKey,
     terminal::{Pane, PaneHandle, Terminal, WindowHint},
     wm::{Window, Wm},
@@ -62,7 +63,7 @@ impl Route {
 }
 
 /// Mux windows a WezTerm GUI shows, as far as the routes know.
-pub fn gui_windows(routes: &HashMap<i32, Route>, gui: i64) -> usize {
+pub fn gui_windows(routes: &HashMap<Location, Route>, gui: i64) -> usize {
     routes
         .values()
         .filter_map(|r| match r.wezterm_ids()? {
@@ -75,7 +76,7 @@ pub fn gui_windows(routes: &HashMap<i32, Route>, gui: i64) -> usize {
 
 /// Native app activation cannot tell a GUI's several mux windows apart; an
 /// Accessibility window address names the window, so only app-level routes need this.
-pub fn multi_window(app_granular: bool, routes: &HashMap<i32, Route>, route: &Route) -> bool {
+pub fn multi_window(app_granular: bool, routes: &HashMap<Location, Route>, route: &Route) -> bool {
     if !app_granular || route.window.address.starts_with("ax:") {
         return false;
     }
@@ -152,12 +153,12 @@ fn resolve(
 }
 
 pub fn route_for_address(
-    routes: &HashMap<i32, Route>,
+    routes: &HashMap<Location, Route>,
     address: Option<&str>,
-    current: Option<i32>,
-) -> Option<i32> {
+    current: Option<Location>,
+) -> Option<Location> {
     let address = address?;
-    let on = |address: &str| -> Vec<i32> {
+    let on = |address: &str| -> Vec<Location> {
         routes.iter().filter(|(_, route)| route.window.address == address).map(|(tty, _)| *tty).collect()
     };
     let mut ttys = on(address);
@@ -180,11 +181,11 @@ pub fn route_for_address(
     current.filter(|tty| ttys.contains(tty)).or(ttys.first().copied())
 }
 
-pub fn join(panes: &[Pane], windows: &[Window]) -> HashMap<i32, Route> {
+pub fn join(panes: &[Pane], windows: &[Window]) -> HashMap<Location, Route> {
     let mut out = HashMap::new();
     for pane in panes {
         if let Some(route) = resolve(pane, panes, windows, 0, &mut Vec::new()) {
-            out.insert(pane.tty, route);
+            out.insert(pane.location(), route);
         }
     }
     out
@@ -198,14 +199,14 @@ const HINT_AFTER: Duration = Duration::from_secs(15);
 
 #[derive(Default)]
 pub struct IdleHints {
-    idle_since: HashMap<i32, Instant>,
-    sent: HashMap<i32, i64>,
+    idle_since: HashMap<Location, Instant>,
+    sent: HashMap<Location, i64>,
 }
 
 impl IdleHints {
     pub fn observe(
         &mut self,
-        tty: i32,
+        tty: Location,
         idle: bool,
         status: Status,
         status_since: i64,
@@ -230,11 +231,11 @@ impl IdleHints {
         true
     }
 
-    pub fn unsend(&mut self, tty: i32) {
+    pub fn unsend(&mut self, tty: Location) {
         self.sent.remove(&tty);
     }
 
-    pub fn retain(&mut self, live: impl Fn(i32) -> bool) {
+    pub fn retain(&mut self, live: impl Fn(Location) -> bool) {
         self.idle_since.retain(|tty, _| live(*tty));
         self.sent.retain(|tty, _| live(*tty));
     }
@@ -243,9 +244,9 @@ impl IdleHints {
 #[derive(Clone)]
 struct Map {
     sampled: Instant,
-    routes: HashMap<i32, Route>,
-    focused: Option<i32>,
-    herdr: HashMap<i32, u8>,
+    routes: HashMap<Location, Route>,
+    focused: Option<Location>,
+    herdr: HashMap<Location, Status>,
 }
 
 #[cfg(target_os = "linux")]
@@ -290,8 +291,8 @@ pub fn publish_refresh<T>(
 }
 
 pub fn route_for_command(
-    routes: &HashMap<i32, Route>,
-    tty: i32,
+    routes: &HashMap<Location, Route>,
+    tty: Location,
     sampled: Instant,
     now: Instant,
 ) -> Option<(&Route, bool)> {
@@ -300,7 +301,7 @@ pub fn route_for_command(
 }
 
 #[cfg(target_os = "linux")]
-async fn os_panes(windows: &[Window], panes: &mut Vec<Pane>) -> io::Result<HashMap<i32, u8>> {
+async fn os_panes(windows: &[Window], panes: &mut Vec<Pane>) -> io::Result<HashMap<Location, Status>> {
     if let Ok(found) = Terminal::Kitty.panes(windows).await {
         panes.extend(found);
     }
@@ -320,13 +321,17 @@ async fn os_panes(windows: &[Window], panes: &mut Vec<Pane>) -> io::Result<HashM
         && let Some(scan) = last_good_scan(crate::herdr::scan().await)
     {
         panes.extend(scan.panes);
-        herdr = scan.status;
+        herdr = scan
+            .status
+            .into_iter()
+            .map(|(tty, status)| (Location::Tty(tty), Status::from_u8(status)))
+            .collect();
     }
     Ok(herdr)
 }
 
 #[cfg(target_os = "macos")]
-async fn os_panes(windows: &[Window], panes: &mut Vec<Pane>) -> io::Result<HashMap<i32, u8>> {
+async fn os_panes(windows: &[Window], panes: &mut Vec<Pane>) -> io::Result<HashMap<Location, Status>> {
     if Terminal::AppleTerminal.available()
         && let Some(apple) =
             crate::terminal::last_good_panes("apple-terminal", Terminal::AppleTerminal.panes(windows).await)
@@ -385,7 +390,7 @@ pub fn parse_pane_state(command: &str) -> Option<PaneState> {
     words.next().is_none().then_some(state)
 }
 
-pub fn pane_tty(routes: &HashMap<i32, Route>, state: &PaneState) -> Option<i32> {
+pub fn pane_tty(routes: &HashMap<Location, Route>, state: &PaneState) -> Option<Location> {
     let mut matches = routes.iter().filter(|(_, route)| {
         route.wezterm_ids() == Some((Some(state.gui), state.window, state.pane))
     });
@@ -509,19 +514,23 @@ pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> O
     Some(rows[index].key)
 }
 
+pub fn holds_location(key: ProcessKey, location: Location) -> bool {
+    let Ok(Some(stat)) = crate::sys::stat(key.pid) else {
+        return false;
+    };
+    stat.starttime == key.starttime
+        && location == Location::Tty(stat.tty)
+        && key.boot == crate::process::boot_id()
+}
+
 async fn focus(
     key: ProcessKey,
-    tty: i32,
+    location: Location,
     route: &Route,
     received: Instant,
     raise: bool,
 ) -> io::Result<u128> {
-    let stat = crate::sys::stat(key.pid)?
-        .ok_or_else(|| io::Error::other("process lifetime ended"))?;
-    if stat.starttime != key.starttime
-        || stat.tty != tty
-        || key.boot != crate::process::boot_id()
-    {
+    if !holds_location(key, location) {
         return Err(io::Error::other("process lifetime ended"));
     }
     dispatch(route, received, raise).await
@@ -829,7 +838,7 @@ pub async fn serve(
                 let route = refreshed
                     .as_ref()
                     .ok()
-                    .and_then(|m| m.routes.get(&target.tty));
+                    .and_then(|m| m.routes.get(&target.location?));
                 let (pane, blocked) = route.map_or((String::new(), None), |route| {
                     (
                         format!("{:?}", route.pane().handle),
@@ -874,7 +883,10 @@ pub async fn serve(
                 let view = hint_views.borrow().clone();
                 hints.retain(|tty| map.routes.contains_key(&tty));
                 for target in &view.targets {
-                    let Some(route) = map.routes.get(&target.tty) else {
+                    let Some(location) = target.location else {
+                        continue;
+                    };
+                    let Some(route) = map.routes.get(&location) else {
                         continue;
                     };
                     if target.harness != crate::harness::Harness::Claude {
@@ -884,11 +896,11 @@ pub async fn serve(
                         continue;
                     }
                     let idle = idle_hint(&route.pane().title);
-                    if !hints.observe(target.tty, idle, target.status, target.status_since, now, now_ms) {
+                    if !hints.observe(location, idle, target.status, target.status_since, now, now_ms) {
                         continue;
                     }
                     let Some(session) = target.session.clone() else {
-                        hints.unsend(target.tty);
+                        hints.unsend(location);
                         continue;
                     };
                     let Some(events) = events.upgrade() else {
@@ -909,10 +921,10 @@ pub async fn serve(
                         }),
                     };
                     if events.try_send(event).is_err() {
-                        hints.unsend(target.tty);
+                        hints.unsend(location);
                     }
                 }
-                let places: HashMap<i32, crate::events::Place> = map
+                let places: HashMap<Location, crate::events::Place> = map
                     .routes
                     .iter()
                     .filter_map(|(tty, route)| Some((*tty, route.place()?)))
@@ -985,7 +997,7 @@ pub async fn serve(
             Ok(()) = maps_rx.changed() => {
                 map = maps_rx.borrow_and_update().clone();
                 if in_flight == 0 && map.sampled > last_completed {
-                    selected = map.focused.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
+                    selected = map.focused.and_then(|tty| views.borrow().targets.iter().find(|t| t.location == Some(tty)).map(|t| t.key));
                     focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
                     observed_remote = match selected {
                         Some(_) => None,
@@ -1008,13 +1020,13 @@ pub async fn serve(
                 if let Some(address) = address.as_ref().filter(|_| !app_granular()) {
                     confirmations.confirm(address, Instant::now());
                 }
-                let current = selected.and_then(|k| views.borrow().targets.iter().find(|t| t.key == k).map(|t| t.tty));
+                let current = selected.and_then(|k| views.borrow().targets.iter().find(|t| t.key == k).and_then(|t| t.location));
                 let tty = route_for_address(&map.routes, address.as_deref(), current);
                 let mut next = (*map).clone();
                 next.focused = tty;
                 map = Arc::new(next);
                 maps_tx.send_replace(map.clone());
-                let observed = tty.and_then(|tty| views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key));
+                let observed = tty.and_then(|tty| views.borrow().targets.iter().find(|t| t.location == Some(tty)).map(|t| t.key));
                 last_completed = Instant::now();
                 focused.send_if_modified(|old| { let changed = *old != observed; *old = observed; changed });
                 observed_remote = match observed {
@@ -1044,7 +1056,7 @@ pub async fn serve(
                     let provider_rejected = crate::provider::REJECTED.load(std::sync::atomic::Ordering::Relaxed);
                     let _ = req.reply.send(format!("{}\n", serde_json::json!({"samples": confirmations.samples, "failures": confirmations.failures, "superseded": confirmations.superseded, "stale_route": stale_route,
                         "max_queue": max_queue, "route_count": map.routes.len(),
-                        "routes": map.routes.iter().map(|(tty,r)| serde_json::json!({"tty": tty, "pane": r.wezterm_ids().map(|i| i.2), "window": r.wezterm_ids().map(|i| i.1), "address": r.window.address})).collect::<Vec<_>>(),
+                        "routes": map.routes.iter().map(|(tty,r)| serde_json::json!({"tty": tty.tty(), "pane": r.wezterm_ids().map(|i| i.2), "window": r.wezterm_ids().map(|i| i.1), "address": r.window.address})).collect::<Vec<_>>(),
                         "received": received, "dropped": dropped, "malformed": malformed,
                         "provider_received": provider_received, "provider_rejected": provider_rejected})));
                     continue;
@@ -1055,8 +1067,8 @@ pub async fn serve(
                         continue;
                     };
                     if let Some(tty) = pane_tty(&map.routes, &state) {
-                        let key = views.borrow().targets.iter().find(|t| t.tty == tty).map(|t| t.key);
-                        let current = selected.and_then(|k| views.borrow().targets.iter().find(|t| t.key == k).map(|t| t.tty));
+                        let key = views.borrow().targets.iter().find(|t| t.location == Some(tty)).map(|t| t.key);
+                        let current = selected.and_then(|k| views.borrow().targets.iter().find(|t| t.key == k).and_then(|t| t.location));
                         let next = match (state.focused, key) {
                             (true, key) => Some(key),
                             (false, _) if current == Some(tty) => Some(None),
@@ -1148,15 +1160,19 @@ pub async fn serve(
                         selected = Some(*key);
                         selected_remote = None;
                         let key = *key;
-                        let tty = view.targets.iter().find(|t| t.key == key).unwrap().tty;
-                        let work: Work = match route_for_command(&map.routes, tty, map.sampled, Instant::now()) {
-                            Some((route, stale)) => {
+                        let location = view.targets.iter().find(|t| t.key == key).and_then(|t| t.location);
+                        let routed = location.and_then(|location| {
+                            route_for_command(&map.routes, location, map.sampled, Instant::now())
+                                .map(|found| (location, found))
+                        });
+                        let work: Work = match routed {
+                            Some((location, (route, stale))) => {
                                 stale_route += u64::from(stale);
                                 address = Some(route.window.address.clone());
                                 verify_route = Some(route.clone());
                                 let raise = multi_window(app_granular(), &map.routes, route);
                                 let route = route.clone();
-                                Box::pin(async move { focus(key, tty, &route, received, raise).await })
+                                Box::pin(async move { focus(key, location, &route, received, raise).await })
                             }
                             None => Box::pin(async { Err(io::Error::other("terminal/window route unavailable")) }),
                         };

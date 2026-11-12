@@ -1,5 +1,6 @@
 use crate::agents::Agent;
 use crate::events::{Action, Event, EventKind, Focus};
+use crate::location::Location;
 use crate::process::ProcessKey;
 use crate::status::Status;
 use crate::stored::{AgentRow, ClosedAttention, RunRow, Settled};
@@ -14,8 +15,8 @@ pub struct Switchboard {
     index: HashMap<ProcessKey, usize>,
     sessions: HashMap<String, ProcessKey>,
     horizon: i64,
-    places: HashMap<i32, crate::events::Place>,
-    herdr: HashMap<i32, u8>,
+    places: HashMap<Location, crate::events::Place>,
+    herdr: HashMap<Location, Status>,
     activity: VecDeque<(i64, bool)>,
     activity_new: Vec<(i64, bool)>,
     focus: VecDeque<(i64, Focus)>,
@@ -86,7 +87,7 @@ impl Switchboard {
         {
             changed |= agent
                 .spans
-                .set_herdr(self.herdr.get(&agent.process.tty).copied().map(Status::from_u8), at);
+                .set_herdr(agent.location.and_then(|l| self.herdr.get(&l).copied()), at);
         }
         changed
     }
@@ -373,7 +374,7 @@ impl Switchboard {
                 for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
                     if agent
                         .spans
-                        .set_herdr(self.herdr.get(&agent.process.tty).copied().map(Status::from_u8), event.at)
+                        .set_herdr(agent.location.and_then(|l| self.herdr.get(&l).copied()), event.at)
                     {
                         agent
                             .spans
@@ -451,8 +452,8 @@ impl Switchboard {
         }
     }
 
-    pub fn place(&self, tty: i32) -> Option<crate::events::Place> {
-        self.places.get(&tty).copied()
+    pub fn place(&self, location: Location) -> Option<crate::events::Place> {
+        self.places.get(&location).copied()
     }
 
     pub fn take_closed(&mut self) -> Vec<crate::children::Closed> {

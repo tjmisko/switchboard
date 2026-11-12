@@ -142,8 +142,10 @@ pub async fn run(mut live: watch::Receiver<Arc<LiveView>>) {
         let view = live.borrow_and_update().clone();
         seen.retain(|key| view.targets.iter().any(|t| t.key == *key));
         for target in &view.targets {
-            if seen.insert(target.key) {
-                let (key, tty, hostname) = (target.key, target.tty, hostname.clone());
+            if seen.insert(target.key)
+                && let Some(tty) = target.location.and_then(crate::location::Location::tty)
+            {
+                let (key, hostname) = (target.key, hostname.clone());
                 tokio::task::spawn_blocking(move || announce_one(key, tty, &hostname));
             }
         }

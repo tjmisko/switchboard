@@ -149,7 +149,7 @@ fn should_publish_a_boolean_suspended_flag_on_every_target_when_the_view_is_seri
     use switchboard::{Harness, live::Target, process::ProcessKey};
     let target = |pid, suspended| Target {
         key: ProcessKey { pid, starttime: 1, boot: 1 },
-        tty: 0,
+        location: None,
         title: String::new(),
         project: String::new(),
         session: None,

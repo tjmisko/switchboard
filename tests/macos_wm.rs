@@ -126,7 +126,7 @@ fn should_fail_to_activate_when_the_pid_is_not_an_application() {
     assert!(switchboard::sys::macos::activate_app(i32::MAX).is_err());
 }
 
-fn two_window_routes(name: &str) -> std::collections::HashMap<i32, switchboard::nav::Route> {
+fn two_window_routes(name: &str) -> std::collections::HashMap<switchboard::location::Location, switchboard::nav::Route> {
     let dir = socket_dir(name, &["gui-sock-100"]);
     let windows = app_windows(&dir, None, |_| true);
     std::fs::remove_dir_all(dir).unwrap();
@@ -231,11 +231,11 @@ fn should_join_each_pane_to_its_own_window_when_one_gui_has_two_marked_windows()
         Some(2),
     );
     let routes = join(&panes, &windows);
-    let address = |tty: i32| routes[&tty].window.address.as_str();
-    assert_eq!(address(panes[0].tty), "ax:100:[sbw:100:0]");
-    assert_eq!(address(panes[1].tty), "ax:100:[sbw:100:1]");
-    assert!(!routes[&panes[0].tty].focused());
-    assert!(routes[&panes[1].tty].focused());
+    let address = |tty: switchboard::location::Location| routes[&tty].window.address.as_str();
+    assert_eq!(address(panes[0].location()), "ax:100:[sbw:100:0]");
+    assert_eq!(address(panes[1].location()), "ax:100:[sbw:100:1]");
+    assert!(!routes[&panes[0].location()].focused());
+    assert!(routes[&panes[1].location()].focused());
 }
 
 #[test]
@@ -243,7 +243,7 @@ fn should_join_a_pane_to_the_app_window_when_accessibility_does_not_list_its_win
     let windows = ax_windows(Some(100), two_marked());
     let panes = pinned(100, json!([{"tty_name":"/dev/tty", "pane_id":9, "window_id":7}]));
     let routes = join(&panes, &windows);
-    assert_eq!(routes[&panes[0].tty].window.address, "pid:100");
+    assert_eq!(routes[&panes[0].location()].window.address, "pid:100");
 }
 
 #[test]
@@ -253,7 +253,7 @@ fn should_fall_back_to_app_windows_when_accessibility_lists_nothing_or_no_marker
         let windows = ax_windows(Some(100), listed);
         assert_eq!(windows.len(), 1);
         let routes = join(&panes, &windows);
-        assert_eq!(routes[&panes[0].tty].window.address, "pid:100");
+        assert_eq!(routes[&panes[0].location()].window.address, "pid:100");
         assert!(windows[0].focused);
     }
 }
@@ -283,7 +283,7 @@ fn should_use_the_app_level_route_when_the_active_ax_window_has_no_route_of_its_
     let windows = ax_windows(Some(100), vec![ax("a [sbw:100:0]", true, true)]);
     let panes = pinned(100, json!([{"tty_name":"/dev/tty", "pane_id":9, "window_id":7}]));
     let routes = join(&panes, &windows);
-    let tty = panes[0].tty;
+    let tty = panes[0].location();
     assert_eq!(switchboard::nav::route_for_address(&routes, Some("ax:100:[sbw:100:0]"), None), Some(tty));
     assert_eq!(switchboard::nav::route_for_address(&routes, Some("ax:200:[sbw:200:0]"), None), None);
 }
@@ -293,7 +293,7 @@ fn should_join_a_pane_to_the_app_window_when_two_ax_windows_share_a_marker() {
     let windows = ax_windows(None, vec![ax("a [sbw:100:0]", false, false), ax("b [sbw:100:0]", false, false)]);
     let panes = pinned(100, json!([{"tty_name":"/dev/tty", "pane_id":1, "window_id":0}]));
     let routes = join(&panes, &windows);
-    assert_eq!(routes[&panes[0].tty].window.address, "pid:100");
+    assert_eq!(routes[&panes[0].location()].window.address, "pid:100");
 }
 
 #[test]

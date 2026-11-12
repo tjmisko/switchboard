@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 use switchboard::{
+    location::Location,
     nav::join,
     terminal::{
         PaneHandle, WindowHint, parse_tmux_panes, parse_wezterm_panes,
@@ -209,7 +210,7 @@ fn should_resolve_two_host_hops_when_tmux_nests_inside_tmux_inside_wezterm() {
     panes.extend(mid);
     panes.extend(inner);
     let routes = join(&panes, &windows);
-    assert_eq!(routes[&1234].chain.len(), 3);
+    assert_eq!(routes[&Location::Tty(1234)].chain.len(), 3);
 }
 
 #[test]
@@ -226,8 +227,8 @@ fn should_give_no_route_when_nesting_exceeds_two_host_hops() {
         panes.push(pane);
     }
     let routes = join(&panes, &windows);
-    assert_eq!(routes[&1002].chain.len(), 3);
-    assert!(!routes.contains_key(&1003));
+    assert_eq!(routes[&Location::Tty(1002)].chain.len(), 3);
+    assert!(!routes.contains_key(&Location::Tty(1003)));
 }
 
 #[test]

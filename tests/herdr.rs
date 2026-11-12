@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use switchboard::location::Location;
 use switchboard::status::Status;
 use switchboard::{
     Harness, Switchboard,
@@ -337,7 +338,7 @@ fn should_route_through_the_host_pane_when_herdr_runs_in_wezterm() {
     let (host, host_tty) = wezterm_host(2448536);
     let inner = pane(900, WindowHint::HostTty(host_tty));
     let routes = join(&[host, inner], &windows());
-    let route = &routes[&900];
+    let route = &routes[&Location::Tty(900)];
     assert_eq!(route.chain.len(), 2);
     assert_eq!(route.chain[0].terminal, Terminal::WezTerm);
     assert_eq!(route.pane().terminal, Terminal::Herdr);
@@ -350,7 +351,7 @@ fn should_give_no_route_when_the_host_tty_is_unknown() {
     let (host, _) = wezterm_host(2448536);
     let inner = pane(900, WindowHint::HostTty(123456));
     let routes = join(&[host, inner], &windows());
-    assert!(!routes.contains_key(&900));
+    assert!(!routes.contains_key(&Location::Tty(900)));
 }
 
 #[test]
@@ -358,7 +359,7 @@ fn should_give_no_route_when_two_host_panes_share_the_tty() {
     let (host, host_tty) = wezterm_host(2448536);
     let inner = pane(900, WindowHint::HostTty(host_tty));
     let routes = join(&[host.clone(), host, inner], &windows());
-    assert!(!routes.contains_key(&900));
+    assert!(!routes.contains_key(&Location::Tty(900)));
 }
 
 #[test]
@@ -376,8 +377,8 @@ fn should_route_a_three_pane_chain_but_not_a_four_pane_chain() {
     let inner = pane(11, WindowHint::HostTty(10));
     let deepest = pane(12, WindowHint::HostTty(11));
     let routes = join(&[host, middle, inner, deepest], &windows());
-    assert_eq!(routes[&11].chain.len(), 3);
-    assert!(!routes.contains_key(&12));
+    assert_eq!(routes[&Location::Tty(11)].chain.len(), 3);
+    assert!(!routes.contains_key(&Location::Tty(12)));
 }
 
 #[test]
@@ -396,7 +397,7 @@ fn should_report_focused_only_when_every_pane_in_the_chain_is_focused() {
         let mut inner = inner.clone();
         host.focused = host_focused;
         inner.focused = inner_focused;
-        let mut route: Route = join(&[host, inner], &windows()).remove(&900).unwrap();
+        let mut route: Route = join(&[host, inner], &windows()).remove(&Location::Tty(900)).unwrap();
         route.window.focused = true;
         route.focused()
     };
@@ -535,7 +536,12 @@ fn detect(board: &mut Switchboard, pid: i32, tty: i32, at: i64) {
 fn herdr_event(at: i64, entries: &[(i32, u8)]) -> Event {
     Event {
         at,
-        kind: EventKind::HerdrStatus(entries.iter().copied().collect()),
+        kind: EventKind::HerdrStatus(
+            entries
+                .iter()
+                .map(|(tty, status)| (Location::Tty(*tty), Status::from_u8(*status)))
+                .collect(),
+        ),
     }
 }
 

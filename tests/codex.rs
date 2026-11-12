@@ -47,7 +47,7 @@ fn key() -> ProcessKey {
 fn root(harness: Harness, session: Option<&str>) -> Target {
     Target {
         key: key(),
-        tty: 1,
+        location: Some(switchboard::location::Location::Tty(1)),
         title: String::new(),
         project: String::new(),
         session: session.map(str::to_owned),

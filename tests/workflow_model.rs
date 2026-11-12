@@ -1,3 +1,4 @@
+use switchboard::location::Location;
 use switchboard::status::Status;
 mod common;
 
@@ -173,7 +174,7 @@ fn idle_pane_status_does_not_hide_a_running_workflow_or_parent_work() {
     let mut board = board();
     board.apply(Event {
         at: 5,
-        kind: EventKind::HerdrStatus([(5, 2)].into()),
+        kind: EventKind::HerdrStatus([(Location::Tty(5), Status::Idle)].into()),
     });
     board.apply(workflow(10, None));
     assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
@@ -183,7 +184,7 @@ fn idle_pane_status_does_not_hide_a_running_workflow_or_parent_work() {
     assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
     board.apply(Event {
         at: 40,
-        kind: EventKind::HerdrStatus([(5, 3)].into()),
+        kind: EventKind::HerdrStatus([(Location::Tty(5), Status::Permission)].into()),
     });
     assert_eq!(board.agents().next().unwrap().spans.status(), Status::Permission);
 }

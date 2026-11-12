@@ -1,3 +1,4 @@
+use switchboard::location::Location;
 use switchboard::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
@@ -85,7 +86,7 @@ fn scenario() -> Vec<Event> {
         root(42, "s2", Action::SessionStart, 10_000),
         root(42, "s2", Action::RunStart, 11_000),
         Event { at: T + 11_000, kind: EventKind::Activity { active: true } },
-        Event { at: T + 20_000, kind: EventKind::HerdrStatus(HashMap::from([(1, 2)])) },
+        Event { at: T + 20_000, kind: EventKind::HerdrStatus(HashMap::from([(Location::Tty(1), Status::Idle)])) },
         Event { at: T + 30_000, kind: EventKind::HerdrStatus(HashMap::new()) },
         root(43, "b1", Action::RunStart, 50_000),
         root(43, "b1", Action::RunEnd, 60_000),

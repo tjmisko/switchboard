@@ -160,8 +160,8 @@ fn should_route_by_pid_when_foot_has_no_tag() {
     assert_eq!(panes[0].handle, PaneHandle::Window);
     assert_eq!(panes[0].window, WindowHint::Pid(100));
     let routes = join(&panes, &windows);
-    assert_eq!(routes[&pts_number(3)].window.pid, 100);
-    assert!(routes[&pts_number(3)].focused());
+    assert_eq!(routes[&switchboard::location::Location::Tty(pts_number(3))].window.pid, 100);
+    assert!(routes[&switchboard::location::Location::Tty(pts_number(3))].focused());
 }
 
 #[test]

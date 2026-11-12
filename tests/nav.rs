@@ -11,7 +11,7 @@ fn joined(
     gui: Option<i64>,
     socket: Option<&str>,
     focused_pane: Option<u64>,
-) -> std::collections::HashMap<i32, Route> {
+) -> std::collections::HashMap<switchboard::location::Location, Route> {
     join(
         &parse_wezterm_panes(&panes, gui, socket.map(std::path::Path::new), focused_pane),
         &parse_hyprland_windows(&clients),
@@ -113,7 +113,7 @@ fn should_leave_place_unknown_when_hyprland_omits_the_workspace() {
 fn two_tabs_in_one_window(
     focused_pane: Option<u64>,
     active_window: bool,
-) -> std::collections::HashMap<i32, Route> {
+) -> std::collections::HashMap<switchboard::location::Location, Route> {
     let panes = json!([
         {"tty_name":"/dev/null", "pane_id":3, "window_id":1, "tab_id":3, "is_active":true},
         {"tty_name":"/dev/zero", "pane_id":4, "window_id":1, "tab_id":4, "is_active":true}
@@ -123,7 +123,7 @@ fn two_tabs_in_one_window(
     joined(panes, clients, Some(100), None, focused_pane)
 }
 
-fn focused_ttys(routes: &std::collections::HashMap<i32, Route>) -> Vec<i32> {
+fn focused_ttys(routes: &std::collections::HashMap<switchboard::location::Location, Route>) -> Vec<switchboard::location::Location> {
     routes
         .iter()
         .filter(|(_, r)| r.focused())
@@ -217,7 +217,7 @@ fn should_find_the_tty_when_pane_state_names_a_routed_pane() {
 fn two_window_routes(
     second_window_address: &str,
     focused_pane: Option<u64>,
-) -> std::collections::HashMap<i32, Route> {
+) -> std::collections::HashMap<switchboard::location::Location, Route> {
     let panes = json!([
         {"tty_name":"/dev/null", "pane_id":3, "window_id":1},
         {"tty_name":"/dev/zero", "pane_id":4, "window_id":2}
@@ -229,7 +229,7 @@ fn two_window_routes(
     joined(panes, clients, Some(100), None, focused_pane)
 }
 
-fn tty_of(routes: &std::collections::HashMap<i32, Route>, address: &str) -> i32 {
+fn tty_of(routes: &std::collections::HashMap<switchboard::location::Location, Route>, address: &str) -> switchboard::location::Location {
     *routes
         .iter()
         .find(|(_, r)| r.window.address == address)
@@ -330,7 +330,7 @@ fn should_record_a_verified_sample_immediately_when_the_target_window_is_already
     assert_eq!(c.failures, 0);
 }
 
-fn one_route() -> std::collections::HashMap<i32, Route> {
+fn one_route() -> std::collections::HashMap<switchboard::location::Location, Route> {
     let panes = json!([{"tty_name":"/dev/null", "pane_id":0, "window_id":0}]);
     let clients = json!([{"pid":100, "mapped":true, "title":"terminal [sbw:100:0]", "address":"0x100"}]);
     joined(panes, clients, Some(100), Some("/tmp/gui-sock-100"), None)
@@ -348,7 +348,7 @@ fn should_focus_with_the_last_good_route_when_the_refresh_is_stale() {
     assert!(stale);
     let (_, stale) = route_for_command(&routes, tty, sampled, now).unwrap();
     assert!(!stale);
-    assert!(route_for_command(&routes, tty + 1, sampled, later).is_none());
+    assert!(route_for_command(&routes, switchboard::location::Location::Tty(tty.tty().unwrap() + 1), sampled, later).is_none());
 }
 
 #[test]
@@ -400,7 +400,7 @@ fn should_remember_an_empty_error_text_when_the_error_has_no_message() {
 }
 
 mod idle_hint {
-    use switchboard::nav::{IdleHints, idle_hint};
+    use switchboard::{location::Location, nav::{IdleHints, idle_hint}};
     use std::time::{Duration, Instant};
 
     const WORKING: switchboard::status::Status = switchboard::status::Status::Working;
@@ -419,70 +419,70 @@ mod idle_hint {
     fn should_not_act_on_one_idle_sample() {
         let mut hints = IdleHints::default();
         let t0 = Instant::now();
-        assert!(!hints.observe(7, true, WORKING, 0, t0, 100_000));
+        assert!(!hints.observe(Location::Tty(7), true, WORKING, 0, t0, 100_000));
     }
 
     #[test]
     fn should_end_a_working_run_after_15_s_of_the_idle_title() {
         let mut hints = IdleHints::default();
         let t0 = Instant::now();
-        assert!(!hints.observe(7, true, WORKING, 0, t0, 100_000));
-        assert!(!hints.observe(7, true, WORKING, 0, t0 + 14 * SECS, 114_000));
-        assert!(hints.observe(7, true, WORKING, 0, t0 + 15 * SECS, 115_000));
+        assert!(!hints.observe(Location::Tty(7), true, WORKING, 0, t0, 100_000));
+        assert!(!hints.observe(Location::Tty(7), true, WORKING, 0, t0 + 14 * SECS, 114_000));
+        assert!(hints.observe(Location::Tty(7), true, WORKING, 0, t0 + 15 * SECS, 115_000));
     }
 
     #[test]
     fn should_not_act_when_the_run_is_younger_than_15_s() {
         let mut hints = IdleHints::default();
         let t0 = Instant::now();
-        hints.observe(7, true, WORKING, 110_000, t0, 111_000);
-        assert!(!hints.observe(7, true, WORKING, 110_000, t0 + 15 * SECS, 124_000));
-        assert!(hints.observe(7, true, WORKING, 110_000, t0 + 16 * SECS, 125_000));
+        hints.observe(Location::Tty(7), true, WORKING, 110_000, t0, 111_000);
+        assert!(!hints.observe(Location::Tty(7), true, WORKING, 110_000, t0 + 15 * SECS, 124_000));
+        assert!(hints.observe(Location::Tty(7), true, WORKING, 110_000, t0 + 16 * SECS, 125_000));
     }
 
     #[test]
     fn should_not_act_while_a_permission_is_open() {
         let mut hints = IdleHints::default();
         let t0 = Instant::now();
-        hints.observe(7, true, switchboard::status::Status::Permission, 0, t0, 100_000);
-        assert!(!hints.observe(7, true, switchboard::status::Status::Permission, 0, t0 + 30 * SECS, 130_000));
-        assert!(!hints.observe(7, true, switchboard::status::Status::Delegating, 0, t0 + 31 * SECS, 131_000));
+        hints.observe(Location::Tty(7), true, switchboard::status::Status::Permission, 0, t0, 100_000);
+        assert!(!hints.observe(Location::Tty(7), true, switchboard::status::Status::Permission, 0, t0 + 30 * SECS, 130_000));
+        assert!(!hints.observe(Location::Tty(7), true, switchboard::status::Status::Delegating, 0, t0 + 31 * SECS, 131_000));
     }
 
     #[test]
     fn should_not_repeat_the_hint_for_the_same_status_since() {
         let mut hints = IdleHints::default();
         let t0 = Instant::now();
-        hints.observe(7, true, WORKING, 0, t0, 100_000);
-        assert!(hints.observe(7, true, WORKING, 0, t0 + 15 * SECS, 115_000));
-        assert!(!hints.observe(7, true, WORKING, 0, t0 + 17 * SECS, 117_000));
-        assert!(hints.observe(7, true, WORKING, 100_000, t0 + 40 * SECS, 140_000));
+        hints.observe(Location::Tty(7), true, WORKING, 0, t0, 100_000);
+        assert!(hints.observe(Location::Tty(7), true, WORKING, 0, t0 + 15 * SECS, 115_000));
+        assert!(!hints.observe(Location::Tty(7), true, WORKING, 0, t0 + 17 * SECS, 117_000));
+        assert!(hints.observe(Location::Tty(7), true, WORKING, 100_000, t0 + 40 * SECS, 140_000));
     }
 
     #[test]
     fn should_restart_the_clock_when_a_spinner_frame_interrupts_the_idle_title() {
         let mut hints = IdleHints::default();
         let t0 = Instant::now();
-        hints.observe(7, true, WORKING, 0, t0, 100_000);
-        hints.observe(7, false, WORKING, 0, t0 + 10 * SECS, 110_000);
-        assert!(!hints.observe(7, true, WORKING, 0, t0 + 16 * SECS, 116_000));
-        assert!(hints.observe(7, true, WORKING, 0, t0 + 31 * SECS, 131_000));
+        hints.observe(Location::Tty(7), true, WORKING, 0, t0, 100_000);
+        hints.observe(Location::Tty(7), false, WORKING, 0, t0 + 10 * SECS, 110_000);
+        assert!(!hints.observe(Location::Tty(7), true, WORKING, 0, t0 + 16 * SECS, 116_000));
+        assert!(hints.observe(Location::Tty(7), true, WORKING, 0, t0 + 31 * SECS, 131_000));
     }
 
     #[test]
     fn should_forget_a_tty_when_its_route_is_gone() {
         let mut hints = IdleHints::default();
         let t0 = Instant::now();
-        hints.observe(7, true, WORKING, 0, t0, 100_000);
+        hints.observe(Location::Tty(7), true, WORKING, 0, t0, 100_000);
         hints.retain(|_| false);
-        assert!(!hints.observe(7, true, WORKING, 0, t0 + 20 * SECS, 120_000));
+        assert!(!hints.observe(Location::Tty(7), true, WORKING, 0, t0 + 20 * SECS, 120_000));
     }
 }
 
 fn target(pid: i32, status: u8) -> switchboard::live::Target {
     switchboard::live::Target {
         key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 },
-        tty: pid,
+        location: Some(switchboard::location::Location::Tty(pid)),
         title: String::new(),
         project: String::new(),
         session: None,
@@ -542,7 +542,7 @@ fn provider_target(pid: i32, status: u8) -> switchboard::live::Target {
         harness: switchboard::Harness::from_name("aider").unwrap(),
         session: Some(format!("aider:{pid}")),
         title: "aider".into(),
-        tty: 0,
+        location: None,
         ..target(pid, status)
     }
 }

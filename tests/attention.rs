@@ -18,7 +18,7 @@ fn rows(statuses: &[u8]) -> Vec<Target> {
         .enumerate()
         .map(|(i, status)| Target {
             key: key(i as i32 + 1),
-            tty: i as i32 + 1,
+            location: Some(switchboard::location::Location::Tty(i as i32 + 1)),
             title: String::new(),
             project: String::new(),
             session: None,

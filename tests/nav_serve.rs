@@ -158,7 +158,7 @@ impl Drop for Session {
 fn target(agent: &Agent) -> Target {
     Target {
         key: agent.key,
-        tty: agent.tty,
+        location: Some(switchboard::location::Location::Tty(agent.tty)),
         title: String::new(),
         project: String::new(),
         session: None,

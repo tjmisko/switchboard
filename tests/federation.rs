@@ -337,7 +337,7 @@ fn place(workspace: i64, x: i64) -> Place {
 fn target(pid: i32, place: Option<Place>) -> Target {
     Target {
         key: ProcessKey { pid, starttime: 1, boot: 1 },
-        tty: 1,
+        location: Some(switchboard::location::Location::Tty(1)),
         title: String::new(),
         project: String::new(),
         session: None,

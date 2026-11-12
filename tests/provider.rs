@@ -386,7 +386,7 @@ async fn should_mint_one_working_row_named_for_its_source_when_run_start_arrives
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].harness.name(), "aider");
     assert!(rows[0].key.provided());
-    assert_eq!(rows[0].tty, 0);
+    assert_eq!(rows[0].location, None);
     assert_eq!(rows[0].status, Status::Working);
     assert_eq!(rows[0].session.as_deref(), Some("aider:a"));
     assert_eq!(rows[0].project, "project");

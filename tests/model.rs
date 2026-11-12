@@ -1,3 +1,4 @@
+use switchboard::location::Location;
 use switchboard::status::Status;
 use switchboard::{
     Harness, Switchboard,
@@ -274,9 +275,9 @@ fn should_idle_after_interrupt_when_codex_turn_is_cancelled() {
     assert_eq!(spans.status(), Status::Idle);
 }
 
-fn on(tty: i32, workspace: i64, x: i64, col: u64) -> (i32, switchboard::events::Place) {
+fn on(tty: i32, workspace: i64, x: i64, col: u64) -> (Location, switchboard::events::Place) {
     (
-        tty,
+        Location::Tty(tty),
         switchboard::events::Place {
             workspace,
             x,
@@ -288,7 +289,7 @@ fn on(tty: i32, workspace: i64, x: i64, col: u64) -> (i32, switchboard::events::
     )
 }
 
-fn order_of(places: Vec<(i32, switchboard::events::Place)>, agents: &[(i32, i32)]) -> Vec<i32> {
+fn order_of(places: Vec<(Location, switchboard::events::Place)>, agents: &[(i32, i32)]) -> Vec<i32> {
     let mut board = Switchboard::new();
     for (n, (pid, tty)) in agents.iter().enumerate() {
         let p = Process {

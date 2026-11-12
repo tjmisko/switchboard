@@ -23,6 +23,7 @@ pub mod journal;
 pub mod keys;
 pub mod limit;
 pub mod live;
+pub mod location;
 pub mod log;
 pub mod names;
 pub mod nav;

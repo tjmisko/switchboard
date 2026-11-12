@@ -42,12 +42,12 @@ pub enum EventKind {
         worker: crate::workflows::Worker,
     },
     Usage(Usage),
-    Placement(std::collections::HashMap<i32, Place>),
+    Placement(std::collections::HashMap<crate::location::Location, Place>),
     Named {
         key: ProcessKey,
         name: String,
     },
-    HerdrStatus(std::collections::HashMap<i32, u8>),
+    HerdrStatus(std::collections::HashMap<crate::location::Location, crate::status::Status>),
     Activity {
         active: bool,
     },
