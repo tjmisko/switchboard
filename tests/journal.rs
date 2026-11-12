@@ -982,3 +982,41 @@ fn should_write_the_same_status_5_runs_after_a_replay_as_before_the_restart() {
     }
     assert_eq!(board.take_settled().runs, before);
 }
+
+const SNAPSHOT_ROWS: [&str; 4] = [
+    "010001000000000000002a000000070000000000000001000000000000000000000000000000010000002a00000001530113002f746d702f7368617265642d70726f6a656374",
+    "01030c0000000000000000020002010061030000",
+    "010c14000000000000002a0000000700000000000000010000000000000000000000000000000a00000000000000030102010061",
+    "010c1e000000000000002a000000070000000000000001000000000000000000000000000000190000000000000002000201006103010061",
+];
+
+fn row(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn should_rebuild_the_same_board_when_the_journal_holds_a_snapshot_row_written_before_the_rename() {
+    let events: Vec<Event> = SNAPSHOT_ROWS
+        .iter()
+        .map(|hex| wire::decode(&row(hex)).unwrap())
+        .collect();
+    let board = journal::replay(events[..3].to_vec());
+    let agent = board.agents().next().unwrap();
+    assert_eq!(agent.session.as_deref(), Some("a"));
+    assert_eq!(agent.spans.status_underlying(), Status::Permission);
+    let board = journal::replay(events);
+    let agent = board.agents().next().unwrap();
+    assert_eq!(agent.session.as_deref(), Some("a"));
+    assert_eq!(agent.spans.status_underlying(), Status::Idle);
+}
+
+#[test]
+fn should_encode_the_same_bytes_when_a_snapshot_row_written_before_the_rename_is_decoded() {
+    for hex in SNAPSHOT_ROWS {
+        let event = wire::decode(&row(hex)).unwrap();
+        assert_eq!(wire::encode(&event).unwrap(), row(hex));
+    }
+}
