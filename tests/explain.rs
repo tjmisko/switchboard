@@ -80,7 +80,7 @@ fn should_let_attention_win_and_list_the_run_as_lost_when_both_are_open() {
 fn should_let_herdr_win_over_attention_when_the_pane_is_owned() {
     let mut spans = Spans::default();
     spans.apply(&hook("", Action::AttentionRaise, Some("c")), 1000);
-    spans.set_herdr(Some(Status::Working), 1500);
+    spans.set_claim("herdr", Some(Status::Working), 1500);
     let e = spans.explain();
     assert_eq!(e.deciding.unwrap().kind, "herdr");
     assert_eq!(e.status, Status::Working);

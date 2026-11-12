@@ -243,7 +243,7 @@ fn should_preserve_herdr_authority_while_retiring_the_hook_latch() {
     let mut board = board();
     board.apply(Event {
         at: 25,
-        kind: EventKind::HerdrStatus([(switchboard::location::Location::Tty(5), Status::Permission)].into()),
+        kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: [(switchboard::location::Location::Tty(5), Status::Permission)].into() }),
     });
     board.apply(title(Some(true), "pane", 30));
     board.apply(title(Some(false), "pane", 40));
@@ -251,12 +251,12 @@ fn should_preserve_herdr_authority_while_retiring_the_hook_latch() {
     assert_eq!(status(&board), Status::Permission);
     board.apply(Event {
         at: 45,
-        kind: EventKind::HerdrStatus([(switchboard::location::Location::Tty(5), Status::Working)].into()),
+        kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: [(switchboard::location::Location::Tty(5), Status::Working)].into() }),
     });
     assert_eq!(status(&board), Status::Working);
     board.apply(Event {
         at: 50,
-        kind: EventKind::HerdrStatus(Default::default()),
+        kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: Default::default() }),
     });
     assert_eq!(status(&board), Status::Working);
 }

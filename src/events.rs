@@ -56,7 +56,7 @@ pub enum EventKind {
         key: AgentKey,
         name: String,
     },
-    HerdrStatus(std::collections::HashMap<crate::location::Location, crate::status::Status>),
+    StatusClaims(StatusClaims),
     Activity {
         active: bool,
     },
@@ -148,6 +148,12 @@ pub struct BlockSighting {
     pub session: String,
     pub pane: String,
     pub blocked: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusClaims {
+    pub source: &'static str,
+    pub claims: std::collections::HashMap<crate::location::Location, crate::status::Status>,
 }
 
 #[derive(Debug, Clone)]

@@ -82,7 +82,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::BlockSighting(_) => return Err(invalid()),
         EventKind::Placement(_)
         | EventKind::Named { .. }
-        | EventKind::HerdrStatus(_)
+        | EventKind::StatusClaims(_)
         | EventKind::Focus(_)
         | EventKind::Provided(_) => {
             return Err(invalid());
@@ -162,7 +162,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::Tick
         | EventKind::Placement(_)
         | EventKind::Named { .. }
-        | EventKind::HerdrStatus(_)
+        | EventKind::StatusClaims(_)
         | EventKind::Focus(_)
         | EventKind::Provided(_) => {}
         EventKind::Activity { active } => out.push(u8::from(*active)),

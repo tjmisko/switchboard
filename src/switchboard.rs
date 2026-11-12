@@ -53,7 +53,8 @@ pub struct Switchboard {
     sessions: HashMap<String, AgentKey>,
     horizon: i64,
     places: HashMap<Location, crate::events::Place>,
-    herdr: HashMap<Location, Status>,
+    claims: HashMap<Location, Status>,
+    claim_source: &'static str,
     activity: VecDeque<(i64, bool)>,
     activity_new: Vec<(i64, bool)>,
     focus: VecDeque<(i64, Focus)>,
@@ -92,7 +93,7 @@ impl Switchboard {
             EventKind::Named { key, .. } => Some(*key),
             EventKind::Usage(_)
             | EventKind::Placement(_)
-            | EventKind::HerdrStatus(_)
+            | EventKind::StatusClaims(_)
             | EventKind::Activity { .. }
             | EventKind::Focus(_)
             | EventKind::Provided(_) => None,
@@ -103,7 +104,7 @@ impl Switchboard {
             self.dirty.insert(key);
         }
         if changed && affected.is_some() {
-            changed |= self.sync_herdr(affected, at);
+            changed |= self.sync_claims(affected, at);
         }
         if changed && !self.deferred {
             for agent in self
@@ -119,7 +120,7 @@ impl Switchboard {
         changed
     }
 
-    fn sync_herdr(&mut self, key: Option<AgentKey>, at: i64) -> bool {
+    fn sync_claims(&mut self, key: Option<AgentKey>, at: i64) -> bool {
         let mut changed = false;
         for agent in self
             .agents
@@ -128,7 +129,11 @@ impl Switchboard {
         {
             changed |= agent
                 .spans
-                .set_herdr(agent.location.and_then(|l| self.herdr.get(&l).copied()), at);
+                .set_claim(
+                    self.claim_source,
+                    agent.location.and_then(|l| self.claims.get(&l).copied()),
+                    at,
+                );
         }
         changed
     }
@@ -415,13 +420,18 @@ impl Switchboard {
                 self.places = places;
                 true
             }
-            EventKind::HerdrStatus(statuses) => {
-                self.herdr = statuses;
+            EventKind::StatusClaims(claims) => {
+                self.claim_source = claims.source;
+                self.claims = claims.claims;
                 let mut changed = false;
                 for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
                     if agent
                         .spans
-                        .set_herdr(agent.location.and_then(|l| self.herdr.get(&l).copied()), event.at)
+                        .set_claim(
+                            self.claim_source,
+                            agent.location.and_then(|l| self.claims.get(&l).copied()),
+                            event.at,
+                        )
                     {
                         agent
                             .spans

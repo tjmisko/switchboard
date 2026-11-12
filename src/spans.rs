@@ -29,7 +29,8 @@ pub struct Spans {
     pub idle_since: Option<i64>,
     pub settled: Vec<StatusSpan>,
     pub hot: Vec<StatusSpan>,
-    pub herdr: Vec<StatusSpan>,
+    pub claimed: Vec<StatusSpan>,
+    claim_source: &'static str,
     pub children: HashMap<String, Child>,
     seen: HashSet<u64>,
     pub closed: Vec<(String, String, i64, i64)>,
@@ -84,7 +85,7 @@ impl Spans {
 
     pub fn status_underlying(&self) -> Status {
         let workflow = self.workflows.values().any(|run| run.end.is_none());
-        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none() && (s.status != Status::Idle || !workflow)) {
+        if let Some(run) = self.claimed.last().filter(|s| s.end.is_none() && (s.status != Status::Idle || !workflow)) {
             run.status
         } else if self.attention.iter().any(|s| s.end.is_none()) {
             Status::Permission
@@ -122,9 +123,9 @@ impl Spans {
         let mut found: Vec<Evidence> = Vec::new();
         found.extend(open(&self.suspended, "suspended", Status::Suspended));
         let workflow = self.workflows.values().any(|run| run.end.is_none());
-        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none() && (s.status != Status::Idle || !workflow)) {
+        if let Some(run) = self.claimed.last().filter(|s| s.end.is_none() && (s.status != Status::Idle || !workflow)) {
             found.push(Evidence {
-                kind: "herdr",
+                kind: self.claim_source,
                 status: run.status,
                 start: run.start,
                 writer: String::new(),
@@ -160,8 +161,8 @@ impl Spans {
         }
     }
 
-    pub fn set_herdr(&mut self, status: Option<Status>, at: i64) -> bool {
-        let open = self.herdr.last_mut().filter(|s| s.end.is_none());
+    pub fn set_claim(&mut self, source: &'static str, status: Option<Status>, at: i64) -> bool {
+        let open = self.claimed.last_mut().filter(|s| s.end.is_none());
         match (open, status) {
             (None, None) => return false,
             (Some(run), Some(status)) if run.status == status => return false,
@@ -169,10 +170,11 @@ impl Spans {
             (None, Some(_)) => {}
         }
         if let Some(status) = status {
-            if self.herdr.len() >= 256 {
-                self.herdr.remove(0);
+            self.claim_source = source;
+            if self.claimed.len() >= 256 {
+                self.claimed.remove(0);
             }
-            self.herdr.push(StatusSpan {
+            self.claimed.push(StatusSpan {
                 start: at,
                 end: None,
                 status,
@@ -232,7 +234,7 @@ impl Spans {
             run.updated_at = at;
             self.workflow_updates.push(run.clone());
         }
-        if let Some(run) = self.herdr.last_mut().filter(|s| s.end.is_none()) {
+        if let Some(run) = self.claimed.last_mut().filter(|s| s.end.is_none()) {
             run.end = Some(at.max(run.start));
         }
         for span in self
@@ -886,7 +888,7 @@ impl Spans {
                 points.push(at.max(start));
             }
         }
-        for run in &self.herdr {
+        for run in &self.claimed {
             points.push(run.start.max(start));
             if let Some(at) = run.end {
                 points.push(at.max(start));
@@ -905,7 +907,7 @@ impl Spans {
             let status = if self.suspended.iter().any(|s| contains(&s)) {
                 Status::Suspended
             } else if let Some(run) = self
-                .herdr
+                .claimed
                 .iter()
                 .find(|s| s.start <= at && s.end.is_none_or(|end| end > at) && (s.status != Status::Idle || !workflow))
             {

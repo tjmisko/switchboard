@@ -672,7 +672,10 @@ async fn watch_routes(
             .map_or_else(|_| HashMap::new(), |m| m.herdr.clone());
         if last_herdr.as_ref() != Some(&herdr) {
             last_herdr = Some(herdr.clone());
-            let event = crate::events::Event::now(crate::events::EventKind::HerdrStatus(herdr));
+            let event = crate::events::Event::now(crate::events::EventKind::StatusClaims(crate::events::StatusClaims {
+                source: "herdr",
+                claims: herdr,
+            }));
             let Some(events) = events.upgrade() else {
                 return;
             };

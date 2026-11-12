@@ -537,12 +537,12 @@ fn detect(board: &mut Switchboard, pid: i32, tty: i32, at: i64) {
 fn herdr_event(at: i64, entries: &[(i32, u8)]) -> Event {
     Event {
         at,
-        kind: EventKind::HerdrStatus(
+        kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: 
             entries
                 .iter()
                 .map(|(tty, status)| (Location::Tty(*tty), Status::from_u8(*status)))
                 .collect(),
-        ),
+         }),
     }
 }
 
@@ -625,7 +625,7 @@ fn should_close_the_herdr_span_when_the_process_dies() {
     }));
     let spans = &board.agents().next().unwrap().spans;
     assert_eq!(spans.status(), Status::Unknown);
-    assert_eq!(spans.herdr[0].end, Some(50));
+    assert_eq!(spans.claimed[0].end, Some(50));
     assert!(!board.apply(herdr_event(60, &[(5, herdr::IDLE)])));
 }
 

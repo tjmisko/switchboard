@@ -313,7 +313,7 @@ fn should_journal_only_events_the_board_cannot_get_back_when_classifying_kinds()
     assert!(!journal::kept(&usage(0).kind));
     assert!(!journal::kept(&EventKind::Activity { active: true }));
     assert!(!journal::kept(&EventKind::Placement(HashMap::new())));
-    assert!(!journal::kept(&EventKind::HerdrStatus(HashMap::new())));
+    assert!(!journal::kept(&EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: HashMap::new() })));
     assert!(!journal::kept(&EventKind::Named { key: key(1).into(), name: "n".into() }));
 }
 

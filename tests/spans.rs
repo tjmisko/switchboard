@@ -86,8 +86,8 @@ fn scenario() -> Vec<Event> {
         root(42, "s2", Action::SessionStart, 10_000),
         root(42, "s2", Action::RunStart, 11_000),
         Event { at: T + 11_000, kind: EventKind::Activity { active: true } },
-        Event { at: T + 20_000, kind: EventKind::HerdrStatus(HashMap::from([(Location::Tty(1), Status::Idle)])) },
-        Event { at: T + 30_000, kind: EventKind::HerdrStatus(HashMap::new()) },
+        Event { at: T + 20_000, kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: HashMap::from([(Location::Tty(1), Status::Idle)]) }) },
+        Event { at: T + 30_000, kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: HashMap::new() }) },
         root(43, "b1", Action::RunStart, 50_000),
         root(43, "b1", Action::RunEnd, 60_000),
         root(43, "b1", Action::RunStart, 70_000),
@@ -537,7 +537,7 @@ fn should_return_to_idle_when_a_process_suspended_while_idle_resumes() {
 #[test]
 fn should_outrank_herdr_when_a_herdr_pane_reports_working_while_the_process_is_stopped() {
     let mut spans = Spans::default();
-    spans.set_herdr(Some(Status::Working), 1000);
+    spans.set_claim("herdr", Some(Status::Working), 1000);
     spans.set_suspended(true, 2000);
     assert_eq!(spans.status(), Status::Suspended);
     spans.set_suspended(false, 3000);
