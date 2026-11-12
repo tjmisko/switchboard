@@ -667,3 +667,56 @@ async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
     }
     Ok(out)
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerminalApp {
+    pub pid: i32,
+    pub class: &'static str,
+    pub windows: AppWindows,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppWindows {
+    Marked,
+    Scripted,
+}
+
+/// Executable-name prefixes of the terminals whose windows are listed and raised through
+/// Accessibility. The seam for another terminal: add its name here and have its pane
+/// parser put the stable `[sbw:..]` title marker in each pane's `WindowHint::Tag`.
+#[cfg(target_os = "macos")]
+const AX_TERMINALS: &[&str] = &["wezterm-gui"];
+
+#[cfg(target_os = "macos")]
+pub fn marks_windows(pid: i32) -> bool {
+    crate::sys::stat(pid)
+        .is_ok_and(|stat| stat.is_some_and(|stat| AX_TERMINALS.iter().any(|name| stat.comm.starts_with(name))))
+}
+
+#[cfg(target_os = "macos")]
+pub fn marked_apps(dir: &std::path::Path, alive: impl Fn(i32) -> bool) -> Vec<TerminalApp> {
+    let mut pids: Vec<i32> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.strip_prefix("gui-sock-")?.parse().ok())
+        .filter(|pid| *pid > 0 && alive(*pid))
+        .collect();
+    pids.sort_unstable();
+    pids.into_iter()
+        .map(|pid| TerminalApp { pid, class: "wezterm", windows: AppWindows::Marked })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+pub fn running_apps() -> Vec<TerminalApp> {
+    let mut apps = wezterm_socket_dir()
+        .map(|dir| marked_apps(&dir, marks_windows))
+        .unwrap_or_default();
+    apps.extend(crate::apple_terminal::running().map(|pid| TerminalApp {
+        pid,
+        class: "terminal",
+        windows: AppWindows::Scripted,
+    }));
+    apps
+}

@@ -1,11 +1,10 @@
 #![cfg(target_os = "macos")]
 use switchboard::{
-    route::WindowHint,
     nav::{gui_windows, multi_window, raise_tty},
-    route::{Marker, join},
+    route::{Marker, WindowHint, join},
     sys::macos::AxWindow,
-    terminal::{parse_wezterm_panes},
-    wm::{Window, Wm, other_space_windows, wezterm_gui_windows},
+    terminal::{marked_apps, parse_wezterm_panes},
+    wm::{Window, Wm, other_space_windows, terminal_windows},
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -22,7 +21,7 @@ fn socket_dir(name: &str, sockets: &[&str]) -> PathBuf {
 
 /// One app-level window per live GUI: what Accessibility leaves when it lists nothing.
 fn app_windows(dir: &Path, frontmost: Option<i32>, alive: impl Fn(i32) -> bool) -> Vec<Window> {
-    wezterm_gui_windows(dir, frontmost, alive, |_| Vec::new())
+    terminal_windows(&marked_apps(dir, alive), frontmost, |_| Vec::new())
 }
 
 #[test]
@@ -184,7 +183,7 @@ fn ax(title: &str, focused: bool, main: bool) -> AxWindow {
 fn ax_windows(frontmost: Option<i32>, listed: Vec<AxWindow>) -> Vec<switchboard::wm::Window> {
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = socket_dir(&format!("ax{}", COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)), &["gui-sock-100"]);
-    let windows = wezterm_gui_windows(&dir, frontmost, |_| true, move |_| listed.clone());
+    let windows = terminal_windows(&marked_apps(&dir, |_| true), frontmost, move |_| listed.clone());
     std::fs::remove_dir_all(dir).unwrap();
     windows
 }
@@ -330,4 +329,17 @@ fn should_skip_menu_entries_when_they_carry_no_valid_marker() {
 fn should_add_a_marker_once_when_the_menu_lists_it_twice() {
     let menu = vec!["a [sbw:1:3]".into(), "b [sbw:1:3]".into()];
     assert_eq!(titles(&other_space_windows(&[], menu)), ["a [sbw:1:3]"]);
+}
+
+#[test]
+fn should_list_one_app_level_window_for_a_scripted_app_when_it_runs_beside_a_marked_app() {
+    use switchboard::terminal::{AppWindows, TerminalApp};
+    let apps = [
+        TerminalApp { pid: 100, class: "wezterm", windows: AppWindows::Marked },
+        TerminalApp { pid: 500, class: "terminal", windows: AppWindows::Scripted },
+    ];
+    let windows = terminal_windows(&apps, Some(500), |_| vec![ax("a [sbw:100:0]", false, false)]);
+    let addresses: Vec<&str> = windows.iter().map(|w| w.address.as_str()).collect();
+    assert_eq!(addresses, ["ax:100:[sbw:100:0]", "pid:100", "pid:500"]);
+    assert_eq!(windows.iter().map(|w| w.focused).collect::<Vec<_>>(), [false, false, true]);
 }

@@ -1,5 +1,5 @@
 use super::{Window, app_address, ax_address, focus_with, focused_address, raise_or_press};
-use crate::route::Marker;
+use crate::{route::Marker, terminal::{AppWindows, TerminalApp}};
 use crate::sys::macos::{self as sys, AxWindow};
 use std::io;
 
@@ -77,12 +77,9 @@ impl Wm {
 
     pub async fn windows(self) -> io::Result<Vec<Window>> {
         tokio::task::spawn_blocking(|| {
-            let dir = crate::terminal::wezterm_socket_dir().ok_or_else(|| io::Error::other("no wezterm socket dir"))?;
             let frontmost = sys::frontmost_pid();
             let ax = |pid| ax_windows_on_every_space(pid, frontmost == Some(pid));
-            let mut windows = wezterm_gui_windows(&dir, frontmost, is_ax_terminal, ax);
-            windows.extend(crate::apple_terminal::running().map(|pid| scripted_app_window(pid, frontmost)));
-            Ok(windows)
+            Ok(terminal_windows(&crate::terminal::running_apps(), frontmost, ax))
         })
         .await
         .map_err(io::Error::other)?
@@ -152,16 +149,6 @@ async fn watch_frontmost(
     }
 }
 
-/// Executable-name prefixes of the terminals whose windows are listed and raised through
-/// Accessibility. The seam for another terminal: add its name here and have its pane
-/// parser put the stable `[sbw:..]` title marker in each pane's `WindowHint::Tag`.
-const AX_TERMINALS: &[&str] = &["wezterm-gui"];
-
-pub fn is_ax_terminal(pid: i32) -> bool {
-    sys::stat(pid)
-        .is_ok_and(|stat| stat.is_some_and(|stat| AX_TERMINALS.iter().any(|name| stat.comm.starts_with(name))))
-}
-
 /// Window-menu titles whose marker no listed window carries, as unfocused windows: the
 /// windows Accessibility cannot see because they are on another Space.
 pub fn other_space_windows(listed: &[AxWindow], menu: Vec<String>) -> Vec<AxWindow> {
@@ -195,7 +182,7 @@ fn focused_marker(ax: &[AxWindow]) -> Option<Marker> {
 /// Only terminals are asked over Accessibility; other apps are left alone.
 fn frontmost_address() -> Option<String> {
     let pid = sys::frontmost_pid()?;
-    if !is_ax_terminal(pid) {
+    if !crate::terminal::marks_windows(pid) {
         return Some(app_address(pid));
     }
     let title = sys::ax_focused_title(pid).ok().flatten();
@@ -223,33 +210,26 @@ pub fn scripted_app_window(pid: i32, frontmost: Option<i32>) -> Window {
     }
 }
 
-/// The windows of every WezTerm GUI that has a socket in `dir` and a live process: one
-/// per marked window `ax` lists for it, plus an app-level window `[sbw:GUI:*]` as the
-/// fallback for panes whose window Accessibility does not list (another Space, no
-/// grant, no marker); `nav::resolve` prefers an exact window to it.
-pub fn wezterm_gui_windows(
-    dir: &std::path::Path,
+// One window per marked Accessibility window of each marked app, plus an app-level fallback window.
+pub fn terminal_windows(
+    apps: &[TerminalApp],
     frontmost: Option<i32>,
-    alive: impl Fn(i32) -> bool,
     ax: impl Fn(i32) -> Vec<AxWindow>,
 ) -> Vec<Window> {
-    let mut pids: Vec<i32> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str()?.strip_prefix("gui-sock-")?.parse().ok())
-        .filter(|pid| *pid > 0 && alive(*pid))
-        .collect();
-    pids.sort_unstable();
     let mut out = Vec::new();
-    for pid in pids {
+    for app in apps {
+        let pid = app.pid;
+        if app.windows == AppWindows::Scripted {
+            out.push(scripted_app_window(pid, frontmost));
+            continue;
+        }
         let ax = ax(pid);
         let front = frontmost == Some(pid);
         let focused = if front { focused_marker(&ax) } else { None };
         let window = |address: String, title: &str, tag: &str, focused: bool| Window {
             address,
             pid,
-            class: "wezterm".into(),
+            class: app.class.into(),
             title: title.into(),
             tag: Some(tag.into()),
             workspace: 0,
@@ -260,8 +240,8 @@ pub fn wezterm_gui_windows(
             let tag = marker.to_string();
             out.push(window(ax_address(pid, &tag), title, &tag, focused == Some(marker)));
         }
-        let app = Marker { gui: Some(i64::from(pid)), window: None };
-        out.push(window(app_address(pid), "", &app.to_string(), front && focused.is_none()));
+        let app_level = Marker { gui: Some(i64::from(pid)), window: None };
+        out.push(window(app_address(pid), "", &app_level.to_string(), front && focused.is_none()));
     }
     out
 }
