@@ -48,6 +48,8 @@ pub enum Terminal {
     Alacritty,
     Tmux,
     Herdr,
+    /// macOS Terminal.app, driven over AppleScript.
+    AppleTerminal,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +73,12 @@ pub enum PaneHandle {
     Herdr {
         socket: std::path::PathBuf,
         pane: String,
+    },
+    /// Tab `tab` (1-based) of the Terminal.app window whose id is `window`.
+    AppleTerminal {
+        app: i32,
+        window: u64,
+        tab: u64,
     },
 }
 
@@ -138,6 +146,7 @@ impl Terminal {
             Terminal::Alacritty => on_path("alacritty"),
             Terminal::Tmux => on_path("tmux"),
             Terminal::Herdr => on_path("herdr") && crate::herdr::running(),
+            Terminal::AppleTerminal => crate::apple_terminal::running().is_some(),
         }
     }
 
@@ -153,6 +162,7 @@ impl Terminal {
             }
             Terminal::Tmux => tmux_panes().await,
             Terminal::Herdr => Ok(crate::herdr::scan().await?.panes),
+            Terminal::AppleTerminal => crate::apple_terminal::panes().await,
         }
     }
 
@@ -207,6 +217,9 @@ impl Terminal {
             }
             (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
                 crate::herdr::focus(socket, pane).await
+            }
+            (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tab, .. }) => {
+                crate::apple_terminal::focus(*window, *tab).await
             }
             _ => Err(io::Error::other("pane handle does not match terminal")),
         }
@@ -269,6 +282,9 @@ impl Terminal {
             }
             (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
                 crate::herdr::is_focused(socket, pane).await
+            }
+            (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tab, .. }) => {
+                crate::apple_terminal::is_selected(*window, *tab).await
             }
             _ => Err(io::Error::other("pane handle does not match terminal")),
         }
@@ -656,7 +672,7 @@ fn owns_window(terminal: Terminal, class: &str) -> bool {
     match terminal {
         Terminal::Foot => class == "foot" || class == "footclient",
         Terminal::Alacritty => class == "alacritty",
-        Terminal::WezTerm | Terminal::Kitty | Terminal::Tmux | Terminal::Herdr => false,
+        Terminal::WezTerm | Terminal::Kitty | Terminal::Tmux | Terminal::Herdr | Terminal::AppleTerminal => false,
     }
 }
 

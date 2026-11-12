@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod apple_terminal;
 pub mod backfill;
 pub mod board;
 pub mod announce;

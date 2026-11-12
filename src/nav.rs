@@ -305,6 +305,12 @@ async fn refresh() -> io::Result<Map> {
     {
         panes.extend(tmux);
     }
+    if crate::apple_terminal::running().is_some()
+        && let Some(apple) =
+            crate::terminal::last_good_panes("apple-terminal", Terminal::AppleTerminal.panes(&windows).await)
+    {
+        panes.extend(apple);
+    }
     let mut herdr = HashMap::new();
     if Terminal::Herdr.available()
         && let Some(scan) = last_good_scan(crate::herdr::scan().await)

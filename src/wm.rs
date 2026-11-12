@@ -239,7 +239,9 @@ impl Wm {
                 let dir = crate::terminal::wezterm_socket_dir().ok_or_else(|| io::Error::other("no wezterm socket dir"))?;
                 let frontmost = crate::sys::frontmost_pid();
                 let ax = |pid| crate::sys::ax_windows(pid, frontmost == Some(pid)).unwrap_or_default();
-                Ok(macos_windows_ax(&dir, frontmost, is_ax_terminal, ax))
+                let mut windows = macos_windows_ax(&dir, frontmost, is_ax_terminal, ax);
+                windows.extend(crate::apple_terminal::running().map(|pid| scripted_app_window(pid, frontmost)));
+                Ok(windows)
             })
             .await
             .map_err(io::Error::other)?,
@@ -401,6 +403,21 @@ pub fn focus_with(
     }
     let pid = parse_app_address(address).ok_or_else(|| io::Error::other("invalid window address"))?;
     activate(pid)
+}
+
+/// The one window standing for a terminal that focuses its own windows and tabs (over
+/// AppleScript), so panes join it by pid and focus only activates the app.
+pub fn scripted_app_window(pid: i32, frontmost: Option<i32>) -> Window {
+    Window {
+        address: app_address(pid),
+        pid,
+        class: "terminal".into(),
+        title: String::new(),
+        tag: None,
+        workspace: 0,
+        at: (0, 0),
+        focused: frontmost == Some(pid),
+    }
 }
 
 /// An app-level window per WezTerm GUI that has a socket in `dir` and a live process.
