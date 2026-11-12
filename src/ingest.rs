@@ -78,7 +78,7 @@ pub async fn run(
         let recovered: Vec<_> = events
             .iter()
             .filter_map(|event| match &event.kind {
-                EventKind::CodexState(s) => s.key.process().map(|key| (s.key, key)),
+                EventKind::SessionSnapshot(s) => s.key.process().map(|key| (s.key, key)),
                 _ => None,
             })
             .collect();
@@ -93,7 +93,7 @@ pub async fn run(
             .await
             .map_err(io::Error::other)?;
             events.retain(
-                |event| !matches!(&event.kind, EventKind::CodexState(s) if !valid.contains(&s.key)),
+                |event| !matches!(&event.kind, EventKind::SessionSnapshot(s) if !valid.contains(&s.key)),
             );
         }
         let unknown: std::collections::HashSet<_> = events

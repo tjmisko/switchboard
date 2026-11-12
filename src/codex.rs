@@ -495,14 +495,6 @@ pub async fn run(mut views: watch::Receiver<Arc<LiveView>>, tx: mpsc::Sender<Eve
     }
 }
 
-#[derive(Default)]
-pub(crate) struct TitleState {
-    pub session: String,
-    pub pane: String,
-    pub at: i64,
-    pub requests: Vec<(i64, Option<String>)>,
-}
-
 pub fn title_blocked(title: &str) -> Option<bool> {
     let title = title.trim();
     if title.is_empty() {

@@ -38,8 +38,8 @@ pub enum EventKind {
     },
     Hook(Hook),
     Tick,
-    CodexTitle(CodexTitle),
-    CodexState(crate::codex::recovery::State),
+    BlockSighting(BlockSighting),
+    SessionSnapshot(Snapshot),
     AttentionAnswered(AttentionAnswered),
     ChildObserved(ChildObservation),
     WorkflowObserved {
@@ -143,11 +143,21 @@ pub struct Hook {
 }
 
 #[derive(Debug, Clone)]
-pub struct CodexTitle {
+pub struct BlockSighting {
     pub key: AgentKey,
     pub session: String,
     pub pane: String,
     pub blocked: Option<bool>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub key: AgentKey,
+    pub session: String,
+    pub previous: Option<String>,
+    pub since: i64,
+    pub status: crate::status::Status,
+    pub user_input: bool,
 }
 
 #[derive(Debug, Clone)]

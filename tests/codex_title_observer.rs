@@ -41,8 +41,8 @@ fn sample(ok: bool, titles: &[(i32, &str)]) -> PaneSample {
     sample
 }
 
-fn title(event: &Event) -> &switchboard::events::CodexTitle {
-    let EventKind::CodexTitle(title) = &event.kind else {
+fn title(event: &Event) -> &switchboard::events::BlockSighting {
+    let EventKind::BlockSighting(title) = &event.kind else {
         panic!("expected a title event");
     };
     title

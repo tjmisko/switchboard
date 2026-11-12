@@ -1,5 +1,5 @@
 use crate::{
-    events::{CodexTitle, Event, EventKind},
+    events::{BlockSighting, Event, EventKind},
     harness::Harness,
     live::Target,
     nav::PaneSample,
@@ -21,7 +21,7 @@ pub fn title_events(targets: &[Target], sample: &PaneSample) -> Vec<Event> {
         });
         found.push(Event {
             at: sample.sampled_at,
-            kind: EventKind::CodexTitle(CodexTitle {
+            kind: EventKind::BlockSighting(BlockSighting {
                 key: target.key,
                 session: session.clone(),
                 pane,

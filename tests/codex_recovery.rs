@@ -3,8 +3,8 @@
 use switchboard::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
-    codex::recovery::{self, State},
-    events::{Action, Event, EventKind, Hook},
+    codex::recovery,
+    events::{Action, Event, EventKind, Hook, Snapshot},
     journal,
     live::{LiveView, Target},
     process::ProcessKey,
@@ -63,7 +63,7 @@ fn recovered(
 ) -> Event {
     Event {
         at,
-        kind: EventKind::CodexState(State {
+        kind: EventKind::SessionSnapshot(Snapshot {
             key: key(pid).into(),
             session: session.into(),
             previous: previous.map(str::to_owned),
@@ -204,7 +204,7 @@ fn snapshot_clears_old_approval_and_preserves_usage_limit() {
 fn waiting_for_user_input_survives_the_wire_and_restart() {
     let mut b = board();
     let mut event = recovered(42, "a", None, 10, 20, 3);
-    if let EventKind::CodexState(s) = &mut event.kind {
+    if let EventKind::SessionSnapshot(s) = &mut event.kind {
         s.user_input = true;
     }
     b.apply(wire::decode(&wire::encode(&event).unwrap()).unwrap());
@@ -486,7 +486,7 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
                 };
                 assert_eq!((h.key, h.action), (Some(key.into()), Action::RunEnd));
             } else {
-                let EventKind::CodexState(s) = event.kind else {
+                let EventKind::SessionSnapshot(s) = event.kind else {
                     panic!()
                 };
                 assert_eq!(s.key, key.into());

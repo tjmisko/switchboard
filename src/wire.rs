@@ -78,8 +78,8 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::AttentionAnswered(_) => 9,
         EventKind::WorkflowObserved { .. } => 10,
         EventKind::WorkerObserved { .. } => 11,
-        EventKind::CodexState(_) => 12,
-        EventKind::CodexTitle(_) => return Err(invalid()),
+        EventKind::SessionSnapshot(_) => 12,
+        EventKind::BlockSighting(_) => return Err(invalid()),
         EventKind::Placement(_)
         | EventKind::Named { .. }
         | EventKind::HerdrStatus(_)
@@ -194,7 +194,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             field(&mut out, 1, &child)?;
             field(&mut out, 2, worker.json().to_string().as_bytes())?;
         }
-        EventKind::CodexTitle(_) => return Err(invalid()),
+        EventKind::BlockSighting(_) => return Err(invalid()),
         EventKind::AttentionAnswered(a) => {
             key(&mut out, a.key);
             out.extend(a.start.to_le_bytes());
@@ -203,7 +203,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 field(&mut out, 4, correlation.as_bytes())?;
             }
         }
-        EventKind::CodexState(s) => {
+        EventKind::SessionSnapshot(s) => {
             key(&mut out, s.key);
             out.extend(s.since.to_le_bytes());
             out.push(s.status as u8);
@@ -433,7 +433,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             {
                 return Err(invalid());
             }
-            EventKind::CodexState(crate::codex::recovery::State {
+            EventKind::SessionSnapshot(crate::events::Snapshot {
                 key,
                 session,
                 previous,

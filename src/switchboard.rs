@@ -9,6 +9,43 @@ use std::collections::{HashMap, HashSet, VecDeque};
 const ACTIVITY_EDGES: usize = 100_000;
 const FOCUS_EDGES: usize = 100_000;
 
+const MAX_UNBOUND: usize = 4096;
+
+#[derive(Default)]
+pub(crate) struct Sighting {
+    pub session: String,
+    pub pane: String,
+    pub at: i64,
+    pub requests: Vec<(i64, Option<String>)>,
+}
+
+#[derive(Default)]
+pub struct UnboundHooks(VecDeque<Event>);
+
+impl UnboundHooks {
+    pub fn push(&mut self, event: Event) {
+        if self.0.len() == MAX_UNBOUND {
+            self.0.pop_front();
+        }
+        self.0.push_back(event);
+    }
+
+    pub fn take(&mut self, session: &str, since: i64) -> Vec<Event> {
+        let mut out = Vec::new();
+        self.0.retain(|event| {
+            if matches!(&event.kind, EventKind::Hook(h) if h.session == session) {
+                if event.at >= since {
+                    out.push(event.clone());
+                }
+                false
+            } else {
+                true
+            }
+        });
+        out
+    }
+}
+
 #[derive(Default)]
 pub struct Switchboard {
     agents: Vec<Agent>,
@@ -24,8 +61,8 @@ pub struct Switchboard {
     focus_seen: i64,
     dirty: HashSet<AgentKey>,
     deferred: bool,
-    codex_titles: HashMap<AgentKey, crate::codex::TitleState>,
-    unresolved: crate::codex::recovery::Pending,
+    sightings: HashMap<AgentKey, Sighting>,
+    unbound: UnboundHooks,
     last_hooks: HashMap<AgentKey, i64>,
 }
 
@@ -46,8 +83,8 @@ impl Switchboard {
             EventKind::SessionStart { key: k, .. } => Some(*k),
             EventKind::Hook(h) => h.key.or_else(|| self.sessions.get(&h.session).copied()),
             EventKind::AttentionAnswered(a) => Some(a.key),
-            EventKind::CodexTitle(t) => Some(t.key),
-            EventKind::CodexState(s) => Some(s.key),
+            EventKind::BlockSighting(t) => Some(t.key),
+            EventKind::SessionSnapshot(s) => Some(s.key),
             EventKind::Tick => None,
             EventKind::ChildObserved(c) => Some(c.key),
             EventKind::WorkflowObserved { key, .. } => Some(*key),
@@ -107,7 +144,7 @@ impl Switchboard {
     }
 
     fn end(&mut self, key: AgentKey, at: i64) -> bool {
-        self.codex_titles.remove(&key);
+        self.sightings.remove(&key);
         let Some(a) = self.agents.iter_mut().find(|a| a.key() == key) else {
             return false;
         };
@@ -130,7 +167,7 @@ impl Switchboard {
             EventKind::ProcessSuspend { key, suspended } => {
                 let key = AgentKey::Process(key);
                 if suspended {
-                    self.codex_titles.remove(&key);
+                    self.sightings.remove(&key);
                 }
                 let Some(a) = self
                     .agents
@@ -198,7 +235,7 @@ impl Switchboard {
                     a.previous.push((old, archived));
                     a.session_started_at = event.at;
                 }
-                self.codex_titles.remove(&key);
+                self.sightings.remove(&key);
                 self.sessions.insert(session.clone(), key);
                 a.session = Some(session);
                 a.session_bound_at = event.at;
@@ -214,7 +251,7 @@ impl Switchboard {
                     })
                     .or_else(|| self.sessions.get(&hook.session).copied());
                 let Some(key) = key else {
-                    self.unresolved.push(Event {
+                    self.unbound.push(Event {
                         at: event.at,
                         kind: EventKind::Hook(hook),
                     });
@@ -278,22 +315,22 @@ impl Switchboard {
                     changed = true;
                 }
                 if hook.action == Action::SessionEnd {
-                    self.codex_titles.remove(&key);
+                    self.sightings.remove(&key);
                     agent.spans.close_session(event.at);
                     return true;
                 }
                 changed |= agent.spans.heartbeat(&hook.writer, event.at);
                 changed | agent.spans.apply(&hook, event.at)
             }
-            EventKind::CodexTitle(title) => {
-                let answers = self.title_answers(&title, event.at);
+            EventKind::BlockSighting(sighting) => {
+                let answers = self.sighting_answers(&sighting, event.at);
                 let mut changed = false;
                 for answer in answers {
                     changed |= self.apply(answer);
                 }
                 changed
             }
-            EventKind::CodexState(state) => self.restore_codex(state, event.at),
+            EventKind::SessionSnapshot(state) => self.restore_snapshot(state, event.at),
             EventKind::AttentionAnswered(answer) => {
                 let Some(agent) = self.agents.iter_mut().find(|a| {
                     a.key() == answer.key
@@ -546,7 +583,7 @@ impl Switchboard {
         })
     }
 
-    fn restore_codex(&mut self, state: crate::codex::recovery::State, at: i64) -> bool {
+    fn restore_snapshot(&mut self, state: crate::events::Snapshot, at: i64) -> bool {
         let Some(agent) = self.agents.iter().find(|a| {
             a.key() == state.key
                 && a.harness == crate::Harness::Codex
@@ -586,7 +623,7 @@ impl Switchboard {
         if self.holder(&state.session) != Some(state.key) {
             return changed;
         }
-        for mut event in self.unresolved.take(&state.session, state.since) {
+        for mut event in self.unbound.take(&state.session, state.since) {
             if let EventKind::Hook(h) = &mut event.kind {
                 h.key = Some(state.key);
             }
@@ -670,31 +707,31 @@ impl Switchboard {
         }
     }
 
-    pub(crate) fn title_answers(
+    pub(crate) fn sighting_answers(
         &mut self,
-        title: &crate::events::CodexTitle,
+        sighting: &crate::events::BlockSighting,
         at: i64,
     ) -> Vec<Event> {
         let Some(agent) = self.agents.iter().find(|a| {
-            a.key() == title.key
+            a.key() == sighting.key
                 && a.harness == crate::harness::Harness::Codex
-                && a.session.as_deref() == Some(&title.session)
+                && a.session.as_deref() == Some(&sighting.session)
                 && a.ended_at.is_none()
                 && !a.spans.is_suspended()
                 && at >= a.session_bound_at
         }) else {
-            self.codex_titles.remove(&title.key);
+            self.sightings.remove(&sighting.key);
             return Vec::new();
         };
-        let state = self.codex_titles.entry(title.key).or_default();
+        let state = self.sightings.entry(sighting.key).or_default();
         if at <= state.at {
             return Vec::new();
         }
         state.at = at;
-        if state.session != title.session || state.pane != title.pane || title.blocked.is_none() {
+        if state.session != sighting.session || state.pane != sighting.pane || sighting.blocked.is_none() {
             state.requests.clear();
-            state.session = title.session.clone();
-            state.pane = title.pane.clone();
+            state.session = sighting.session.clone();
+            state.pane = sighting.pane.clone();
         }
         let open = |start: i64, correlation: &Option<String>| {
             agent.spans.attention.iter().any(|s| {
@@ -704,7 +741,7 @@ impl Switchboard {
                     && &s.correlation == correlation
             })
         };
-        match title.blocked {
+        match sighting.blocked {
             Some(true) => {
                 state.requests = agent
                     .spans
@@ -721,8 +758,8 @@ impl Switchboard {
                 .map(|(start, correlation)| Event {
                     at,
                     kind: EventKind::AttentionAnswered(crate::events::AttentionAnswered {
-                        key: title.key,
-                        session: title.session.clone(),
+                        key: sighting.key,
+                        session: sighting.session.clone(),
                         start,
                         correlation,
                     }),
@@ -743,7 +780,7 @@ impl Switchboard {
             }
             EventKind::SessionStart { key: k, .. } => Some(*k),
             EventKind::AttentionAnswered(a) => Some(a.key),
-            EventKind::CodexState(s) => Some(s.key),
+            EventKind::SessionSnapshot(s) => Some(s.key),
             EventKind::ChildObserved(c) => Some(c.key),
             EventKind::WorkflowObserved { key, .. } => Some(*key),
             EventKind::WorkerObserved { child, .. } => Some(child.key),

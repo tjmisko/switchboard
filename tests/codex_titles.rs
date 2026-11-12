@@ -2,7 +2,7 @@ use switchboard::status::Status;
 use switchboard::{
     route::WindowHint,
     Harness, Process, Switchboard, codex,
-    events::{Action, CodexTitle, Event, EventKind, Hook},
+    events::{Action, BlockSighting, Event, EventKind, Hook},
     journal,
     process::ProcessKey,
     terminal::{self, Pane, PaneHandle, Terminal},
@@ -37,7 +37,7 @@ fn hook(action: Action, id: Option<&str>, at: i64) -> Event {
 fn title(blocked: Option<bool>, pane: &str, at: i64) -> Event {
     Event {
         at,
-        kind: EventKind::CodexTitle(CodexTitle {
+        kind: EventKind::BlockSighting(BlockSighting {
             key: key().into(),
             session: "s".into(),
             pane: pane.into(),
@@ -216,7 +216,7 @@ fn should_not_transfer_an_answer_edge_across_session_or_process_lifetimes() {
     board.apply(title(Some(false), "pane", 40));
     assert_eq!(open(&board), 1);
     let mut sample = title(Some(false), "pane", 50);
-    if let EventKind::CodexTitle(t) = &mut sample.kind {
+    if let EventKind::BlockSighting(t) = &mut sample.kind {
         t.session = "new".into();
         let held = t.key.process().unwrap();
         t.key = switchboard::agents::AgentKey::Process(switchboard::process::ProcessKey { starttime: 2, ..held });

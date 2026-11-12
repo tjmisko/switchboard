@@ -27,13 +27,13 @@ pub fn kept(kind: &EventKind) -> bool {
             | EventKind::ChildObserved(_)
             | EventKind::WorkflowObserved { .. }
             | EventKind::WorkerObserved { .. }
-            | EventKind::CodexState(_)
+            | EventKind::SessionSnapshot(_)
     )
 }
 
 pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) -> bool {
-    if let EventKind::CodexTitle(title) = &event.kind {
-        let answers = board.title_answers(title, event.at);
+    if let EventKind::BlockSighting(title) = &event.kind {
+        let answers = board.sighting_answers(title, event.at);
         let mut changed = false;
         for answer in answers {
             changed |= apply(board, answer, entries);
@@ -46,7 +46,7 @@ pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) ->
     let held = match &event.kind {
         EventKind::SessionStart { session, .. } => Some(session),
         EventKind::Hook(h) => Some(&h.session),
-        EventKind::CodexState(s) => Some(&s.session),
+        EventKind::SessionSnapshot(s) => Some(&s.session),
         _ => None,
     }
     .and_then(|session| {

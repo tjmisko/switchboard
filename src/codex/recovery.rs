@@ -1,7 +1,7 @@
 use crate::status::Status;
 use super::{JsonRpcTransport, WebSocketTransport, initialize, initialized, request};
 use crate::{
-    events::{Event, EventKind},
+    events::{Event, EventKind, Snapshot},
     harness::Harness,
     live::{LiveView, Target},
     agents::AgentKey,
@@ -9,7 +9,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     io,
     net::SocketAddr,
     path::Path,
@@ -19,45 +19,7 @@ use std::{
 use tokio::sync::{mpsc, watch};
 
 const MAX_THREADS: usize = 128;
-const MAX_BUFFER: usize = 4096;
 const TIMEOUT: Duration = Duration::from_secs(5);
-
-#[derive(Debug, Clone)]
-pub struct State {
-    pub key: AgentKey,
-    pub session: String,
-    pub previous: Option<String>,
-    pub since: i64,
-    pub status: crate::status::Status,
-    pub user_input: bool,
-}
-
-#[derive(Default)]
-pub struct Pending(VecDeque<Event>);
-
-impl Pending {
-    pub fn push(&mut self, event: Event) {
-        if self.0.len() == MAX_BUFFER {
-            self.0.pop_front();
-        }
-        self.0.push_back(event);
-    }
-
-    pub fn take(&mut self, session: &str, since: i64) -> Vec<Event> {
-        let mut out = Vec::new();
-        self.0.retain(|event| {
-            if matches!(&event.kind, EventKind::Hook(h) if h.session == session) {
-                if event.at >= since {
-                    out.push(event.clone());
-                }
-                false
-            } else {
-                true
-            }
-        });
-        out
-    }
-}
 
 pub fn endpoint(status: &Value) -> Option<SocketAddr> {
     if status["name"] != "codex_tui" || status["runtimeStatus"] != "connected" {
@@ -319,7 +281,7 @@ impl<T: JsonRpcTransport> Client<T> {
                 addresses[&session],
                 Event {
                     at,
-                    kind: EventKind::CodexState(State {
+                    kind: EventKind::SessionSnapshot(Snapshot {
                         key,
                         session,
                         previous: root.session.clone(),
@@ -338,7 +300,7 @@ impl<T: JsonRpcTransport> Client<T> {
             return Ok(());
         }
         for (address, event) in updates {
-            let EventKind::CodexState(state) = &event.kind else {
+            let EventKind::SessionSnapshot(state) = &event.kind else {
                 unreachable!()
             };
             if self.attachment(&state.session).await? != Some(address) {
