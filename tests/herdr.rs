@@ -2,15 +2,16 @@
 use switchboard::location::Location;
 use switchboard::status::Status;
 use switchboard::{
+    route::WindowHint,
     Harness, Switchboard,
     events::{Action, Event, EventKind, Hook},
     herdr::{
         self, HerdrPane, HerdrProc, Scan, Server, authority, build_scan, parse_panes, parse_ss,
         topology, tty_from_info,
     },
-    nav::{Route, join},
+    route::{Route, join},
     process::Process,
-    terminal::{Pane, PaneHandle, Terminal, WindowHint, parse_wezterm_panes},
+    terminal::{Pane, PaneHandle, Terminal, parse_wezterm_panes},
     wire,
     wm::parse_hyprland_windows,
 };

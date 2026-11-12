@@ -5,7 +5,8 @@ use crate::{
     live::{LiveView, Target},
     location::Location,
     agents::AgentKey,
-    terminal::{Pane, PaneHandle, Terminal, WindowHint},
+    route::{Route, join},
+    terminal::{Pane, PaneHandle, Terminal},
     wm::{Window, Wm},
 };
 use std::{
@@ -20,47 +21,6 @@ use tokio::{
     net::{UnixListener, UnixStream},
     sync::{mpsc, oneshot, watch},
 };
-
-/// Route: how to reach one location.
-#[derive(Clone, Debug)]
-pub struct Route {
-    pub chain: Vec<Pane>,
-    pub window: Window,
-}
-
-impl Route {
-    pub fn pane(&self) -> &Pane {
-        self.chain.last().expect("a route has at least one pane")
-    }
-
-    pub fn focused(&self) -> bool {
-        self.window.focused && self.chain.iter().all(|p| p.focused)
-    }
-
-    pub fn place(&self) -> Option<crate::events::Place> {
-        if self.window.workspace == 0 {
-            return None;
-        }
-        let pane = self.pane();
-        Some(crate::events::Place {
-            workspace: self.window.workspace,
-            x: self.window.at.0,
-            y: self.window.at.1,
-            tab: pane.tab,
-            col: pane.col,
-            row: pane.row,
-        })
-    }
-
-    fn wezterm_ids(&self) -> Option<(Option<i64>, u64, u64)> {
-        self.chain.iter().find_map(|pane| match &pane.handle {
-            PaneHandle::WezTerm {
-                gui, window, pane, ..
-            } => Some((*gui, *window, *pane)),
-            _ => None,
-        })
-    }
-}
 
 /// Mux windows a WezTerm GUI shows, as far as the routes know.
 pub fn gui_windows(routes: &HashMap<Location, Route>, gui: i64) -> usize {
@@ -98,60 +58,6 @@ pub fn raise_tty(route: &Route, raise: bool) -> Option<i32> {
         .map(|p| p.tty)
 }
 
-fn is_app_wildcard(window: &Window) -> bool {
-    window.tag.as_deref() == Some(format!("[sbw:{}:*]", window.pid).as_str())
-}
-
-fn hint_matches(hint: &WindowHint, window: &Window) -> bool {
-    match hint {
-        WindowHint::Tag(tag) => {
-            // An app-granular window stands for every mux window of its GUI: `[sbw:GUI:*]`
-            // Only the daemon's own window may carry it; a client-set tag must not.
-            if is_app_wildcard(window) {
-                return tag.starts_with(&format!("[sbw:{}:", window.pid));
-            }
-            let tag = tag.replacen("[sbw:*:", &format!("[sbw:{}:", window.pid), 1);
-            window.title.ends_with(&tag) || window.tag.as_deref() == Some(tag.as_str())
-        }
-        WindowHint::Pid(pid) => window.pid == *pid,
-        WindowHint::HostTty(_) => false,
-    }
-}
-
-fn resolve(
-    pane: &Pane,
-    panes: &[Pane],
-    windows: &[Window],
-    depth: usize,
-    seen: &mut Vec<i32>,
-) -> Option<Route> {
-    let WindowHint::HostTty(host) = &pane.window else {
-        // The app-level window also matches; a single exact window beats it, and
-        // when several exact windows claim the pane (equal markers) it stands in.
-        let (wild, exact): (Vec<&Window>, Vec<&Window>) =
-            windows.iter().filter(|w| hint_matches(&pane.window, w)).partition(|w| is_app_wildcard(w));
-        let window = match (&exact[..], &wild[..]) {
-            ([window], _) | (_, [window]) => *window,
-            _ => return None,
-        };
-        return Some(Route {
-            chain: vec![pane.clone()],
-            window: window.clone(),
-        });
-    };
-    if depth >= 2 || seen.contains(host) {
-        return None;
-    }
-    seen.push(pane.tty);
-    let mut hosts = panes.iter().filter(|p| p.tty == *host);
-    let (Some(outer), None) = (hosts.next(), hosts.next()) else {
-        return None;
-    };
-    let mut route = resolve(outer, panes, windows, depth + 1, seen)?;
-    route.chain.push(pane.clone());
-    Some(route)
-}
-
 pub fn route_for_address(
     routes: &HashMap<Location, Route>,
     address: Option<&str>,
@@ -179,16 +85,6 @@ pub fn route_for_address(
         return Some(*tty);
     }
     current.filter(|tty| ttys.contains(tty)).or(ttys.first().copied())
-}
-
-pub fn join(panes: &[Pane], windows: &[Window]) -> HashMap<Location, Route> {
-    let mut out = HashMap::new();
-    for pane in panes {
-        if let Some(route) = resolve(pane, panes, windows, 0, &mut Vec::new()) {
-            out.insert(pane.location(), route);
-        }
-    }
-    out
 }
 
 pub fn idle_hint(title: &str) -> bool {

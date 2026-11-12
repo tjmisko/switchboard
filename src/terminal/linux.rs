@@ -1,4 +1,5 @@
-use super::{Pane, PaneHandle, Terminal, WindowHint, output, tty_number};
+use super::{Pane, PaneHandle, Terminal, output, tty_number};
+use crate::route::WindowHint;
 use serde_json::Value;
 use std::{io, time::Duration};
 

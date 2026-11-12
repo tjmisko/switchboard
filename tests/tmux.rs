@@ -1,10 +1,9 @@
 #![cfg(target_os = "linux")]
 use switchboard::{
+    route::WindowHint,
     location::Location,
-    nav::join,
-    terminal::{
-        PaneHandle, WindowHint, parse_tmux_panes, parse_wezterm_panes,
-    },
+    route::join,
+    terminal::{PaneHandle, parse_tmux_panes, parse_wezterm_panes},
     wm::parse_hyprland_windows,
 };
 use serde_json::{Value, json};

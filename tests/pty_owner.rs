@@ -1,10 +1,8 @@
 #![cfg(target_os = "linux")]
 use switchboard::{
-    nav::join,
-    terminal::{
-        PaneHandle, PtyScan, Terminal, WindowHint, parse_toplevel_tag, parse_tty_index, pts_number,
-        pty_owner_panes, scan_pty_owner, tty_number,
-    },
+    route::WindowHint,
+    route::join,
+    terminal::{PaneHandle, PtyScan, Terminal, parse_toplevel_tag, parse_tty_index, pts_number, pty_owner_panes, scan_pty_owner, tty_number},
     wm::Window,
 };
 use std::{

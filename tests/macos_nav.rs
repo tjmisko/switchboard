@@ -1,15 +1,21 @@
 use switchboard::{
-    nav::{Confirmations, Pending, join, multi_window},
-    terminal::{WindowHint, parse_wezterm_panes},
-    wm::{Window, app_address, ax_address, addresses_agree, focused_address, parse_app_address, parse_ax_address, title_marker},
+    route::WindowHint,
+    nav::{Confirmations, Pending, multi_window},
+    route::{Marker, join},
+    terminal::{parse_wezterm_panes},
+    wm::{Window, app_address, ax_address, addresses_agree, focused_address, parse_app_address, parse_ax_address},
 };
 use serde_json::json;
 use std::time::{Duration, Instant};
 
+fn marker(gui: i64, window: u64) -> Marker {
+    Marker { gui: Some(gui), window: Some(window) }
+}
+
 #[test]
 fn should_keep_the_title_tag_when_the_wm_is_not_app_granular() {
     let panes = parse_wezterm_panes(&json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":4}]), Some(100), None, None);
-    assert_eq!(panes[0].window, WindowHint::Tag("[sbw:100:4]".into()));
+    assert_eq!(panes[0].window, WindowHint::Marker(marker(100, 4)));
 }
 
 #[test]
@@ -58,10 +64,10 @@ fn should_carry_the_token_and_nonce_when_building_the_raise_request() {
 
 #[test]
 fn should_read_the_trailing_marker_when_a_title_carries_one() {
-    assert_eq!(title_marker("◑ Switchboard macOS support [sbp:0] [sbw:67353:0]"), Some("[sbw:67353:0]"));
-    assert_eq!(title_marker("[sbw:1:22]  "), Some("[sbw:1:22]"));
+    assert_eq!(Marker::trailing("◑ Switchboard macOS support [sbp:0] [sbw:67353:0]"), Some(marker(67353, 0)));
+    assert_eq!(Marker::trailing("[sbw:1:22]  "), Some(marker(1, 22)));
     for bad in ["", "bash", "x [sbw:1:2] y", "[sbw:*:2]", "[sbw:1:]", "[sbw::2]", "[sbw:1:2", "[sbw:a:2]", "[sbw:1:2:3]"] {
-        assert_eq!(title_marker(bad), None, "{bad}");
+        assert_eq!(Marker::trailing(bad), None, "{bad}");
     }
 }
 

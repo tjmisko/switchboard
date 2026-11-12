@@ -1,3 +1,4 @@
+use crate::route::{Marker, WindowHint};
 use serde_json::Value;
 use std::{io, time::Duration};
 
@@ -95,13 +96,6 @@ pub enum PaneHandle {
         window: u64,
         tty: String,
     },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum WindowHint {
-    Tag(String),
-    Pid(i32),
-    HostTty(i32),
 }
 
 pub struct LastGood<T> {
@@ -376,9 +370,9 @@ pub fn parse_wezterm_panes(
         let Some(tty) = tty_number(tty) else {
             continue;
         };
-        let tag = match gui {
-            Some(gui) => format!("[sbw:{gui}:{window}]"),
-            None => format!("[sbw:*:{window}]"),
+        let marker = Marker {
+            gui,
+            window: Some(window),
         };
         out.push(Pane {
             tty,
@@ -389,7 +383,7 @@ pub fn parse_wezterm_panes(
                 window,
                 pane: id,
             },
-            window: WindowHint::Tag(tag),
+            window: WindowHint::Marker(marker),
             focused: match focused_pane {
                 Some(focused) => id == focused,
                 None => pane["is_active"] == true,

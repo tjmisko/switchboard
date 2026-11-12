@@ -5,7 +5,7 @@
 //! switches to the window's Space. The first request asks the user for the
 //! Automation grant ("switchboard wants to control Terminal").
 
-use crate::terminal::{Pane, PaneHandle, Terminal, WindowHint, tty_number};
+use crate::{route::WindowHint, terminal::{Pane, PaneHandle, Terminal, tty_number}};
 use serde_json::Value;
 use std::{io, time::Duration};
 

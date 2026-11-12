@@ -1,4 +1,5 @@
-use super::{Window, app_address, ax_address, focus_with, focused_address, raise_or_press, title_marker};
+use super::{Window, app_address, ax_address, focus_with, focused_address, raise_or_press};
+use crate::route::Marker;
 use crate::sys::macos::{self as sys, AxWindow};
 use std::io;
 
@@ -164,8 +165,8 @@ pub fn is_ax_terminal(pid: i32) -> bool {
 /// Window-menu titles whose marker no listed window carries, as unfocused windows: the
 /// windows Accessibility cannot see because they are on another Space.
 pub fn other_space_windows(listed: &[AxWindow], menu: Vec<String>) -> Vec<AxWindow> {
-    let marker = |title: &str| title_marker(title).map(str::to_owned);
-    let known: std::collections::HashSet<String> = listed.iter().filter_map(|w| marker(&w.title)).collect();
+    let marker = |title: &str| Marker::trailing(title);
+    let known: std::collections::HashSet<Marker> = listed.iter().filter_map(|w| marker(&w.title)).collect();
     let mut seen = std::collections::HashSet::new();
     menu.into_iter()
         .filter(|title| marker(title).is_some_and(|m| !known.contains(&m) && seen.insert(m)))
@@ -185,9 +186,9 @@ fn ax_windows_on_every_space(pid: i32, front: bool) -> Vec<AxWindow> {
 }
 
 /// Marker of the window that has the keyboard: the focused one, else the main one.
-fn focused_marker(ax: &[AxWindow]) -> Option<&str> {
+fn focused_marker(ax: &[AxWindow]) -> Option<Marker> {
     let window = ax.iter().find(|w| w.focused).or_else(|| ax.iter().find(|w| w.main))?;
-    title_marker(&window.title)
+    Marker::trailing(&window.title)
 }
 
 /// The front-most window: a terminal's focused window, else the front-most app.
@@ -255,10 +256,12 @@ pub fn wezterm_gui_windows(
             at: (0, 0),
             focused,
         };
-        for marker in ax.iter().filter_map(|w| title_marker(&w.title).map(|m| (m, &w.title))) {
-            out.push(window(ax_address(pid, marker.0), marker.1, marker.0, focused == Some(marker.0)));
+        for (marker, title) in ax.iter().filter_map(|w| Marker::trailing(&w.title).map(|m| (m, &w.title))) {
+            let tag = marker.to_string();
+            out.push(window(ax_address(pid, &tag), title, &tag, focused == Some(marker)));
         }
-        out.push(window(app_address(pid), "", &format!("[sbw:{pid}:*]"), front && focused.is_none()));
+        let app = Marker { gui: Some(i64::from(pid)), window: None };
+        out.push(window(app_address(pid), "", &app.to_string(), front && focused.is_none()));
     }
     out
 }

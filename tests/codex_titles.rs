@@ -1,10 +1,11 @@
 use switchboard::status::Status;
 use switchboard::{
+    route::WindowHint,
     Harness, Process, Switchboard, codex,
     events::{Action, CodexTitle, Event, EventKind, Hook},
     journal,
     process::ProcessKey,
-    terminal::{self, Pane, PaneHandle, Terminal, WindowHint},
+    terminal::{self, Pane, PaneHandle, Terminal},
     wire,
 };
 

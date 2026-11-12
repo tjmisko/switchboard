@@ -1,5 +1,5 @@
 use switchboard::{
-    nav::join,
+    route::join,
     terminal::{PaneHandle, parse_wezterm_panes},
     wm::parse_hyprland_windows,
 };
@@ -96,9 +96,9 @@ fn should_route_by_pid_when_the_hint_is_a_pid_and_unique() {
         None,
         None,
     );
-    panes[0].window = switchboard::terminal::WindowHint::Pid(2448536);
+    panes[0].window = switchboard::route::WindowHint::Pid(2448536);
     assert_eq!(join(&panes, &windows).len(), 1);
-    panes[0].window = switchboard::terminal::WindowHint::Pid(2450648);
+    panes[0].window = switchboard::route::WindowHint::Pid(2450648);
     assert!(join(&panes, &windows).is_empty());
 }
 

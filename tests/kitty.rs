@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 use switchboard::{
-    nav::join,
-    terminal::{PaneHandle, WindowHint, parse_kitty_panes},
+    route::WindowHint,
+    route::join,
+    terminal::{PaneHandle, parse_kitty_panes},
     wm::Window,
 };
 use serde_json::{Value, json};

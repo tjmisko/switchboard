@@ -30,6 +30,7 @@ pub mod nav;
 pub mod process;
 pub mod provider;
 pub mod remote;
+pub mod route;
 pub mod scan;
 pub mod spans;
 pub mod status;

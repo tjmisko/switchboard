@@ -1,8 +1,10 @@
 #![cfg(target_os = "macos")]
 use switchboard::{
-    nav::{gui_windows, join, multi_window, raise_tty},
+    route::WindowHint,
+    nav::{gui_windows, multi_window, raise_tty},
+    route::{Marker, join},
     sys::macos::AxWindow,
-    terminal::{WindowHint, parse_wezterm_panes},
+    terminal::{parse_wezterm_panes},
     wm::{Window, Wm, other_space_windows, wezterm_gui_windows},
 };
 use serde_json::json;
@@ -58,7 +60,7 @@ fn should_join_a_pane_to_its_own_gui_window_when_the_wm_is_app_granular() {
     let dir = socket_dir("join", &["gui-sock-100", "gui-sock-200"]);
     let windows = app_windows(&dir, Some(100), |_| true);
     let panes = pinned(200, json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]));
-    assert_eq!(panes[0].window, WindowHint::Tag("[sbw:200:0]".into()));
+    assert_eq!(panes[0].window, WindowHint::Marker(Marker { gui: Some(200), window: Some(0) }));
     let routes = join(&panes, &windows);
     assert_eq!(routes.len(), 1);
     let route = routes.values().next().unwrap();
@@ -126,7 +128,7 @@ fn should_fail_to_activate_when_the_pid_is_not_an_application() {
     assert!(switchboard::sys::macos::activate_app(i32::MAX).is_err());
 }
 
-fn two_window_routes(name: &str) -> std::collections::HashMap<switchboard::location::Location, switchboard::nav::Route> {
+fn two_window_routes(name: &str) -> std::collections::HashMap<switchboard::location::Location, switchboard::route::Route> {
     let dir = socket_dir(name, &["gui-sock-100"]);
     let windows = app_windows(&dir, None, |_| true);
     std::fs::remove_dir_all(dir).unwrap();

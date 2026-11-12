@@ -55,21 +55,12 @@ pub fn parse_ax_address(address: &str) -> Option<(i32, &str)> {
     (!marker.is_empty()).then_some((pid, marker))
 }
 
-/// The trailing `[sbw:GUI:WINDOW]` of a window title, if it has one.
-pub fn title_marker(title: &str) -> Option<&str> {
-    let title = title.trim_end();
-    let marker = &title[title.rfind("[sbw:")?..];
-    let (gui, window) = marker.strip_prefix("[sbw:")?.strip_suffix(']')?.split_once(':')?;
-    let digits = |text: &str| !text.is_empty() && text.bytes().all(|c| c.is_ascii_digit());
-    (digits(gui) && digits(window)).then_some(marker)
-}
-
 /// Address of the focused window of a front-most terminal, from its title; app
 /// level when the window is unmarked or unknown.
 pub fn focused_address(pid: i32, title: Option<&str>) -> String {
     title
-        .and_then(title_marker)
-        .map_or_else(|| app_address(pid), |marker| ax_address(pid, marker))
+        .and_then(crate::route::Marker::trailing)
+        .map_or_else(|| app_address(pid), |marker| ax_address(pid, &marker.to_string()))
 }
 
 /// Whether the front-most window `active` satisfies a focus aimed at `pending`. The

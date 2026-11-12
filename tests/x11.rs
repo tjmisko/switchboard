@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use switchboard::{
-    nav::join,
+    route::join,
     terminal::parse_wezterm_panes,
     wm::Wm,
     x11::{active_window_message, parse_window_id, parse_windows},

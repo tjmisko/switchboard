@@ -1,5 +1,6 @@
 use switchboard::{
-    nav::{Route, join, publish_refresh, route_for_command, route_for_address},
+    nav::{publish_refresh, route_for_command, route_for_address},
+    route::{Route, join},
     terminal::parse_wezterm_panes,
     wm::parse_hyprland_windows,
 };
