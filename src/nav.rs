@@ -75,8 +75,8 @@ pub fn gui_windows(routes: &HashMap<i32, Route>, gui: i64) -> usize {
 
 /// Native app activation cannot tell a GUI's several mux windows apart; an
 /// Accessibility window address names the window, so only app-level routes need this.
-pub fn multi_window(wm: Wm, routes: &HashMap<i32, Route>, route: &Route) -> bool {
-    if !wm.app_granular() || route.window.address.starts_with("ax:") {
+pub fn multi_window(app_granular: bool, routes: &HashMap<i32, Route>, route: &Route) -> bool {
+    if !app_granular || route.window.address.starts_with("ax:") {
         return false;
     }
     let Some((Some(gui), _, _)) = route.wezterm_ids() else {
@@ -300,7 +300,10 @@ pub fn route_for_command(
 
 async fn refresh() -> io::Result<Map> {
     let sampled = Instant::now();
-    let windows = Wm::detect().windows().await?;
+    let windows = match Wm::detect() {
+        Some(wm) => wm.windows().await?,
+        None => Vec::new(),
+    };
     let mut panes = Vec::new();
     for terminal in [Terminal::WezTerm, Terminal::Kitty] {
         match terminal.panes(&windows).await {
@@ -532,10 +535,23 @@ async fn raise_window(route: &Route, raise: bool) {
     .await;
 }
 
+fn app_granular() -> bool {
+    Wm::detect().is_some_and(Wm::app_granular)
+}
+
+async fn focus_window(wm: Option<Wm>, address: &str) -> io::Result<()> {
+    match wm {
+        Some(wm) => wm.focus(address).await,
+        None => Err(io::Error::new(io::ErrorKind::Unsupported, "no window manager")),
+    }
+}
+
 async fn dispatch(route: &Route, received: Instant, raise: bool) -> io::Result<u128> {
     let wm = Wm::detect();
-    if wm.app_granular() {
-        crate::wm::expect_focus_change();
+    if let Some(wm) = wm
+        && wm.app_granular()
+    {
+        wm.expect_focus_change();
     }
     let panes = async {
         for pane in &route.chain {
@@ -543,16 +559,16 @@ async fn dispatch(route: &Route, received: Instant, raise: bool) -> io::Result<u
         }
         Ok::<(), io::Error>(())
     };
-    if wm.app_granular() {
+    if app_granular() {
         // The pane first, so the app activation brings forward the window that holds it.
         panes.await?;
         // A terminal that raises its own window has activated itself; activating it
         // again could bring forward its front window on the current Space instead.
         if !route.chain.iter().any(|pane| pane.terminal.raises_own_window()) {
-            wm.focus(&route.window.address).await?;
+            focus_window(wm, &route.window.address).await?;
         }
     } else {
-        tokio::try_join!(panes, wm.focus(&route.window.address))?;
+        tokio::try_join!(panes, focus_window(wm, &route.window.address))?;
     }
     raise_window(route, raise).await;
     Ok(received.elapsed().as_micros())
@@ -723,7 +739,7 @@ pub async fn serve(
     queries: mpsc::Sender<crate::ingest::Query>,
     link: Link,
 ) {
-    if Wm::detect().app_granular()
+    if app_granular()
         && let Err(e) = crate::announce::focus_token()
     {
         eprintln!("focus token unavailable, window raising is off: {e}");
@@ -978,7 +994,7 @@ pub async fn serve(
                 map = maps_rx.borrow_and_update().clone();
                 let address = active_rx.borrow_and_update().clone();
                 // An app-granular desktop confirms at pane level instead (`verify`).
-                if let Some(address) = address.as_ref().filter(|_| !Wm::detect().app_granular()) {
+                if let Some(address) = address.as_ref().filter(|_| !app_granular()) {
                     confirmations.confirm(address, Instant::now());
                 }
                 let current = selected.and_then(|k| views.borrow().targets.iter().find(|t| t.key == k).map(|t| t.tty));
@@ -1127,7 +1143,7 @@ pub async fn serve(
                                 stale_route += u64::from(stale);
                                 address = Some(route.window.address.clone());
                                 verify_route = Some(route.clone());
-                                let raise = multi_window(Wm::detect(), &map.routes, route);
+                                let raise = multi_window(app_granular(), &map.routes, route);
                                 let route = route.clone();
                                 Box::pin(async move { focus(key, tty, &route, received, raise).await })
                             }
@@ -1149,7 +1165,7 @@ pub async fn serve(
                             (_, Some(route)) => {
                                 address = Some(route.window.address.clone());
                                 verify_route = Some(route.clone());
-                                let raise = multi_window(Wm::detect(), &map.routes, &route);
+                                let raise = multi_window(app_granular(), &map.routes, &route);
                                 Box::pin(async move { dispatch(&route, received, raise).await })
                             }
                         };
@@ -1186,9 +1202,9 @@ pub async fn serve(
                     Ok(dispatch_us) => {
                         focused.send_if_modified(|old| { let changed = *old != local; *old = local; changed });
                         observed_remote = remote;
-                        let wm = Wm::detect();
+                        let reports_focus = Wm::detect().is_some_and(Wm::reports_focus);
                         match (address, route) {
-                            (Some(address), Some(route)) if wm.app_granular() => {
+                            (Some(address), Some(route)) if app_granular() => {
                                 // The check's own answer settles it; the deadline only backstops
                                 // a check that never answers. Its window starts now, not at
                                 // receipt, so a dispatch that queued still gets the full window.
@@ -1204,7 +1220,7 @@ pub async fn serve(
                                     let _ = verified.send((received, verify(&route, until).await));
                                 }).abort_handle());
                             }
-                            (Some(address), _) if wm.reports_focus() => {
+                            (Some(address), _) if reports_focus => {
                                 let active = active_rx.borrow().clone();
                                 confirmations.begin(Pending::new(address, pid, dispatch_us, received), active.as_deref(), Instant::now());
                             }

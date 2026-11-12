@@ -1,37 +1,5 @@
-use switchboard::{
-    sys::AxWindow,
-    wm::{Raised, focus_with, other_space_windows, raise_or_press},
-};
+use switchboard::wm::{Raised, focus_with, raise_or_press};
 use std::{cell::RefCell, io};
-
-fn ax(title: &str) -> AxWindow {
-    AxWindow { title: title.into(), focused: false, main: false }
-}
-
-fn titles(windows: &[AxWindow]) -> Vec<&str> {
-    windows.iter().map(|w| w.title.as_str()).collect()
-}
-
-#[test]
-fn should_add_menu_windows_when_accessibility_does_not_list_their_marker() {
-    let listed = vec![ax("here [sbw:1:0]")];
-    let menu = vec!["here, retitled [sbw:1:0]".into(), "away [sbp:4] [sbw:1:14]".into()];
-    let added = other_space_windows(&listed, menu);
-    assert_eq!(titles(&added), ["away [sbp:4] [sbw:1:14]"]);
-    assert!(added.iter().all(|w| !w.focused && !w.main));
-}
-
-#[test]
-fn should_skip_menu_entries_when_they_carry_no_valid_marker() {
-    let menu = vec!["Fill".into(), "".into(), "[sbw:1:]".into(), "x [sbw:a:2]".into(), "[sbw:1:2] trailing".into()];
-    assert!(other_space_windows(&[], menu).is_empty());
-}
-
-#[test]
-fn should_add_a_marker_once_when_the_menu_lists_it_twice() {
-    let menu = vec!["a [sbw:1:3]".into(), "b [sbw:1:3]".into()];
-    assert_eq!(titles(&other_space_windows(&[], menu)), ["a [sbw:1:3]"]);
-}
 
 fn recorder() -> RefCell<Vec<String>> {
     RefCell::new(Vec::new())

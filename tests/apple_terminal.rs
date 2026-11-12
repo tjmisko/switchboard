@@ -1,3 +1,4 @@
+#![cfg(target_os = "macos")]
 use switchboard::{
     apple_terminal::{is_terminal_app, parse_panes, script_args},
     nav::join,

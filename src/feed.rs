@@ -22,7 +22,8 @@ pub fn capabilities() -> serde_json::Value {
         .filter(|t| t.available())
         .map(|t| format!("{t:?}").to_lowercase())
         .collect();
-    serde_json::json!({"terminals": terminals, "wm": format!("{:?}", crate::wm::Wm::detect()).to_lowercase()})
+    let wm = crate::wm::Wm::detect().map_or("none".into(), |wm| format!("{wm:?}").to_lowercase());
+    serde_json::json!({"terminals": terminals, "wm": wm})
 }
 
 fn rows(view: &serde_json::Value) -> &[serde_json::Value] {

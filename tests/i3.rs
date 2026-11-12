@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 use switchboard::{
     nav::join,
     terminal::{WindowHint, parse_wezterm_panes},
@@ -248,9 +249,9 @@ fn should_route_by_title_marker_when_an_i3_window_has_no_pid() {
 #[test]
 fn should_detect_i3_when_only_a_socket_variable_is_set() {
     let env = Env::new();
-    assert_ne!(Wm::detect(), Wm::I3);
+    assert_ne!(Wm::detect(), Some(Wm::I3));
     env.set("I3SOCK", &env.socket());
-    assert_eq!(Wm::detect(), Wm::I3);
+    assert_eq!(Wm::detect(), Some(Wm::I3));
 }
 
 #[test]
@@ -258,7 +259,7 @@ fn should_prefer_hyprland_when_both_signatures_are_set() {
     let env = Env::new();
     env.set("SWAYSOCK", &env.socket());
     env.set("HYPRLAND_INSTANCE_SIGNATURE", Path::new("sig"));
-    assert_eq!(Wm::detect(), Wm::Hyprland);
+    assert_eq!(Wm::detect(), Some(Wm::Hyprland));
 }
 
 #[test]

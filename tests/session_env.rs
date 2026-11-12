@@ -74,10 +74,10 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-async fn detect_within(wait: Duration) -> Wm {
+async fn detect_within(wait: Duration) -> Option<Wm> {
     let start = Instant::now();
     while start.elapsed() < wait {
-        if Wm::detect() != Wm::None {
+        if Wm::detect().is_some() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -85,7 +85,7 @@ async fn detect_within(wait: Duration) -> Wm {
     Wm::detect()
 }
 
-async fn run_watcher_and_detect(wait: Duration) -> Wm {
+async fn run_watcher_and_detect(wait: Duration) -> Option<Wm> {
     let changed = Arc::new(tokio::sync::Notify::new());
     let (active, _rx) = tokio::sync::watch::channel(None);
     let task = tokio::spawn(switchboard::wm::watch_layout(changed, active));
@@ -117,7 +117,7 @@ fn should_return_nothing_when_the_manager_environment_is_garbage() {
     assert!(parse_session_environment("\0\n===\nno-equals").is_empty());
 }
 
-fn detect_after(case: &str, systemctl: &str, wait: Duration) -> Wm {
+fn detect_after(case: &str, systemctl: &str, wait: Duration) -> Option<Wm> {
     let _sandbox = Sandbox::new(case, systemctl);
     runtime().block_on(run_watcher_and_detect(wait))
 }
@@ -126,10 +126,10 @@ fn detect_after(case: &str, systemctl: &str, wait: Duration) -> Wm {
 fn should_follow_the_manager_environment_when_the_session_appears_after_the_daemon_started() {
     let short = Duration::from_millis(400);
     let long = Duration::from_secs(3);
-    assert_eq!(detect_after("none", "echo PATH=/usr/bin", short), Wm::None);
+    assert_eq!(detect_after("none", "echo PATH=/usr/bin", short), None);
     assert_eq!(
         detect_after("fail", "echo DISPLAY=:9; exit 1", short),
-        Wm::None
+        None
     );
-    assert_eq!(detect_after("x11", "echo DISPLAY=:42", long), Wm::X11);
+    assert_eq!(detect_after("x11", "echo DISPLAY=:42", long), Some(Wm::X11));
 }

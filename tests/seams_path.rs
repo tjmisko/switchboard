@@ -1,6 +1,6 @@
 use switchboard::{
     terminal::{PaneHandle, Terminal},
-    wm::{Window, Wm},
+    wm::Window,
 };
 use std::{
     os::unix::fs::PermissionsExt,
@@ -145,8 +145,8 @@ fn should_build_the_expected_commands_when_activating_and_focusing_with_fakes() 
 fn should_report_unavailable_when_the_binary_is_missing() {
     let _sb = Sandbox::new();
     assert!(!Terminal::WezTerm.available());
-    assert!(!Wm::Hyprland.available());
-    assert!(Wm::None.available());
+    #[cfg(target_os = "linux")]
+    assert!(!switchboard::wm::Wm::Hyprland.available());
 }
 
 #[test]

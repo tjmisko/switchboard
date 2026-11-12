@@ -1,0 +1,331 @@
+#![cfg(target_os = "macos")]
+use switchboard::{
+    nav::{gui_windows, join, multi_window, raise_tty},
+    sys::AxWindow,
+    terminal::{WindowHint, parse_wezterm_panes},
+    wm::{Window, Wm, other_space_windows, wezterm_gui_windows},
+};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+
+fn socket_dir(name: &str, sockets: &[&str]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("switchboard-macos-nav-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for socket in sockets {
+        std::fs::write(dir.join(socket), b"").unwrap();
+    }
+    dir
+}
+
+/// One app-level window per live GUI: what Accessibility leaves when it lists nothing.
+fn app_windows(dir: &Path, frontmost: Option<i32>, alive: impl Fn(i32) -> bool) -> Vec<Window> {
+    wezterm_gui_windows(dir, frontmost, alive, |_| Vec::new())
+}
+
+#[test]
+fn should_list_a_window_per_live_gui_when_sockets_exist() {
+    let dir = socket_dir("live", &["gui-sock-300", "gui-sock-100", "gui-sock-200", "gui-sock-999", "mux-sock", "gui-sock-x", "gui-sock-0"]);
+    let windows = app_windows(&dir, Some(200), |pid| pid != 999);
+    let addresses: Vec<&str> = windows.iter().map(|w| w.address.as_str()).collect();
+    assert_eq!(addresses, ["pid:100", "pid:200", "pid:300"]);
+    assert_eq!(windows.iter().map(|w| w.focused).collect::<Vec<_>>(), [false, true, false]);
+    assert!(windows.iter().all(|w| w.class == "wezterm" && w.workspace == 0));
+    assert_eq!(windows[1].pid, 200);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn should_list_no_window_when_the_socket_dir_is_missing() {
+    let dir = std::env::temp_dir().join("switchboard-macos-nav-missing-dir");
+    assert!(app_windows(&dir, None, |_| true).is_empty());
+}
+
+#[test]
+fn should_focus_no_window_when_the_frontmost_app_is_not_wezterm() {
+    let dir = socket_dir("front", &["gui-sock-100"]);
+    assert!(app_windows(&dir, Some(7), |_| true).iter().all(|w| !w.focused));
+    assert!(app_windows(&dir, None, |_| true).iter().all(|w| !w.focused));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn pinned(gui: i32, panes: serde_json::Value) -> Vec<switchboard::terminal::Pane> {
+    parse_wezterm_panes(&panes, Some(i64::from(gui)), None, None)
+}
+
+#[test]
+fn should_join_a_pane_to_its_own_gui_window_when_the_wm_is_app_granular() {
+    let dir = socket_dir("join", &["gui-sock-100", "gui-sock-200"]);
+    let windows = app_windows(&dir, Some(100), |_| true);
+    let panes = pinned(200, json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]));
+    assert_eq!(panes[0].window, WindowHint::Tag("[sbw:200:0]".into()));
+    let routes = join(&panes, &windows);
+    assert_eq!(routes.len(), 1);
+    let route = routes.values().next().unwrap();
+    assert_eq!(route.window.address, "pid:200");
+    assert!(!route.window.focused && !route.focused());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn should_join_nothing_when_the_pane_gui_has_no_window() {
+    let dir = socket_dir("nojoin", &["gui-sock-100"]);
+    let windows = app_windows(&dir, None, |_| true);
+    let panes = pinned(200, json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]));
+    assert!(join(&panes, &windows).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn should_report_a_focused_route_when_the_gui_is_frontmost_and_the_pane_active() {
+    let dir = socket_dir("focused", &["gui-sock-100"]);
+    let windows = app_windows(&dir, Some(100), |_| true);
+    let panes = parse_wezterm_panes(&json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]), Some(100), None, Some(3));
+    assert!(join(&panes, &windows).values().next().unwrap().focused());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn should_count_the_mux_windows_of_one_gui_when_panes_span_windows() {
+    let dir = socket_dir("count", &["gui-sock-100", "gui-sock-200"]);
+    let windows = app_windows(&dir, None, |_| true);
+    let mut panes = pinned(100, json!([
+        {"tty_name":"/dev/tty", "pane_id":1, "window_id":0},
+        {"tty_name":"/dev/null", "pane_id":2, "window_id":1},
+        {"tty_name":"/dev/zero", "pane_id":3, "window_id":1}
+    ]));
+    panes.extend(pinned(200, json!([{"tty_name":"/dev/random", "pane_id":1, "window_id":0}])));
+    let routes = join(&panes, &windows);
+    assert_eq!(gui_windows(&routes, 100), 2);
+    assert_eq!(gui_windows(&routes, 200), 1);
+    assert_eq!(gui_windows(&routes, 300), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn should_fail_to_focus_when_the_address_is_not_an_app_address() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for bad in ["0x1", "pid:", "pid:1;2"] {
+        assert!(rt.block_on(Wm::MacOS.focus(bad)).is_err(), "{bad}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn should_report_a_positive_frontmost_pid_when_a_gui_session_exists() {
+    let Some(pid) = switchboard::sys::frontmost_pid() else {
+        eprintln!("no on-screen window: skipped");
+        return;
+    };
+    assert!(pid > 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn should_fail_to_activate_when_the_pid_is_not_an_application() {
+    assert!(switchboard::sys::activate_app(i32::MAX).is_err());
+}
+
+fn two_window_routes(name: &str) -> std::collections::HashMap<i32, switchboard::nav::Route> {
+    let dir = socket_dir(name, &["gui-sock-100"]);
+    let windows = app_windows(&dir, None, |_| true);
+    std::fs::remove_dir_all(dir).unwrap();
+    join(&pinned(100, json!([
+        {"tty_name":"/dev/tty", "pane_id":1, "window_id":0},
+        {"tty_name":"/dev/null", "pane_id":2, "window_id":1}
+    ])), &windows)
+}
+
+#[test]
+fn should_need_a_window_raise_when_an_app_granular_gui_has_several_windows() {
+    let routes = two_window_routes("multi");
+    let route = routes.values().next().unwrap();
+    assert!(multi_window(true, &routes, route));
+}
+
+#[test]
+fn should_not_need_a_window_raise_when_the_gui_has_one_window() {
+    let dir = socket_dir("single", &["gui-sock-100"]);
+    let windows = app_windows(&dir, None, |_| true);
+    std::fs::remove_dir_all(dir).unwrap();
+    let routes = join(&pinned(100, json!([
+        {"tty_name":"/dev/tty", "pane_id":1, "window_id":0},
+        {"tty_name":"/dev/null", "pane_id":2, "window_id":0}
+    ])), &windows);
+    assert_eq!(gui_windows(&routes, 100), 1);
+    assert!(!multi_window(true, &routes, routes.values().next().unwrap()));
+}
+
+#[test]
+fn should_write_the_raise_request_to_the_wezterm_pane_tty_only_when_it_is_needed() {
+    let routes = two_window_routes("tty");
+    let route = routes.values().next().unwrap();
+    assert_eq!(raise_tty(route, false), None);
+    assert_eq!(raise_tty(route, true), Some(route.pane().tty));
+}
+
+#[test]
+fn should_not_join_a_pane_when_a_window_claims_a_gui_it_does_not_own() {
+    let dir = socket_dir("claim", &["gui-sock-300"]);
+    let mut windows = app_windows(&dir, None, |_| true);
+    std::fs::remove_dir_all(dir).unwrap();
+    windows[0].tag = Some("[sbw:200:*]".into());
+    let panes = pinned(200, json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]));
+    assert!(join(&panes, &windows).is_empty());
+}
+
+fn ax(title: &str, focused: bool, main: bool) -> AxWindow {
+    AxWindow { title: title.into(), focused, main }
+}
+
+/// GUI 100 with two marked windows (0 and 1) and one unmarked, front-most unless said otherwise.
+fn ax_windows(frontmost: Option<i32>, listed: Vec<AxWindow>) -> Vec<switchboard::wm::Window> {
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = socket_dir(&format!("ax{}", COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)), &["gui-sock-100"]);
+    let windows = wezterm_gui_windows(&dir, frontmost, |_| true, move |_| listed.clone());
+    std::fs::remove_dir_all(dir).unwrap();
+    windows
+}
+
+fn two_marked() -> Vec<AxWindow> {
+    vec![ax("working [sbp:0] [sbw:100:0]", false, true), ax("sleep [sbw:100:1]", true, false), ax("scratch", false, false)]
+}
+
+#[test]
+fn should_list_a_window_per_marked_ax_window_when_accessibility_answers() {
+    let windows = ax_windows(Some(100), two_marked());
+    let addresses: Vec<&str> = windows.iter().map(|w| w.address.as_str()).collect();
+    assert_eq!(addresses, ["ax:100:[sbw:100:0]", "ax:100:[sbw:100:1]", "pid:100"]);
+    assert_eq!(windows[1].title, "sleep [sbw:100:1]");
+    assert_eq!(windows[1].tag.as_deref(), Some("[sbw:100:1]"));
+    assert_eq!(windows.iter().map(|w| w.focused).collect::<Vec<_>>(), [false, true, false]);
+}
+
+#[test]
+fn should_focus_the_main_window_when_no_ax_window_is_focused() {
+    let windows = ax_windows(Some(100), vec![ax("a [sbw:100:0]", false, true), ax("b [sbw:100:1]", false, false)]);
+    assert_eq!(windows.iter().map(|w| w.focused).collect::<Vec<_>>(), [true, false, false]);
+}
+
+#[test]
+fn should_focus_no_ax_window_when_the_gui_is_not_frontmost() {
+    assert!(ax_windows(Some(7), two_marked()).iter().all(|w| !w.focused));
+}
+
+#[test]
+fn should_focus_the_app_window_when_the_focused_ax_window_has_no_marker() {
+    let windows = ax_windows(Some(100), vec![ax("a [sbw:100:0]", false, false), ax("scratch", true, false)]);
+    assert_eq!(windows.iter().map(|w| w.focused).collect::<Vec<_>>(), [false, true]);
+}
+
+#[test]
+fn should_join_each_pane_to_its_own_window_when_one_gui_has_two_marked_windows() {
+    let windows = ax_windows(Some(100), two_marked());
+    let panes = parse_wezterm_panes(
+        &json!([
+            {"tty_name":"/dev/tty", "pane_id":1, "window_id":0},
+            {"tty_name":"/dev/null", "pane_id":2, "window_id":1}
+        ]),
+        Some(100),
+        None,
+        Some(2),
+    );
+    let routes = join(&panes, &windows);
+    let address = |tty: i32| routes[&tty].window.address.as_str();
+    assert_eq!(address(panes[0].tty), "ax:100:[sbw:100:0]");
+    assert_eq!(address(panes[1].tty), "ax:100:[sbw:100:1]");
+    assert!(!routes[&panes[0].tty].focused());
+    assert!(routes[&panes[1].tty].focused());
+}
+
+#[test]
+fn should_join_a_pane_to_the_app_window_when_accessibility_does_not_list_its_window() {
+    let windows = ax_windows(Some(100), two_marked());
+    let panes = pinned(100, json!([{"tty_name":"/dev/tty", "pane_id":9, "window_id":7}]));
+    let routes = join(&panes, &windows);
+    assert_eq!(routes[&panes[0].tty].window.address, "pid:100");
+}
+
+#[test]
+fn should_fall_back_to_app_windows_when_accessibility_lists_nothing_or_no_markers() {
+    let panes = pinned(100, json!([{"tty_name":"/dev/tty", "pane_id":1, "window_id":0}]));
+    for listed in [vec![], vec![ax("bash", true, true)]] {
+        let windows = ax_windows(Some(100), listed);
+        assert_eq!(windows.len(), 1);
+        let routes = join(&panes, &windows);
+        assert_eq!(routes[&panes[0].tty].window.address, "pid:100");
+        assert!(windows[0].focused);
+    }
+}
+
+#[test]
+fn should_not_need_a_window_raise_when_the_route_names_an_ax_window() {
+    let windows = ax_windows(None, two_marked());
+    let panes = pinned(100, json!([
+        {"tty_name":"/dev/tty", "pane_id":1, "window_id":0},
+        {"tty_name":"/dev/null", "pane_id":2, "window_id":1}
+    ]));
+    let routes = join(&panes, &windows);
+    assert_eq!(gui_windows(&routes, 100), 2);
+    assert!(routes.values().all(|route| !multi_window(true, &routes, route)));
+}
+
+#[test]
+fn should_fail_to_focus_when_an_ax_address_is_malformed() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for bad in ["ax:", "ax:5:", "ax:x:[sbw:1:1]"] {
+        assert!(rt.block_on(Wm::MacOS.focus(bad)).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn should_use_the_app_level_route_when_the_active_ax_window_has_no_route_of_its_own() {
+    let windows = ax_windows(Some(100), vec![ax("a [sbw:100:0]", true, true)]);
+    let panes = pinned(100, json!([{"tty_name":"/dev/tty", "pane_id":9, "window_id":7}]));
+    let routes = join(&panes, &windows);
+    let tty = panes[0].tty;
+    assert_eq!(switchboard::nav::route_for_address(&routes, Some("ax:100:[sbw:100:0]"), None), Some(tty));
+    assert_eq!(switchboard::nav::route_for_address(&routes, Some("ax:200:[sbw:200:0]"), None), None);
+}
+
+#[test]
+fn should_join_a_pane_to_the_app_window_when_two_ax_windows_share_a_marker() {
+    let windows = ax_windows(None, vec![ax("a [sbw:100:0]", false, false), ax("b [sbw:100:0]", false, false)]);
+    let panes = pinned(100, json!([{"tty_name":"/dev/tty", "pane_id":1, "window_id":0}]));
+    let routes = join(&panes, &windows);
+    assert_eq!(routes[&panes[0].tty].window.address, "pid:100");
+}
+
+#[test]
+fn should_be_app_granular_when_the_wm_is_macos() {
+    assert!(Wm::MacOS.app_granular());
+}
+
+fn ax_unfocused(title: &str) -> AxWindow {
+    AxWindow { title: title.into(), focused: false, main: false }
+}
+
+fn titles(windows: &[AxWindow]) -> Vec<&str> {
+    windows.iter().map(|w| w.title.as_str()).collect()
+}
+
+#[test]
+fn should_add_menu_windows_when_accessibility_does_not_list_their_marker() {
+    let listed = vec![ax_unfocused("here [sbw:1:0]")];
+    let menu = vec!["here, retitled [sbw:1:0]".into(), "away [sbp:4] [sbw:1:14]".into()];
+    let added = other_space_windows(&listed, menu);
+    assert_eq!(titles(&added), ["away [sbp:4] [sbw:1:14]"]);
+    assert!(added.iter().all(|w| !w.focused && !w.main));
+}
+
+#[test]
+fn should_skip_menu_entries_when_they_carry_no_valid_marker() {
+    let menu = vec!["Fill".into(), "".into(), "[sbw:1:]".into(), "x [sbw:a:2]".into(), "[sbw:1:2] trailing".into()];
+    assert!(other_space_windows(&[], menu).is_empty());
+}
+
+#[test]
+fn should_add_a_marker_once_when_the_menu_lists_it_twice() {
+    let menu = vec!["a [sbw:1:3]".into(), "b [sbw:1:3]".into()];
+    assert_eq!(titles(&other_space_windows(&[], menu)), ["a [sbw:1:3]"]);
+}

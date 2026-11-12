@@ -1,0 +1,370 @@
+use super::{Tiled, Window, parse_hyprland_windows, parse_i3_windows};
+use serde_json::Value;
+use std::io;
+
+const SESSION_VARS: [&str; 4] = ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "I3SOCK", "DISPLAY"];
+const SESSION_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
+static SESSION: std::sync::RwLock<Vec<(String, std::ffi::OsString)>> =
+    std::sync::RwLock::new(Vec::new());
+
+pub fn session_var(name: &str) -> Option<std::ffi::OsString> {
+    if let Some(value) = std::env::var_os(name).filter(|v| !v.is_empty()) {
+        return Some(value);
+    }
+    let session = SESSION.read().unwrap_or_else(|e| e.into_inner());
+    session
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.clone())
+}
+
+pub fn parse_session_environment(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .filter(|(key, value)| SESSION_VARS.contains(key) && !value.is_empty())
+        .map(|(key, value)| (key.into(), value.into()))
+        .collect()
+}
+
+async fn import_session_environment() {
+    let Ok(output) = tokio::process::Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+    else {
+        return;
+    };
+    if !output.status.success() {
+        return;
+    }
+    let found = parse_session_environment(&String::from_utf8_lossy(&output.stdout));
+    let mut session = SESSION.write().unwrap_or_else(|e| e.into_inner());
+    *session = found.into_iter().map(|(k, v)| (k, v.into())).collect();
+}
+
+pub async fn watch_layout(
+    changed: std::sync::Arc<tokio::sync::Notify>,
+    active: tokio::sync::watch::Sender<Option<String>>,
+) {
+    let wm = loop {
+        if let Some(wm) = Wm::detect() {
+            break wm;
+        }
+        import_session_environment().await;
+        if let Some(wm) = Wm::detect() {
+            break wm;
+        }
+        tokio::time::sleep(SESSION_POLL).await;
+    };
+    match wm {
+        Wm::I3 => watch_i3(changed).await,
+        Wm::X11 => crate::x11::watch_layout(changed, active).await,
+        Wm::Hyprland => watch_hyprland(changed, active).await,
+    }
+}
+
+async fn watch_hyprland(
+    changed: std::sync::Arc<tokio::sync::Notify>,
+    active: tokio::sync::watch::Sender<Option<String>>,
+) {
+    use tokio::io::AsyncBufReadExt;
+    loop {
+        if let Some(path) = event_socket()
+            && let Ok(stream) = tokio::net::UnixStream::connect(path).await
+        {
+            let mut lines = tokio::io::BufReader::new(stream).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let (name, payload) = line.split_once(">>").unwrap_or((line.as_str(), ""));
+                if name == "activewindowv2" {
+                    active.send_replace(event_address(payload));
+                    continue;
+                }
+                if matches!(
+                    name,
+                    "openwindow"
+                        | "closewindow"
+                        | "movewindow"
+                        | "movewindowv2"
+                        | "changefloatingmode"
+                        | "moveworkspace"
+                        | "moveworkspacev2"
+                        | "renameworkspace"
+                ) {
+                    changed.notify_one();
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+
+pub fn event_address(payload: &str) -> Option<String> {
+    let payload = payload.trim();
+    if payload.is_empty() {
+        return None;
+    }
+    if payload.starts_with("0x") {
+        return Some(payload.into());
+    }
+    Some(format!("0x{payload}"))
+}
+
+pub fn hyprland_instance() -> Option<std::path::PathBuf> {
+    let hypr = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr");
+    if let Some(signature) = session_var("HYPRLAND_INSTANCE_SIGNATURE") {
+        let dir = hypr.join(signature);
+        if dir.join(".socket.sock").exists() {
+            return Some(dir);
+        }
+    }
+    let mut live: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(hypr)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let dir = entry.path();
+            let lock = std::fs::read_to_string(dir.join("hyprland.lock")).ok()?;
+            let pid: i32 = lock.lines().next()?.trim().parse().ok()?;
+            let alive = crate::sys::stat(pid).is_ok_and(|stat| stat.is_some());
+            if !alive || !dir.join(".socket.sock").exists() {
+                return None;
+            }
+            Some((entry.metadata().and_then(|m| m.modified()).ok()?, dir))
+        })
+        .collect();
+    live.sort();
+    live.pop().map(|(_, dir)| dir)
+}
+
+fn event_socket() -> Option<std::path::PathBuf> {
+    Some(hyprland_instance()?.join(".socket2.sock"))
+}
+
+pub async fn hyprland_request(request: &str) -> io::Result<Vec<u8>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let path = hyprland_instance()
+        .ok_or_else(|| io::Error::other("no hyprland instance"))?
+        .join(".socket.sock");
+    let exchange = async {
+        let mut stream = tokio::net::UnixStream::connect(path).await?;
+        stream.write_all(request.as_bytes()).await?;
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).await?;
+        Ok(reply)
+    };
+    tokio::time::timeout(std::time::Duration::from_millis(750), exchange).await?
+}
+
+/// Desktop: the program that owns windows and keyboard focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wm {
+    Hyprland,
+    X11,
+    I3,
+}
+
+impl Wm {
+    pub fn detect() -> Option<Wm> {
+        if session_var("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            return Some(Wm::Hyprland);
+        }
+        if i3_socket().is_some() {
+            return Some(Wm::I3);
+        }
+        if hyprland_instance().is_some() {
+            return Some(Wm::Hyprland);
+        }
+        if session_var("DISPLAY").is_some() {
+            return Some(Wm::X11);
+        }
+        None
+    }
+
+    pub fn reports_focus(self) -> bool {
+        self == Wm::Hyprland
+    }
+
+    pub fn app_granular(self) -> bool {
+        false
+    }
+
+    pub fn expect_focus_change(self) {}
+
+    pub fn request_accessibility(self) {}
+
+    pub fn available(self) -> bool {
+        match self {
+            Wm::Hyprland => event_socket().is_some_and(|path| path.exists()),
+            Wm::X11 => crate::x11::available(),
+            Wm::I3 => i3_socket().is_some_and(|path| path.exists()),
+        }
+    }
+
+    pub async fn windows(self) -> io::Result<Vec<Window>> {
+        match self {
+            Wm::Hyprland => {
+                let clients = hyprland_request("j/clients").await?;
+                let clients = serde_json::from_slice(&clients).map_err(io::Error::other)?;
+                let mut windows = parse_hyprland_windows(&clients);
+                TILED
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .freeze(&clients, &mut windows);
+                Ok(windows)
+            }
+            Wm::X11 => crate::x11::windows().await,
+            Wm::I3 => Ok(parse_i3_windows(&i3_tree().await?)),
+        }
+    }
+
+    pub async fn active_address(self) -> io::Result<Option<String>> {
+        match self {
+            Wm::Hyprland => {
+                let window: Value =
+                    serde_json::from_slice(&hyprland_request("j/activewindow").await?)
+                        .map_err(io::Error::other)?;
+                Ok(window["address"].as_str().map(String::from))
+            }
+            Wm::X11 => crate::x11::active_address().await,
+            Wm::I3 => Ok(parse_i3_windows(&i3_tree().await?)
+                .into_iter()
+                .find(|w| w.focused)
+                .map(|w| w.address)),
+        }
+    }
+
+    pub async fn focus(self, address: &str) -> io::Result<()> {
+        match self {
+            Wm::Hyprland => focus_hyprland(address).await,
+            Wm::X11 => crate::x11::focus(address).await,
+            Wm::I3 => focus_i3(address).await,
+        }
+    }
+}
+
+static TILED: std::sync::LazyLock<std::sync::Mutex<Tiled>> =
+    std::sync::LazyLock::new(Default::default);
+
+async fn focus_hyprland(address: &str) -> std::io::Result<()> {
+    let valid = address.strip_prefix("0x").is_some_and(|s| {
+        !s.is_empty() && s.len() <= 32 && s.bytes().all(|c| c.is_ascii_hexdigit())
+    });
+    if !valid {
+        return Err(std::io::Error::other("invalid window address"));
+    }
+    let lua = format!("eval hl.dispatch(hl.dsp.focus({{ window = \"address:{address}\" }}))");
+    if hyprland_request(&lua).await?.trim_ascii() == b"ok" {
+        return Ok(());
+    }
+    let legacy = hyprland_request(&format!("dispatch focuswindow address:{address}")).await?;
+    if legacy.trim_ascii() == b"ok" {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "hyprland focus failed: {}",
+        String::from_utf8_lossy(&legacy).trim()
+    )))
+}
+
+const I3_MAGIC: &[u8; 6] = b"i3-ipc";
+const I3_RUN_COMMAND: u32 = 0;
+const I3_SUBSCRIBE: u32 = 2;
+const I3_GET_TREE: u32 = 4;
+const I3_MAX_REPLY: usize = 16 << 20;
+
+fn i3_socket() -> Option<std::path::PathBuf> {
+    ["SWAYSOCK", "I3SOCK"]
+        .into_iter()
+        .find_map(session_var)
+        .map(std::path::PathBuf::from)
+}
+
+fn i3_frame(kind: u32, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(14 + payload.len());
+    out.extend_from_slice(I3_MAGIC);
+    out.extend_from_slice(&(payload.len() as u32).to_ne_bytes());
+    out.extend_from_slice(&kind.to_ne_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+async fn i3_read_frame<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut R,
+) -> io::Result<(u32, Vec<u8>)> {
+    use tokio::io::AsyncReadExt;
+    let mut header = [0u8; 14];
+    reader.read_exact(&mut header).await?;
+    if &header[..6] != I3_MAGIC {
+        return Err(io::Error::other("bad i3 ipc magic"));
+    }
+    let len = u32::from_ne_bytes(header[6..10].try_into().unwrap()) as usize;
+    let kind = u32::from_ne_bytes(header[10..14].try_into().unwrap());
+    if len > I3_MAX_REPLY {
+        return Err(io::Error::other("i3 ipc reply too large"));
+    }
+    let mut payload = vec![0u8; len];
+    reader.read_exact(&mut payload).await?;
+    Ok((kind, payload))
+}
+
+async fn i3_request(kind: u32, payload: &[u8]) -> io::Result<Vec<u8>> {
+    use tokio::io::AsyncWriteExt;
+    let path = i3_socket().ok_or_else(|| io::Error::other("no i3 socket"))?;
+    let exchange = async {
+        let mut stream = tokio::net::UnixStream::connect(path).await?;
+        stream.write_all(&i3_frame(kind, payload)).await?;
+        let (_, reply) = i3_read_frame(&mut stream).await?;
+        Ok(reply)
+    };
+    tokio::time::timeout(std::time::Duration::from_millis(750), exchange).await?
+}
+
+async fn i3_tree() -> io::Result<Value> {
+    let reply = i3_request(I3_GET_TREE, b"").await?;
+    serde_json::from_slice(&reply).map_err(io::Error::other)
+}
+
+async fn focus_i3(address: &str) -> io::Result<()> {
+    let valid =
+        !address.is_empty() && address.len() <= 20 && address.bytes().all(|c| c.is_ascii_digit());
+    if !valid {
+        return Err(io::Error::other("invalid window address"));
+    }
+    let reply = i3_request(
+        I3_RUN_COMMAND,
+        format!("[con_id={address}] focus").as_bytes(),
+    )
+    .await?;
+    let results: Value = serde_json::from_slice(&reply).map_err(io::Error::other)?;
+    if results
+        .as_array()
+        .is_some_and(|r| !r.is_empty() && r.iter().all(|r| r["success"] == true))
+    {
+        return Ok(());
+    }
+    Err(io::Error::other("i3 focus failed"))
+}
+
+async fn watch_i3(changed: std::sync::Arc<tokio::sync::Notify>) {
+    use tokio::io::AsyncWriteExt;
+    loop {
+        if let Some(path) = i3_socket()
+            && let Ok(mut stream) = tokio::net::UnixStream::connect(path).await
+            && stream
+                .write_all(&i3_frame(I3_SUBSCRIBE, br#"["window","workspace"]"#))
+                .await
+                .is_ok()
+        {
+            while let Ok((kind, _)) = i3_read_frame(&mut stream).await {
+                // Events carry the high bit; the subscribe reply does not.
+                if kind & 0x8000_0000 != 0 {
+                    changed.notify_one();
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
