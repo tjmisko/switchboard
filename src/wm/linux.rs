@@ -1,4 +1,4 @@
-use super::{Tiled, Window, parse_hyprland_windows, parse_i3_windows};
+use super::{Tiled, Window, desktop_changed, parse_hyprland_windows, parse_i3_windows};
 use crate::nav::focus::FocusStrategy;
 use serde_json::Value;
 use std::io;
@@ -63,10 +63,23 @@ pub async fn watch_layout(
         tokio::time::sleep(SESSION_POLL).await;
     };
     desktop.send_replace(Some(wm));
-    match wm {
-        Wm::I3 => watch_i3(changed).await,
-        Wm::X11 => crate::x11::watch_layout(changed, active).await,
-        Wm::Hyprland => watch_hyprland(changed, active).await,
+    let watching = async {
+        match wm {
+            Wm::I3 => watch_i3(changed).await,
+            Wm::X11 => crate::x11::watch_layout(changed, active).await,
+            Wm::Hyprland => watch_hyprland(changed, active).await,
+        }
+    };
+    let redetect = || async {
+        import_session_environment().await;
+        Wm::detect()
+    };
+    tokio::select! {
+        _ = watching => {}
+        message = desktop_changed(wm, redetect, SESSION_POLL) => {
+            eprintln!("switchboard: {message}");
+            std::process::exit(1);
+        }
     }
 }
 

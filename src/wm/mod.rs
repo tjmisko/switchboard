@@ -18,6 +18,26 @@ pub async fn poll_window_manager(_tx: tokio::sync::mpsc::Sender<crate::events::E
     std::future::pending::<()>().await;
 }
 
+// Two polls in a row must agree, so a session restarting is not taken for a new desktop.
+pub async fn desktop_changed<F>(started: Wm, mut detect: impl FnMut() -> F, every: std::time::Duration) -> String
+where
+    F: std::future::Future<Output = Option<Wm>>,
+{
+    let mut seen = None;
+    let mut times = 0;
+    loop {
+        tokio::time::sleep(every).await;
+        match detect().await.filter(|now| *now != started) {
+            None => (seen, times) = (None, 0),
+            Some(now) if Some(now) == seen => times += 1,
+            Some(now) => (seen, times) = (Some(now), 1),
+        }
+        if let (Some(now), true) = (seen, times >= 2) {
+            return format!("started under {started:?} but now see {now:?}; restart to use it");
+        }
+    }
+}
+
 /// Window: a top-level window as the desktop lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Window {

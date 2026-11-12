@@ -87,9 +87,10 @@ fn should_poll_the_route_when_the_strategy_is_app_level() {
 mod linux {
     use switchboard::{
         nav::{Confirmations, focus::Confirm},
-        wm::Wm,
+        wm::{Wm, desktop_changed},
     };
     use serde_json::json;
+    use std::time::Duration;
 
     #[test]
     fn should_confirm_on_the_active_window_event_when_the_strategy_is_exact_window() {
@@ -105,5 +106,26 @@ mod linux {
         assert_eq!(confirmations.samples[0], json!({"dispatch_us": 700, "verified_us": 700, "pid": 42}));
         assert_eq!(confirmations.failures, 0);
         assert!(confirmations.deadline().is_none());
+    }
+
+    fn detections(answers: Vec<Option<Wm>>) -> impl FnMut() -> std::future::Ready<Option<Wm>> {
+        let mut answers = answers.into_iter();
+        move || std::future::ready(answers.next().expect("polled past the script"))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn should_exit_with_both_desktop_names_when_a_different_desktop_is_detected_later() {
+        let script = vec![Some(Wm::Hyprland), Some(Wm::I3), Some(Wm::I3)];
+        let message = desktop_changed(Wm::Hyprland, detections(script), Duration::from_millis(1)).await;
+        assert!(message.contains("Hyprland") && message.contains("I3"), "{message}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn should_keep_the_desktop_when_a_different_answer_comes_only_once() {
+        let script = vec![Some(Wm::I3), None, Some(Wm::X11), Some(Wm::I3), Some(Wm::I3)];
+        let message = desktop_changed(Wm::Hyprland, detections(script), Duration::from_millis(1)).await;
+        assert!(message.contains("I3"), "{message}");
     }
 }
