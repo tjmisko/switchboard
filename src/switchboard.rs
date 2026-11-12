@@ -11,6 +11,7 @@ const FOCUS_EDGES: usize = 100_000;
 
 const MAX_UNBOUND: usize = 4096;
 
+/// Sighting: what the store remembers of the last blocked sighting for one agent.
 #[derive(Default)]
 pub(crate) struct Sighting {
     pub session: String,
@@ -19,6 +20,7 @@ pub(crate) struct Sighting {
     pub requests: Vec<(i64, Option<String>)>,
 }
 
+/// Unbound hooks: hooks that arrived before their session was bound to an agent.
 #[derive(Default)]
 pub struct UnboundHooks(VecDeque<Event>);
 

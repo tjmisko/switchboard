@@ -142,6 +142,7 @@ pub struct Hook {
     pub hint: bool,
 }
 
+/// Block sighting: an outside observer saw a session blocked or not blocked.
 #[derive(Debug, Clone)]
 pub struct BlockSighting {
     pub key: AgentKey,
@@ -150,12 +151,14 @@ pub struct BlockSighting {
     pub blocked: Option<bool>,
 }
 
+/// Status claims: what one outside source says each location's status is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusClaims {
     pub source: &'static str,
     pub claims: std::collections::HashMap<crate::location::Location, crate::status::Status>,
 }
 
+/// Session snapshot: the harness's own server says an agent runs a session with a status.
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub key: AgentKey,

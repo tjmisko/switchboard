@@ -43,6 +43,7 @@ impl Source {
     }
 }
 
+/// Harness rules: the per-harness differences the core reads.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct HarnessRules {
     pub binds_on_closing_hook: bool,
