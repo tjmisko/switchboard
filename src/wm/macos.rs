@@ -6,9 +6,9 @@ use std::io;
 /// Desktop: the program that owns windows and keyboard focus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wm {
-    /// A window per marked Accessibility window of each WezTerm GUI, plus one app-level
+    /// A window per marked Accessibility window of each terminal app, plus one app-level
     /// window per GUI (`pid:PID`) for what Accessibility cannot list or is not granted,
-    /// and one app-level window for Terminal.app, which raises its own tabs.
+    /// and one app-level window for a terminal app that raises its own tabs.
     MacOS,
 }
 
@@ -25,7 +25,7 @@ impl Wm {
     /// panes join a window by GUI pid as well as by title tag, each pane is activated
     /// before its app so the app comes up showing it, a focus is confirmed by
     /// `nav::verify` (front-most app and every pane active) rather than by address,
-    /// and an app-level route of a multi-window GUI also asks the WezTerm integration
+    /// and an app-level route of a multi-window GUI also asks the terminal's integration
     /// to raise the window (`SWITCHBOARD_FOCUS`).
     pub fn app_granular(self) -> bool {
         true
@@ -210,8 +210,8 @@ pub fn scripted_app_window(pid: i32, frontmost: Option<i32>) -> Window {
     }
 }
 
-/// The windows of every WezTerm GUI that has a socket in `dir` and a live process: one
-/// per marked window `ax` lists for it, plus an app-level window `[sbw:GUI:*]` as the
+/// The windows of every running terminal app: one
+/// per marked window `ax` lists for it, plus an app-level window as the
 /// fallback for panes whose window Accessibility does not list (another Space, no
 /// grant, no marker); `nav::resolve` prefers an exact window to it.
 pub fn terminal_windows(

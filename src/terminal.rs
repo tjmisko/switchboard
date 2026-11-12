@@ -683,7 +683,7 @@ pub enum AppWindows {
 
 /// Executable-name prefixes of the terminals whose windows are listed and raised through
 /// Accessibility. The seam for another terminal: add its name here and have its pane
-/// parser put the stable `[sbw:..]` title marker in each pane's `WindowHint::Tag`.
+/// parser put the stable title marker in each pane's `WindowHint::Marker`.
 #[cfg(target_os = "macos")]
 const AX_TERMINALS: &[&str] = &["wezterm-gui"];
 
