@@ -1,4 +1,8 @@
-use crate::route::{Marker, WindowHint};
+use crate::{
+    location::Location,
+    route::{Marker, WindowHint},
+    status::Status,
+};
 use serde_json::Value;
 use std::{io, time::Duration};
 
@@ -160,23 +164,234 @@ impl Pane {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnFailure {
+    FailRefresh,
+    Skip,
+    KeepLastGood,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Found {
+    pub panes: Vec<Pane>,
+    pub status: std::collections::HashMap<Location, Status>,
+}
+
+pub struct Installed {
+    held: std::collections::HashMap<String, (std::time::Instant, bool)>,
+    ttl: Duration,
+}
+
+impl Installed {
+    pub fn new(ttl: Duration) -> Self {
+        Self {
+            held: std::collections::HashMap::new(),
+            ttl,
+        }
+    }
+
+    pub fn check(
+        &mut self,
+        program: &str,
+        now: std::time::Instant,
+        probe: impl FnOnce() -> bool,
+    ) -> bool {
+        if let Some((at, found)) = self.held.get(program)
+            && now.duration_since(*at) < self.ttl
+        {
+            return *found;
+        }
+        let found = probe();
+        self.held.insert(program.into(), (now, found));
+        found
+    }
+}
+
+static INSTALLED: std::sync::LazyLock<std::sync::Mutex<Installed>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(Installed::new(Duration::from_secs(30))));
+
+static LAST_FOUND: std::sync::LazyLock<std::sync::Mutex<LastGood<Found>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(LastGood::new(Duration::from_secs(10))));
+
+pub fn last_good_found(key: &str, result: io::Result<Found>) -> Option<Found> {
+    let fresh = result.is_ok();
+    let mut found = LAST_FOUND
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take(key, result, std::time::Instant::now())?;
+    if !fresh {
+        for pane in &mut found.panes {
+            pane.title.clear();
+        }
+    }
+    Some(found)
+}
+
+pub async fn gather<Fut>(
+    terminals: &[Terminal],
+    windows: &[crate::wm::Window],
+    installed: impl Fn(Terminal) -> bool,
+    scan: impl Fn(Terminal) -> Fut,
+    mut hold: impl FnMut(&str, io::Result<Found>) -> Option<Found>,
+) -> io::Result<Found>
+where
+    Fut: std::future::Future<Output = io::Result<Found>>,
+{
+    let mut all = Found::default();
+    for terminal in terminals.iter().copied() {
+        if !terminal.asked(windows, &installed) {
+            continue;
+        }
+        let found = match (scan(terminal).await, terminal.on_failure()) {
+            (Ok(found), OnFailure::FailRefresh | OnFailure::Skip) => found,
+            (Err(error), OnFailure::FailRefresh) => return Err(error),
+            (Err(_), OnFailure::Skip) => continue,
+            (result, OnFailure::KeepLastGood) => match hold(terminal.name(), result) {
+                Some(found) => found,
+                None => continue,
+            },
+        };
+        all.panes.extend(found.panes);
+        all.status.extend(found.status);
+    }
+    Ok(all)
+}
+
 impl Terminal {
-    pub fn available(self) -> bool {
+    pub const ALL: &[Terminal] = &[
+        Terminal::WezTerm,
+        #[cfg(target_os = "linux")]
+        Terminal::Kitty,
+        #[cfg(target_os = "linux")]
+        Terminal::Foot,
+        #[cfg(target_os = "linux")]
+        Terminal::Alacritty,
+        #[cfg(target_os = "linux")]
+        Terminal::Tmux,
+        #[cfg(target_os = "linux")]
+        Terminal::Herdr,
+        #[cfg(target_os = "macos")]
+        Terminal::AppleTerminal,
+    ];
+
+    pub fn name(self) -> &'static str {
         match self {
-            Terminal::WezTerm => on_path("wezterm"),
+            Terminal::WezTerm => "wezterm",
             #[cfg(target_os = "linux")]
-            Terminal::Kitty => on_path("kitty"),
+            Terminal::Kitty => "kitty",
             #[cfg(target_os = "linux")]
-            Terminal::Foot => on_path("foot"),
+            Terminal::Foot => "foot",
             #[cfg(target_os = "linux")]
-            Terminal::Alacritty => on_path("alacritty"),
+            Terminal::Alacritty => "alacritty",
             #[cfg(target_os = "linux")]
-            Terminal::Tmux => on_path("tmux"),
+            Terminal::Tmux => "tmux",
             #[cfg(target_os = "linux")]
-            Terminal::Herdr => on_path("herdr") && crate::herdr::running(),
+            Terminal::Herdr => "herdr",
+            #[cfg(target_os = "macos")]
+            Terminal::AppleTerminal => "appleterminal",
+        }
+    }
+
+    pub fn window_classes(self) -> &'static [&'static str] {
+        match self {
+            Terminal::WezTerm => &["wezterm"],
+            #[cfg(target_os = "linux")]
+            Terminal::Kitty => &["kitty"],
+            #[cfg(target_os = "linux")]
+            Terminal::Foot => &["foot", "footclient"],
+            #[cfg(target_os = "linux")]
+            Terminal::Alacritty => &["alacritty"],
+            #[cfg(target_os = "linux")]
+            Terminal::Tmux | Terminal::Herdr => &[],
+            #[cfg(target_os = "macos")]
+            Terminal::AppleTerminal => &["terminal"],
+        }
+    }
+
+    pub fn owns_window(self, class: &str) -> bool {
+        let class = class.to_lowercase();
+        let classes = self.window_classes();
+        match self {
+            Terminal::WezTerm => classes.iter().any(|c| class.contains(c)),
+            #[cfg(target_os = "linux")]
+            Terminal::Kitty => classes.iter().any(|c| class.contains(c)),
+            _ => classes.contains(&class.as_str()),
+        }
+    }
+
+    pub fn on_failure(self) -> OnFailure {
+        match self {
+            Terminal::WezTerm => OnFailure::FailRefresh,
+            #[cfg(target_os = "linux")]
+            Terminal::Kitty => OnFailure::Skip,
+            #[cfg(target_os = "linux")]
+            Terminal::Foot | Terminal::Alacritty => OnFailure::FailRefresh,
+            #[cfg(target_os = "linux")]
+            Terminal::Tmux | Terminal::Herdr => OnFailure::KeepLastGood,
+            #[cfg(target_os = "macos")]
+            Terminal::AppleTerminal => OnFailure::KeepLastGood,
+        }
+    }
+
+    pub fn asked(
+        self,
+        windows: &[crate::wm::Window],
+        installed: impl Fn(Terminal) -> bool,
+    ) -> bool {
+        if self.window_classes().is_empty() {
+            return installed(self);
+        }
+        windows.iter().any(|window| self.owns_window(&window.class))
+    }
+
+    fn lookup(self, found: impl Fn(&str) -> bool) -> bool {
+        match self {
+            Terminal::WezTerm => found("wezterm"),
+            #[cfg(target_os = "linux")]
+            Terminal::Kitty => found("kitty"),
+            #[cfg(target_os = "linux")]
+            Terminal::Foot => found("foot"),
+            #[cfg(target_os = "linux")]
+            Terminal::Alacritty => found("alacritty"),
+            #[cfg(target_os = "linux")]
+            Terminal::Tmux => found("tmux"),
+            #[cfg(target_os = "linux")]
+            Terminal::Herdr => found("herdr") && crate::herdr::running(),
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => crate::apple_terminal::running().is_some(),
         }
+    }
+
+    pub fn available(self) -> bool {
+        self.lookup(on_path)
+    }
+
+    pub fn installed(self) -> bool {
+        self.lookup(|program| {
+            INSTALLED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .check(program, std::time::Instant::now(), || on_path(program))
+        })
+    }
+
+    pub async fn scan(self, windows: &[crate::wm::Window]) -> io::Result<Found> {
+        #[cfg(target_os = "linux")]
+        if self == Terminal::Herdr {
+            let scan = crate::herdr::scan().await?;
+            return Ok(Found {
+                panes: scan.panes,
+                status: scan
+                    .status
+                    .into_iter()
+                    .map(|(tty, status)| (Location::Tty(tty), Status::from_u8(status)))
+                    .collect(),
+            });
+        }
+        Ok(Found {
+            panes: self.panes(windows).await?,
+            status: Default::default(),
+        })
     }
 
     /// Whether activating a pane also raises its window and activates the app.
@@ -420,7 +635,7 @@ async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
     let mut tasks = tokio::task::JoinSet::new();
     let mut pids = std::collections::HashSet::new();
     for window in windows {
-        if !window.class.to_lowercase().contains("wezterm") {
+        if !Terminal::WezTerm.owns_window(&window.class) {
             continue;
         }
         let pid = i64::from(window.pid);

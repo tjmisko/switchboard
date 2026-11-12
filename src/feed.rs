@@ -16,16 +16,17 @@ pub fn bar(view: &serde_json::Value) -> serde_json::Value {
         "tooltip": rows.iter().map(|t| format!("{} · {}", t["title"].as_str().unwrap_or_default(), t["project"].as_str().unwrap_or_default())).collect::<Vec<_>>().join("\n") })
 }
 
+pub fn terminal_names(available: impl Fn(crate::terminal::Terminal) -> bool) -> Vec<String> {
+    crate::terminal::Terminal::ALL
+        .iter()
+        .copied()
+        .filter(|t| available(*t))
+        .map(|t| t.name().to_string())
+        .collect()
+}
+
 pub fn capabilities() -> serde_json::Value {
-    #[cfg(target_os = "linux")]
-    let known = { use crate::terminal::Terminal::*; [WezTerm, Kitty, Foot, Alacritty, Tmux] };
-    #[cfg(target_os = "macos")]
-    let known = [crate::terminal::Terminal::WezTerm];
-    let terminals: Vec<String> = known
-        .into_iter()
-        .filter(|t| t.available())
-        .map(|t| format!("{t:?}").to_lowercase())
-        .collect();
+    let terminals = terminal_names(crate::terminal::Terminal::available);
     let wm = crate::wm::Wm::detect().map_or("none".into(), |wm| format!("{wm:?}").to_lowercase());
     serde_json::json!({"terminals": terminals, "wm": wm})
 }

@@ -90,7 +90,7 @@ pub(super) async fn kitty_panes(windows: &[crate::wm::Window]) -> io::Result<Vec
     let mut tasks = tokio::task::JoinSet::new();
     let mut pids = std::collections::HashSet::new();
     for window in windows {
-        if !window.class.to_lowercase().contains("kitty") {
+        if !Terminal::Kitty.owns_window(&window.class) {
             continue;
         }
         let pid = window.pid;
@@ -268,15 +268,6 @@ pub(super) fn cached_scan(pid: i32) -> PtyScan {
     scan
 }
 
-fn owns_window(terminal: Terminal, class: &str) -> bool {
-    let class = class.to_lowercase();
-    match terminal {
-        Terminal::Foot => class == "foot" || class == "footclient",
-        Terminal::Alacritty => class == "alacritty",
-        Terminal::WezTerm | Terminal::Kitty | Terminal::Tmux | Terminal::Herdr => false,
-    }
-}
-
 pub fn pty_owner_panes(
     terminal: Terminal,
     windows: &[crate::wm::Window],
@@ -285,7 +276,7 @@ pub fn pty_owner_panes(
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for window in windows {
-        if !owns_window(terminal, &window.class) || !seen.insert(window.pid) {
+        if !terminal.owns_window(&window.class) || !seen.insert(window.pid) {
             continue;
         }
         let mine: Vec<_> = windows.iter().filter(|w| w.pid == window.pid).collect();

@@ -6,8 +6,8 @@ use crate::{
     location::Location,
     agents::AgentKey,
     route::{Route, join},
-    terminal::{Pane, PaneHandle, Terminal},
-    wm::{Window, Wm},
+    terminal::{PaneHandle, Terminal},
+    wm::Wm,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -145,24 +145,6 @@ struct Map {
     herdr: HashMap<Location, Status>,
 }
 
-#[cfg(target_os = "linux")]
-fn last_good_scan(result: io::Result<crate::herdr::Scan>) -> Option<crate::herdr::Scan> {
-    static LAST: std::sync::LazyLock<std::sync::Mutex<crate::terminal::LastGood<crate::herdr::Scan>>> =
-        std::sync::LazyLock::new(|| {
-            std::sync::Mutex::new(crate::terminal::LastGood::new(Duration::from_secs(10)))
-        });
-    let fresh = result.is_ok();
-    let mut scan = LAST.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take("herdr", result, Instant::now())?;
-    if !fresh {
-        for pane in &mut scan.panes {
-            pane.title.clear();
-        }
-    }
-    Some(scan)
-}
-
 pub fn publish_refresh<T>(
     tx: &watch::Sender<Arc<T>>,
     refreshed: io::Result<T>,
@@ -196,55 +178,21 @@ pub fn route_for_command(
     Some((route, now.saturating_duration_since(sampled) > Duration::from_secs(5)))
 }
 
-#[cfg(target_os = "linux")]
-async fn os_panes(windows: &[Window], panes: &mut Vec<Pane>) -> io::Result<HashMap<Location, Status>> {
-    if let Ok(found) = Terminal::Kitty.panes(windows).await {
-        panes.extend(found);
-    }
-    for terminal in [Terminal::Foot, Terminal::Alacritty] {
-        if terminal.available() {
-            panes.extend(terminal.panes(windows).await?);
-        }
-    }
-    if Terminal::Tmux.available()
-        && let Some(tmux) =
-            crate::terminal::last_good_panes("tmux", Terminal::Tmux.panes(windows).await)
-    {
-        panes.extend(tmux);
-    }
-    let mut herdr = HashMap::new();
-    if Terminal::Herdr.available()
-        && let Some(scan) = last_good_scan(crate::herdr::scan().await)
-    {
-        panes.extend(scan.panes);
-        herdr = scan
-            .status
-            .into_iter()
-            .map(|(tty, status)| (Location::Tty(tty), Status::from_u8(status)))
-            .collect();
-    }
-    Ok(herdr)
-}
-
-#[cfg(target_os = "macos")]
-async fn os_panes(windows: &[Window], panes: &mut Vec<Pane>) -> io::Result<HashMap<Location, Status>> {
-    if Terminal::AppleTerminal.available()
-        && let Some(apple) =
-            crate::terminal::last_good_panes("apple-terminal", Terminal::AppleTerminal.panes(windows).await)
-    {
-        panes.extend(apple);
-    }
-    Ok(HashMap::new())
-}
-
 async fn refresh() -> io::Result<Map> {
     let sampled = Instant::now();
     let windows = match Wm::detect() {
         Some(wm) => wm.windows().await?,
         None => Vec::new(),
     };
-    let mut panes = Terminal::WezTerm.panes(&windows).await?;
-    let herdr = os_panes(&windows, &mut panes).await?;
+    let found = crate::terminal::gather(
+        Terminal::ALL,
+        &windows,
+        Terminal::installed,
+        |terminal| terminal.scan(&windows),
+        crate::terminal::last_good_found,
+    )
+    .await?;
+    let (panes, herdr) = (found.panes, found.status);
     tokio::task::spawn_blocking(move || {
         let routes = join(&panes, &windows);
         let mut focused = routes.iter().filter(|(_, route)| route.focused());
