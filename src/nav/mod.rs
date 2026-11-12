@@ -16,12 +16,16 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+pub mod commands;
 pub mod focus;
 mod sample;
+mod state;
 
 pub use sample::{PaneSample, PaneTitle};
+pub use state::{Done, Nav};
 
-use focus::{Confirm, FocusStrategy, NO_DESKTOP};
+
+use focus::FocusStrategy;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
@@ -94,11 +98,11 @@ pub fn route_for_address(
 }
 
 #[derive(Clone)]
-struct Map {
-    sampled: Instant,
-    routes: HashMap<Location, Route>,
-    focused: Option<Location>,
-    herdr: HashMap<Location, Status>,
+pub struct Map {
+    pub sampled: Instant,
+    pub routes: HashMap<Location, Route>,
+    pub focused: Option<Location>,
+    pub herdr: HashMap<Location, Status>,
 }
 
 pub fn publish_refresh<T>(
@@ -500,16 +504,10 @@ impl Confirmations {
 
 type Work = std::pin::Pin<Box<dyn std::future::Future<Output = io::Result<u128>> + Send>>;
 
-struct Done {
+struct Request {
+    text: String,
     reply: oneshot::Sender<String>,
-    result: io::Result<u128>,
-    address: Option<String>,
-    route: Option<Route>,
-    pid: i64,
-    local: Option<AgentKey>,
-    remote: Option<RemoteKey>,
     received: Instant,
-    desktop: (Wm, FocusStrategy),
 }
 
 pub struct Publish {
@@ -518,73 +516,53 @@ pub struct Publish {
     pub samples: watch::Sender<Arc<PaneSample>>,
 }
 
-struct Request {
-    text: String,
-    reply: oneshot::Sender<String>,
-    received: Instant,
+async fn accept(
+    listener: UnixListener,
+    tx: mpsc::Sender<Request>,
+    queries: mpsc::Sender<crate::ingest::Query>,
+) {
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            return;
+        };
+        let tx = tx.clone();
+        let queries = queries.clone();
+        tokio::spawn(async move {
+            let (reader, mut writer) = stream.into_split();
+            let mut line = String::new();
+            let mut reader = BufReader::new(reader.take(1024));
+            if !matches!(
+                tokio::time::timeout(Duration::from_secs(2), reader.read_line(&mut line)).await,
+                Ok(Ok(1..))
+            ) {
+                return;
+            }
+            if let Some(argument) = line.trim().strip_prefix("explain ") {
+                let _ = writer
+                    .write_all(crate::explain::run(&queries, argument).await.as_bytes())
+                    .await;
+                return;
+            }
+            let (reply, response) = oneshot::channel();
+            if tx
+                .send(Request {
+                    text: line.trim().into(),
+                    reply,
+                    received: Instant::now(),
+                })
+                .await
+                .is_err()
+            {
+                return;
+            }
+            if let Ok(result) = response.await {
+                let _ = writer.write_all(result.as_bytes()).await;
+            }
+        });
+    }
 }
 
-pub async fn serve(
-    listener: UnixListener,
-    mut views: watch::Receiver<Arc<LiveView>>,
-    publish: Publish,
-    events: mpsc::WeakSender<crate::events::Event>,
-    queries: mpsc::Sender<crate::ingest::Query>,
-    link: Link,
-) {
-    let Publish { focused, focus_edge, samples } = publish;
-    let (desktop_tx, desktop) = watch::channel(None::<Wm>);
-    let (tx, mut rx) = mpsc::channel::<Request>(256);
-    tokio::spawn(async move {
-        loop {
-            let Ok((stream, _)) = listener.accept().await else {
-                return;
-            };
-            let tx = tx.clone();
-            let queries = queries.clone();
-            tokio::spawn(async move {
-                let (reader, mut writer) = stream.into_split();
-                let mut line = String::new();
-                let mut reader = BufReader::new(reader.take(1024));
-                if !matches!(
-                    tokio::time::timeout(Duration::from_secs(2), reader.read_line(&mut line)).await,
-                    Ok(Ok(1..))
-                ) {
-                    return;
-                }
-                if let Some(argument) = line.trim().strip_prefix("explain ") {
-                    let _ = writer
-                        .write_all(crate::explain::run(&queries, argument).await.as_bytes())
-                        .await;
-                    return;
-                }
-                let (reply, response) = oneshot::channel();
-                if tx
-                    .send(Request {
-                        text: line.trim().into(),
-                        reply,
-                        received: Instant::now(),
-                    })
-                    .await
-                    .is_err()
-                {
-                    return;
-                }
-                if let Ok(result) = response.await {
-                    let _ = writer.write_all(result.as_bytes()).await;
-                }
-            });
-        }
-    });
-    let (maps_tx, mut maps_rx) = watch::channel(Arc::new(Map {
-        sampled: Instant::now(),
-        routes: HashMap::new(),
-        focused: None,
-        herdr: HashMap::new(),
-    }));
-    let changed = Arc::new(tokio::sync::Notify::new());
-    let (active_tx, mut active_rx) = watch::channel(None::<String>);
-    tokio::spawn(crate::wm::watch_layout(changed.clone(), active_tx, desktop_tx));
+fn spawn_desktop_setup(desktop: &watch::Receiver<Option<Wm>>) {
     let mut found = desktop.clone();
     tokio::spawn(async move {
         let Ok(wm) = found.wait_for(Option::is_some).await.map(|wm| *wm) else {
@@ -600,316 +578,73 @@ pub async fn serve(
             eprintln!("focus token unavailable, window raising is off: {e}");
         }
     });
-    let refresh_tx = maps_tx.clone();
+}
+
+pub async fn serve(
+    listener: UnixListener,
+    mut views: watch::Receiver<Arc<LiveView>>,
+    publish: Publish,
+    events: mpsc::WeakSender<crate::events::Event>,
+    queries: mpsc::Sender<crate::ingest::Query>,
+    link: Link,
+) {
+    let Publish { focused, focus_edge, samples } = publish;
+    let (desktop_tx, desktop) = watch::channel(None::<Wm>);
+    let (tx, mut rx) = mpsc::channel::<Request>(256);
+    tokio::spawn(accept(listener, tx, queries));
+    let (maps_tx, mut maps_rx) = watch::channel(Arc::new(Map {
+        sampled: Instant::now(),
+        routes: HashMap::new(),
+        focused: None,
+        herdr: HashMap::new(),
+    }));
+    let changed = Arc::new(tokio::sync::Notify::new());
+    let (active_tx, mut active_rx) = watch::channel(None::<String>);
+    tokio::spawn(crate::wm::watch_layout(changed.clone(), active_tx, desktop_tx));
+    spawn_desktop_setup(&desktop);
     tokio::spawn(watch_routes(
-        refresh_tx,
+        maps_tx.clone(),
         desktop.clone(),
         changed,
         samples,
         events,
         link.hub.clone(),
     ));
-    let mut map = maps_rx.borrow().clone();
-    let mut selected = None;
-    let mut selected_remote: Option<RemoteKey> = None;
-    let mut observed_remote: Option<RemoteKey> = None;
-    let mut confirmations = Confirmations::default();
-    let mut max_queue = 0;
-    let mut in_flight = 0usize;
-    let mut stale_route = 0u64;
-    let mut attention_only = false;
-    let mut last_completed = Instant::now();
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Done>();
     let (verified_tx, mut verified_rx) = mpsc::unbounded_channel::<(Instant, bool)>();
-    let mut verifying: Option<tokio::task::AbortHandle> = None;
-    let mut last_gate: Option<oneshot::Receiver<()>> = None;
+    let mut nav = Nav::new(focused, maps_tx, desktop, link, (done_tx, verified_tx));
     loop {
-        let target = match *focused.borrow() {
-            Some(key) => crate::events::Focus::Local(key),
-            None => observed_remote
-                .clone()
-                .map_or(crate::events::Focus::None, crate::events::Focus::Remote),
-        };
+        let target = nav.focus_target();
         focus_edge.send_if_modified(|old| {
             let changed = *old != target;
             *old = target;
             changed
         });
-        let confirm_by = confirmations.deadline().unwrap_or_else(Instant::now);
+        let confirm_by = nav.deadline().unwrap_or_else(Instant::now);
         tokio::select! {
-            _ = tokio::time::sleep_until(confirm_by.into()), if confirmations.deadline().is_some() => {
-                if let Some(p) = confirmations.expire(Instant::now()) {
-                    eprintln!("focus not confirmed for pid {} window {}", p.pid, p.address);
-                }
-            },
+            _ = tokio::time::sleep_until(confirm_by.into()), if nav.deadline().is_some() => nav.on_deadline(),
             Ok(()) = maps_rx.changed() => {
-                map = maps_rx.borrow_and_update().clone();
-                if in_flight == 0 && map.sampled > last_completed {
-                    selected = map.focused.and_then(|tty| views.borrow().targets.iter().find(|t| t.location == Some(tty)).map(|t| t.key));
-                    focused.send_if_modified(|old| { let changed = *old != selected; *old = selected; changed });
-                    observed_remote = match selected {
-                        Some(_) => None,
-                        None => map.focused
-                            .and_then(|tty| map.routes.get(&tty)?.wezterm_ids())
-                            .and_then(|(gui, window, pane)| remote_bound(&link, (gui?, window, pane))),
-                    };
-                    selected_remote = match selected {
-                        Some(_) => None,
-                        None => map.focused
-                            .and_then(|tty| map.routes.get(&tty)?.wezterm_ids())
-                            .and_then(|(gui, window, pane)| remote_bound(&link, (gui?, window, pane))),
-                    };
-                }
+                let map = maps_rx.borrow_and_update().clone();
+                nav.on_map(map, &views.borrow());
             },
             Ok(()) = active_rx.changed() => {
-                map = maps_rx.borrow_and_update().clone();
+                let map = maps_rx.borrow_and_update().clone();
                 let address = active_rx.borrow_and_update().clone();
-                // An app-granular desktop confirms at pane level instead (`verify`).
-                let by_event = (*desktop.borrow()).map(|wm| wm.focus_strategy().confirm()) == Some(Confirm::ActiveWindowEvent);
-                if let Some(address) = address.as_ref().filter(|_| by_event) {
-                    confirmations.confirm(address, Instant::now());
-                }
-                let current = selected.and_then(|k| views.borrow().targets.iter().find(|t| t.key == k).and_then(|t| t.location));
-                let tty = route_for_address(&map.routes, address.as_deref(), current);
-                let mut next = (*map).clone();
-                next.focused = tty;
-                map = Arc::new(next);
-                maps_tx.send_replace(map.clone());
-                let observed = tty.and_then(|tty| views.borrow().targets.iter().find(|t| t.location == Some(tty)).map(|t| t.key));
-                last_completed = Instant::now();
-                focused.send_if_modified(|old| { let changed = *old != observed; *old = observed; changed });
-                observed_remote = match observed {
-                    Some(_) => None,
-                    None => tty
-                        .and_then(|tty| map.routes.get(&tty)?.wezterm_ids())
-                        .and_then(|(gui, window, pane)| remote_bound(&link, (gui?, window, pane))),
-                };
-                if in_flight > 0 {
-                    continue;
-                }
-                selected = observed;
-                selected_remote = match selected {
-                    Some(_) => None,
-                    None => tty
-                        .and_then(|tty| map.routes.get(&tty)?.wezterm_ids())
-                        .and_then(|(gui, window, pane)| remote_bound(&link, (gui?, window, pane))),
-                };
+                nav.on_active_window(map, address, &views.borrow());
             },
             Some(req) = rx.recv() => {
                 let view = views.borrow_and_update().clone();
-                if req.text == "metrics" {
-                    let received = crate::collector::RECEIVED.load(std::sync::atomic::Ordering::Relaxed);
-                    let dropped = crate::collector::DROPPED.load(std::sync::atomic::Ordering::Relaxed);
-                    let malformed = crate::collector::MALFORMED.load(std::sync::atomic::Ordering::Relaxed);
-                    let provider_received = crate::provider::RECEIVED.load(std::sync::atomic::Ordering::Relaxed);
-                    let provider_rejected = crate::provider::REJECTED.load(std::sync::atomic::Ordering::Relaxed);
-                    let _ = req.reply.send(format!("{}\n", serde_json::json!({"samples": confirmations.samples, "failures": confirmations.failures, "superseded": confirmations.superseded, "stale_route": stale_route,
-                        "max_queue": max_queue, "route_count": map.routes.len(),
-                        "routes": map.routes.iter().map(|(tty,r)| serde_json::json!({"tty": tty.tty(), "pane": r.wezterm_ids().map(|i| i.2), "window": r.wezterm_ids().map(|i| i.1), "address": r.window.address})).collect::<Vec<_>>(),
-                        "received": received, "dropped": dropped, "malformed": malformed,
-                        "provider_received": provider_received, "provider_rejected": provider_rejected})));
-                    continue;
-                }
-                if req.text.starts_with("pane-state ") {
-                    let Some(state) = parse_pane_state(&req.text) else {
-                        let _ = req.reply.send("error: usage: pane-state GUI WINDOW PANE true|false\n".into());
-                        continue;
-                    };
-                    if let Some(tty) = pane_tty(&map.routes, &state) {
-                        let key = views.borrow().targets.iter().find(|t| t.location == Some(tty)).map(|t| t.key);
-                        let current = selected.and_then(|k| views.borrow().targets.iter().find(|t| t.key == k).and_then(|t| t.location));
-                        let next = match (state.focused, key) {
-                            (true, key) => Some(key),
-                            (false, _) if current == Some(tty) => Some(None),
-                            _ => None,
-                        };
-                        if let Some(next) = next {
-                            last_completed = Instant::now();
-                            focused.send_if_modified(|old| { let changed = *old != next; *old = next; changed });
-                            if in_flight == 0 {
-                                selected = next;
-                            }
-                        }
+                match commands::parse(&req.text) {
+                    Ok(command) => nav.on_command(command, req.reply, req.received, &view),
+                    Err(e) => {
+                        let _ = req.reply.send(format!("error: {e}\n"));
                     }
-                    let bound = remote_bound(&link, (state.gui, state.window, state.pane));
-                    if state.focused {
-                        observed_remote = match *focused.borrow() {
-                            Some(_) => None,
-                            None => bound.clone(),
-                        };
-                    } else if bound.is_some() && observed_remote == bound {
-                        observed_remote = None;
-                    }
-                    if in_flight > 0 {
-                        let _ = req.reply.send("ok\n".into());
-                        continue;
-                    }
-                    if state.focused {
-                        selected_remote = bound;
-                    } else if bound.is_some() && selected_remote == bound {
-                        selected_remote = None;
-                    }
-                    let _ = req.reply.send("ok\n".into());
-                    continue;
-                }
-                if req.text.starts_with("pane-bind ") {
-                    let Some((value, pane)) = federation::parse_pane_bind(&req.text) else {
-                        let _ = req.reply.send("error: usage: pane-bind VALUE GUI WINDOW PANE\n".into());
-                        continue;
-                    };
-                    let hub = link.hub.clone();
-                    let client = req.reply;
-                    tokio::spawn(async move {
-                        let (reply, answer) = oneshot::channel();
-                        let sent = hub.try_send(Msg::Bind { value, pane, reply }).is_ok();
-                        let result = match sent {
-                            true => tokio::time::timeout(Duration::from_secs(2), answer).await.ok().and_then(Result::ok),
-                            false => None,
-                        };
-                        let _ = client.send(match result {
-                            Some(Ok(())) => "ok\n".into(),
-                            Some(Err(e)) => format!("error: {e}\n"),
-                            None => "error: federation unavailable\n".into(),
-                        });
-                    });
-                    continue;
-                }
-                if req.text == "mode all" || req.text == "mode attention" {
-                    attention_only = req.text == "mode attention";
-                    let _ = req.reply.send("ok\n".into());
-                    continue;
-                }
-                if req.text == "list" {
-                    let _ = req.reply.send(format!("{}\n", view.json()));
-                    continue;
-                }
-                let filtered;
-                let candidates = if attention_only && matches!(req.text.as_str(), "next" | "prev" | "cycle") {
-                    filtered = LiveView { version: view.version, generated_at: view.generated_at,
-                        omitted: view.omitted,
-                        targets: view.targets.iter().filter(|t| ring_status(t.status, t.suspended) == Status::Permission).cloned().collect() };
-                    &filtered
-                } else { &view };
-                let remote = link.view.borrow().clone();
-                let federated = !remote.rows.is_empty() || selected_remote.is_some() || req.text.starts_with("focus host:");
-                let chosen = if federated {
-                    let cursor = selected_remote.clone().map(RowId::Remote).or(selected.map(RowId::Local));
-                    choose_any(&view, &remote.rows, cursor.as_ref(), &req.text, attention_only)
-                } else {
-                    choose(candidates, selected, &req.text).map(RowId::Local)
-                };
-                let Some(chosen) = chosen else {
-                    let _ = req.reply.send("error: target unavailable or unknown command\n".into()); continue;
-                };
-                let Some(wm) = *desktop.borrow() else {
-                    let _ = req.reply.send(NO_DESKTOP.into());
-                    continue;
-                };
-                let strategy = wm.focus_strategy();
-                let mut address = None;
-                let mut verify_route = None;
-                let received = req.received;
-                let (work, pid, local, remote_key): (Work, i64, Option<AgentKey>, Option<RemoteKey>) = match &chosen {
-                    RowId::Local(key) => {
-                        selected = Some(*key);
-                        selected_remote = None;
-                        let key = *key;
-                        let location = view.targets.iter().find(|t| t.key == key).and_then(|t| t.location);
-                        let routed = location.and_then(|location| {
-                            route_for_command(&map.routes, location, map.sampled, Instant::now())
-                                .map(|found| (location, found))
-                        });
-                        let work: Work = match routed {
-                            Some((location, (route, stale))) => {
-                                stale_route += u64::from(stale);
-                                address = Some(route.window.address.clone());
-                                verify_route = Some(route.clone());
-                                let raise = multi_window(strategy.is_app_level(), &map.routes, route);
-                                let route = route.clone();
-                                Box::pin(async move { focus(key, location, &route, received, raise, (wm, strategy)).await })
-                            }
-                            None => Box::pin(async { Err(io::Error::other("terminal/window route unavailable")) }),
-                        };
-                        (work, i64::from(key.parts().0), Some(key), None)
-                    }
-                    RowId::Remote(key) => {
-                        selected = None;
-                        selected_remote = Some(key.clone());
-                        let pane = remote.rows.iter().find(|r| r.key == *key).and_then(|r| r.pane);
-                        let route = pane.and_then(|(gui, window, pane)| {
-                            let state = PaneState { gui, window, pane, focused: false };
-                            route_for_command(&map.routes, pane_tty(&map.routes, &state)?, map.sampled, Instant::now())
-                        }).map(|(route, stale)| { stale_route += u64::from(stale); route.clone() });
-                        let work: Work = match (pane, route) {
-                            (None, _) => Box::pin(async { Err(io::Error::other("remote session is not bound to a local pane")) }),
-                            (_, None) => Box::pin(async { Err(io::Error::other("terminal/window route unavailable")) }),
-                            (_, Some(route)) => {
-                                address = Some(route.window.address.clone());
-                                verify_route = Some(route.clone());
-                                let raise = multi_window(strategy.is_app_level(), &map.routes, &route);
-                                Box::pin(async move { dispatch((wm, strategy), &route, received, raise).await })
-                            }
-                        };
-                        (work, key.pid, None, Some(key.clone()))
-                    }
-                };
-                let (release, queued) = oneshot::channel::<()>();
-                let wait = last_gate.replace(queued);
-                let done = done_tx.clone();
-                let reply = req.reply;
-                in_flight += 1;
-                max_queue = max_queue.max(in_flight);
-                tokio::spawn(async move {
-                    if let Some(wait) = wait {
-                        let _ = wait.await;
-                    }
-                    let result = work.await;
-                    let _ = done.send(Done { reply, result, desktop: (wm, strategy), address, route: verify_route, pid, local, remote: remote_key, received });
-                    let _ = release.send(());
-                });
-            },
-            Some((received, landed)) = verified_rx.recv() => {
-                if landed {
-                    confirmations.confirm_verified(received, Instant::now());
-                } else if let Some(p) = confirmations.fail_verified(received) {
-                    eprintln!("focus did not land for pid {} window {}", p.pid, p.address);
                 }
             },
+            Some((received, landed)) = verified_rx.recv() => nav.on_verified(received, landed),
             Some(done) = done_rx.recv() => {
-                in_flight -= 1;
-                last_completed = Instant::now();
-                let Done { reply, result, address, route, pid, local, remote, received, desktop: (wm, strategy) } = done;
-                let _ = reply.send(match result {
-                    Ok(dispatch_us) => {
-                        focused.send_if_modified(|old| { let changed = *old != local; *old = local; changed });
-                        observed_remote = remote;
-                        match (strategy.confirm(), address, route) {
-                            (Confirm::PollRoute, Some(address), Some(route)) => {
-                                // The check's own answer settles it; the deadline only backstops
-                                // a check that never answers. Its window starts now, not at
-                                // receipt, so a dispatch that queued still gets the full window.
-                                let mut pending = Pending::new(address, pid, dispatch_us, received);
-                                let until = Instant::now() + VERIFY_FOR;
-                                pending.deadline = until + CHECK_SLACK;
-                                confirmations.begin(pending, None, Instant::now());
-                                let verified = verified_tx.clone();
-                                if let Some(previous) = verifying.take() {
-                                    previous.abort();
-                                }
-                                verifying = Some(tokio::spawn(async move {
-                                    let _ = verified.send((received, verify(wm, &route, until).await));
-                                }).abort_handle());
-                            }
-                            (Confirm::ActiveWindowEvent, Some(address), _) => {
-                                let active = active_rx.borrow().clone();
-                                confirmations.begin(Pending::new(address, pid, dispatch_us, received), active.as_deref(), Instant::now());
-                            }
-                            _ => confirmations.assume(dispatch_us, pid),
-                        }
-                        "ok\n".into()
-                    },
-                    Err(e) => { confirmations.failures += 1; format!("error: {e}\n") }
-                });
+                let active = active_rx.borrow().clone();
+                nav.on_done(done, active);
             }
         }
     }
