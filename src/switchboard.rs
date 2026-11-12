@@ -896,3 +896,7 @@ fn drain_attention(out: &mut Vec<ClosedAttention>, session: &str, spans: &mut cr
         });
     }
 }
+
+#[cfg(test)]
+#[path = "switchboard_tests.rs"]
+mod tests;
