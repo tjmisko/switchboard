@@ -576,3 +576,8 @@ mod publisher {
 
 #[cfg(target_os = "linux")]
 pub use publisher::run;
+
+#[cfg(not(target_os = "linux"))]
+pub async fn run() -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "the Waybar publisher is Linux only; use switchboard ui"))
+}
