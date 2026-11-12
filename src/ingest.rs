@@ -78,7 +78,10 @@ pub async fn run(
         let recovered: Vec<_> = events
             .iter()
             .filter_map(|event| match &event.kind {
-                EventKind::SessionSnapshot(s) => s.key.process().map(|key| (s.key, key)),
+                EventKind::SessionSnapshot(s) => {
+                    let harness = board.agents().find(|a| a.key() == s.key)?.harness;
+                    s.key.process().map(|key| (s.key, harness, key))
+                }
                 _ => None,
             })
             .collect();
@@ -86,8 +89,8 @@ pub async fn run(
             let valid: std::collections::HashSet<_> = tokio::task::spawn_blocking(move || {
                 recovered
                     .into_iter()
-                    .filter(|(_, key)| crate::codex::recovery::live(*key))
-                    .map(|(agent, _)| agent)
+                    .filter(|(_, harness, key)| harness.rules().takes_snapshots && harness.still_live(*key))
+                    .map(|(agent, _, _)| agent)
                     .collect()
             })
             .await
@@ -205,7 +208,7 @@ fn apply(
             || matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::RunEnd
             && h.writer.is_empty()
             && h.key.is_some_and(|key| board.agents().any(|a| {
-                a.key() == key && a.harness == crate::Harness::Claude
+                a.key() == key && a.harness.rules().rescans_on_run_end
             })))
         {
             rescan.notify_one();
@@ -246,7 +249,7 @@ mod tests {
             pid,
             ppid: 1,
             tty: pid,
-            harness: Harness::Claude,
+            harness: Harness::Pi,
             cwd: Some("/tmp/project".into()),
             state: crate::sys::ProcState::Sleeping,
             starttime: 1,

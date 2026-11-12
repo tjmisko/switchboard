@@ -270,7 +270,7 @@ impl Switchboard {
                             || (hook.action == Action::RunStart
                                 && hook.writer.is_empty()
                                 && event.at > agent.session_bound_at)));
-                if agent.harness == crate::Harness::Codex
+                if !agent.harness.rules().binds_on_closing_hook
                     && needs_binding
                     && matches!(
                         hook.action,
@@ -334,7 +334,7 @@ impl Switchboard {
             EventKind::AttentionAnswered(answer) => {
                 let Some(agent) = self.agents.iter_mut().find(|a| {
                     a.key() == answer.key
-                        && a.harness == crate::harness::Harness::Codex
+                        && a.harness.rules().takes_snapshots
                         && a.session.as_deref() == Some(&answer.session)
                         && a.ended_at.is_none()
                 }) else {
@@ -586,7 +586,7 @@ impl Switchboard {
     fn restore_snapshot(&mut self, state: crate::events::Snapshot, at: i64) -> bool {
         let Some(agent) = self.agents.iter().find(|a| {
             a.key() == state.key
-                && a.harness == crate::Harness::Codex
+                && a.harness.rules().takes_snapshots
                 && a.ended_at.is_none()
         }) else {
             return false;
@@ -637,6 +637,7 @@ impl Switchboard {
             return changed;
         }
         let agent = &self.agents[self.index[&state.key]];
+        let harness = agent.harness;
         if state.status == Status::Idle && agent.spans.status_underlying() == Status::Limited {
             return changed;
         }
@@ -681,7 +682,8 @@ impl Switchboard {
                     key: Some(state.key),
                     session: state.session,
                     writer: String::new(),
-                    correlation: (state.status == Status::Permission).then(|| "codex:snapshot".into()),
+                    correlation: (state.status == Status::Permission)
+                        .then(|| format!("{}:snapshot", harness.name())),
                     action,
                     user_input: state.user_input,
                     label: None,
@@ -714,7 +716,7 @@ impl Switchboard {
     ) -> Vec<Event> {
         let Some(agent) = self.agents.iter().find(|a| {
             a.key() == sighting.key
-                && a.harness == crate::harness::Harness::Codex
+                && a.harness.rules().takes_snapshots
                 && a.session.as_deref() == Some(&sighting.session)
                 && a.ended_at.is_none()
                 && !a.spans.is_suspended()

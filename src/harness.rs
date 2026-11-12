@@ -43,6 +43,13 @@ impl Source {
     }
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct HarnessRules {
+    pub binds_on_closing_hook: bool,
+    pub takes_snapshots: bool,
+    pub rescans_on_run_end: bool,
+}
+
 /// Harness: the program that runs an agent.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Harness {
@@ -54,6 +61,33 @@ pub enum Harness {
 
 impl Harness {
     const ALL: [Harness; 3] = [Self::Claude, Self::Codex, Self::Pi];
+
+    pub fn rules(self) -> HarnessRules {
+        match self {
+            Harness::Codex => HarnessRules {
+                binds_on_closing_hook: false,
+                takes_snapshots: true,
+                rescans_on_run_end: false,
+            },
+            Harness::Claude => HarnessRules {
+                binds_on_closing_hook: true,
+                takes_snapshots: false,
+                rescans_on_run_end: true,
+            },
+            Harness::Pi | Harness::External(_) => HarnessRules {
+                binds_on_closing_hook: true,
+                takes_snapshots: false,
+                rescans_on_run_end: false,
+            },
+        }
+    }
+
+    pub fn still_live(self, key: crate::process::ProcessKey) -> bool {
+        match self {
+            Harness::Codex => crate::codex::recovery::live(key),
+            other => crate::process::snapshot(key, &[]).is_some_and(|p| p.harness == other),
+        }
+    }
 
     pub fn process_name(self) -> &'static str {
         match self {
