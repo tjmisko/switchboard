@@ -1,6 +1,6 @@
 //! Global hotkey bindings: parsing is portable, registration is `sys::run_hotkeys`.
 
-use crate::{config, nav, sys};
+use crate::{config, nav};
 use std::{io, sync::mpsc};
 
 /// Carbon modifier masks, which are also the values `RegisterEventHotKey` takes.
@@ -140,11 +140,12 @@ pub fn load() -> io::Result<Vec<Binding>> {
 
 /// Register every binding and serve presses until killed. Blocks the calling
 /// thread, which must be the process's main thread.
+#[cfg(target_os = "macos")]
 pub fn run() -> io::Result<()> {
     let bindings = load()?;
     let presses = spawn_dispatch("switchboard keys")?;
     let hotkeys: Vec<(u32, u32)> = bindings.iter().map(|b| (b.modifiers, b.keycode)).collect();
-    sys::run_hotkeys(&hotkeys, move |index| {
+    crate::sys::macos::run_hotkeys(&hotkeys, move |index| {
         if let Some(binding) = bindings.get(index) {
             let _ = presses.try_send(binding.command.clone());
         }
@@ -290,12 +291,5 @@ mod tests {
     #[test]
     fn should_parse_defaults() {
         assert_eq!(parse(DEFAULTS).unwrap().len(), 3);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn should_return_unsupported_when_registering_on_linux() {
-        let error = sys::run_hotkeys(&[(CONTROL, 0)], |_| {}).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
     }
 }

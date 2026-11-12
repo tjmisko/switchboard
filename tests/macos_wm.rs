@@ -1,7 +1,7 @@
 #![cfg(target_os = "macos")]
 use switchboard::{
     nav::{gui_windows, join, multi_window, raise_tty},
-    sys::AxWindow,
+    sys::macos::AxWindow,
     terminal::{WindowHint, parse_wezterm_panes},
     wm::{Window, Wm, other_space_windows, wezterm_gui_windows},
 };
@@ -113,7 +113,7 @@ fn should_fail_to_focus_when_the_address_is_not_an_app_address() {
 #[cfg(target_os = "macos")]
 #[test]
 fn should_report_a_positive_frontmost_pid_when_a_gui_session_exists() {
-    let Some(pid) = switchboard::sys::frontmost_pid() else {
+    let Some(pid) = switchboard::sys::macos::frontmost_pid() else {
         eprintln!("no on-screen window: skipped");
         return;
     };
@@ -123,7 +123,7 @@ fn should_report_a_positive_frontmost_pid_when_a_gui_session_exists() {
 #[cfg(target_os = "macos")]
 #[test]
 fn should_fail_to_activate_when_the_pid_is_not_an_application() {
-    assert!(switchboard::sys::activate_app(i32::MAX).is_err());
+    assert!(switchboard::sys::macos::activate_app(i32::MAX).is_err());
 }
 
 fn two_window_routes(name: &str) -> std::collections::HashMap<i32, switchboard::nav::Route> {

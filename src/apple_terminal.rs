@@ -64,9 +64,6 @@ static DENIED_UNTIL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::M
 /// Pid of the user's running Terminal.app. Never launches it: an Apple Event to an
 /// app that is not running would start it.
 pub fn running() -> Option<i32> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
     crate::sys::processes()
         .into_iter()
         .filter(|stat| stat.comm == "Terminal")

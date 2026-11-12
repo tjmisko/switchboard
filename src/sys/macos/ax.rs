@@ -3,7 +3,7 @@
 //! `PermissionDenied`.
 
 use super::cf::{self, CfRef, Owned};
-use crate::sys::AxWindow;
+use super::AxWindow;
 use std::io;
 
 #[link(name = "ApplicationServices", kind = "framework")]

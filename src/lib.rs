@@ -1,4 +1,5 @@
 pub mod agents;
+#[cfg(target_os = "macos")]
 pub mod apple_terminal;
 pub mod backfill;
 pub mod board;
@@ -13,6 +14,7 @@ pub mod explain;
 pub mod federation;
 pub mod feed;
 pub mod harness;
+#[cfg(target_os = "linux")]
 pub mod herdr;
 pub mod history;
 pub mod hook;

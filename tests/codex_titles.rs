@@ -317,11 +317,12 @@ fn should_recognize_codex_blocked_titles_and_treat_empty_titles_as_unknown() {
 fn should_keep_cached_routes_but_drop_their_titles() {
     let pane = Pane {
         tty: 5,
-        terminal: Terminal::Tmux,
-        handle: PaneHandle::Tmux {
-            socket: "/tmp/test".into(),
-            pane: "%1".into(),
-            client: "c".into(),
+        terminal: Terminal::WezTerm,
+        handle: PaneHandle::WezTerm {
+            socket: Some("/tmp/test".into()),
+            gui: None,
+            window: 0,
+            pane: 1,
         },
         window: WindowHint::Pid(1),
         focused: true,

@@ -1,6 +1,6 @@
 use super::{ProcState, Stat};
 use rustix::process::{Pid, PidfdFlags, Signal};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::OwnedFd;
@@ -84,42 +84,6 @@ pub fn runtime_base() -> Option<PathBuf> {
 /// Where WezTerm keeps its `gui-sock-PID` sockets when `WEZTERM_UNIX_SOCKET` is unset.
 pub fn wezterm_socket_dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("wezterm"))
-}
-
-// The macOS desktop API. Linux has no application-level focus and no Accessibility
-// tree to read: the window manager lists, raises and reports windows, so `wm` never
-// asks for these here.
-
-pub fn frontmost_pid() -> Option<i32> {
-    None
-}
-
-pub fn activate_app(_pid: i32) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
-}
-
-pub fn ax_trusted(_prompt: bool) -> bool {
-    false
-}
-
-pub fn ax_windows(_pid: i32, _front: bool) -> io::Result<Vec<super::AxWindow>> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
-}
-
-pub fn ax_focused_title(_pid: i32) -> io::Result<Option<String>> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
-}
-
-pub fn ax_menu_window_titles(_pid: i32) -> io::Result<Vec<String>> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
-}
-
-pub fn ax_raise(_pid: i32, _title_suffix: &str) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
-}
-
-pub fn ax_press_menu_window(_pid: i32, _title_suffix: &str) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
 }
 
 /// Root of the procfs tree, where per-process fd tables can be scanned.
@@ -240,13 +204,23 @@ impl DirWatch {
     }
 }
 
-pub fn run_hotkeys(_keys: &[(u32, u32)], _on_press: impl Fn(usize) + 'static) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "global hotkeys are macOS only; bind keys in the compositor",
-    ))
-}
-
-pub fn open_url(_url: &str) -> io::Result<()> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
+/// Listening unix sockets from a `/proc/net/unix` table, keyed by inode.
+pub fn parse_unix_listeners(table: &str) -> HashMap<u64, PathBuf> {
+    const LISTENING: u32 = 0x10000;
+    let mut out = HashMap::new();
+    for line in table.lines().skip(1) {
+        let mut fields = line.splitn(8, ' ');
+        let (Some(flags), Some(inode), Some(path)) = (
+            fields.nth(3).and_then(|f| u32::from_str_radix(f, 16).ok()),
+            fields.nth(2).and_then(|f| f.parse::<u64>().ok()),
+            fields.next(),
+        ) else {
+            continue;
+        };
+        if flags & LISTENING == 0 || !path.starts_with('/') {
+            continue;
+        }
+        out.insert(inode, PathBuf::from(path));
+    }
+    out
 }

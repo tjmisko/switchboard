@@ -238,3 +238,26 @@ fn should_match_the_start_time_ps_reports_when_reading_a_child_stat() {
     child.wait().unwrap();
     assert!(ours.abs_diff(ps_seconds) <= 1, "ours {ours} ps {ps_seconds} from {lstart}");
 }
+
+#[cfg(target_os = "linux")]
+fn unix_fixture() -> String {
+    std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tmux/unix.txt")).unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn should_find_only_listening_filesystem_sockets_when_parsing_the_unix_table() {
+    let listeners = sys::linux::parse_unix_listeners(&unix_fixture());
+    assert_eq!(listeners.len(), 3);
+    assert_eq!(listeners[&33036928], std::path::Path::new("/tmp/scrubbed/t.sock"));
+    assert_eq!(listeners[&33037001], std::path::Path::new("/tmp/with space/s.sock"));
+    assert!(!listeners.contains_key(&33036999));
+    assert!(!listeners.contains_key(&33037000));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn should_return_no_listeners_when_the_unix_table_is_malformed() {
+    assert!(sys::linux::parse_unix_listeners("").is_empty());
+    assert!(sys::linux::parse_unix_listeners("header\nnot a table row\n\n\u{0}\n").is_empty());
+}

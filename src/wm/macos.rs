@@ -1,5 +1,5 @@
 use super::{Window, app_address, ax_address, focus_with, focused_address, raise_or_press, title_marker};
-use crate::sys::{AxWindow, macos as sys};
+use crate::sys::macos::{self as sys, AxWindow};
 use std::io;
 
 /// Desktop: the program that owns windows and keyboard focus.
@@ -54,7 +54,7 @@ impl Wm {
         if prompt && let Some(stamp) = &stamp {
             let _ = std::fs::write(&marker, stamp);
         }
-        if crate::sys::ax_trusted(prompt) {
+        if sys::ax_trusted(prompt) {
             eprintln!("switchboard: Accessibility granted, focus raises the exact terminal window");
             return;
         }
@@ -64,6 +64,10 @@ impl Wm {
              (Device Control and Data Access on macOS 27); \
              until then focus raises the whole app, not the window"
         );
+    }
+
+    pub fn frontmost_pid(self) -> Option<i32> {
+        sys::frontmost_pid()
     }
 
     pub fn available(self) -> bool {

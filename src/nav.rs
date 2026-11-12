@@ -248,6 +248,7 @@ struct Map {
     herdr: HashMap<i32, u8>,
 }
 
+#[cfg(target_os = "linux")]
 fn last_good_scan(result: io::Result<crate::herdr::Scan>) -> Option<crate::herdr::Scan> {
     static LAST: std::sync::LazyLock<std::sync::Mutex<crate::terminal::LastGood<crate::herdr::Scan>>> =
         std::sync::LazyLock::new(|| {
@@ -298,36 +299,21 @@ pub fn route_for_command(
     Some((route, now.saturating_duration_since(sampled) > Duration::from_secs(5)))
 }
 
-async fn refresh() -> io::Result<Map> {
-    let sampled = Instant::now();
-    let windows = match Wm::detect() {
-        Some(wm) => wm.windows().await?,
-        None => Vec::new(),
-    };
-    let mut panes = Vec::new();
-    for terminal in [Terminal::WezTerm, Terminal::Kitty] {
-        match terminal.panes(&windows).await {
-            Ok(found) => panes.extend(found),
-            Err(e) if terminal == Terminal::WezTerm => return Err(e),
-            Err(_) => {}
-        }
+#[cfg(target_os = "linux")]
+async fn os_panes(windows: &[Window], panes: &mut Vec<Pane>) -> io::Result<HashMap<i32, u8>> {
+    if let Ok(found) = Terminal::Kitty.panes(windows).await {
+        panes.extend(found);
     }
     for terminal in [Terminal::Foot, Terminal::Alacritty] {
         if terminal.available() {
-            panes.extend(terminal.panes(&windows).await?);
+            panes.extend(terminal.panes(windows).await?);
         }
     }
     if Terminal::Tmux.available()
         && let Some(tmux) =
-            crate::terminal::last_good_panes("tmux", Terminal::Tmux.panes(&windows).await)
+            crate::terminal::last_good_panes("tmux", Terminal::Tmux.panes(windows).await)
     {
         panes.extend(tmux);
-    }
-    if Terminal::AppleTerminal.available()
-        && let Some(apple) =
-            crate::terminal::last_good_panes("apple-terminal", Terminal::AppleTerminal.panes(&windows).await)
-    {
-        panes.extend(apple);
     }
     let mut herdr = HashMap::new();
     if Terminal::Herdr.available()
@@ -336,6 +322,28 @@ async fn refresh() -> io::Result<Map> {
         panes.extend(scan.panes);
         herdr = scan.status;
     }
+    Ok(herdr)
+}
+
+#[cfg(target_os = "macos")]
+async fn os_panes(windows: &[Window], panes: &mut Vec<Pane>) -> io::Result<HashMap<i32, u8>> {
+    if Terminal::AppleTerminal.available()
+        && let Some(apple) =
+            crate::terminal::last_good_panes("apple-terminal", Terminal::AppleTerminal.panes(windows).await)
+    {
+        panes.extend(apple);
+    }
+    Ok(HashMap::new())
+}
+
+async fn refresh() -> io::Result<Map> {
+    let sampled = Instant::now();
+    let windows = match Wm::detect() {
+        Some(wm) => wm.windows().await?,
+        None => Vec::new(),
+    };
+    let mut panes = Terminal::WezTerm.panes(&windows).await?;
+    let herdr = os_panes(&windows, &mut panes).await?;
     tokio::task::spawn_blocking(move || {
         let routes = join(&panes, &windows);
         let mut focused = routes.iter().filter(|(_, route)| route.focused());
@@ -585,7 +593,10 @@ pub const CHECK_SLACK: Duration = Duration::from_millis(1500);
 /// Whether the route's app is front-most and each pane of its chain has the keyboard
 /// within its terminal: the pane-level check that an app-level address cannot make.
 pub async fn route_landed(route: &Route) -> bool {
-    let front = tokio::task::spawn_blocking(crate::sys::frontmost_pid).await.ok().flatten();
+    let front = match Wm::detect() {
+        Some(wm) => tokio::task::spawn_blocking(move || wm.frontmost_pid()).await.ok().flatten(),
+        None => None,
+    };
     if front != Some(route.window.pid) {
         return false;
     }

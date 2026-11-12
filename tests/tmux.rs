@@ -1,7 +1,8 @@
+#![cfg(target_os = "linux")]
 use switchboard::{
     nav::join,
     terminal::{
-        PaneHandle, WindowHint, parse_tmux_panes, parse_unix_listeners, parse_wezterm_panes,
+        PaneHandle, WindowHint, parse_tmux_panes, parse_wezterm_panes,
     },
     wm::parse_hyprland_windows,
 };
@@ -130,22 +131,6 @@ fn should_return_no_pane_when_the_tmux_tty_does_not_resolve() {
             .unwrap()
             .is_empty()
     );
-}
-
-#[test]
-fn should_find_only_listening_filesystem_sockets_when_parsing_the_unix_table() {
-    let listeners = parse_unix_listeners(&fixture_text("tmux/unix.txt"));
-    assert_eq!(listeners.len(), 3);
-    assert_eq!(listeners[&33036928], Path::new("/tmp/scrubbed/t.sock"));
-    assert_eq!(listeners[&33037001], Path::new("/tmp/with space/s.sock"));
-    assert!(!listeners.contains_key(&33036999));
-    assert!(!listeners.contains_key(&33037000));
-}
-
-#[test]
-fn should_return_no_listeners_when_the_unix_table_is_malformed() {
-    assert!(parse_unix_listeners("").is_empty());
-    assert!(parse_unix_listeners("header\nnot a table row\n\n\u{0}\n").is_empty());
 }
 
 fn wezterm_outer(window_id: u64, gui: i64) -> Vec<switchboard::terminal::Pane> {

@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 use switchboard::terminal::{PaneHandle, Terminal};
 use std::{
     os::unix::fs::PermissionsExt,

@@ -1,7 +1,10 @@
 use crate::{config, feed, names, nav, utils, waybar};
 use std::io;
 
-const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain PID | bar [polybar] | watch | pick | stream | pane-bind VALUE GUI WINDOW PANE | names path | metrics | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+#[cfg(target_os = "linux")]
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain PID | bar [polybar] | watch | pick | stream | pane-bind VALUE GUI WINDOW PANE | names path | metrics | waybar serve]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+#[cfg(target_os = "macos")]
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain PID | bar [polybar] | watch | pick | stream | pane-bind VALUE GUI WINDOW PANE | names path | metrics | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 
 pub async fn run(args: &[String]) -> io::Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -41,6 +44,7 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             Ok(())
         }
         ["waybar", "refresh"] => refresh(),
+        #[cfg(target_os = "linux")]
         ["waybar", "serve"] => waybar::run()
             .await
             .map_err(|error| io::Error::other(format!("Waybar publisher: {error}"))),

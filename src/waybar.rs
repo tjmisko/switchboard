@@ -34,7 +34,10 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// What a missing mode file means: the macOS menu bar is too narrow for chips.
-const DEFAULT_MODE: &str = if cfg!(target_os = "macos") { "circles" } else { "chips" };
+#[cfg(target_os = "macos")]
+const DEFAULT_MODE: &str = "circles";
+#[cfg(not(target_os = "macos"))]
+const DEFAULT_MODE: &str = "chips";
 
 pub fn mode() -> io::Result<String> {
     let path = config::state_dir().join("display-mode");
@@ -381,7 +384,7 @@ mod publisher {
     use tokio::io::unix::AsyncFd;
 
     fn open_pidfd(key: ProcessKey) -> io::Result<OwnedFd> {
-        let fd = sys::pidfd_open(key.pid)?;
+        let fd = sys::linux::pidfd_open(key.pid)?;
         if process::key_for_pid(key.pid) != Some(key) {
             return Err(io::Error::other("process lifetime ended"));
         }
@@ -428,7 +431,7 @@ mod publisher {
             .map(Path::to_path_buf)
             .unwrap_or_default();
         let _ = std::fs::create_dir_all(&names_dir);
-        let notify = sys::watch_dirs(
+        let notify = sys::linux::watch_dirs(
             &[
                 &dir,
                 &state,
@@ -524,7 +527,7 @@ mod publisher {
                         && previous["starttime"] == key.starttime
                         && previous["visible"] == true;
                     if shown != wants_bottom {
-                        sys::pidfd_send_signal(&fd, Signal::USR2)?;
+                        sys::linux::pidfd_send_signal(&fd, Signal::USR2)?;
                         atomic(
                             &dir.join("bottom-visible.json"),
                             json!({"pid":key.pid,"starttime":key.starttime,"visible":wants_bottom})
@@ -537,7 +540,7 @@ mod publisher {
                     for (index, pending) in dirty.iter_mut().enumerate() {
                         if *pending {
                             let signal = unsafe { Signal::from_raw_unchecked(35 + index as i32) };
-                            if sys::pidfd_send_signal(&fd, signal).is_ok() {
+                            if sys::linux::pidfd_send_signal(&fd, signal).is_ok() {
                                 *pending = false;
                             }
                         }
@@ -564,8 +567,3 @@ mod publisher {
 
 #[cfg(target_os = "linux")]
 pub use publisher::run;
-
-#[cfg(not(target_os = "linux"))]
-pub async fn run() -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "the Waybar publisher is Linux only; use switchboard ui"))
-}

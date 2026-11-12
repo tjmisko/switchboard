@@ -3,12 +3,11 @@
 
 use crate::sys::{ProcState, Stat};
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::ffi::{CStr, OsStr, c_char, c_int, c_void};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 
@@ -297,21 +296,6 @@ pub fn watch_exit(pid: i32, starttime: u64) -> Option<ExitWatch> {
     }
     // A kqueue cannot be watched for writability, so register read interest only
     AsyncFd::with_interest(kq, Interest::READABLE).ok()
-}
-
-// Linux reads these from procfs; macOS has no per-process fd or socket tables a user
-// may read, so the terminals that need them (kitty, tmux, herdr) find nothing here.
-
-pub fn proc_root() -> Option<&'static Path> {
-    None
-}
-
-pub fn socket_inodes(_pid: i32) -> HashSet<u64> {
-    HashSet::new()
-}
-
-pub fn listening_unix_paths(_pid: i32) -> Vec<PathBuf> {
-    Vec::new()
 }
 
 #[cfg(test)]

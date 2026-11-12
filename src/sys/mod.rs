@@ -4,18 +4,21 @@
 //! A capability the OS lacks answers `None`, an empty list or `Unsupported`, so no
 //! caller carries a `#[cfg]`.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(target_os = "macos")]
+pub mod macos;
 
 #[cfg(target_os = "linux")]
-mod linux;
+use linux as os;
 #[cfg(target_os = "macos")]
-pub(crate) mod macos;
+use macos as os;
 
-#[cfg(target_os = "linux")]
-pub use linux::*;
-#[cfg(target_os = "macos")]
-pub use macos::*;
+use os::read_boot_id;
+pub use os::{
+    ExitWatch, cmdline, cwd, environ, hostname, lower_thread_priority, processes, runtime_base, stat, tty_path, uid,
+    watch_exit, wezterm_socket_dir,
+};
 
 /// Process state with the Linux `/proc/PID/stat` letters, which are also the wire bytes.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -80,39 +83,10 @@ pub struct Stat {
     pub comm: String,
 }
 
-/// One window of an application as the Accessibility API reports it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AxWindow {
-    pub title: String,
-    pub focused: bool,
-    pub main: bool,
-}
-
 pub fn boot_id() -> u128 {
     static BOOT: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
     *BOOT.get_or_init(|| {
         let value = read_boot_id().expect("read boot identity");
         u128::from_str_radix(&value.trim().replace('-', ""), 16).expect("parse boot identity")
     })
-}
-
-/// Listening unix sockets from a `/proc/net/unix` table, keyed by inode.
-pub fn parse_unix_listeners(table: &str) -> HashMap<u64, PathBuf> {
-    const LISTENING: u32 = 0x10000;
-    let mut out = HashMap::new();
-    for line in table.lines().skip(1) {
-        let mut fields = line.splitn(8, ' ');
-        let (Some(flags), Some(inode), Some(path)) = (
-            fields.nth(3).and_then(|f| u32::from_str_radix(f, 16).ok()),
-            fields.nth(2).and_then(|f| f.parse::<u64>().ok()),
-            fields.next(),
-        ) else {
-            continue;
-        };
-        if flags & LISTENING == 0 || !path.starts_with('/') {
-            continue;
-        }
-        out.insert(inode, PathBuf::from(path));
-    }
-    out
 }

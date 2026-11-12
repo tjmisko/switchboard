@@ -193,6 +193,10 @@ impl Wm {
 
     pub fn expect_focus_change(self) {}
 
+    pub fn frontmost_pid(self) -> Option<i32> {
+        None
+    }
+
     pub fn request_accessibility(self) {}
 
     pub fn available(self) -> bool {

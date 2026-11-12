@@ -5,12 +5,15 @@
 
 use crate::{
     status::Status,
-    config, keys,
     process::ProcessKey,
-    sys, waybar,
+    waybar,
 };
+#[cfg(target_os = "macos")]
+use crate::{config, keys, sys};
 use serde_json::Value;
-use std::{io, os::unix::fs::MetadataExt, path::PathBuf, time::SystemTime};
+#[cfg(target_os = "macos")]
+use std::io;
+use std::{os::unix::fs::MetadataExt, path::PathBuf, time::SystemTime};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -21,17 +24,6 @@ use macos::{show, text_width};
 pub type Poll = Box<dyn FnMut() -> Option<Frame>>;
 /// Receives clicks on the bar and choices from its menu.
 pub type Act = Box<dyn Fn(Action)>;
-
-/// Off macOS there is no menu bar to put the board in; the Waybar module is the bar there.
-#[cfg(not(target_os = "macos"))]
-fn show(_hotkeys: &[(u32, u32)], _on_press: impl Fn(usize) + 'static, _poll: Poll, _act: Act) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "the menu-bar board is macOS only; use the Waybar module"))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn text_width(text: &str) -> f64 {
-    text.chars().count() as f64 * 6.
-}
 
 /// Sessions drawn on the bar, as in Waybar; the menu lists all of them.
 pub const MAX_SEGMENTS: usize = 10;
@@ -540,6 +532,7 @@ impl Board {
 }
 
 /// Run the hotkeys and the menu-bar board in this process, on the main thread.
+#[cfg(target_os = "macos")]
 pub fn run() -> io::Result<()> {
     let bindings = keys::load().unwrap_or_else(|error| {
         eprintln!("switchboard ui: hotkeys disabled: {error}");
@@ -574,7 +567,7 @@ pub fn run() -> io::Result<()> {
         }
         Action::Dashboard => {
             if let Some(address) = dashboard
-                && let Err(error) = sys::open_url(&format!("http://{address}"))
+                && let Err(error) = sys::macos::open_url(&format!("http://{address}"))
             {
                 eprintln!("switchboard ui: open dashboard: {error}");
             }

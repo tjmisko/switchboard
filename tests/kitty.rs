@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 use switchboard::{
     nav::join,
     terminal::{PaneHandle, WindowHint, parse_kitty_panes},

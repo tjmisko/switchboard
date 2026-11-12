@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 use switchboard::{herdr, terminal::Terminal};
 use std::{
     os::unix::fs::PermissionsExt,

@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 use switchboard::status::Status;
 use switchboard::{
     Harness, Switchboard,

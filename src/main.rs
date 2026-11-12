@@ -34,7 +34,9 @@ fn main() -> ExitCode {
     config::adopt_legacy();
     // The hotkey and menu-bar run loops need the real main thread, so it starts before the runtime.
     let result = match args.as_slice() {
+        #[cfg(target_os = "macos")]
         [keys] if keys == "keys" => switchboard::keys::run(),
+        #[cfg(target_os = "macos")]
         [ui] if ui == "ui" => switchboard::board::run(),
         _ => tokio::runtime::Runtime::new()
             .and_then(|runtime| runtime.block_on(serve(&args))),

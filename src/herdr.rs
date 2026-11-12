@@ -269,7 +269,7 @@ fn processes() -> Vec<HerdrProc> {
             pid: stat.pid,
             tty: stat.tty,
             starttime: stat.starttime,
-            sockets: sys::socket_inodes(stat.pid).into_iter().collect(),
+            sockets: sys::linux::socket_inodes(stat.pid).into_iter().collect(),
         })
         .collect()
 }
