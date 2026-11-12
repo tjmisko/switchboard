@@ -74,11 +74,11 @@ pub enum PaneHandle {
         socket: std::path::PathBuf,
         pane: String,
     },
-    /// Tab `tab` (1-based) of the Terminal.app window whose id is `window`.
+    /// The tab whose tty is `tty` in the Terminal.app window whose id is `window`.
     AppleTerminal {
         app: i32,
         window: u64,
-        tab: u64,
+        tty: String,
     },
 }
 
@@ -218,8 +218,8 @@ impl Terminal {
             (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
                 crate::herdr::focus(socket, pane).await
             }
-            (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tab, .. }) => {
-                crate::apple_terminal::focus(*window, *tab).await
+            (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tty, .. }) => {
+                crate::apple_terminal::focus(*window, tty).await
             }
             _ => Err(io::Error::other("pane handle does not match terminal")),
         }
@@ -283,8 +283,8 @@ impl Terminal {
             (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
                 crate::herdr::is_focused(socket, pane).await
             }
-            (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tab, .. }) => {
-                crate::apple_terminal::is_selected(*window, *tab).await
+            (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tty, .. }) => {
+                crate::apple_terminal::is_selected(*window, tty).await
             }
             _ => Err(io::Error::other("pane handle does not match terminal")),
         }
