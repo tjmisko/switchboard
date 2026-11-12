@@ -161,6 +161,7 @@ fn target(agent: &Agent) -> Target {
         session: None,
         observed_at: 0,
         status: 2,
+        suspended: false,
         status_since: 0,
         harness: Harness::Claude,
         cwd: None,

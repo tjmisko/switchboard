@@ -18,7 +18,7 @@ const MAX_TEXT_WORDS: u32 = 256;
 const STICKY: u32 = 0xFFFF_FFFF;
 
 pub fn socket_path() -> Option<std::path::PathBuf> {
-    let display = std::env::var("DISPLAY").ok()?;
+    let display = crate::wm::session_var("DISPLAY")?.into_string().ok()?;
     let number = display.strip_prefix(':')?.split('.').next()?;
     if number.is_empty() || !number.bytes().all(|c| c.is_ascii_digit()) {
         return None;
@@ -90,7 +90,7 @@ fn atom(conn: &RustConnection, name: &str) -> io::Result<u32> {
 }
 
 fn connect() -> io::Result<(RustConnection, u32)> {
-    let (conn, screen) = RustConnection::connect(None).map_err(io::Error::other)?;
+    let (conn, screen) = RustConnection::connect(crate::wm::session_var("DISPLAY").and_then(|d| d.into_string().ok()).as_deref()).map_err(io::Error::other)?;
     let root = conn.setup().roots[screen].root;
     Ok((conn, root))
 }

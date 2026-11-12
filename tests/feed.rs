@@ -33,3 +33,11 @@ async fn losing_focus_updates_does_not_stop_live_publication() {
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn should_render_a_grey_dot_when_a_polybar_row_has_status_5() {
+    let view = serde_json::json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
+        "title":"task", "project":"pro", "agent":"claude", "cwd":"/tmp", "status":5, "tty":1, "observed_at":0}]});
+    let out = feed::polybar(&view, &serde_json::json!({}));
+    assert!(out.contains("%{F#9399b2}\u{25cf}%{F-}"), "{out}");
+}

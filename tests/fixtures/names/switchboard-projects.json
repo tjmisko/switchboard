@@ -1,0 +1,13 @@
+{
+  "projects": {
+    "/home/user/Projects/acme-data": {
+      "canonical": "acme",
+      "full": "Acme data webapp",
+      "aliases": ["acme-data-webapp"]
+    },
+    "bare-name": {
+      "canonical": "bare",
+      "aliases": []
+    }
+  }
+}

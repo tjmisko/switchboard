@@ -118,7 +118,7 @@ fn should_migrate_an_older_database_when_the_usage_table_is_missing() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 8);
 }
 
 #[tokio::test]
@@ -135,6 +135,7 @@ async fn should_not_grow_the_log_or_the_board_when_usage_events_arrive() {
         query_inbox,
         Default::default(),
         history,
+        Default::default(),
         Default::default(),
     ));
     for i in 0..3 {

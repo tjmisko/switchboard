@@ -17,23 +17,41 @@ pub fn kept(kind: &EventKind) -> bool {
         kind,
         EventKind::ProcessDetect(_)
             | EventKind::ProcessDeath(_)
+            | EventKind::ProcessSuspend { .. }
             | EventKind::SessionStart { .. }
             | EventKind::Hook(_)
+            | EventKind::AttentionAnswered(_)
             | EventKind::Tick
             | EventKind::ChildObserved(_)
+            | EventKind::WorkflowObserved { .. }
+            | EventKind::WorkerObserved { .. }
+            | EventKind::CodexState(_)
     )
 }
 
 pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) -> bool {
+    if let EventKind::CodexTitle(title) = &event.kind {
+        let answers = board.title_answers(title, event.at);
+        let mut changed = false;
+        for answer in answers {
+            changed |= apply(board, answer, entries);
+        }
+        return changed;
+    }
     if !kept(&event.kind) {
         return board.apply(event);
     }
     let held = match &event.kind {
         EventKind::SessionStart { session, .. } => Some(session),
         EventKind::Hook(h) => Some(&h.session),
+        EventKind::CodexState(s) => Some(&s.session),
         _ => None,
     }
-    .and_then(|session| board.holder(session).map(|victim| (victim, session.clone())));
+    .and_then(|session| {
+        board
+            .holder(session)
+            .map(|victim| (victim, session.clone()))
+    });
     let at = event.at;
     entries.push((board.owner(&event), event.clone()));
     let changed = board.apply(event);
@@ -69,9 +87,8 @@ pub fn write(conn: &mut Connection, entries: &[Entry]) -> rusqlite::Result<()> {
     }
     let tx = conn.transaction()?;
     {
-        let mut insert = tx.prepare_cached(
-            "INSERT INTO events (at, kind, key, bytes) VALUES (?1, ?2, ?3, ?4)",
-        )?;
+        let mut insert =
+            tx.prepare_cached("INSERT INTO events (at, kind, key, bytes) VALUES (?1, ?2, ?3, ?4)")?;
         let mut live = tx.prepare_cached(
             "INSERT OR IGNORE INTO live (key, since) VALUES (?1, last_insert_rowid())",
         )?;
@@ -160,6 +177,11 @@ pub fn read_live(conn: &Connection) -> rusqlite::Result<Vec<Event>> {
         .query_map(params![first, TICK_KIND], row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.extend(ticks);
+    let unresolved = conn
+        .prepare_cached("SELECT seq, bytes FROM events WHERE key IS NULL AND kind = 3 AND seq >= ?1 ORDER BY seq DESC LIMIT 4096")?
+        .query_map(params![first], row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.extend(unresolved);
     rows.sort_unstable_by_key(|(seq, _)| *seq);
     let mut events: Vec<Event> = Vec::with_capacity(rows.len());
     for (seq, bytes) in rows {
@@ -172,7 +194,9 @@ pub fn read_live(conn: &Connection) -> rusqlite::Result<Vec<Event>> {
         };
         // Back-to-back ticks expire and settle the same as the last one alone.
         if matches!(event.kind, EventKind::Tick)
-            && events.last().is_some_and(|e| matches!(e.kind, EventKind::Tick))
+            && events
+                .last()
+                .is_some_and(|e| matches!(e.kind, EventKind::Tick))
         {
             events.pop();
         }

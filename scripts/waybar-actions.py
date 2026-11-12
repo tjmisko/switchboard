@@ -5,8 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parent.parent
-BIN = ROOT / "target/release/switchboard"
+BIN = Path(os.environ.get("SWITCHBOARD_BIN", Path.home() / ".local/bin/switchboard"))
 runtime = Path(os.environ.get("SWITCHBOARD_RUNTIME_DIR", os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}") + "/switchboard"))
 rows = json.loads((runtime / "live.json").read_text())["targets"]
 
@@ -37,7 +36,11 @@ elif len(sys.argv) == 3 and sys.argv[1] == "rename":
     cwd = row.get("cwd")
     if not cwd:
         raise SystemExit("No project path for this session")
-    config = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")), "switchboard/projects.json").resolve()
+    resolved = subprocess.run([str(BIN), "names", "path"], capture_output=True, text=True)
+    where = resolved.stdout.strip()
+    if resolved.returncode != 0 or not os.path.isabs(where):
+        raise SystemExit(f"cannot resolve projects.json: {resolved.stderr.strip() or where}")
+    config = Path(where).resolve()
     data = json.loads(config.read_text()) if config.exists() else {"projects": {}}
     rules = data.setdefault("projects", {})
     matching = [key for key in rules if cwd == key or cwd.startswith(key.rstrip("/") + "/")]

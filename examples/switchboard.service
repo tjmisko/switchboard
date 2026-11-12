@@ -2,7 +2,7 @@
 Description=switchboard agent navigation
 
 [Service]
-ExecStart=/home/user/Projects/switchboard/target/release/switchboard
+ExecStart=%h/.local/bin/switchboard
 Restart=on-failure
 UMask=0077
 

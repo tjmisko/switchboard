@@ -19,16 +19,52 @@ impl Event {
 pub enum EventKind {
     ProcessDetect(Process),
     ProcessDeath(ProcessKey),
-    SessionStart { key: ProcessKey, session: String },
+    ProcessSuspend {
+        key: ProcessKey,
+        suspended: bool,
+    },
+    SessionStart {
+        key: ProcessKey,
+        session: String,
+    },
     Hook(Hook),
     Tick,
+    CodexTitle(CodexTitle),
+    CodexState(crate::codex::recovery::State),
+    AttentionAnswered(AttentionAnswered),
     ChildObserved(ChildObservation),
+    WorkflowObserved {
+        key: ProcessKey,
+        run: crate::workflows::Run,
+    },
+    WorkerObserved {
+        child: ChildObservation,
+        worker: crate::workflows::Worker,
+    },
     Usage(Usage),
     Placement(std::collections::HashMap<i32, Place>),
-    Named { key: ProcessKey, name: String },
+    Named {
+        key: ProcessKey,
+        name: String,
+    },
     HerdrStatus(std::collections::HashMap<i32, u8>),
-    Activity { active: bool },
+    Activity {
+        active: bool,
+    },
     Focus(Focus),
+    Provided(Provided),
+}
+
+#[derive(Debug, Clone)]
+pub struct Provided {
+    pub source: crate::harness::Source,
+    pub session: String,
+    pub action: Option<Action>,
+    pub label: Option<String>,
+    pub cwd: Option<std::path::PathBuf>,
+    pub claim: Option<(i32, u64)>,
+    pub process: Option<Process>,
+    pub received: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,4 +131,20 @@ pub struct Hook {
     pub label: Option<String>,
     pub tool: Option<String>,
     pub hint: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct CodexTitle {
+    pub key: ProcessKey,
+    pub session: String,
+    pub pane: String,
+    pub blocked: Option<bool>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AttentionAnswered {
+    pub key: ProcessKey,
+    pub session: String,
+    pub start: i64,
+    pub correlation: Option<String>,
 }

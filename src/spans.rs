@@ -12,9 +12,14 @@ pub struct Span {
 
 #[derive(Debug, Clone, Default)]
 pub struct Spans {
+    pub workflows: HashMap<String, crate::workflows::Run>,
+    pub workers: HashMap<String, crate::workflows::Worker>,
+    pub workflow_updates: Vec<crate::workflows::Run>,
+    pub worker_updates: Vec<crate::workflows::Worker>,
     pub activity: Vec<Span>,
     pub attention: Vec<Span>,
     pub limits: Vec<Span>,
+    pub suspended: Vec<Span>,
     edges: HashMap<(String, bool, Option<String>), (i64, bool)>,
     stopped: HashMap<String, i64>,
     pending: HashMap<String, Vec<(String, String, i64)>>,
@@ -63,8 +68,21 @@ pub struct StatusSpan {
 }
 
 impl Spans {
+    pub fn is_suspended(&self) -> bool {
+        self.suspended.iter().any(|s| s.end.is_none())
+    }
+
     pub fn status(&self) -> u8 {
-        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none()) {
+        if self.is_suspended() {
+            5
+        } else {
+            self.status_underlying()
+        }
+    }
+
+    pub fn status_underlying(&self) -> u8 {
+        let workflow = self.workflows.values().any(|run| run.end.is_none());
+        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none() && (s.status != 2 || !workflow)) {
             run.status
         } else if self.attention.iter().any(|s| s.end.is_none()) {
             3
@@ -74,7 +92,7 @@ impl Spans {
             .any(|s| s.end.is_none() && s.writer.is_empty())
         {
             1
-        } else if self.activity.iter().any(|s| s.end.is_none()) {
+        } else if workflow || self.activity.iter().any(|s| s.end.is_none()) {
             4
         } else if self.limits.iter().any(|s| s.end.is_none()) {
             6
@@ -100,7 +118,9 @@ impl Spans {
                 .collect::<Vec<_>>()
         };
         let mut found: Vec<Evidence> = Vec::new();
-        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none()) {
+        found.extend(open(&self.suspended, "suspended", 5));
+        let workflow = self.workflows.values().any(|run| run.end.is_none());
+        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none() && (s.status != 2 || !workflow)) {
             found.push(Evidence {
                 kind: "herdr",
                 status: run.status,
@@ -115,6 +135,10 @@ impl Spans {
             .partition(|e| e.writer.is_empty());
         found.extend(root);
         found.extend(child.into_iter().map(|e| Evidence { status: 4, ..e }));
+        let mut workflows: Vec<_> = self.workflows.values().filter(|run| run.end.is_none()).collect();
+        workflows.sort_by_key(|run| (&run.id, run.start));
+        found.extend(workflows.into_iter().map(|run| Evidence { kind: "workflow", status: 4,
+            start: run.start, writer: run.id.clone(), correlation: None }));
         found.extend(open(&self.limits, "usage limit", 6));
         if self.idle {
             found.push(Evidence {
@@ -155,6 +179,28 @@ impl Spans {
         true
     }
 
+    pub fn set_suspended(&mut self, suspended: bool, at: i64) -> bool {
+        let open = self.suspended.last_mut().filter(|s| s.end.is_none());
+        match (open, suspended) {
+            (Some(_), true) | (None, false) => return false,
+            (Some(span), false) => span.end = Some(at.max(span.start)),
+            (None, true) => {
+                let floor = self.suspended.last().and_then(|s| s.end).unwrap_or(at);
+                if self.suspended.len() >= 256 {
+                    self.suspended.remove(0);
+                }
+                self.suspended.push(Span {
+                    start: at.max(floor),
+                    end: None,
+                    writer: String::new(),
+                    correlation: None,
+                    user_input: false,
+                });
+            }
+        }
+        true
+    }
+
     pub fn close(&mut self, at: i64) {
         let before = self.open_children();
         let waiting = self.open_attention();
@@ -163,7 +209,27 @@ impl Spans {
         self.record_attention(waiting);
     }
 
+    pub fn close_session(&mut self, at: i64) {
+        let suspended = self.is_suspended();
+        self.close(at);
+        self.set_suspended(suspended, at);
+    }
+
+    pub fn rotate(&mut self, at: i64) -> Spans {
+        let mut old = std::mem::take(self);
+        old.close_session(at);
+        self.suspended
+            .extend(old.suspended.pop_if(|s| s.end.is_none()));
+        old
+    }
+
     fn close_raw(&mut self, at: i64) {
+        for run in self.workflows.values_mut().filter(|run| run.end.is_none()) {
+            run.end = Some(at.min(run.last_activity.saturating_add(120_000)).max(run.start));
+            run.status = "interrupted".into();
+            run.updated_at = at;
+            self.workflow_updates.push(run.clone());
+        }
         if let Some(run) = self.herdr.last_mut().filter(|s| s.end.is_none()) {
             run.end = Some(at.max(run.start));
         }
@@ -172,6 +238,7 @@ impl Spans {
             .iter_mut()
             .chain(self.attention.iter_mut())
             .chain(self.limits.iter_mut())
+            .chain(self.suspended.iter_mut())
         {
             if span.end.is_some() {
                 continue;
@@ -192,6 +259,30 @@ impl Spans {
         self.record_closed(before);
         self.record_attention(waiting);
         changed
+    }
+
+    pub(crate) fn answer(&mut self, answer: &crate::events::AttentionAnswered, at: i64) -> bool {
+        if at < answer.start {
+            return false;
+        }
+        let Some(span) = self.attention.iter_mut().find(|s| {
+            s.writer.is_empty()
+                && s.end.is_none()
+                && s.start == answer.start
+                && s.correlation == answer.correlation
+        }) else {
+            return false;
+        };
+        span.end = Some(at);
+        let key = (String::new(), true, answer.correlation.clone());
+        let edge = self.edges.entry(key).or_insert((at, true));
+        if at >= edge.0 {
+            *edge = (at, true);
+        }
+        if let Some(calls) = self.pending.get_mut("") {
+            calls.retain(|(_, id, start)| *start > at || answer.correlation.as_ref() != Some(id));
+        }
+        true
     }
 
     fn apply_raw(&mut self, hook: &Hook, at: i64) -> bool {
@@ -442,6 +533,19 @@ impl Spans {
             return false;
         }
         let mut changed = false;
+        let workflow_id = self.workers.get(writer).map(|worker| worker.workflow.as_str());
+        for run in self.workflows.values_mut() {
+            if workflow_id == Some(run.id.as_str())
+                && matches!(run.status.as_str(), "running" | "stalled")
+                && at > run.last_activity && at - run.last_activity <= 30 * 60_000 {
+                run.last_activity = at;
+                run.updated_at = at;
+                run.end = None;
+                run.status = "running".into();
+                self.workflow_updates.push(run.clone());
+                changed = true;
+            }
+        }
         for (id, child) in self.children.iter_mut() {
             let run = id.starts_with("wf_");
             if child.placeholder
@@ -466,12 +570,34 @@ impl Spans {
     }
 
     pub fn observe(&mut self, record: ChildObservation) -> bool {
+        if record.id.starts_with("wf_") {
+            return self.observe_workflow(crate::workflows::Run::legacy(&record));
+        }
         let before = self.open_children();
         let waiting = self.open_attention();
         let changed = self.observe_raw(record);
         self.record_closed(before);
         self.record_attention(waiting);
         changed
+    }
+
+    pub fn observe_workflow(&mut self, run: crate::workflows::Run) -> bool {
+        let id = run.id.clone();
+        let changed = if let Some(old) = self.workflows.get_mut(&id) {
+            old.merge(run)
+        } else {
+            self.workflows.insert(id.clone(), run);
+            true
+        };
+        if changed { self.workflow_updates.push(self.workflows[&id].clone()); }
+        changed
+    }
+
+    pub fn observe_worker(&mut self, worker: crate::workflows::Worker) -> bool {
+        if self.workers.get(&worker.id) == Some(&worker) { return false; }
+        self.worker_updates.push(worker.clone());
+        self.workers.insert(worker.id.clone(), worker);
+        true
     }
 
     fn observe_raw(&mut self, record: ChildObservation) -> bool {
@@ -658,6 +784,16 @@ impl Spans {
 
     fn expire_raw(&mut self, at: i64) -> bool {
         let mut changed = false;
+        for run in self.workflows.values_mut().filter(|run| run.end.is_none()) {
+            let stop = run.last_activity.saturating_add(120_000);
+            if at >= stop {
+                run.end = Some(stop.max(run.start));
+                run.status = "stalled".into();
+                run.updated_at = at;
+                self.workflow_updates.push(run.clone());
+                changed = true;
+            }
+        }
         for (id, child) in &self.children {
             let stop = child.last_activity.saturating_add(120_000);
             if at < stop {
@@ -733,7 +869,11 @@ impl Spans {
                 points.push(at.max(start));
             }
         }
-        for span in &self.limits {
+        for run in self.workflows.values() {
+            points.push(run.start.max(start));
+            if let Some(at) = run.end { points.push(at.max(start)); }
+        }
+        for span in self.limits.iter().chain(&self.suspended) {
             points.push(span.start.max(start));
             if let Some(at) = span.end {
                 points.push(at.max(start));
@@ -754,10 +894,13 @@ impl Spans {
                 break;
             }
             let contains = |s: &&Span| s.start <= at && s.end.is_none_or(|end| end > at);
-            let status = if let Some(run) = self
+            let workflow = self.workflows.values().any(|run| run.start <= at && run.end.is_none_or(|end| end > at));
+            let status = if self.suspended.iter().any(|s| contains(&s)) {
+                5
+            } else if let Some(run) = self
                 .herdr
                 .iter()
-                .find(|s| s.start <= at && s.end.is_none_or(|end| end > at))
+                .find(|s| s.start <= at && s.end.is_none_or(|end| end > at) && (s.status != 2 || !workflow))
             {
                 run.status
             } else if self.attention.iter().any(|s| contains(&s)) {
@@ -769,7 +912,7 @@ impl Spans {
                 .any(|s| s.writer.is_empty())
             {
                 1
-            } else if self.activity.iter().any(|s| contains(&s)) {
+            } else if workflow || self.activity.iter().any(|s| contains(&s)) {
                 4
             } else if self.limits.iter().any(|s| contains(&s)) {
                 6

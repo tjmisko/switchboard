@@ -1,9 +1,9 @@
 use crate::Harness;
+use crate::harness::Custom;
 use crate::events::{Event, EventKind};
 use crate::sys::{self, ProcState};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -43,6 +43,15 @@ pub struct ProcessKey {
 
 pub use crate::sys::boot_id;
 
+pub const PROVIDER_PID: i32 = i32::MAX;
+pub const PROVIDER_BOOT: u128 = u128::MAX;
+
+impl ProcessKey {
+    pub fn provided(&self) -> bool {
+        self.boot == PROVIDER_BOOT
+    }
+}
+
 pub fn key_for_pid(pid: i32) -> Option<ProcessKey> {
     Some(ProcessKey {
         pid,
@@ -51,7 +60,7 @@ pub fn key_for_pid(pid: i32) -> Option<ProcessKey> {
     })
 }
 
-pub fn snapshot(key: ProcessKey) -> Option<Process> {
+pub fn snapshot(key: ProcessKey, customs: &[Custom]) -> Option<Process> {
     if key.boot != boot_id() {
         return None;
     }
@@ -62,7 +71,7 @@ pub fn snapshot(key: ProcessKey) -> Option<Process> {
     if matches!(stat.state, ProcState::Dead | ProcState::Zombie) {
         return None;
     }
-    let (harness, _) = identify(key.pid, &stat.comm)?;
+    let (harness, _, _) = identify(key.pid, &stat.comm, customs)?;
     Some(Process {
         pid: key.pid,
         starttime: key.starttime,
@@ -72,6 +81,44 @@ pub fn snapshot(key: ProcessKey) -> Option<Process> {
         harness,
         cwd: sys::cwd(key.pid),
         state: stat.state,
+    })
+}
+
+pub fn bind(
+    source: crate::harness::Source,
+    pid: i32,
+    starttime: u64,
+    cwd: Option<PathBuf>,
+    customs: &[Custom],
+) -> Option<Process> {
+    if pid <= 0 || pid == PROVIDER_PID {
+        return None;
+    }
+    let stat = sys::stat(pid).ok()??;
+    if stat.starttime != starttime {
+        return None;
+    }
+    let state = stat.state;
+    if matches!(state, ProcState::Dead | ProcState::Zombie) {
+        return None;
+    }
+    if sys::uid(pid)? != rustix::process::getuid().as_raw() {
+        return None;
+    }
+    let tty = match Harness::from_comm(&stat.comm, customs) {
+        Some((Harness::External(found), _)) if found == source => stat.tty,
+        Some(_) => return None,
+        None => 0,
+    };
+    Some(Process {
+        pid,
+        ppid: stat.ppid,
+        tty,
+        harness: Harness::External(source),
+        cwd: cwd.or_else(|| sys::cwd(pid)),
+        state,
+        starttime,
+        boot: boot_id(),
     })
 }
 
@@ -89,21 +136,24 @@ pub fn definitely_dead(key: ProcessKey) -> bool {
     }
 }
 
-/// Harness for a process, by `comm` first and then `argv[0]`. Returns the
+/// A harness, its custom definition when configured, and the command line if it was read.
+pub type Identified<'a> = (Harness, Option<&'a Custom>, Option<Vec<String>>);
+
+/// Harness for a process, by `comm` first (built-in or a configured custom), then by
+/// the basename of `argv[0]`, for built-ins whose comm is not their name. Returns the
 /// command line when it had to be read, so callers need not read it twice.
-pub fn identify(pid: i32, comm: &str) -> Option<(Harness, Option<Vec<String>>)> {
-    if let Ok(harness) = Harness::from_str(comm) {
-        return Some((harness, None));
+pub fn identify<'a>(pid: i32, comm: &str, customs: &'a [Custom]) -> Option<Identified<'a>> {
+    if let Some((harness, custom)) = Harness::from_comm(comm, customs) {
+        return Some((harness, custom, None));
     }
     let args = sys::cmdline(pid)?;
-    Some((Harness::from_argv0(&args)?, Some(args)))
+    Some((Harness::from_argv0(&args)?, None, Some(args)))
 }
 
+pub const DAEMON: [&str; 3] = ["app-server", "--daemon", "--daemonize"];
+
 pub fn interactive(harness: Harness, args: &[String]) -> bool {
-    if args
-        .iter()
-        .any(|arg| matches!(arg.as_str(), "app-server" | "--daemon" | "--daemonize"))
-    {
+    if args.iter().any(|arg| DAEMON.contains(&arg.as_str())) {
         return false;
     }
     let first = args
@@ -126,6 +176,7 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
             )
         ),
         Harness::Pi => true,
+        Harness::External(_) => false,
     }
 }
 
@@ -137,19 +188,22 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
 /// Per-process races can be caused by a process exiting
 /// between the directory listing and the stat read. If
 /// the race condition is encountered, the processes is skipped.
-pub fn scan_harnesses() -> Option<Vec<Process>> {
+pub fn scan_harnesses(customs: &[Custom]) -> Option<Vec<Process>> {
     let mut out = Vec::new();
     for stat in sys::processes() {
         let pid = stat.pid;
         if stat.tty == 0 || matches!(stat.state, ProcState::Zombie | ProcState::Dead) {
             continue;
         }
-        let Some((harness, args)) = identify(pid, &stat.comm) else {
+        let Some((harness, custom, args)) = identify(pid, &stat.comm, customs) else {
             continue;
         };
         if args
             .or_else(|| sys::cmdline(pid))
-            .is_some_and(|args| !interactive(harness, &args))
+            .is_some_and(|args| match custom {
+                Some(custom) => !custom.interactive(&args),
+                None => !interactive(harness, &args),
+            })
         {
             continue;
         }
@@ -189,13 +243,47 @@ async fn watch_death(key: ProcessKey, pidfd: sys::ExitWatch, deaths: mpsc::Sende
     }
 }
 
+pub fn suspended(state: ProcState) -> bool {
+    state == ProcState::Stopped
+}
+
+pub fn suspensions(
+    processes: &[Process],
+    watched: &HashSet<ProcessKey>,
+    stopped: &mut HashSet<ProcessKey>,
+) -> Vec<(ProcessKey, bool)> {
+    let mut changes = Vec::new();
+    for p in processes {
+        let key = p.process_key();
+        if !watched.contains(&key) {
+            continue;
+        }
+        let now = suspended(p.state);
+        if now == stopped.contains(&key) {
+            continue;
+        }
+        if now {
+            stopped.insert(key);
+        } else {
+            stopped.remove(&key);
+        }
+        changes.push((key, now));
+    }
+    changes
+}
+
 pub async fn poll_processes(
     tx: mpsc::Sender<Event>,
-    restored: Vec<ProcessKey>,
+    restored: Vec<(ProcessKey, bool)>,
     views: tokio::sync::watch::Receiver<std::sync::Arc<crate::live::LiveView>>,
+    customs: &'static [Custom],
 ) {
     let (deaths_tx, mut deaths_rx) = mpsc::channel::<ProcessKey>(64);
-    let mut watched: HashSet<ProcessKey> = restored.into_iter().collect();
+    let mut watched: HashSet<ProcessKey> = restored.iter().map(|(key, _)| *key).collect();
+    let mut stopped: HashSet<ProcessKey> = restored
+        .into_iter()
+        .filter_map(|(key, suspended)| suspended.then_some(key))
+        .collect();
     for key in &watched {
         if let Some(pidfd) = open_watch(*key) {
             tokio::spawn(watch_death(*key, pidfd, deaths_tx.clone()));
@@ -207,7 +295,7 @@ pub async fn poll_processes(
         tokio::select! {
             _ = tick.tick() => {
                 let published = views.borrow().clone();
-                for target in &published.targets {
+                for target in published.targets.iter().filter(|t| !t.key.provided()) {
                     if watched.insert(target.key) && let Some(pidfd) = open_watch(target.key) {
                         tokio::spawn(watch_death(target.key, pidfd, deaths_tx.clone()));
                     }
@@ -216,10 +304,11 @@ pub async fn poll_processes(
                 let dead = tokio::task::spawn_blocking(move || keys.into_iter().filter(|key| definitely_dead(*key)).collect::<Vec<_>>()).await.unwrap_or_default();
                 for key in dead {
                     watched.remove(&key);
+                    stopped.remove(&key);
                     if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() { return; }
                 }
-                let Ok(Some(processes)) = tokio::task::spawn_blocking(scan_harnesses).await else { continue };
-                for p in processes {
+                let Ok(Some(processes)) = tokio::task::spawn_blocking(move || scan_harnesses(customs)).await else { continue };
+                for p in &processes {
                     let key = p.process_key();
                     if watched.contains(&key) {
                         continue;
@@ -230,13 +319,19 @@ pub async fn poll_processes(
                     watched.insert(key);
                     if let Some(pidfd) = pidfd { tokio::spawn(watch_death(key, pidfd, deaths_tx.clone())); }
 
-                    if tx.send(Event::now(EventKind::ProcessDetect(p))).await.is_err() {
+                    if tx.send(Event::now(EventKind::ProcessDetect(p.clone()))).await.is_err() {
+                        return;
+                    }
+                }
+                for (key, suspended) in suspensions(&processes, &watched, &mut stopped) {
+                    if tx.send(Event::now(EventKind::ProcessSuspend { key, suspended })).await.is_err() {
                         return;
                     }
                 }
             }
             Some(key) = deaths_rx.recv() => {
                 if !watched.remove(&key) { continue; }
+                stopped.remove(&key);
                 if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() {
                     return;
                 }

@@ -22,6 +22,9 @@ pub struct Switchboard {
     focus_seen: i64,
     dirty: HashSet<ProcessKey>,
     deferred: bool,
+    codex_titles: HashMap<ProcessKey, crate::codex::TitleState>,
+    unresolved: crate::codex::recovery::Pending,
+    last_hooks: HashMap<ProcessKey, i64>,
 }
 
 impl Switchboard {
@@ -32,16 +35,24 @@ impl Switchboard {
     pub fn apply(&mut self, event: Event) -> bool {
         let affected = match &event.kind {
             EventKind::ProcessDetect(p) => Some(p.process_key()),
-            EventKind::ProcessDeath(k) | EventKind::SessionStart { key: k, .. } => Some(*k),
+            EventKind::ProcessDeath(k)
+            | EventKind::ProcessSuspend { key: k, .. }
+            | EventKind::SessionStart { key: k, .. } => Some(*k),
             EventKind::Hook(h) => h.key.or_else(|| self.sessions.get(&h.session).copied()),
+            EventKind::AttentionAnswered(a) => Some(a.key),
+            EventKind::CodexTitle(t) => Some(t.key),
+            EventKind::CodexState(s) => Some(s.key),
             EventKind::Tick => None,
             EventKind::ChildObserved(c) => Some(c.key),
+            EventKind::WorkflowObserved { key, .. } => Some(*key),
+            EventKind::WorkerObserved { child, .. } => Some(child.key),
             EventKind::Named { key, .. } => Some(*key),
             EventKind::Usage(_)
             | EventKind::Placement(_)
             | EventKind::HerdrStatus(_)
             | EventKind::Activity { .. }
-            | EventKind::Focus(_) => None,
+            | EventKind::Focus(_)
+            | EventKind::Provided(_) => None,
         };
         let at = event.at;
         let mut changed = self.apply_inner(event);
@@ -90,6 +101,7 @@ impl Switchboard {
                 true
             }
             EventKind::ProcessDeath(key) => {
+                self.codex_titles.remove(&key);
                 let Some(a) = self
                     .agents
                     .iter_mut()
@@ -103,6 +115,19 @@ impl Switchboard {
                 a.ended_at = Some(event.at.max(a.observed_at));
                 a.spans.close(event.at);
                 true
+            }
+            EventKind::ProcessSuspend { key, suspended } => {
+                if suspended {
+                    self.codex_titles.remove(&key);
+                }
+                let Some(a) = self
+                    .agents
+                    .iter_mut()
+                    .find(|a| a.process.process_key() == key && a.ended_at.is_none())
+                else {
+                    return false;
+                };
+                a.spans.set_suspended(suspended, event.at)
             }
             EventKind::SessionStart { key, session } => {
                 let Some(target) = self
@@ -131,11 +156,9 @@ impl Switchboard {
                         return false;
                     }
                     self.dirty.insert(other);
-                    old.spans.close(event.at);
-                    old.spans
-                        .project(old.session_started_at, Some(event.at), self.horizon);
-                    old.previous
-                        .push((session.clone(), std::mem::take(&mut old.spans)));
+                    let mut archived = old.spans.rotate(event.at);
+                    archived.project(old.session_started_at, Some(event.at), self.horizon);
+                    old.previous.push((session.clone(), archived));
                     old.session = None;
                     old.session_started_at = event.at;
                     old.session_bound_at = event.at;
@@ -158,12 +181,12 @@ impl Switchboard {
                     if self.sessions.get(&old) == Some(&key) {
                         self.sessions.remove(&old);
                     }
-                    a.spans.close(event.at);
-                    a.spans
-                        .project(a.session_started_at, Some(event.at), self.horizon);
-                    a.previous.push((old, std::mem::take(&mut a.spans)));
+                    let mut archived = a.spans.rotate(event.at);
+                    archived.project(a.session_started_at, Some(event.at), self.horizon);
+                    a.previous.push((old, archived));
                     a.session_started_at = event.at;
                 }
+                self.codex_titles.remove(&key);
                 self.sessions.insert(session.clone(), key);
                 a.session = Some(session);
                 a.session_bound_at = event.at;
@@ -179,6 +202,10 @@ impl Switchboard {
                     })
                     .or_else(|| self.sessions.get(&hook.session).copied());
                 let Some(key) = key else {
+                    self.unresolved.push(Event {
+                        at: event.at,
+                        kind: EventKind::Hook(hook),
+                    });
                     return false;
                 };
                 let Some(agent) = self
@@ -194,12 +221,29 @@ impl Switchboard {
                             || (hook.action == Action::RunStart
                                 && hook.writer.is_empty()
                                 && event.at > agent.session_bound_at)));
+                if agent.process.harness == crate::Harness::Codex
+                    && needs_binding
+                    && matches!(
+                        hook.action,
+                        Action::SessionEnd
+                            | Action::RunEnd
+                            | Action::RunFailed
+                            | Action::RunLimited
+                            | Action::AttentionClear
+                    )
+                {
+                    return false;
+                }
                 if !needs_binding && agent.session.as_deref() != Some(&hook.session) {
                     return false;
                 }
                 if needs_binding && agent.session.is_some() && event.at < agent.session_bound_at {
                     return false;
                 }
+                self.last_hooks
+                    .entry(key)
+                    .and_modify(|at| *at = (*at).max(event.at))
+                    .or_insert(event.at);
                 let mut changed = false;
                 if needs_binding {
                     changed = self.apply(Event {
@@ -222,11 +266,32 @@ impl Switchboard {
                     changed = true;
                 }
                 if hook.action == Action::SessionEnd {
-                    agent.spans.close(event.at);
+                    self.codex_titles.remove(&key);
+                    agent.spans.close_session(event.at);
                     return true;
                 }
                 changed |= agent.spans.heartbeat(&hook.writer, event.at);
                 changed | agent.spans.apply(&hook, event.at)
+            }
+            EventKind::CodexTitle(title) => {
+                let answers = self.title_answers(&title, event.at);
+                let mut changed = false;
+                for answer in answers {
+                    changed |= self.apply(answer);
+                }
+                changed
+            }
+            EventKind::CodexState(state) => self.restore_codex(state, event.at),
+            EventKind::AttentionAnswered(answer) => {
+                let Some(agent) = self.agents.iter_mut().find(|a| {
+                    a.process.process_key() == answer.key
+                        && a.process.harness == crate::harness::Harness::Codex
+                        && a.session.as_deref() == Some(&answer.session)
+                        && a.ended_at.is_none()
+                }) else {
+                    return false;
+                };
+                agent.spans.answer(&answer, event.at)
             }
             EventKind::Tick => {
                 self.horizon = self.horizon.max(event.at.saturating_sub(120_000));
@@ -250,7 +315,35 @@ impl Switchboard {
                 }) else {
                     return false;
                 };
-                agent.spans.observe(c)
+                if c.id.starts_with("wf_") {
+                    let mut run = crate::workflows::Run::legacy(&c);
+                    run.updated_at = event.at;
+                    agent.spans.observe_workflow(run)
+                } else {
+                    agent.spans.observe(c)
+                }
+            }
+            EventKind::WorkflowObserved { key, mut run } => {
+                let Some(agent) = self.agents.iter_mut().find(|a| {
+                    a.process.process_key() == key
+                        && a.session.as_deref() == Some(&run.session)
+                        && a.ended_at.is_none()
+                }) else {
+                    return false;
+                };
+                run.updated_at = event.at;
+                agent.spans.observe_workflow(run)
+            }
+            EventKind::WorkerObserved { child, worker } => {
+                let Some(agent) = self.agents.iter_mut().find(|a| {
+                    a.process.process_key() == child.key
+                        && a.session.as_deref() == Some(&child.session)
+                        && a.ended_at.is_none()
+                }) else {
+                    return false;
+                };
+                let changed = agent.spans.observe_worker(worker);
+                agent.spans.observe(child) || changed
             }
             EventKind::Named { key, name } => {
                 let Some(agent) = self
@@ -315,13 +408,16 @@ impl Switchboard {
                 if self.focus.len() >= FOCUS_EDGES {
                     self.focus.pop_front();
                 }
-                let at = self.focus.back().map_or(event.at, |(last, _)| event.at.max(last + 1));
+                let at = self
+                    .focus
+                    .back()
+                    .map_or(event.at, |(last, _)| event.at.max(last + 1));
                 self.focus_seen = event.at;
                 self.focus.push_back((at, target.clone()));
                 self.focus_new.push((at, target));
                 true
             }
-            EventKind::Usage(_) => false,
+            EventKind::Usage(_) | EventKind::Provided(_) => false,
         }
     }
 
@@ -371,14 +467,16 @@ impl Switchboard {
             }
         }
         out.into_iter()
-            .map(|(session, (id, label, start, end))| crate::children::Closed {
-                session,
-                suspect: false,
-                id,
-                label,
-                start,
-                end,
-            })
+            .map(
+                |(session, (id, label, start, end))| crate::children::Closed {
+                    session,
+                    suspect: false,
+                    id,
+                    label,
+                    start,
+                    end,
+                },
+            )
             .collect()
     }
 
@@ -400,9 +498,13 @@ impl Switchboard {
             }
             for (session, spans) in &mut agent.previous {
                 drain_attention(&mut out.attention, session, spans);
+                out.workflows.append(&mut spans.workflow_updates);
+                out.workers.append(&mut spans.worker_updates);
             }
             if let Some(session) = &agent.session {
                 drain_attention(&mut out.attention, session, &mut agent.spans);
+                out.workflows.append(&mut agent.spans.workflow_updates);
+                out.workers.append(&mut agent.spans.worker_updates);
             }
         }
         for key in std::mem::take(&mut self.dirty) {
@@ -411,7 +513,7 @@ impl Switchboard {
             };
             out.agents.push(AgentRow {
                 key,
-                harness: agent.process.harness.process_name().into(),
+                harness: agent.process.harness.name().into(),
                 project: agent.project.clone(),
                 title: agent.title.clone(),
                 session: agent.session.clone(),
@@ -432,6 +534,114 @@ impl Switchboard {
         })
     }
 
+    fn restore_codex(&mut self, state: crate::codex::recovery::State, at: i64) -> bool {
+        let Some(agent) = self.agents.iter().find(|a| {
+            a.process.process_key() == state.key
+                && a.process.harness == crate::Harness::Codex
+                && a.ended_at.is_none()
+        }) else {
+            return false;
+        };
+        if agent.session != state.previous
+            || state.since < agent.observed_at
+            || state.since > at
+            || agent.session_bound_at > state.since
+            || !(1..=3).contains(&state.status)
+            || (agent.session.as_ref() != Some(&state.session)
+                && self
+                    .last_hooks
+                    .get(&state.key)
+                    .is_some_and(|last| *last > state.since))
+        {
+            return false;
+        }
+        if let Some(other) = self.holder(&state.session).filter(|key| *key != state.key)
+            && (self.agents[self.index[&other]].session_bound_at > state.since
+                || self
+                    .last_hooks
+                    .get(&other)
+                    .is_some_and(|last| *last > state.since))
+        {
+            return false;
+        }
+        let mut changed = self.apply(Event {
+            at: state.since,
+            kind: EventKind::SessionStart {
+                key: state.key,
+                session: state.session.clone(),
+            },
+        });
+        if self.holder(&state.session) != Some(state.key) {
+            return changed;
+        }
+        for mut event in self.unresolved.take(&state.session, state.since) {
+            if let EventKind::Hook(h) = &mut event.kind {
+                h.key = Some(state.key);
+            }
+            changed |= self.apply(event);
+        }
+        if self
+            .last_hooks
+            .get(&state.key)
+            .is_some_and(|last| *last > at)
+        {
+            return changed;
+        }
+        let agent = &self.agents[self.index[&state.key]];
+        if state.status == 2 && agent.spans.status_underlying() == 6 {
+            return changed;
+        }
+        let answers: Vec<_> = if state.status != 3 {
+            agent
+                .spans
+                .attention
+                .iter()
+                .filter(|s| s.writer.is_empty() && s.end.is_none() && s.start <= at)
+                .map(|s| crate::events::AttentionAnswered {
+                    key: state.key,
+                    session: state.session.clone(),
+                    start: s.start,
+                    correlation: s.correlation.clone(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for answer in answers {
+            changed |= self.apply(Event {
+                at,
+                kind: EventKind::AttentionAnswered(answer),
+            });
+        }
+        let current = self.agents[self.index[&state.key]]
+            .spans
+            .status_underlying();
+        if current == state.status {
+            return changed;
+        }
+        let action = match state.status {
+            1 => Action::RunStart,
+            2 => Action::RunEnd,
+            3 => Action::AttentionRaise,
+            _ => unreachable!(),
+        };
+        changed
+            | self.apply(Event {
+                at,
+                kind: EventKind::Hook(crate::events::Hook {
+                    key: Some(state.key),
+                    session: state.session,
+                    writer: String::new(),
+                    correlation: (state.status == 3).then(|| "codex:snapshot".into()),
+                    action,
+                    user_input: state.user_input,
+                    label: None,
+                    tool: None,
+                    hint: false,
+                }),
+            })
+    }
+
     pub fn contains(&self, key: ProcessKey) -> bool {
         self.index.contains_key(&key)
     }
@@ -448,11 +658,79 @@ impl Switchboard {
         }
     }
 
+    pub(crate) fn title_answers(
+        &mut self,
+        title: &crate::events::CodexTitle,
+        at: i64,
+    ) -> Vec<Event> {
+        let Some(agent) = self.agents.iter().find(|a| {
+            a.process.process_key() == title.key
+                && a.process.harness == crate::harness::Harness::Codex
+                && a.session.as_deref() == Some(&title.session)
+                && a.ended_at.is_none()
+                && !a.spans.is_suspended()
+                && at >= a.session_bound_at
+        }) else {
+            self.codex_titles.remove(&title.key);
+            return Vec::new();
+        };
+        let state = self.codex_titles.entry(title.key).or_default();
+        if at <= state.at {
+            return Vec::new();
+        }
+        state.at = at;
+        if state.session != title.session || state.pane != title.pane || title.blocked.is_none() {
+            state.requests.clear();
+            state.session = title.session.clone();
+            state.pane = title.pane.clone();
+        }
+        let open = |start: i64, correlation: &Option<String>| {
+            agent.spans.attention.iter().any(|s| {
+                s.writer.is_empty()
+                    && s.end.is_none()
+                    && s.start == start
+                    && &s.correlation == correlation
+            })
+        };
+        match title.blocked {
+            Some(true) => {
+                state.requests = agent
+                    .spans
+                    .attention
+                    .iter()
+                    .filter(|s| s.writer.is_empty() && s.end.is_none() && s.start <= at)
+                    .map(|s| (s.start, s.correlation.clone()))
+                    .collect();
+                Vec::new()
+            }
+            Some(false) => std::mem::take(&mut state.requests)
+                .into_iter()
+                .filter(|(start, correlation)| open(*start, correlation))
+                .map(|(start, correlation)| Event {
+                    at,
+                    kind: EventKind::AttentionAnswered(crate::events::AttentionAnswered {
+                        key: title.key,
+                        session: title.session.clone(),
+                        start,
+                        correlation,
+                    }),
+                })
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
     pub fn owner(&self, event: &Event) -> Option<ProcessKey> {
         match &event.kind {
             EventKind::ProcessDetect(p) => Some(p.process_key()),
-            EventKind::ProcessDeath(k) | EventKind::SessionStart { key: k, .. } => Some(*k),
+            EventKind::ProcessDeath(k)
+            | EventKind::ProcessSuspend { key: k, .. }
+            | EventKind::SessionStart { key: k, .. } => Some(*k),
+            EventKind::AttentionAnswered(a) => Some(a.key),
+            EventKind::CodexState(s) => Some(s.key),
             EventKind::ChildObserved(c) => Some(c.key),
+            EventKind::WorkflowObserved { key, .. } => Some(*key),
+            EventKind::WorkerObserved { child, .. } => Some(child.key),
             EventKind::Named { key, .. } => Some(*key),
             EventKind::Hook(h) => h
                 .key
@@ -484,6 +762,7 @@ impl Switchboard {
         let index = &self.index;
         self.sessions.retain(|_, key| index.contains_key(key));
         self.dirty.retain(|key| index.contains_key(key));
+        self.last_hooks.retain(|key, _| index.contains_key(key));
         removed
     }
 }
@@ -540,11 +819,7 @@ fn drain_runs(
     }
 }
 
-fn drain_attention(
-    out: &mut Vec<ClosedAttention>,
-    session: &str,
-    spans: &mut crate::spans::Spans,
-) {
+fn drain_attention(out: &mut Vec<ClosedAttention>, session: &str, spans: &mut crate::spans::Spans) {
     for (id, start, end, user_input, placeholder) in std::mem::take(&mut spans.closed_attention) {
         out.push(ClosedAttention {
             session: session.into(),

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{
     io,
     os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 pub fn escape(text: &str) -> String {
@@ -32,30 +32,14 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
-fn config_home() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        })
-}
-
 /// What a missing mode file means: the macOS menu bar is too narrow for chips.
 const DEFAULT_MODE: &str = if cfg!(target_os = "macos") { "circles" } else { "chips" };
 
 pub fn mode() -> io::Result<String> {
     let path = config::state_dir().join("display-mode");
-    let old = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state")
-        })
-        .join("switchboard/display-mode");
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            std::fs::read_to_string(old).unwrap_or_else(|_| DEFAULT_MODE.into())
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_MODE.into(),
         Err(error) => return Err(error),
     };
     if matches!(text.trim(), "chips" | "circles") {
@@ -92,7 +76,7 @@ pub fn set_mode(requested: &str) -> io::Result<String> {
 }
 
 pub fn projects_path() -> std::path::PathBuf {
-    config_home().join("switchboard/projects.json")
+    crate::names::path()
 }
 
 pub fn projects() -> Value {
@@ -267,6 +251,10 @@ pub fn presentation(
             if row["stale"] == true {
                 classes.push("stale");
             }
+            let suspended = row["suspended"] == true || row["status"] == 5;
+            if suspended && status != "suspended" {
+                classes.push("suspended");
+            }
             let (project, full, task) = display_name(row, names);
             let label = if task.is_empty() {
                 project.clone()
@@ -289,8 +277,13 @@ pub fn presentation(
                 _ => "#9399b2",
             };
             let cwd = row["cwd"].as_str().unwrap_or_default();
+            let state = if suspended && status != "suspended" {
+                format!("{status} · suspended")
+            } else {
+                format!("{status} · {age}m")
+            };
             let tooltip = format!(
-                "<span variant='small-caps'>{}</span>  <span foreground='#9399b2'>{}</span>\n<span foreground='{colour}'>● {status} · {age}m</span>\n{}\n<span foreground='#9399b2'>up {up}m · pid {} · {}</span>",
+                "<span variant='small-caps'>{}</span>  <span foreground='#9399b2'>{}</span>\n<span foreground='{colour}'>● {state}</span>\n{}\n<span foreground='#9399b2'>up {up}m · pid {} · {}</span>",
                 escape(&full.to_lowercase()),
                 escape(cwd),
                 escape(&task),
@@ -302,8 +295,8 @@ pub fn presentation(
             );
             let select = selector(row);
             sessions.push(json!({"key": select, "index": index, "pid": row["pid"], "label": label, "status": status,
-                "classes": classes, "focused": row["focused"] == true, "navigable": row["navigable"].as_bool().unwrap_or_else(|| row["tty"].as_i64().is_some_and(|tty| tty != 0)),
-                "focus_selector": select, "tooltip": format!("{label}\n{status}"), "tooltip_markup": tooltip}));
+                "classes": classes, "suspended": suspended, "focused": row["focused"] == true, "navigable": row["navigable"].as_bool().unwrap_or_else(|| row["tty"].as_i64().is_some_and(|tty| tty != 0)),
+                "focus_selector": select, "tooltip": if suspended && status != "suspended" { format!("{label}\n{status} · suspended") } else { format!("{label}\n{status}") }, "tooltip_markup": tooltip}));
             let fitted: String = task.chars().take(36).collect();
             slots.push(json!({"text": format!("<span size='90%'><b>{}</b>{}</span>", escape(&project), if fitted.is_empty() { String::new() } else { format!(" {}{}", escape(&fitted), if fitted != task { "…" } else { "" }) }),
                 "tooltip": tooltip, "class": classes, "alt": classes[0], "selector": select}));
@@ -396,7 +389,7 @@ pub fn slot(index: usize) -> io::Result<String> {
 mod publisher {
     use super::*;
     use rustix::process::Signal;
-    use std::{collections::HashMap, os::fd::OwnedFd, time::Duration};
+    use std::{collections::HashMap, os::fd::OwnedFd, path::PathBuf, time::Duration};
     use tokio::io::unix::AsyncFd;
 
     fn open_pidfd(key: ProcessKey) -> io::Result<OwnedFd> {
@@ -442,11 +435,16 @@ mod publisher {
             .map_err(|_| io::Error::other("Waybar publisher already running"))?;
         let owner = process::key_for_pid(std::process::id() as i32)
             .ok_or_else(|| io::Error::other("publisher identity"))?;
+        let names_dir = crate::names::path()
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        let _ = std::fs::create_dir_all(&names_dir);
         let notify = sys::watch_dirs(
             &[
                 &dir,
                 &state,
-                &config_home().join("switchboard"),
+                &names_dir,
                 Path::new("/tmp/hypr-float-center"),
             ],
             WATCHED_FILES,
@@ -458,7 +456,7 @@ mod publisher {
         let mut daemon: Option<AsyncFd<OwnedFd>> = None;
         let mut daemon_key = None;
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        let combined = config_home()
+        let combined = config::config_home()
             .join("waybar/.switchboard-combined-v1")
             .exists();
         let no_launch = std::env::var_os("SWITCHBOARD_WAYBAR_NO_LAUNCH").is_some();
@@ -515,7 +513,7 @@ mod publisher {
                 if wants_bottom && child.is_none() {
                     let config = std::env::var_os("SWITCHBOARD_WAYBAR_CONFIG")
                         .map(PathBuf::from)
-                        .unwrap_or_else(|| config_home().join("waybar/claude.switchboard.jsonc"));
+                        .unwrap_or_else(|| config::config_home().join("waybar/claude.switchboard.jsonc"));
                     let mut cmd = tokio::process::Command::new("waybar");
                     cmd.args(["-c"]).arg(config).kill_on_drop(true);
                     child = Some(cmd.spawn()?);

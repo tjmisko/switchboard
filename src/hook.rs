@@ -1,14 +1,11 @@
 use crate::{
     events::{Action, Event, EventKind, Hook, Usage},
-    harness::Harness,
+    harness::{Custom, Harness},
     process::{self, ProcessKey},
     wire,
 };
 use serde_json::Value;
-use std::{
-    io::{self, Read},
-    str::FromStr,
-};
+use std::io::{self, Read};
 
 pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> Option<Event> {
     let session = payload.get("session_id")?.as_str()?.to_owned();
@@ -140,14 +137,14 @@ pub struct Ancestor {
 pub fn pick_root(
     ancestors: impl Iterator<Item = Ancestor>,
     harness: Harness,
+    customs: &[Custom],
 ) -> Option<ProcessKey> {
     for ancestor in ancestors {
         if ancestor.app_server {
             return None;
         }
-        let Some(found) = Harness::from_str(&ancestor.comm)
-            .ok()
-            .or_else(|| Harness::from_argv0(&ancestor.args))
+        let Some((found, _)) = Harness::from_comm(&ancestor.comm, customs)
+            .or_else(|| Some((Harness::from_argv0(&ancestor.args)?, None)))
         else {
             continue;
         };
@@ -165,8 +162,8 @@ fn ancestors() -> impl Iterator<Item = Ancestor> {
         }
         steps += 1;
         let stat = crate::sys::stat(pid).ok()??;
-        let args = match process::identify(pid, &stat.comm) {
-            Some((_, Some(args))) => args,
+        let args = match process::identify(pid, &stat.comm, &[]) {
+            Some((_, _, Some(args))) => args,
             Some(_) => crate::sys::cmdline(pid).unwrap_or_default(),
             None => Vec::new(),
         };
@@ -187,12 +184,12 @@ fn ancestors() -> impl Iterator<Item = Ancestor> {
     })
 }
 
-fn root(harness: Harness) -> Option<ProcessKey> {
-    pick_root(ancestors(), harness)
+fn root(harness: Harness, customs: &[Custom]) -> Option<ProcessKey> {
+    pick_root(ancestors(), harness, customs)
 }
 
-fn root_by_cwd(harness: Harness, cwd: &std::path::Path) -> Option<ProcessKey> {
-    let mut matches = process::scan_harnesses()?
+fn root_by_cwd(harness: Harness, cwd: &std::path::Path, customs: &[Custom]) -> Option<ProcessKey> {
+    let mut matches = process::scan_harnesses(customs)?
         .into_iter()
         .filter(|p| p.harness == harness && p.cwd.as_deref() == Some(cwd));
     let only = matches.next()?;
@@ -211,15 +208,27 @@ pub fn main() {
     if args.len() != 2 {
         return;
     }
-    let Ok(harness) = Harness::from_str(&args[0]) else {
+    let customs = crate::harness::load_customs()
+        .map(|(customs, _)| customs)
+        .unwrap_or_default();
+    let Some(harness) = Harness::configured(&args[0], &customs) else {
         return;
     };
-    let Ok(payload) = serde_json::from_slice::<Value>(&bytes) else {
+    let Ok(mut payload) = serde_json::from_slice::<Value>(&bytes) else {
         return;
     };
-    let key = root(harness).or_else(|| {
+    if let Harness::External(source) = harness
+        && let Some(id) = payload.get("session_id").and_then(Value::as_str)
+        && !id.is_empty()
+    {
+        payload["session_id"] = format!("{}:{id}", source.as_str()).into();
+    }
+    let key = root(harness, &customs).or_else(|| {
+        if harness == Harness::Codex {
+            return None;
+        }
         let cwd = payload.get("cwd")?.as_str()?;
-        root_by_cwd(harness, std::path::Path::new(cwd))
+        root_by_cwd(harness, std::path::Path::new(cwd), &customs)
     });
     let Ok(socket) = crate::wire::record_sender() else {
         return;

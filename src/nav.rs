@@ -251,23 +251,36 @@ fn last_good_scan(result: io::Result<crate::herdr::Scan>) -> Option<crate::herdr
         std::sync::LazyLock::new(|| {
             std::sync::Mutex::new(crate::terminal::LastGood::new(Duration::from_secs(10)))
         });
-    LAST.lock()
+    let fresh = result.is_ok();
+    let mut scan = LAST.lock()
         .unwrap_or_else(|e| e.into_inner())
-        .take("herdr", result, Instant::now())
+        .take("herdr", result, Instant::now())?;
+    if !fresh {
+        for pane in &mut scan.panes {
+            pane.title.clear();
+        }
+    }
+    Some(scan)
 }
 
 pub fn publish_refresh<T>(
     tx: &watch::Sender<Arc<T>>,
     refreshed: io::Result<T>,
+    failure: &mut Option<String>,
 ) -> Option<Arc<T>> {
     match refreshed {
         Ok(value) => {
+            *failure = None;
             let value = Arc::new(value);
             tx.send_replace(value.clone());
             Some(value)
         }
         Err(e) => {
-            eprintln!("route refresh failed, keeping previous map: {e}");
+            let text = e.to_string();
+            if failure.as_deref() != Some(text.as_str()) {
+                eprintln!("route refresh failed, keeping previous map: {e}");
+                *failure = Some(text);
+            }
             None
         }
     }
@@ -367,8 +380,16 @@ pub fn pane_tty(routes: &HashMap<i32, Route>, state: &PaneState) -> Option<i32> 
     matches.next().is_none().then_some(*tty)
 }
 
+fn ring_status(status: u8, suspended: bool) -> u8 {
+    if suspended { 5 } else { status }
+}
+
 pub fn attention_target(rows: &[Target], focused: Option<ProcessKey>) -> Option<ProcessKey> {
-    let rows: Vec<(ProcessKey, u8)> = rows.iter().map(|t| (t.key, t.status)).collect();
+    let rows: Vec<(ProcessKey, u8)> = rows
+        .iter()
+        .filter(|t| t.navigable())
+        .map(|t| (t.key, ring_status(t.status, t.suspended)))
+        .collect();
     attention_pick(&rows, focused.as_ref())
 }
 
@@ -409,9 +430,12 @@ pub fn choose_any(
     }
     let rows: Vec<(RowId, u8)> = federation::merge(&view.targets, remote)
         .into_iter()
-        .map(|m| match m {
-            federation::Merged::Local(_, t) => (RowId::Local(t.key), t.status),
-            federation::Merged::Remote(r) => (RowId::Remote(r.key.clone()), r.status),
+        .filter_map(|m| match m {
+            federation::Merged::Local(_, t) if !t.navigable() => None,
+            federation::Merged::Local(_, t) => Some((RowId::Local(t.key), ring_status(t.status, t.suspended))),
+            federation::Merged::Remote(r) => {
+                Some((RowId::Remote(r.key.clone()), ring_status(r.status, r.suspended)))
+            }
         })
         .collect();
     if command == "attention" {
@@ -442,7 +466,8 @@ pub fn choose_any(
 }
 
 pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> Option<ProcessKey> {
-    let rows = &view.targets;
+    let rows: Vec<Target> = view.targets.iter().filter(|t| t.navigable()).cloned().collect();
+    let rows = &rows;
     if rows.is_empty() {
         return None;
     }
@@ -760,8 +785,47 @@ pub async fn serve(
         let mut last = None;
         let mut last_panes = None;
         let mut last_herdr = None;
+        let mut failure = None;
         loop {
+            let sampled_at = chrono::Utc::now().timestamp_millis();
             let refreshed = refresh().await;
+            let targets = hint_views.borrow().targets.clone();
+            for target in targets
+                .iter()
+                .filter(|t| t.harness == crate::harness::Harness::Codex)
+            {
+                let Some(session) = &target.session else {
+                    continue;
+                };
+                let route = refreshed
+                    .as_ref()
+                    .ok()
+                    .and_then(|m| m.routes.get(&target.tty));
+                let (pane, blocked) = route.map_or((String::new(), None), |route| {
+                    (
+                        format!("{:?}", route.pane().handle),
+                        crate::codex::title_blocked(&route.pane().title),
+                    )
+                });
+                let Some(events) = events.upgrade() else {
+                    return;
+                };
+                if events
+                    .send(crate::events::Event {
+                        at: sampled_at,
+                        kind: crate::events::EventKind::CodexTitle(crate::events::CodexTitle {
+                            key: target.key,
+                            session: session.clone(),
+                            pane,
+                            blocked,
+                        }),
+                    })
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
             let herdr = refreshed
                 .as_ref()
                 .map_or_else(|_| HashMap::new(), |m| m.herdr.clone());
@@ -775,7 +839,7 @@ pub async fn serve(
                     last_herdr = None;
                 }
             }
-            if let Some(map) = publish_refresh(&refresh_tx, refreshed) {
+            if let Some(map) = publish_refresh(&refresh_tx, refreshed, &mut failure) {
                 let now = Instant::now();
                 let now_ms = chrono::Utc::now().timestamp_millis();
                 let view = hint_views.borrow().clone();
@@ -785,6 +849,9 @@ pub async fn serve(
                         continue;
                     };
                     if target.harness != crate::harness::Harness::Claude {
+                        continue;
+                    }
+                    if target.suspended {
                         continue;
                     }
                     let idle = idle_hint(&route.pane().title);
@@ -944,10 +1011,13 @@ pub async fn serve(
                     let received = crate::collector::RECEIVED.load(std::sync::atomic::Ordering::Relaxed);
                     let dropped = crate::collector::DROPPED.load(std::sync::atomic::Ordering::Relaxed);
                     let malformed = crate::collector::MALFORMED.load(std::sync::atomic::Ordering::Relaxed);
+                    let provider_received = crate::provider::RECEIVED.load(std::sync::atomic::Ordering::Relaxed);
+                    let provider_rejected = crate::provider::REJECTED.load(std::sync::atomic::Ordering::Relaxed);
                     let _ = req.reply.send(format!("{}\n", serde_json::json!({"samples": confirmations.samples, "failures": confirmations.failures, "superseded": confirmations.superseded, "stale_route": stale_route,
                         "max_queue": max_queue, "route_count": map.routes.len(),
                         "routes": map.routes.iter().map(|(tty,r)| serde_json::json!({"tty": tty, "pane": r.wezterm_ids().map(|i| i.2), "window": r.wezterm_ids().map(|i| i.1), "address": r.window.address})).collect::<Vec<_>>(),
-                        "received": received, "dropped": dropped, "malformed": malformed})));
+                        "received": received, "dropped": dropped, "malformed": malformed,
+                        "provider_received": provider_received, "provider_rejected": provider_rejected})));
                     continue;
                 }
                 if req.text.starts_with("pane-state ") {
@@ -1024,8 +1094,8 @@ pub async fn serve(
                     continue;
                 }
                 if req.text == "bar" {
-                    let attention = view.targets.iter().filter(|t| t.status == 3).count();
-                    let working = view.targets.iter().filter(|t| t.status == 1).count();
+                    let attention = view.targets.iter().filter(|t| ring_status(t.status, t.suspended) == 3).count();
+                    let working = view.targets.iter().filter(|t| ring_status(t.status, t.suspended) == 1).count();
                     let _ = req.reply.send(format!("{}\n", serde_json::json!({
                         "text": format!("{} agents · {} working · {} attention", view.targets.len(), working, attention),
                         "class": if attention > 0 { "attention" } else { "normal" },
@@ -1037,7 +1107,7 @@ pub async fn serve(
                 let candidates = if attention_only && matches!(req.text.as_str(), "next" | "prev" | "cycle") {
                     filtered = LiveView { version: view.version, generated_at: view.generated_at,
                         omitted: view.omitted,
-                        targets: view.targets.iter().filter(|t| t.status == 3).cloned().collect() };
+                        targets: view.targets.iter().filter(|t| ring_status(t.status, t.suspended) == 3).cloned().collect() };
                     &filtered
                 } else { &view };
                 let remote = link.view.borrow().clone();

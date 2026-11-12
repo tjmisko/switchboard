@@ -1,0 +1,330 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unset CDPATH
+
+name=switchboard
+
+bins=("$name" "$name-hook")
+module=libswitchboard-waybar.so
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+keep=3
+prefix=$HOME/.local
+dry=0
+from=
+revision=
+revision_set=0
+allow_dirty=0
+no_module=0
+action=install
+
+usage() {
+    cat <<USAGE
+usage: scripts/install [options]
+  --dry-run        print every action as "would: ..." and write nothing
+  --prefix DIR     install prefix (default \$HOME/.local)
+  --from DIR       take binaries (and the module) from DIR, skip cargo
+  --revision R     override the revision and skip the dirty check
+  --allow-dirty    permit tracked changes (revision gets -dirty-<stamp>)
+  --keep N         previous releases to keep (default 3)
+  --no-module      skip the waybar module
+  --rollback       flip to the most recently activated other release
+  --status         show current, releases, links and the running exe
+  -h, --help       this text
+USAGE
+}
+
+die() { echo "install: $*" >&2; exit 1; }
+bad() { echo "install: $*" >&2; usage >&2; exit 2; }
+warn() { echo "install: warning: $*" >&2; }
+act() { if ((dry)); then echo "would: $*"; else "$@"; fi; }
+
+while (($#)); do
+    case $1 in
+    --dry-run) dry=1 ;;
+    --allow-dirty) allow_dirty=1 ;;
+    --no-module) no_module=1 ;;
+    --rollback) action=rollback ;;
+    --status) action=status ;;
+    -h | --help) usage; exit 0 ;;
+    --prefix | --from | --revision | --keep)
+        (($# >= 2)) || bad "$1 needs a value"
+        case $1 in
+        --prefix) prefix=$2 ;;
+        --from) from=$2 ;;
+        --revision) revision=$2; revision_set=1 ;;
+        --keep) keep=$2 ;;
+        esac
+        shift
+        ;;
+    *) bad "unknown flag: $1" ;;
+    esac
+    shift
+done
+
+[[ $prefix =~ ^[A-Za-z0-9._/+-]+$ ]] || bad "bad --prefix: $prefix"
+[[ $prefix == /* ]] || prefix=$PWD/$prefix
+[[ $keep =~ ^[0-9]+$ ]] || bad "bad --keep: $keep"
+if [[ -n $from ]]; then
+    [[ -d $from ]] || die "--from is not a directory: $from"
+    from=$(cd "$from" && pwd -P)
+fi
+if ((revision_set)); then
+    [[ $revision =~ ^[0-9A-Za-z.-]+$ ]] || bad "bad --revision: $revision"
+fi
+
+root=$prefix/share/$name
+libdir=$prefix/lib/$name
+bindir=$prefix/bin
+unitdir=$prefix/share/systemd/user
+units=("$name.service" "$name-waybar.service")
+templates=(daemon.service waybar.service)
+vre='^[0-9]+\.[0-9]+\.[0-9]+\+[0-9A-Za-z.-]+$'
+stage=
+
+cleanup() { [[ -z $stage ]] || rm -r -- "$stage"; }
+trap cleanup EXIT
+
+current_version() {
+    [[ -L $root/current ]] || return 0
+    basename "$(readlink "$root/current")"
+}
+
+other_releases() {
+    local r cur
+    cur=$(current_version)
+    [[ -d $root/releases ]] || return 0
+    while IFS= read -r r; do
+        [[ $r =~ $vre ]] || continue
+        [[ -d $root/releases/$r ]] || continue
+        [[ $r == "$cur" ]] && continue
+        echo "$r"
+    done < <(ls -1t "$root/releases")
+}
+
+lock() {
+    mkdir -p "$root/releases"
+    exec 9>"$root/.lock"
+    flock -n 9 || die "another install is running"
+}
+
+smoke() {
+    local dir=$1 ver=$2 b out
+    for b in "${bins[@]}"; do
+        [[ -x $dir/$b ]] || die "missing binary: $dir/$b"
+        out=$("$dir/$b" --version </dev/null) || die "$b --version failed"
+        [[ $out == "$b $ver" ]] || die "$b reports '$out', expected '$b $ver'"
+    done
+    [[ -f $dir/switchboard.lua && -f $dir/switchboard.ts ]] || die "missing integration files in $dir"
+    [[ -f $dir/$module ]] || return 0
+    python3 - "$dir/$module" "$ver" <<'PY' || die "module check failed for $dir/$module"
+import ctypes, sys
+lib = ctypes.CDLL(sys.argv[1])
+for symbol in ("wbcffi_init", "wbcffi_deinit", "wbcffi_version"):
+    getattr(lib, symbol)
+revision = ctypes.string_at(ctypes.addressof(ctypes.c_char.in_dll(lib, "switchboard_display_revision")))
+if revision.decode() != sys.argv[2]:
+    raise SystemExit(f"module revision {revision!r} != {sys.argv[2]}")
+PY
+}
+
+flip() {
+    local ver=$1
+    if [[ $(current_version) == "$ver" ]]; then
+        echo "already current: $ver"
+        return 0
+    fi
+    act touch "$root/releases/$ver"
+    act ln -sfn "releases/$ver" "$root/.current.new"
+    act mv -T "$root/.current.new" "$root/current"
+    echo "current: $ver"
+}
+
+unit_shadows() {
+    local cfg=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user u
+    for u in "${units[@]}"; do
+        [[ -e $cfg/$u || -L $cfg/$u ]] || continue
+        echo "$cfg/$u overrides the installed unit ($(grep -m1 '^ExecStart=' "$cfg/$u" 2>/dev/null || echo 'no ExecStart'))"
+    done
+}
+
+status() {
+    local cur r l pid=0 exe
+    cur=$(current_version)
+    echo "current: ${cur:-none}"
+    echo "releases:"
+    if [[ -d $root/releases ]]; then
+        while IFS= read -r r; do
+            [[ $r == .stage.* ]] && continue
+            echo "  $r"
+        done < <(ls -1t "$root/releases")
+    fi
+    echo "links:"
+    for l in "${bins[@]/#/$bindir/}" "$libdir/$module"; do
+        if [[ -L $l ]]; then
+            echo "  $l -> $(readlink "$l")"
+        elif [[ -e $l ]]; then
+            echo "  $l is a FILE"
+        fi
+    done
+    unit_shadows | sed 's/^/shadow: /'
+    pid=$(systemctl --user show -p MainPID --value "$name.service" 2>/dev/null || echo 0)
+    if [[ ${pid:-0} =~ ^[0-9]+$ && $pid -gt 0 ]] && exe=$(readlink "/proc/$pid/exe" 2>/dev/null); then
+        echo "running: $exe"
+    else
+        echo "running: not running"
+    fi
+}
+
+rollback() {
+    local target
+    if ((dry)); then
+        echo "would: roll back to the most recently activated other release"
+        return 0
+    fi
+    lock
+    target=$(other_releases)
+    target=${target%%$'\n'*}
+    [[ -n $target ]] || die "no previous release to roll back to"
+    smoke "$root/releases/$target" "$target"
+    flip "$target"
+}
+
+case $action in
+status) status; exit 0 ;;
+rollback) rollback; exit 0 ;;
+esac
+
+cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$repo/Cargo.toml" | head -n1)
+[[ -n $cargo_version ]] || die "no version in $repo/Cargo.toml"
+if ((!revision_set)); then
+    revision=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null) || die "cannot read the git revision; pass --revision"
+    if [[ -n $(git -C "$repo" status --porcelain --untracked-files=no) ]]; then
+        ((allow_dirty)) || die "tracked changes in the tree; commit them or pass --allow-dirty"
+        revision=$revision-dirty-$(date +%Y%m%d%H%M%S)
+    fi
+fi
+ver=$cargo_version+$revision
+[[ $ver =~ $vre ]] || die "bad version: $ver"
+
+want_module=1
+((no_module)) && want_module=0
+if ((want_module)) && [[ -z $from ]]; then
+    command -v waybar >/dev/null 2>&1 || want_module=0
+fi
+
+if [[ -L $root/current || ! -e $root/current ]]; then :; else die "$root/current is not a symlink"; fi
+for l in "${bins[@]/#/$bindir/}" "$libdir/$module"; do
+    [[ -e $l && ! -L $l ]] && die "$l is a regular file; move it away first"
+done
+for u in "${units[@]}"; do
+    [[ -L $unitdir/$u ]] && die "$unitdir/$u is a symlink; remove it first"
+done
+
+relsrc=
+if ((dry)); then
+    echo "would: install $ver under $root"
+    [[ -d $root/releases/$ver ]] && echo "would: reuse existing release $ver"
+    if [[ -z $from && ! -d $root/releases/$ver ]]; then
+        echo "would: BUILD_REVISION=$revision cargo build --release --locked"
+        ((want_module)) && echo "would: SWITCHBOARD_DISPLAY_REVISION=$ver python3 scripts/build-waybar-circles.py"
+    fi
+    [[ -d $root/releases/$ver ]] || echo "would: copy switchboard.lua switchboard.ts into the release"
+    echo "would: smoke test $ver"
+    echo "would: write units to $unitdir"
+    echo "would: link ${bins[*]} in $bindir"
+    echo "would: link $module in $libdir"
+    echo "would: flip $root/current to releases/$ver"
+    echo "would: prune to $keep previous releases"
+    exit 0
+fi
+
+lock
+for abandoned in "$root"/releases/.stage.*; do
+    [[ -d $abandoned ]] || continue
+    rm -r -- "$abandoned"
+done
+
+rel=$root/releases/$ver
+if [[ ! -d $rel ]]; then
+    stage=$(mktemp -d "$root/releases/.stage.XXXXXX")
+    if [[ -n $from ]]; then
+        srcdir=$from
+    else
+        (cd "$repo" && BUILD_REVISION=$revision cargo build --release --locked)
+        srcdir=${CARGO_TARGET_DIR:-$repo/target}/release
+    fi
+    for b in "${bins[@]}"; do
+        [[ -f $srcdir/$b ]] || die "missing binary: $srcdir/$b"
+        install -m755 "$srcdir/$b" "$stage/$b"
+    done
+    for f in wezterm/switchboard.lua pi/switchboard.ts; do
+        [[ -f $repo/integrations/$f ]] || die "missing integration: $repo/integrations/$f"
+        install -m644 "$repo/integrations/$f" "$stage/${f#*/}"
+    done
+    if ((want_module)); then
+        if [[ -n $from ]]; then
+            [[ ! -f $from/$module ]] || install -m755 "$from/$module" "$stage/$module"
+        else
+            (cd "$repo" && SWITCHBOARD_DISPLAY_REVISION=$ver python3 scripts/build-waybar-circles.py "$stage/$module" >/dev/null)
+        fi
+    fi
+    smoke "$stage" "$ver"
+    mv -T "$stage" "$rel"
+    stage=
+else
+    smoke "$rel" "$ver"
+fi
+
+mkdir -p "$unitdir" "$bindir"
+for i in 0 1; do
+    t=$(<"$repo/systemd/${templates[i]}")
+    t=${t//@NAME@/$name}
+    t=${t//@CURRENT@/$root/current}
+    dest=$unitdir/${units[i]}
+    if [[ -f $dest && $(<"$dest") == "$t" ]]; then
+        continue
+    fi
+    printf '%s\n' "$t" >"$dest"
+done
+
+for b in "${bins[@]}"; do
+    ln -sfn "$root/current/$b" "$bindir/$b"
+done
+if [[ -f $rel/$module ]]; then
+    mkdir -p "$libdir"
+    ln -sfn "$root/current/$module" "$libdir/$module"
+elif ((want_module)) || [[ -L $libdir/$module ]]; then
+    warn "release $ver has no $module; $libdir/$module may dangle"
+fi
+
+flip "$ver"
+
+cur=$(current_version)
+n=0
+while IFS= read -r r; do
+    [[ $r == .stage.* ]] && continue
+    [[ $r =~ $vre ]] || continue
+    [[ $r == "$cur" ]] && continue
+    n=$((n + 1))
+    ((n > keep)) || continue
+    rm -r -- "$root/releases/$r"
+    echo "pruned: $r"
+done < <(ls -1t "$root/releases")
+
+unit_shadows | sed 's/^/install: warning: /' >&2
+cfg=${XDG_CONFIG_HOME:-$HOME/.config}
+paths=()
+for p in "$cfg/systemd/user" "$cfg/waybar" "$cfg/hypr" "$cfg/wezterm" "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json" "$HOME/.pi/agent/extensions"; do
+    [[ -e $p ]] && paths+=("$p")
+done
+if ((${#paths[@]})); then
+    hits=$(grep -RlF "target/release/$name" "${paths[@]}" 2>/dev/null || true)
+    if [[ -n $hits ]]; then
+        warn "these still name target/release/$name:"
+        echo "$hits" | sed 's/^/  /' >&2
+    fi
+fi
+
+echo "next:"
+echo "  systemctl --user daemon-reload"
+echo "  systemctl --user restart $name.service $name-waybar.service"

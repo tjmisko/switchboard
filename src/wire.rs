@@ -74,7 +74,17 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::ChildObserved(_) => 5,
         EventKind::Usage(_) => USAGE_KIND,
         EventKind::Activity { .. } => 7,
-        EventKind::Placement(_) | EventKind::Named { .. } | EventKind::HerdrStatus(_) | EventKind::Focus(_) => {
+        EventKind::ProcessSuspend { .. } => 8,
+        EventKind::AttentionAnswered(_) => 9,
+        EventKind::WorkflowObserved { .. } => 10,
+        EventKind::WorkerObserved { .. } => 11,
+        EventKind::CodexState(_) => 12,
+        EventKind::CodexTitle(_) => return Err(invalid()),
+        EventKind::Placement(_)
+        | EventKind::Named { .. }
+        | EventKind::HerdrStatus(_)
+        | EventKind::Focus(_)
+        | EventKind::Provided(_) => {
             return Err(invalid());
         }
     };
@@ -89,10 +99,14 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 Harness::Claude => 0,
                 Harness::Codex => 1,
                 Harness::Pi => 2,
+                Harness::External(_) => 3,
             });
             out.push(p.state.to_char() as u8);
             if let Some(cwd) = &p.cwd {
                 field(&mut out, 1, cwd.as_os_str().as_bytes())?;
+            }
+            if let Harness::External(source) = &p.harness {
+                field(&mut out, 2, source.as_str().as_bytes())?;
             }
         }
         EventKind::ProcessDeath(k) => key(&mut out, *k),
@@ -137,8 +151,13 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         | EventKind::Placement(_)
         | EventKind::Named { .. }
         | EventKind::HerdrStatus(_)
-        | EventKind::Focus(_) => {}
+        | EventKind::Focus(_)
+        | EventKind::Provided(_) => {}
         EventKind::Activity { active } => out.push(u8::from(*active)),
+        EventKind::ProcessSuspend { key: k, suspended } => {
+            key(&mut out, *k);
+            out.push(u8::from(*suspended));
+        }
         EventKind::ChildObserved(c) => {
             key(&mut out, c.key);
             out.extend(c.start.to_le_bytes());
@@ -150,6 +169,37 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             field(&mut out, 2, c.session.as_bytes())?;
             field(&mut out, 3, c.id.as_bytes())?;
             field(&mut out, 5, c.label.as_bytes())?;
+        }
+        EventKind::WorkflowObserved { key: k, run } => {
+            key(&mut out, *k);
+            field(&mut out, 1, run.json().to_string().as_bytes())?;
+        }
+        EventKind::WorkerObserved { child, worker } => {
+            let child = encode(&Event {
+                at: event.at,
+                kind: EventKind::ChildObserved(child.clone()),
+            })?;
+            field(&mut out, 1, &child)?;
+            field(&mut out, 2, worker.json().to_string().as_bytes())?;
+        }
+        EventKind::CodexTitle(_) => return Err(invalid()),
+        EventKind::AttentionAnswered(a) => {
+            key(&mut out, a.key);
+            out.extend(a.start.to_le_bytes());
+            field(&mut out, 2, a.session.as_bytes())?;
+            if let Some(correlation) = &a.correlation {
+                field(&mut out, 4, correlation.as_bytes())?;
+            }
+        }
+        EventKind::CodexState(s) => {
+            key(&mut out, s.key);
+            out.extend(s.since.to_le_bytes());
+            out.push(s.status);
+            out.push(u8::from(s.user_input));
+            field(&mut out, 2, s.session.as_bytes())?;
+            if let Some(previous) = &s.previous {
+                field(&mut out, 3, previous.as_bytes())?;
+            }
         }
         EventKind::Usage(u) => {
             key(&mut out, u.key);
@@ -237,15 +287,20 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let k = r.key()?;
             let ppid = i32::from_le_bytes(r.take()?);
             let tty = i32::from_le_bytes(r.take()?);
-            let harness = match r.byte()? {
-                0 => Harness::Claude,
-                1 => Harness::Codex,
-                2 => Harness::Pi,
-                _ => return Err(invalid()),
-            };
+            let harness = r.byte()?;
             let state =
                 crate::sys::ProcState::from_char(r.byte()? as char).ok_or_else(invalid)?;
             let fields = r.fields()?;
+            let harness = match harness {
+                0 => Harness::Claude,
+                1 => Harness::Codex,
+                2 => Harness::Pi,
+                3 => text(&fields, 2)?
+                    .and_then(|s| crate::harness::Source::parse(&s))
+                    .map(Harness::External)
+                    .ok_or_else(invalid)?,
+                _ => return Err(invalid()),
+            };
             let cwd = fields
                 .get(&1)
                 .map(|b| PathBuf::from(std::ffi::OsString::from_vec(b.to_vec())));
@@ -335,6 +390,63 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             r.fields()?;
             EventKind::Tick
         }
+        12 => {
+            let key = r.key()?;
+            let since = i64::from_le_bytes(r.take()?);
+            let status = r.byte()?;
+            let user_input = match r.byte()? {
+                0 => false,
+                1 => true,
+                _ => return Err(invalid()),
+            };
+            let fields = r.fields()?;
+            let session = text(&fields, 2)?.ok_or_else(invalid)?;
+            let previous = text(&fields, 3)?;
+            if since < 0
+                || since > at
+                || !(1..=3).contains(&status)
+                || session.is_empty()
+                || session.len() > 200
+                || previous
+                    .as_ref()
+                    .is_some_and(|s| s.is_empty() || s.len() > 200)
+            {
+                return Err(invalid());
+            }
+            EventKind::CodexState(crate::codex::recovery::State {
+                key,
+                session,
+                previous,
+                since,
+                status,
+                user_input,
+            })
+        }
+        10 => {
+            let key = r.key()?;
+            let fields = r.fields()?;
+            let value = serde_json::from_slice(fields.get(&1).ok_or_else(invalid)?)
+                .map_err(|_| invalid())?;
+            let run = crate::workflows::Run::parse(&value).ok_or_else(invalid)?;
+            EventKind::WorkflowObserved { key, run }
+        }
+        11 => {
+            let fields = r.fields()?;
+            let bytes = fields.get(&1).ok_or_else(invalid)?;
+            if bytes.get(1) != Some(&5) {
+                return Err(invalid());
+            }
+            let EventKind::ChildObserved(child) = decode(bytes)?.kind else {
+                return Err(invalid());
+            };
+            let value = serde_json::from_slice(fields.get(&2).ok_or_else(invalid)?)
+                .map_err(|_| invalid())?;
+            let worker = crate::workflows::Worker::parse(&value).ok_or_else(invalid)?;
+            if child.session != worker.session || child.id != worker.id {
+                return Err(invalid());
+            }
+            EventKind::WorkerObserved { child, worker }
+        }
         5 => {
             let key = r.key()?;
             let start = i64::from_le_bytes(r.take()?);
@@ -411,6 +523,34 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             };
             r.fields()?;
             EventKind::Activity { active }
+        }
+        8 => {
+            let key = r.key()?;
+            let suspended = match r.byte()? {
+                0 => false,
+                1 => true,
+                _ => return Err(invalid()),
+            };
+            r.fields()?;
+            EventKind::ProcessSuspend { key, suspended }
+        }
+        9 => {
+            let key = r.key()?;
+            let start = i64::from_le_bytes(r.take()?);
+            let fields = r.fields()?;
+            let session = text(&fields, 2)?
+                .filter(|s| !s.is_empty() && s.len() <= 256)
+                .ok_or_else(invalid)?;
+            let correlation = text(&fields, 4)?;
+            if start < 0 || start > at || correlation.as_ref().is_some_and(|s| s.len() > 256) {
+                return Err(invalid());
+            }
+            EventKind::AttentionAnswered(crate::events::AttentionAnswered {
+                key,
+                session,
+                start,
+                correlation,
+            })
         }
         _ => return Err(invalid()),
     };

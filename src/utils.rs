@@ -47,7 +47,11 @@ pub fn watch_body(view: &serde_json::Value, names: &serde_json::Value) -> String
         writeln!(
             body,
             "{focus} {:<10} {:>3} {} \u{b7} {}",
-            row["status_name"].as_str().unwrap_or("unknown"),
+            if row["suspended"] == true {
+                "suspended"
+            } else {
+                row["status_name"].as_str().unwrap_or("unknown")
+            },
             workspace,
             printable(&project),
             printable(&task),

@@ -10,12 +10,39 @@ use tokio::sync::watch;
 
 const MAX_VALUE: usize = 512;
 
+fn has_var(environ: &[u8], name: &[u8]) -> bool {
+    environ.split(|b| *b == 0).any(|entry| entry.len() > name.len() && entry.starts_with(name))
+}
+
 pub fn ssh_session(environ: &[u8]) -> bool {
-    environ.split(|b| *b == 0).any(|entry| {
-        [&b"SSH_CONNECTION="[..], b"SSH_CLIENT="]
-            .iter()
-            .any(|name| entry.len() > name.len() && entry.starts_with(name))
-    })
+    has_var(environ, b"SSH_CONNECTION=") || has_var(environ, b"SSH_CLIENT=")
+}
+
+pub fn tmux_session(environ: &[u8]) -> bool {
+    has_var(environ, b"TMUX=")
+}
+
+pub fn tmux_passthrough(bytes: &[u8]) -> Vec<u8> {
+    let mut out = b"\x1bPtmux;".to_vec();
+    for byte in bytes {
+        if *byte == 0x1b {
+            out.push(0x1b);
+        }
+        out.push(*byte);
+    }
+    out.extend_from_slice(b"\x1b\\");
+    out
+}
+
+pub fn announcement(environ: &[u8], value: &str) -> Option<Vec<u8>> {
+    if !ssh_session(environ) {
+        return None;
+    }
+    let bytes = user_var(value)?;
+    if tmux_session(environ) {
+        return Some(tmux_passthrough(&bytes));
+    }
+    Some(bytes)
 }
 
 fn base64(bytes: &[u8]) -> String {
@@ -99,12 +126,10 @@ fn announce_one(key: ProcessKey, tty: i32, hostname: &str) {
     let Some(environ) = crate::sys::environ(key.pid) else {
         return;
     };
-    let (Some(path), Some(bytes)) = (tty_path(tty), user_var(&session_value(hostname, key))) else {
+    let (Some(path), Some(bytes)) = (tty_path(tty), announcement(&environ, &session_value(hostname, key))) else {
         return;
     };
-    if ssh_session(&environ) {
-        let _ = write_to(&path, &bytes);
-    }
+    let _ = write_to(&path, &bytes);
 }
 
 pub async fn run(mut live: watch::Receiver<Arc<LiveView>>) {

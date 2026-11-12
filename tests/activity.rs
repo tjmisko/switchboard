@@ -120,6 +120,10 @@ fn should_send_a_datagram_when_the_cli_reports_activity() {
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .args(["activity", "idle"])
         .env("SWITCHBOARD_RUNTIME_DIR", &dir)
+        .env("HOME", &dir)
+        .env("XDG_CONFIG_HOME", &dir)
+        .env_remove("SWITCHBOARD_PROJECTS")
+        .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
         .status()
         .unwrap();
     assert!(status.success());
@@ -137,6 +141,10 @@ fn should_fail_when_the_cli_gets_an_unknown_state() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .args(["activity", "asleep"])
         .env("SWITCHBOARD_RUNTIME_DIR", std::env::temp_dir())
+        .env("HOME", std::env::temp_dir())
+        .env("XDG_CONFIG_HOME", std::env::temp_dir())
+        .env_remove("SWITCHBOARD_PROJECTS")
+        .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -147,6 +155,10 @@ fn should_fail_quietly_when_no_daemon_listens() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .args(["activity", "active"])
         .env("SWITCHBOARD_RUNTIME_DIR", format!("/tmp/switchboard-missing-{}", std::process::id()))
+        .env("HOME", std::env::temp_dir())
+        .env("XDG_CONFIG_HOME", std::env::temp_dir())
+        .env_remove("SWITCHBOARD_PROJECTS")
+        .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
         .output()
         .unwrap();
     assert!(!output.status.success());

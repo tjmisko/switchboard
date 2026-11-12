@@ -28,24 +28,35 @@ fn clean(value: &Value) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+fn collect(
+    entries: &mut Vec<(PathBuf, Name)>,
+    map: &serde_json::Map<String, Value>,
+    short_key: &str,
+) {
+    for (key, value) in map.iter().take(MAX_ENTRIES.saturating_sub(entries.len())) {
+        let path = Path::new(key.trim_end_matches('/'));
+        if !path.is_absolute() {
+            continue;
+        }
+        let name = Name {
+            short: clean(&value[short_key]),
+            full: clean(&value["full"]),
+        };
+        if name != Name::default() {
+            entries.push((path.to_owned(), name));
+        }
+    }
+}
+
 impl Names {
     pub fn parse(bytes: &[u8]) -> Names {
         let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(bytes) else {
             return Names::default();
         };
         let mut entries = Vec::new();
-        for (key, value) in map.iter().take(MAX_ENTRIES) {
-            let path = Path::new(key.trim_end_matches('/'));
-            if !path.is_absolute() {
-                continue;
-            }
-            let name = Name {
-                short: clean(&value["short"]),
-                full: clean(&value["full"]),
-            };
-            if name != Name::default() {
-                entries.push((path.to_owned(), name));
-            }
+        collect(&mut entries, &map, "short");
+        if let Some(wrapped) = map.get("projects").and_then(Value::as_object) {
+            collect(&mut entries, wrapped, "canonical");
         }
         Names(entries)
     }
@@ -63,10 +74,7 @@ pub fn path() -> PathBuf {
     if let Some(path) = std::env::var_os("SWITCHBOARD_PROJECTS") {
         return path.into();
     }
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
-        .join("switchboard/projects.json")
+    crate::config::config_dir().join("projects.json")
 }
 
 type Cached = (PathBuf, Option<SystemTime>, Names);

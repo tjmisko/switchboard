@@ -42,3 +42,30 @@ fn should_keep_an_interactive_codex_when_no_subcommand_is_given() {
     assert!(interactive(Harness::Codex, &argv(&["codex", "--model", "x"])));
     assert!(interactive(Harness::Codex, &argv(&["codex"])));
 }
+
+fn aider() -> switchboard::harness::Custom {
+    let (customs, skipped) = switchboard::harness::parse_customs("aider aider --message -m\n");
+    assert!(skipped.is_empty());
+    customs.into_iter().next().unwrap()
+}
+
+#[test]
+fn should_treat_a_custom_process_as_non_interactive_when_any_argument_equals_a_listed_word() {
+    assert!(!aider().interactive(&argv(&["aider", "--message", "hi"])));
+    assert!(!aider().interactive(&argv(&["aider", "-m", "x"])));
+}
+
+#[test]
+fn should_treat_a_custom_process_as_interactive_when_no_argument_matches() {
+    assert!(aider().interactive(&argv(&["aider"])));
+    assert!(aider().interactive(&argv(&["aider", "--model", "x"])));
+    assert!(aider().interactive(&argv(&["aider", "--message hi"])));
+    assert!(aider().interactive(&argv(&["--message"])));
+}
+
+#[test]
+fn should_treat_a_custom_process_as_non_interactive_when_it_runs_with_a_daemon_word() {
+    assert!(!aider().interactive(&argv(&["aider", "--daemon"])));
+    assert!(!aider().interactive(&argv(&["aider", "--daemonize"])));
+    assert!(!aider().interactive(&argv(&["aider", "app-server"])));
+}

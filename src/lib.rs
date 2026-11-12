@@ -25,6 +25,7 @@ pub mod log;
 pub mod names;
 pub mod nav;
 pub mod process;
+pub mod provider;
 pub mod remote;
 pub mod scan;
 pub mod spans;
@@ -40,9 +41,12 @@ pub mod waybar;
 pub mod web;
 pub mod wire;
 pub mod wm;
+pub mod workflows;
 pub mod x11;
 
 pub use events::Event;
 pub use harness::Harness;
 pub use process::Process;
 pub use switchboard::Switchboard;
+
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("BUILD_REVISION"));

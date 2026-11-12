@@ -8,10 +8,61 @@ pub async fn poll_window_manager(_tx: tokio::sync::mpsc::Sender<crate::events::E
     std::future::pending::<()>().await;
 }
 
+const SESSION_VARS: [&str; 4] = ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "I3SOCK", "DISPLAY"];
+const SESSION_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
+static SESSION: std::sync::RwLock<Vec<(String, std::ffi::OsString)>> =
+    std::sync::RwLock::new(Vec::new());
+
+pub fn session_var(name: &str) -> Option<std::ffi::OsString> {
+    if let Some(value) = std::env::var_os(name).filter(|v| !v.is_empty()) {
+        return Some(value);
+    }
+    let session = SESSION.read().unwrap_or_else(|e| e.into_inner());
+    session
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.clone())
+}
+
+pub fn parse_session_environment(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .filter(|(key, value)| SESSION_VARS.contains(key) && !value.is_empty())
+        .map(|(key, value)| (key.into(), value.into()))
+        .collect()
+}
+
+async fn import_session_environment() {
+    let Ok(output) = tokio::process::Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+    else {
+        return;
+    };
+    if !output.status.success() {
+        return;
+    }
+    let found = parse_session_environment(&String::from_utf8_lossy(&output.stdout));
+    let mut session = SESSION.write().unwrap_or_else(|e| e.into_inner());
+    *session = found.into_iter().map(|(k, v)| (k, v.into())).collect();
+}
+
 pub async fn watch_layout(
     changed: std::sync::Arc<tokio::sync::Notify>,
     active: tokio::sync::watch::Sender<Option<String>>,
 ) {
+    while Wm::detect() == Wm::None {
+        import_session_environment().await;
+        if Wm::detect() != Wm::None {
+            break;
+        }
+        tokio::time::sleep(SESSION_POLL).await;
+    }
     match Wm::detect() {
         Wm::I3 => watch_i3(changed).await,
         Wm::X11 => crate::x11::watch_layout(changed, active).await,
@@ -117,7 +168,7 @@ pub fn event_address(payload: &str) -> Option<String> {
 
 pub fn hyprland_instance() -> Option<std::path::PathBuf> {
     let hypr = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr");
-    if let Some(signature) = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE") {
+    if let Some(signature) = session_var("HYPRLAND_INSTANCE_SIGNATURE") {
         let dir = hypr.join(signature);
         if dir.join(".socket.sock").exists() {
             return Some(dir);
@@ -185,7 +236,7 @@ pub struct Window {
 
 impl Wm {
     pub fn detect() -> Wm {
-        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        if session_var("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
             return Wm::Hyprland;
         }
         if i3_socket().is_some() {
@@ -197,7 +248,7 @@ impl Wm {
         if cfg!(target_os = "macos") {
             return Wm::MacOS;
         }
-        if std::env::var_os("DISPLAY").is_some() {
+        if session_var("DISPLAY").is_some() {
             return Wm::X11;
         }
         Wm::None
@@ -581,8 +632,7 @@ const I3_SCRATCHPAD_WORKSPACE: i64 = -99;
 fn i3_socket() -> Option<std::path::PathBuf> {
     ["SWAYSOCK", "I3SOCK"]
         .into_iter()
-        .filter_map(std::env::var_os)
-        .find(|path| !path.is_empty())
+        .find_map(session_var)
         .map(std::path::PathBuf::from)
 }
 

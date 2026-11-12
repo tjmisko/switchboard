@@ -53,6 +53,10 @@ fn death(pid: i32, at: i64) -> Event {
     Event { at: T + at, kind: EventKind::ProcessDeath(key(pid)) }
 }
 
+fn suspend(pid: i32, suspended: bool, at: i64) -> Event {
+    Event { at: T + at, kind: EventKind::ProcessSuspend { key: key(pid), suspended } }
+}
+
 fn tick(at: i64) -> Event {
     Event { at: T + at, kind: EventKind::Tick }
 }
@@ -175,10 +179,11 @@ fn spans_state(spans: &Spans) -> String {
         .collect();
     children.sort();
     format!(
-        "{:?} {:?} {:?} {} {:?} {:?} {:?} {:?} {} {}",
+        "{:?} {:?} {:?} {:?} {} {:?} {:?} {:?} {:?} {} {}",
         spans.activity,
         spans.attention,
         spans.limits,
+        spans.suspended,
         spans.idle,
         spans.idle_since,
         spans.settled,
@@ -303,6 +308,7 @@ fn should_journal_only_events_the_board_cannot_get_back_when_classifying_kinds()
     assert!(journal::kept(&root(1, "s", Action::RunStart, 0).kind));
     assert!(journal::kept(&observe(1, "s", "c", 0, 0, None, 0).kind));
     assert!(journal::kept(&EventKind::SessionStart { key: key(1), session: "s".into() }));
+    assert!(journal::kept(&suspend(1, true, 0).kind));
     assert!(!journal::kept(&usage(0).kind));
     assert!(!journal::kept(&EventKind::Activity { active: true }));
     assert!(!journal::kept(&EventKind::Placement(HashMap::new())));
@@ -444,7 +450,7 @@ fn ingest(board: Switchboard) -> Ingest {
     let (views, live) = tokio::sync::watch::channel(Default::default());
     let (queries, query_inbox) = tokio::sync::mpsc::channel(1);
     let (history, written) = std::sync::mpsc::channel();
-    let task = tokio::spawn(switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), history, Default::default()));
+    let task = tokio::spawn(switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), history, Default::default(), Default::default()));
     Ingest { events, queries, live, written, task }
 }
 
@@ -750,7 +756,7 @@ fn should_add_the_journal_tables_when_a_version_4_database_is_opened() {
     old.execute_batch("CREATE TABLE activity_edges (at INTEGER NOT NULL, active INTEGER NOT NULL, UNIQUE (at, active)); INSERT INTO activity_edges VALUES (1, 1); PRAGMA user_version = 4;").unwrap();
     drop(old);
     let mut conn = history::open(&path).unwrap();
-    assert_eq!(count(&conn, "PRAGMA user_version"), 6);
+    assert_eq!(count(&conn, "PRAGMA user_version"), 8);
     assert_eq!(count(&conn, "SELECT count(*) FROM activity_edges"), 1);
     journal::write(&mut conn, &run(vec![detect(42, 0)]).entries).unwrap();
     assert_eq!(count(&conn, "SELECT count(*) FROM live"), 1);
@@ -768,6 +774,8 @@ impl Daemon {
         }
         let child = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
             .envs(env(root))
+            .env_remove("SWITCHBOARD_PROJECTS")
+            .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
@@ -779,6 +787,8 @@ impl Daemon {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
             .arg("list")
             .envs(env(&self.root))
+            .env_remove("SWITCHBOARD_PROJECTS")
+            .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
             .output()
             .ok()?;
         if !output.status.success() {
@@ -817,6 +827,8 @@ fn env(root: &Path) -> Vec<(&'static str, PathBuf)> {
         ("SWITCHBOARD_CODEX_INDEX", root.join("codex.jsonl")),
         ("SWITCHBOARD_CODEX", "/bin/false".into()),
         ("SWITCHBOARD_HOSTS", root.join("hosts")),
+        ("HOME", root.into()),
+        ("XDG_CONFIG_HOME", root.into()),
     ]
 }
 
@@ -915,3 +927,57 @@ fn should_keep_serving_navigation_while_an_old_log_is_imported_in_the_background
     std::fs::remove_dir_all(base).unwrap();
 }
 
+
+fn restarted(running: &Running, name: &str) -> Switchboard {
+    let (_, mut conn) = store(name);
+    journal::write(&mut conn, &running.entries).unwrap();
+    journal::replay(journal::read_live(&conn).unwrap())
+}
+
+#[test]
+fn should_rebuild_a_suspended_agent_when_replaying_a_journal_that_ends_in_a_suspend() {
+    let mut events = scenario();
+    events.push(suspend(42, true, 281_000));
+    let running = run(events);
+    let board = restarted(&running, "suspend-replay");
+    assert_eq!(live_state(&board), live_state(&running.board));
+    let flags: Vec<_> = LiveView::new(&board, 1, NOW).targets.iter().map(|t| t.suspended).collect();
+    assert_eq!(flags, vec![true, false]);
+    let before: Vec<_> = LiveView::new(&running.board, 1, NOW).targets.iter().map(|t| t.status).collect();
+    let after: Vec<_> = LiveView::new(&board, 1, NOW).targets.iter().map(|t| t.status).collect();
+    assert_eq!(after, before);
+    assert_eq!(after[1], 3);
+}
+
+#[test]
+fn should_rebuild_the_prior_status_when_replaying_a_suspend_followed_by_a_resume() {
+    let mut events = scenario();
+    events.push(suspend(42, true, 281_000));
+    events.push(suspend(42, false, 282_000));
+    let running = run(events);
+    let board = restarted(&running, "resume-replay");
+    assert_eq!(live_state(&board), live_state(&running.board));
+    let status: Vec<_> = LiveView::new(&board, 1, NOW).targets.iter().map(|t| t.status).collect();
+    assert_eq!(status, vec![1, 3]);
+}
+
+#[test]
+fn should_write_the_same_status_5_runs_after_a_replay_as_before_the_restart() {
+    let events = vec![
+        detect(42, 0),
+        root(42, "s1", Action::RunStart, 1_000),
+        suspend(42, true, 2_000),
+        suspend(42, false, 3_000),
+        tick(500_000),
+    ];
+    let mut running = run(events);
+    let before = running.board.take_settled().runs;
+    assert!(before.iter().any(|r| r.status == 5));
+    let (_, mut conn) = store("runs-replay");
+    journal::write(&mut conn, &running.entries).unwrap();
+    let mut board = Switchboard::new();
+    for event in journal::read_live(&conn).unwrap() {
+        board.apply(event);
+    }
+    assert_eq!(board.take_settled().runs, before);
+}

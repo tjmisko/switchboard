@@ -354,10 +354,49 @@ fn should_focus_with_the_last_good_route_when_the_refresh_is_stale() {
 #[test]
 fn should_keep_the_previous_map_when_a_refresh_fails() {
     let (tx, rx) = tokio::sync::watch::channel(std::sync::Arc::new(1));
-    assert!(publish_refresh(&tx, Err(std::io::Error::other("timeout"))).is_none());
+    let mut failure = None;
+    assert!(publish_refresh(&tx, Err(std::io::Error::other("timeout")), &mut failure).is_none());
     assert_eq!(**rx.borrow(), 1);
-    assert!(publish_refresh(&tx, Ok(2)).is_some());
+    assert!(publish_refresh(&tx, Ok(2), &mut failure).is_some());
     assert_eq!(**rx.borrow(), 2);
+}
+
+#[test]
+fn should_remember_a_refresh_failure_once_when_the_same_error_repeats() {
+    let (tx, rx) = tokio::sync::watch::channel(std::sync::Arc::new(1));
+    let mut failure = None;
+    for _ in 0..2 {
+        assert!(publish_refresh(&tx, Err(std::io::Error::other("timeout")), &mut failure).is_none());
+        assert_eq!(failure.as_deref(), Some("timeout"));
+    }
+    assert_eq!(**rx.borrow(), 1);
+}
+
+#[test]
+fn should_forget_the_refresh_failure_when_a_refresh_succeeds() {
+    let (tx, rx) = tokio::sync::watch::channel(std::sync::Arc::new(1));
+    let mut failure = None;
+    assert!(publish_refresh(&tx, Err(std::io::Error::other("timeout")), &mut failure).is_none());
+    assert!(publish_refresh(&tx, Ok(2), &mut failure).is_some());
+    assert_eq!(failure, None);
+    assert_eq!(**rx.borrow(), 2);
+}
+
+#[test]
+fn should_record_a_new_failure_when_the_error_text_changes() {
+    let (tx, _rx) = tokio::sync::watch::channel(std::sync::Arc::new(1));
+    let mut failure = None;
+    publish_refresh(&tx, Err(std::io::Error::other("timeout")), &mut failure);
+    publish_refresh(&tx, Err(std::io::Error::other("No such file or directory")), &mut failure);
+    assert_eq!(failure.as_deref(), Some("No such file or directory"));
+}
+
+#[test]
+fn should_remember_an_empty_error_text_when_the_error_has_no_message() {
+    let (tx, _rx) = tokio::sync::watch::channel(std::sync::Arc::new(1));
+    let mut failure = None;
+    assert!(publish_refresh(&tx, Err(std::io::Error::other("")), &mut failure).is_none());
+    assert_eq!(failure.as_deref(), Some(""));
 }
 
 mod idle_hint {
@@ -438,4 +477,172 @@ mod idle_hint {
         hints.retain(|_| false);
         assert!(!hints.observe(7, true, WORKING, 0, t0 + 20 * SECS, 120_000));
     }
+}
+
+fn target(pid: i32, status: u8) -> switchboard::live::Target {
+    switchboard::live::Target {
+        key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 },
+        tty: pid,
+        title: String::new(),
+        project: String::new(),
+        session: None,
+        observed_at: 0,
+        status,
+        suspended: false,
+        status_since: 0,
+        harness: switchboard::Harness::Claude,
+        cwd: None,
+        children: 0,
+        children_seen: 0,
+        place: None,
+    }
+}
+
+fn suspended_target(pid: i32, status: u8) -> switchboard::live::Target {
+    switchboard::live::Target { suspended: true, ..target(pid, status) }
+}
+
+#[test]
+fn should_leave_a_suspended_session_out_of_the_attention_ring_when_other_sessions_need_attention() {
+    let view = switchboard::live::LiveView {
+        targets: vec![suspended_target(1, 3), target(2, 3), target(3, 2)],
+        ..Default::default()
+    };
+    let key = |pid| switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 };
+    let mut seen = Vec::new();
+    let mut at = Some(key(2));
+    for _ in 0..4 {
+        at = switchboard::nav::choose(&view, at, "attention");
+        seen.push(at.unwrap().pid);
+    }
+    assert!(!seen.contains(&1), "{seen:?}");
+    assert_eq!(switchboard::nav::choose(&view, Some(key(3)), "next"), Some(key(1)));
+    assert_eq!(switchboard::nav::choose(&view, Some(key(2)), "prev"), Some(key(1)));
+}
+
+#[test]
+fn should_never_pick_a_suspended_permission_row_when_cycling_in_attention_mode() {
+    let view = switchboard::live::LiveView {
+        targets: vec![suspended_target(1, 3), target(2, 3), target(3, 2)],
+        ..Default::default()
+    };
+    let id = |pid| switchboard::federation::RowId::Local(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
+    for from in [None, Some(id(1)), Some(id(2)), Some(id(3))] {
+        for command in ["next", "prev", "cycle"] {
+            let got = switchboard::nav::choose_any(&view, &[], from.as_ref(), command, true);
+            assert_ne!(got, Some(id(1)), "{from:?} {command}");
+        }
+    }
+    assert_eq!(switchboard::nav::choose_any(&view, &[], Some(&id(2)), "next", false), Some(id(3)));
+    assert_eq!(switchboard::nav::choose_any(&view, &[], Some(&id(3)), "next", false), Some(id(1)));
+}
+
+fn provider_target(pid: i32, status: u8) -> switchboard::live::Target {
+    switchboard::live::Target {
+        harness: switchboard::Harness::from_name("aider").unwrap(),
+        session: Some(format!("aider:{pid}")),
+        title: "aider".into(),
+        tty: 0,
+        ..target(pid, status)
+    }
+}
+
+#[test]
+fn should_skip_provider_rows_when_cycling_next_prev_cycle_and_attention() {
+    let view = switchboard::live::LiveView {
+        targets: vec![target(1, 2), provider_target(2, 3), target(3, 2), provider_target(4, 3)],
+        ..Default::default()
+    };
+    let key = |pid| switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 };
+    let id = |pid| switchboard::federation::RowId::Local(key(pid));
+    for command in ["next", "prev", "cycle", "attention"] {
+        for from in [None, Some(1), Some(2), Some(3), Some(4)] {
+            let got = switchboard::nav::choose(&view, from.map(key), command).map(|k| k.pid);
+            assert!(matches!(got, Some(1 | 3) | None), "{command} {from:?} {got:?}");
+            let got = switchboard::nav::choose_any(&view, &[], from.map(id).as_ref(), command, false);
+            assert_ne!(got, Some(id(2)), "{command} {from:?}");
+            assert_ne!(got, Some(id(4)), "{command} {from:?}");
+        }
+    }
+    assert_eq!(switchboard::nav::choose(&view, Some(key(1)), "next"), Some(key(3)));
+    assert_eq!(switchboard::nav::choose(&view, Some(key(1)), "attention"), Some(key(3)));
+}
+
+#[test]
+fn should_return_none_when_focusing_a_provider_row_by_selector_or_session() {
+    let view = switchboard::live::LiveView {
+        targets: vec![target(1, 2), provider_target(2, 3)],
+        ..Default::default()
+    };
+    let boot = u128::MAX;
+    for command in [
+        "focus 2:1".to_string(),
+        format!("focus boot:{boot:032x}:pid:2:start:1"),
+        "focus aider:2".to_string(),
+    ] {
+        assert_eq!(switchboard::nav::choose(&view, None, &command), None, "{command}");
+    }
+    assert!(switchboard::nav::choose(&view, None, "focus 1:1").is_some());
+}
+
+#[test]
+fn should_return_none_when_only_provider_rows_are_live() {
+    let view = switchboard::live::LiveView {
+        targets: vec![provider_target(2, 3)],
+        ..Default::default()
+    };
+    for command in ["next", "prev", "cycle", "attention"] {
+        assert_eq!(switchboard::nav::choose(&view, None, command), None, "{command}");
+    }
+}
+
+#[test]
+fn should_mark_provider_rows_not_navigable_when_listing_live_json() {
+    let view = switchboard::live::LiveView {
+        targets: vec![target(1, 2), provider_target(2, 3)],
+        ..Default::default()
+    };
+    let json = view.json();
+    let rows = json["targets"].as_array().unwrap();
+    assert_eq!((rows[0]["agent"].as_str(), rows[0]["navigable"].as_bool()), (Some("claude"), Some(true)));
+    assert_eq!((rows[1]["agent"].as_str(), rows[1]["navigable"].as_bool()), (Some("aider"), Some(false)));
+}
+
+fn custom_target(pid: i32, status: u8) -> switchboard::live::Target {
+    switchboard::live::Target {
+        harness: switchboard::Harness::from_name("aider").unwrap(),
+        title: "aider".into(),
+        ..target(pid, status)
+    }
+}
+
+#[test]
+fn should_visit_custom_rows_with_a_tty_and_skip_those_without_when_cycling() {
+    let view = switchboard::live::LiveView {
+        targets: vec![target(1, 2), custom_target(2, 3), target(3, 2), provider_target(4, 3)],
+        ..Default::default()
+    };
+    let key = |pid| switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 };
+    assert_eq!(switchboard::nav::choose(&view, Some(key(1)), "next"), Some(key(2)));
+    assert_eq!(switchboard::nav::choose(&view, Some(key(2)), "next"), Some(key(3)));
+    assert_eq!(switchboard::nav::choose(&view, Some(key(3)), "next"), Some(key(1)));
+    assert_eq!(switchboard::nav::choose(&view, Some(key(1)), "prev"), Some(key(3)));
+    assert_eq!(switchboard::nav::choose(&view, Some(key(1)), "attention"), Some(key(2)));
+    for command in ["next", "prev", "cycle", "attention"] {
+        for from in [None, Some(1), Some(2), Some(3), Some(4)] {
+            let got = switchboard::nav::choose(&view, from.map(key), command);
+            assert_ne!(got, Some(key(4)), "{command} {from:?}");
+        }
+    }
+}
+
+#[test]
+fn should_list_a_custom_row_with_a_tty_as_navigable_when_listing_live_json() {
+    let view = switchboard::live::LiveView {
+        targets: vec![custom_target(2, 3)],
+        ..Default::default()
+    };
+    let json = view.json();
+    let row = &json["targets"][0];
+    assert_eq!((row["agent"].as_str(), row["navigable"].as_bool()), (Some("aider"), Some(true)));
 }

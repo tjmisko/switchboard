@@ -11,7 +11,7 @@ const {
   laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
   normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
   leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals,
-  deflickerIntervals, deflickerLanes, FLICKER_MS,
+  deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
   presenceSplitMs, awayIdleMs, packLanes,
   aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
   projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs,
@@ -2726,3 +2726,33 @@ test("localDayBoundsMs should give 25 and 23 hours on New York DST days when the
     else process.env.TZ = saved;
   }
 });
+
+{
+  const at = (s) => new Date(Date.UTC(2026, 10, 5, 0, 0, s)).toISOString();
+  const iv = (status, a, b, underlying) => ({ status, start: at(a), end: at(b), ...(underlying ? { underlying } : {}) });
+
+  test("deflickerIntervals should keep underlying when it absorbs a blip elsewhere in the lane", () => {
+    const out = deflickerIntervals([iv("working", 0, 10), iv("idle", 10, 12), iv("working", 12, 20), iv("suspended", 20, 30, "working")]);
+    assert.equal(out.length, 2);
+    assert.equal(out[1].underlying, "working");
+  });
+
+  test("deflickerIntervals should not merge suspended neighbours with different underlying", () => {
+    const out = deflickerIntervals([iv("working", 0, 5), iv("suspended", 5, 10, "working"), iv("suspended", 10, 15, "idle")]);
+    assert.equal(out.length, 3);
+  });
+
+  test("deflickerIntervals should not add an underlying key when the input has none", () => {
+    const input = [iv("working", 0, 10), iv("idle", 10, 20), iv("suspended", 20, 30)];
+    assert.deepEqual(deflickerIntervals(input), input);
+  });
+
+  test("shownStatus should return underlying when a suspended interval has one", () => {
+    assert.equal(shownStatus({ status: "suspended", underlying: "idle" }), "idle");
+  });
+
+  test("shownStatus should return the status when suspended has no underlying or the interval is not suspended", () => {
+    assert.equal(shownStatus({ status: "suspended" }), "suspended");
+    assert.equal(shownStatus({ status: "working", underlying: "idle" }), "working");
+  });
+}

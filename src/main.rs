@@ -1,7 +1,7 @@
 use switchboard::{
-    backfill, collector, config, federation,
+    backfill, collector, config,
     events::{Event, EventKind, Focus},
-    feed, ingest,
+    federation, feed, ingest,
     live::LiveView,
     nav, process, scan,
     switchboard::Switchboard,
@@ -27,6 +27,11 @@ const HISTORY_DRAIN: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("{} {}", env!("CARGO_BIN_NAME"), switchboard::VERSION);
+        return ExitCode::SUCCESS;
+    }
+    config::adopt_legacy();
     // The hotkey and menu-bar run loops need the real main thread, so it starts before the runtime.
     let result = match args.as_slice() {
         [keys] if keys == "keys" => switchboard::keys::run(),
@@ -51,9 +56,15 @@ async fn serve(args: &[String]) -> io::Result<()> {
 }
 
 async fn daemon() -> io::Result<()> {
+    let (customs, skipped) = switchboard::harness::load_customs()?;
+    for (line, reason) in skipped {
+        eprintln!("switchboard: providers line {line} skipped: {reason}");
+    }
+    let customs: &'static [switchboard::harness::Custom] = Box::leak(customs.into_boxed_slice());
     let _runtime_lock = claim(&config::runtime_dir())?;
     let _state_lock = claim(&config::state_dir())?;
     let hooks = bind_datagram(&config::hooks_socket())?;
+    let providers = bind_datagram(&config::providers_socket())?;
     let commands = bind_listener(&config::commands_socket())?;
     let flushed = switchboard::history::Flushed::default();
     let (history, journal, writer) =
@@ -74,7 +85,7 @@ async fn daemon() -> io::Result<()> {
     let rescan = Arc::new(Notify::new());
 
     let (link, remotes) = switchboard::remote::start(federation::load_hosts()?);
-    let mut sources = spawn_sources(hooks, &board, &events, &live, &rescan);
+    let mut sources = spawn_sources(hooks, providers, &board, &events, &live, &rescan, customs);
     sources.extend(remotes);
     let mut worker = tokio::spawn(ingest::run(
         board,
@@ -84,6 +95,7 @@ async fn daemon() -> io::Result<()> {
         rescan,
         history,
         flushed,
+        customs,
     ));
     spawn_readers(commands, &live, queries, &events, link).await?;
 
@@ -155,23 +167,27 @@ fn remove_stale(path: &Path) -> io::Result<()> {
 
 fn spawn_sources(
     hooks: UnixDatagram,
+    providers: UnixDatagram,
     board: &Switchboard,
     events: &mpsc::Sender<Event>,
     live: &watch::Receiver<Arc<LiveView>>,
     rescan: &Arc<Notify>,
+    customs: &'static [switchboard::harness::Custom],
 ) -> Vec<AbortHandle> {
     let restored = board
         .agents()
-        .filter(|a| a.ended_at.is_none())
-        .map(|a| a.process.process_key())
+        .filter(|a| a.ended_at.is_none() && !a.process.process_key().provided())
+        .map(|a| (a.process.process_key(), a.spans.is_suspended()))
         .collect();
     let (backfills, requests) = mpsc::unbounded_channel();
     vec![
         tokio::spawn(collector::run(hooks, events.clone())).abort_handle(),
+        tokio::spawn(switchboard::provider::listen(providers, events.clone(), customs)).abort_handle(),
         tokio::spawn(process::poll_processes(
             events.clone(),
             restored,
             live.clone(),
+            customs,
         ))
         .abort_handle(),
         tokio::spawn(wm::poll_window_manager(events.clone())).abort_handle(),
@@ -184,6 +200,7 @@ fn spawn_sources(
         .abort_handle(),
         tokio::spawn(backfill::supervise(requests, backfill::marker_dir())).abort_handle(),
         tokio::spawn(switchboard::codex::run(live.clone(), events.clone())).abort_handle(),
+        tokio::spawn(switchboard::codex::recovery::run(live.clone(), events.clone())).abort_handle(),
         tokio::spawn(clock(events.clone())).abort_handle(),
         tokio::spawn(switchboard::announce::run(live.clone())).abort_handle(),
     ]
@@ -271,7 +288,11 @@ async fn record_focus(mut edges: watch::Receiver<Focus>, events: mpsc::WeakSende
         let Some(events) = events.upgrade() else {
             return;
         };
-        if events.send(Event::now(EventKind::Focus(target))).await.is_err() {
+        if events
+            .send(Event::now(EventKind::Focus(target)))
+            .await
+            .is_err()
+        {
             return;
         }
         drop(events);

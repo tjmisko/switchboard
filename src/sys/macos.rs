@@ -71,6 +71,7 @@ const OFFSET_STARTTIME_USEC: usize = 8;
 const OFFSET_STATUS: usize = 36;
 const OFFSET_PID: usize = 40;
 const OFFSET_COMM: usize = 243;
+const OFFSET_UID: usize = 420;
 const OFFSET_PPID: usize = 560;
 const OFFSET_TDEV: usize = 572;
 const COMM_LEN: usize = 17;
@@ -153,6 +154,13 @@ pub fn stat(pid: i32) -> io::Result<Option<Stat>> {
         .iter()
         .find_map(|record| parse_record(record))
         .filter(|stat| stat.pid == pid))
+}
+
+/// Effective uid of a live process (`kp_eproc.e_ucred.cr_uid`).
+pub fn uid(pid: i32) -> Option<u32> {
+    let records = kinfo_procs(libc::KERN_PROC_PID, pid).ok()?;
+    let record = records.as_chunks::<KINFO_PROC_SIZE>().0.iter().find(|r| field::<i32>(r.as_slice(), OFFSET_PID) == pid)?;
+    Some(field::<u32>(record.as_slice(), OFFSET_UID))
 }
 
 /// Every process of the current user, in one call.

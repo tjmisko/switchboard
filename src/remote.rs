@@ -104,7 +104,8 @@ pub fn ssh_command(host: &str) -> Command {
             "--",
         ])
         .arg(host)
-        .args(["switchboard", "stream"]);
+        .arg(format!("~/.local/bin/{}", crate::config::NAME))
+        .arg("stream");
     command
 }
 

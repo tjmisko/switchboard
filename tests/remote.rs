@@ -108,7 +108,57 @@ fn should_build_a_batch_mode_ssh_command_when_subscribing_to_a_host() {
     let args: Vec<String> = std.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
     assert!(args.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
     assert!(args.contains(&"-T".to_owned()));
-    assert_eq!(&args[args.len() - 4..], ["--", "alpha", "switchboard", "stream"]);
+    assert_eq!(&args[args.len() - 4..], ["--", "alpha", format!("~/.local/bin/{}", switchboard::config::NAME).as_str(), "stream"]);
+}
+
+fn remote_args(host: &str) -> Vec<String> {
+    let command = remote::ssh_command(host);
+    let args: Vec<String> = command.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    let at = args.iter().position(|a| a == host).unwrap();
+    args[at + 1..].to_vec()
+}
+
+fn run_remote_through_sh(case: &str, home_leaf: &str) -> std::process::Output {
+    let root = std::env::temp_dir().join(format!("switchboard-remote-sh-{}-{case}", std::process::id()));
+    let home = root.join(home_leaf);
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let path = bin.join("switchboard");
+    std::fs::write(&path, "#!/bin/sh\necho \"ran $*\"\n").unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let output = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(remote_args("alpha").join(" "))
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", "/nonexistent")
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    output
+}
+
+#[test]
+fn should_run_the_installed_binary_through_the_remote_shell_when_path_lacks_it() {
+    let output = run_remote_through_sh("plain", "home");
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "ran stream\n");
+}
+
+#[test]
+fn should_expand_the_home_directory_when_it_contains_a_space() {
+    let output = run_remote_through_sh("space", "with space");
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "ran stream\n");
+}
+
+#[test]
+fn should_keep_the_host_after_the_option_terminator_when_the_host_looks_like_an_option() {
+    let command = remote::ssh_command("-oProxyCommand=x");
+    let args: Vec<String> = command.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    let dashes = args.iter().position(|a| a == "--").unwrap();
+    assert_eq!(args[dashes + 1], "-oProxyCommand=x");
+    assert_eq!(&args[args.len() - 2..], [format!("~/.local/bin/{}", switchboard::config::NAME).as_str(), "stream"]);
 }
 
 fn hub() -> (mpsc::Sender<Msg>, watch::Receiver<Arc<switchboard::federation::RemoteView>>) {
@@ -181,7 +231,13 @@ async fn should_carry_snapshots_end_to_end_when_a_child_runs_switchboard_stream(
         "targets": [{"pid": 42, "starttime": 100, "boot": BOOT, "title": "t", "project": "p", "status": 2, "observed_at": 1}]});
     std::fs::write(dir.join("live.json"), view.to_string()).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_switchboard"));
-    command.arg("stream").env("SWITCHBOARD_RUNTIME_DIR", &dir);
+    command
+        .arg("stream")
+        .env("SWITCHBOARD_RUNTIME_DIR", &dir)
+        .env("HOME", &dir)
+        .env("XDG_CONFIG_HOME", &dir)
+        .env_remove("SWITCHBOARD_PROJECTS")
+        .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS");
     let (tx, mut rx) = mpsc::channel(4);
     let task = tokio::spawn(async move { remote::session("alpha", command, &tx).await });
     let message = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
@@ -203,6 +259,10 @@ fn should_exit_with_an_error_when_the_daemon_is_not_running() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .arg("stream")
         .env("SWITCHBOARD_RUNTIME_DIR", &dir)
+        .env("HOME", &dir)
+        .env("XDG_CONFIG_HOME", &dir)
+        .env_remove("SWITCHBOARD_PROJECTS")
+        .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
         .output()
         .unwrap();
     assert!(!output.status.success());

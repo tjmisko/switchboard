@@ -156,7 +156,7 @@ pub fn envelope(history: History, window: &Window) -> Value {
 }
 
 pub fn envelope_with(history: History, window: &Window, finished: &[Closed]) -> Value {
-    build(history, window, finished, &[])
+    build(history, window, finished, &[], &[], &[])
 }
 
 pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Value {
@@ -192,7 +192,7 @@ pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Va
         activity: edges,
         focus: focus_edges,
     };
-    build(history, window, &stored.children, &stored.attention)
+    build(history, window, &stored.children, &stored.attention, &stored.workflows, &stored.workers)
 }
 
 fn pid_id(agent: &Agent) -> String {
@@ -235,7 +235,7 @@ fn ghost(row: &crate::stored::AgentRow, episodes: &Episodes) -> Agent {
         pid: row.key.pid,
         ppid: 0,
         tty: 0,
-        harness: row.harness.parse().unwrap_or(crate::Harness::Claude),
+        harness: crate::Harness::from_name(&row.harness).unwrap_or(crate::Harness::Claude),
         cwd: None,
         state: crate::sys::ProcState::Sleeping,
         starttime: row.key.starttime,
@@ -377,7 +377,32 @@ fn build(
     window: &Window,
     finished: &[Closed],
     finished_attention: &[ClosedAttention],
+    saved_workflows: &[crate::workflows::Run],
+    saved_workers: &[crate::workflows::Worker],
 ) -> Value {
+    let mut workflows: std::collections::BTreeMap<(String, String), crate::workflows::Run> = saved_workflows.iter()
+        .map(|run| ((run.session.clone(), run.id.clone()), run.clone())).collect();
+    for record in finished.iter().filter(|c| c.id.starts_with("wf_")) {
+        workflows.entry((record.session.clone(), record.id.clone())).or_insert_with(|| crate::workflows::Run {
+            updated_at: 0,
+            session: record.session.clone(), id: record.id.clone(), label: record.label.clone(), start: record.start,
+            last_activity: record.end, end: Some(record.end), status: "unknown".into() });
+    }
+    let mut workers: std::collections::HashMap<(String, String), crate::workflows::Worker> = saved_workers.iter()
+        .map(|worker| ((worker.session.clone(), worker.id.clone()), worker.clone())).collect();
+    for agent in &history.agents {
+        let session = agent.session.clone().unwrap_or_else(|| pid_id(agent));
+        for (_, spans) in episodes_of(agent, &session) {
+            for run in spans.workflows.values() {
+                let key = (run.session.clone(), run.id.clone());
+                if let Some(old) = workflows.get_mut(&key) { old.merge(run.clone()); }
+                else { workflows.insert(key, run.clone()); }
+            }
+            for worker in spans.workers.values() {
+                workers.insert((worker.session.clone(), worker.id.clone()), worker.clone());
+            }
+        }
+    }
     let mut lanes = Vec::new();
     let mut local_edges: std::collections::HashMap<ProcessKey, Vec<usize>> = std::collections::HashMap::new();
     for (i, (_, target)) in history.focus.iter().enumerate() {
@@ -447,6 +472,11 @@ fn build(
             };
             let start = runs[0].start.max(window.start);
             let end = runs.last().unwrap().end.map(|end| end.min(window.end));
+            let before = (runs[0].status == 5)
+                .then(|| spans.settled.iter().chain(&spans.hot).rfind(|run| run.end == Some(runs[0].start)))
+                .flatten()
+                .map(|run| run.status)
+                .filter(|status| *status != 0 && *status != 5);
             let mut segments = Vec::new();
             for run in runs {
                 let a = run.start.max(window.start);
@@ -465,9 +495,11 @@ fn build(
                 json!({"model": model, "tokens": {"input": tokens[0], "output": tokens[1], "cache_read": tokens[2], "cache_create": tokens[3]}, "cost_usd": cost.map(|n| n as f64 / 1_000_000.)})).collect();
             sessions.insert(id.into(), json!({"name": agent.title, "usage": reports}));
             let mut children = Vec::new();
+            let workflow_worker = |child_id: &str| workers.contains_key(&(id.into(), child_id.into()));
             let mut ids: Vec<_> = spans.children.keys().collect();
             ids.sort();
             for id in ids {
+                if id.starts_with("wf_") { continue; }
                 let child = &spans.children[id];
                 let activity: Vec<_> = spans
                     .activity
@@ -507,7 +539,7 @@ fn build(
                 }
                 let overlong = spans.activity.iter().any(|s| {
                     s.writer == *id && s.end.is_some_and(|end| crate::children::overlong(id, s.start, end))
-                });
+                }) && !workflow_worker(id);
                 let mut entry = json!({"id": id, "type": child.label, "activity": activity, "attention": attention, "suspect": child.placeholder || overlong});
                 if overlong {
                     entry["suspect_reason"] = json!(OVERLONG_SUSPECT_REASON);
@@ -518,12 +550,14 @@ fn build(
             for record in finished
                 .iter()
                 .filter(|record| record.session == id && owns(record.start))
+                .filter(|record| !record.id.starts_with("wf_"))
             {
-                let in_memory = spans.activity.iter().any(|s| {
-                    s.writer == record.id
-                        && s.start < record.end
-                        && s.end.is_none_or(|end| end > record.start)
-                });
+                let in_memory = spans.children.contains_key(&record.id)
+                    && spans.activity.iter().any(|s| {
+                        s.writer == record.id
+                            && s.start < record.end
+                            && s.end.is_none_or(|end| end > record.start)
+                    });
                 if in_memory {
                     continue;
                 }
@@ -533,7 +567,8 @@ fn build(
                 ]);
                 let existing = children.iter_mut().find(|child| child["id"] == record.id.as_str());
                 let Some(existing) = existing else {
-                    let overlong = crate::children::overlong(&record.id, record.start, record.end);
+                    let overlong = crate::children::overlong(&record.id, record.start, record.end)
+                        && !workers.contains_key(&(record.session.clone(), record.id.clone()));
                     let mut child = json!({"id": record.id, "type": record.label, "activity": [bar], "attention": [], "suspect": record.suspect || overlong});
                     if record.suspect {
                         child["suspect_reason"] = json!(STORED_SUSPECT_REASON);
@@ -549,7 +584,8 @@ fn build(
                     continue;
                 }
                 activity.push(bar);
-                let overlong = crate::children::overlong(&record.id, record.start, record.end);
+                let overlong = crate::children::overlong(&record.id, record.start, record.end)
+                    && !workers.contains_key(&(record.session.clone(), record.id.clone()));
                 if overlong && existing["suspect"] == false {
                     existing["suspect"] = json!(true);
                     existing["suspect_reason"] = json!(OVERLONG_SUSPECT_REASON);
@@ -562,11 +598,12 @@ fn build(
                 .iter()
                 .filter(|record| record.session == id && owns(record.start))
             {
-                let in_memory = spans.attention.iter().any(|s| {
-                    s.writer == record.id
-                        && s.start < record.end
-                        && s.end.is_none_or(|end| end > record.start)
-                });
+                let in_memory = spans.children.contains_key(&record.id)
+                    && spans.attention.iter().any(|s| {
+                        s.writer == record.id
+                            && s.start < record.end
+                            && s.end.is_none_or(|end| end > record.start)
+                    });
                 if in_memory {
                     continue;
                 }
@@ -589,15 +626,32 @@ fn build(
                 existing["attention"].as_array_mut().unwrap().push(bar);
             }
             children.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+            for child in &mut children {
+                if let Some(worker) = child["id"].as_str().and_then(|child_id| workers.get(&(id.into(), child_id.into()))) {
+                    child["workflow_id"] = json!(worker.workflow);
+                    child["description"] = json!(worker.description);
+                    child["phase"] = json!(worker.phase);
+                }
+            }
+            let lane_workflows: Vec<_> = workflows.values().filter(|run| run.session == id
+                && run.start < window.end && run.end.is_none_or(|end| end > window.start)
+                && run.start < end.unwrap_or(window.end) && run.end.is_none_or(|stop| stop > start))
+                .map(|run| json!({"id": run.id, "name": run.label, "status": run.status,
+                    "start": run.start.max(window.start) - window.start,
+                    "end": run.end.map(|end| end.min(window.end) - window.start)})).collect();
             let own = local_edges.get(&agent.process.process_key()).map_or(&[][..], Vec::as_slice);
             let focus: Vec<_> = focus_spans_at(&history.focus, own.iter().copied(), window, history.generated_at, Some((start, end)))
                 .into_iter()
                 .map(|(offset, length, _)| json!([offset, length]))
                 .collect();
-            lanes.push(json!({"id": id, "pid": agent.process.pid, "starttime": agent.process.starttime,
-                "agent": agent.process.harness.process_name(), "source": "local", "project": agent.project,
+            let mut lane = json!({"id": id, "pid": agent.process.pid, "starttime": agent.process.starttime,
+                "agent": agent.process.harness.name(), "source": "local", "project": agent.project,
                 "start": start - window.start, "end": end.map(|end| end - window.start),
-                "segments": segments, "children": children, "focus": focus, "suspect": false }));
+                "segments": segments, "children": children, "workflows": lane_workflows, "focus": focus, "suspect": false });
+            if let Some(status) = before {
+                lane["before"] = json!(status);
+            }
+            lanes.push(lane);
         }
     }
     attention.sort_unstable();

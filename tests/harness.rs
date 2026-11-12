@@ -26,12 +26,13 @@ fn should_match_nothing_when_argv0_is_a_shell_or_missing() {
 
 #[test]
 fn should_identify_the_harness_by_comm_without_reading_argv_when_comm_matches() {
-    let (harness, argv) = process::identify(i32::MAX, "claude").unwrap();
+    let (harness, custom, argv) = process::identify(i32::MAX, "claude", &[]).unwrap();
     assert_eq!(harness, Harness::Claude);
+    assert!(custom.is_none());
     assert!(argv.is_none());
 }
 
 #[test]
 fn should_identify_nothing_when_comm_is_a_shell_and_the_pid_is_gone() {
-    assert!(process::identify(i32::MAX, "zsh").is_none());
+    assert!(process::identify(i32::MAX, "zsh", &[]).is_none());
 }

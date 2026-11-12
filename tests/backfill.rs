@@ -100,6 +100,7 @@ fn children(events: &[Event]) -> Vec<ChildObservation> {
         .iter()
         .filter_map(|e| match &e.kind {
             EventKind::ChildObserved(c) => Some(c.clone()),
+            EventKind::WorkerObserved { child, .. } => Some(child.clone()),
             _ => None,
         })
         .collect();

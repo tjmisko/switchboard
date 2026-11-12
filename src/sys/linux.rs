@@ -9,6 +9,11 @@ use tokio::io::unix::AsyncFd;
 
 pub type ExitWatch = AsyncFd<OwnedFd>;
 
+/// Effective uid of a live process: the owner of its `/proc` entry.
+pub fn uid(pid: i32) -> Option<u32> {
+    procfs::process::Process::new(pid).ok()?.uid().ok()
+}
+
 pub fn stat(pid: i32) -> io::Result<Option<Stat>> {
     let stat = match procfs::process::Process::new(pid).and_then(|p| p.stat()) {
         Ok(stat) => stat,

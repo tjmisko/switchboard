@@ -84,6 +84,40 @@ test("confirmed children report no suspect reason", () => {
   assert.equal(data.lanes[0].subagents[0].suspect_reason, "");
 });
 
+test("workflows group workers without adding work and parents retain their own work", () => {
+  const raw = fixture(), lane = raw.lanes[0];
+  lane.end = 10000;
+  lane.segments = [[2000, 4], [2000, 1], [6000, 4]];
+  lane.workflows = [{ id: "wf_x", name: "build-and-review", status: "running", start: 0, end: null }];
+  lane.children = [
+    { id: "wf_x", type: "workflow", activity: [[0, 10000]], attention: [] },
+    { id: "impl", type: "workflow-subagent", description: "impl:task", phase: "Implement", workflow_id: "wf_x", activity: [[1000, 4000]], attention: [] },
+    { id: "review", type: "workflow-subagent", description: "verify:task", phase: "Verify", workflow_id: "wf_x", activity: [[3000, 3000]], attention: [] },
+  ];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 10000);
+  assert.equal(data.lanes[0].subagents.length, 2);
+  assert.equal(data.lanes[0].subagents[0].workflow_name, "build-and-review");
+  assert.equal(data.lanes[0].subagents[1].workflow_phase, "Verify");
+  assert.equal(data.summary.by_status.working, 2000 * 1e6);
+  assert.equal(data.summary.attention_fanout, 9000 * 1e6);
+  const profile = require("./model.js").concurrencyProfile(workIntervalsMs(data.lanes));
+  assert.equal(profile.integralMs, 9000);
+  assert.equal(profile.maxN, 3);
+});
+
+test("a running workflow alone leaves the parent delegating without inventing work", () => {
+  const raw = fixture(), lane = raw.lanes[0];
+  lane.end = 10000;
+  lane.segments = [[10000, 4]];
+  lane.children = [];
+  lane.workflows = [{ id: "wf_x", name: "build-and-review", status: "running", start: 0, end: null }];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 10000);
+  assert.equal(data.lanes[0].intervals[0].status, "dormant");
+  assert.equal(data.lanes[0].workflows.length, 1);
+  assert.equal(data.summary.attention_fanout, 0);
+  assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).maxN, 0);
+});
+
 function delegation(focus, activity, work = [[0, 1000, 1]], remote) {
   const raw = fixture();
   raw.lanes[0].segments = work.map(([, length, code]) => [length, code]);
@@ -170,4 +204,49 @@ test("should intersect and subtract spans when inputs overlap, touch, nest, are 
   assert.deepEqual(subtract([[2, 3]], [[0, 10]]), []);
   assert.deepEqual(subtract([[0, 1]], []), [[0, 1]]);
   assert.deepEqual(subtract([[8, 12], [0, 4]], [[3, 9]]), [[0, 3], [9, 12]]);
+});
+
+function suspendedFixture(segments, before) {
+  const raw = fixture();
+  raw.lanes[0].segments = segments;
+  raw.lanes[0].children = [];
+  if (before !== undefined) raw.lanes[0].before = before;
+  return raw;
+}
+const adaptedIntervals = (raw) => adaptSwitchboardTimeline(raw, raw.t0 + 10000).lanes[0].intervals;
+
+test("should set underlying to the previous status when a suspended segment follows working", () => {
+  const intervals = adaptedIntervals(suspendedFixture([[1000, 1], [1000, 5], [null, 2]]));
+  assert.equal(intervals[1].underlying, "working");
+  assert.equal("underlying" in intervals[0], false);
+  assert.equal("underlying" in intervals[2], false);
+});
+
+test("should take underlying from before when the lane opens suspended", () => {
+  const intervals = adaptedIntervals(suspendedFixture([[1000, 5], [null, 1]], 3));
+  assert.equal(intervals[0].underlying, "permission");
+});
+
+test("should leave underlying unset when a suspended segment follows unknown or opens the lane", () => {
+  assert.equal("underlying" in adaptedIntervals(suspendedFixture([[1000, 0], [1000, 5]]))[1], false);
+  assert.equal("underlying" in adaptedIntervals(suspendedFixture([[1000, 5]]))[0], false);
+});
+
+test("should ignore before when it is not a known non-suspended status", () => {
+  for (const before of ["x", 99, 5, null, -1, "length", 1.5]) {
+    const intervals = adaptedIntervals(suspendedFixture([[1000, 5], [null, 1]], before));
+    assert.equal("underlying" in intervals[0], false, String(before));
+  }
+});
+
+test("should not count a suspended-over-working stretch as work", () => {
+  const data = adaptSwitchboardTimeline(suspendedFixture([[1000, 1], [1000, 5]]), suspendedFixture([]).t0 + 2000);
+  assert.equal(data.summary.by_status.working, 1000 * 1e6);
+  assert.equal(data.summary.by_status.suspended, 1000 * 1e6);
+  assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 1000);
+});
+
+test("should give the open suspended tail an underlying status when the lane is live", () => {
+  const intervals = adaptedIntervals(suspendedFixture([[1000, 2], [null, 5]]));
+  assert.equal(intervals[1].underlying, "idle");
 });

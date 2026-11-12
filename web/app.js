@@ -60,6 +60,7 @@ const STATUS_COLORS = {
   "": "#3a414c",
 };
 const DELEGATING_OPACITY = 0.4;  // faded green for legacy delegating intervals
+const SUSPENDED_OPACITY = 0.4;
 const DORMANT_OPACITY = 0.3;     // darkish low-alpha green for parent-dormant intervals
 // A session idle while YOU were away (a lane parked overnight) is signal-free:
 // nothing is waiting on anyone. It draws darkened rather than full idle orange,
@@ -79,7 +80,7 @@ const STATUS_MEANING = {
   dormant: "A parent agent was waiting on a subagent.",
   idle: "A session was alive but doing nothing.",
   permission: "Blocked waiting for your approval.",
-  suspended: "A session was paused/backgrounded.",
+  suspended: "A session was paused; drawn dimmed in the status it paused in.",
   "": "Status not reported.",
   delegating: "Legacy: parent delegating to a subagent.",
 };
@@ -1738,7 +1739,9 @@ function renderStatusKey(summary, awayIdleNs) {
   const away = Math.min(Math.max(0, awayIdleNs || 0), byStatus.idle || 0);
   el.statusKey.innerHTML = keys.map((k) => {
     const op = k === "delegating" ? DELEGATING_OPACITY : k === "dormant" ? DORMANT_OPACITY : 1;
-    const swatchStyle = `background:${statusColor(k)}` + (op !== 1 ? `;opacity:${op}` : "");
+    const swatchStyle = k === "suspended"
+      ? `background:transparent;box-shadow:inset 0 0 0 1.5px ${statusColor(k)}`
+      : `background:${statusColor(k)}` + (op !== 1 ? `;opacity:${op}` : "");
     const splitIdle = k === "idle" && away > 0;
     const shown = splitIdle ? (byStatus[k] || 0) - away : byStatus[k] || 0;
     const tip = formulaTipHTML({
@@ -2594,9 +2597,13 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal)
     const bw = Math.max(1, x(end) - bx);
     const attrs = {
       class: "bar", x: bx, y: barY, width: bw, height: GEO.BAR_H, rx: 2,
-      fill: statusColor(iv.status),
+      fill: statusColor(shownStatus(iv)),
     };
-    if (iv.status === "delegating") attrs["fill-opacity"] = DELEGATING_OPACITY;
+    if (iv.status === "suspended" && iv.underlying) {
+      attrs["fill-opacity"] = iv.underlying === "dormant" ? DORMANT_OPACITY : SUSPENDED_OPACITY;
+      attrs.stroke = STATUS_COLORS.suspended;
+      attrs["stroke-width"] = 1;
+    } else if (iv.status === "delegating") attrs["fill-opacity"] = DELEGATING_OPACITY;
     else if (iv.status === "dormant") attrs["fill-opacity"] = DORMANT_OPACITY;
     const rect = svgEl("rect", attrs);
     attachTip(rect, () => intervalTipHTML(lane, iv));
@@ -3524,7 +3531,9 @@ function intervalTipHTML(lane, iv, piece) {
   const note = iv.status === "delegating" ? " (drawn faded)"
     : iv.status === "dormant" ? " (waiting on subagent)"
     : away ? " (you were away)" : "";
-  return tipHead(`${statusLabel(iv.status)}${note}`, statusColor(iv.status),
+  const suspendedOver = iv.status === "suspended" && iv.underlying;
+  const heading = suspendedOver ? `${statusLabel(iv.underlying)} · suspended` : `${statusLabel(iv.status)}${note}`;
+  return tipHead(heading, statusColor(shownStatus(iv)),
       `${fmtClock(new Date(startMs).toISOString())} – ${fmtClock(new Date(endMs).toISOString())}`, durMs,
       intervalTaskHTML(lane, startMs, endMs))
     + (sub > 0 ? `<div class="t-sub">${sub} subagent${sub === 1 ? "" : "s"} at start</div>` : "")
@@ -3537,6 +3546,7 @@ function subagentTipHTML(sa) {
   const durMs = sa.e - sa.s;
   return `<div class="t-status" style="color:${SUBAGENT_COLOR}">${escapeHTML(sa.agent_type || "subagent")}</div>`
     + (sa.description ? `<div class="t-desc">${escapeHTML(sa.description)}</div>` : "")
+    + (sa.workflow_name ? `<div class="t-row">${escapeHTML(sa.workflow_name)}${sa.workflow_phase ? " · " + escapeHTML(sa.workflow_phase) : ""}</div>` : "")
     + `<div class="t-row">${fmtClock(sa.start)} – ${fmtClock(sa.end)} · ${humanDurationMs(durMs)}</div>`
     + canonicalAgentStateHTML(sa)
     + subagentWaitSummaryHTML(sa)
@@ -3594,6 +3604,7 @@ function subagentPopoutHTML(sa) {
   const durMs = sa.e - sa.s;
   return `<div class="po-head" style="color:${SUBAGENT_COLOR}">${escapeHTML(sa.agent_type || "subagent")}</div>`
     + (sa.description ? `<div class="po-desc">${escapeHTML(sa.description)}</div>` : "")
+    + (sa.workflow_name ? `<div class="po-row">${escapeHTML(sa.workflow_name)}${sa.workflow_phase ? " · " + escapeHTML(sa.workflow_phase) : ""}</div>` : "")
     + `<div class="po-row">Duration <b>${humanDurationMs(durMs)}</b></div>`
     + `<div class="po-row">${fmtClock(sa.start)} – ${fmtClock(sa.end)}</div>`
     + canonicalAgentStateHTML(sa, "po-row", "po-row dim")

@@ -12,7 +12,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 LINUX = Path.home() / "dotfiles/wayland/.config"
-BIN = ROOT / "target/release/switchboard"
+BIN = Path.home() / ".local/bin/switchboard"
 OLD_SERVICES = ["switchboard-waybar.service", "switchboard-waybar-publisher.service"]
 NEW_SERVICES = ["switchboard.service", "switchboard-waybar.service"]
 
@@ -166,7 +166,7 @@ def prepare(output):
             text = text.replace('"$HOME/.local/bin/switchboard-ctl" bottombar ' + command, shlex.quote(str(BIN)) + " waybar refresh")
         stage(helper, text)
     units = LINUX / "systemd/user"
-    stage(units / "switchboard.service", f"[Unit]\nDescription=switchboard agent store and dashboard\nPartOf=graphical-session.target\n\n[Service]\nExecStart={BIN}\nEnvironment=XDG_RUNTIME_DIR=%t\nRestart=on-failure\nRestartSec=2\nUMask=0077\n\n[Install]\nWantedBy=graphical-session.target\n")
+    stage(units / "switchboard.service", f"[Unit]\nDescription=switchboard agent store and dashboard\n\n[Service]\nExecStart={BIN}\nEnvironment=XDG_RUNTIME_DIR=%t\nRestart=on-failure\nRestartSec=2\nUMask=0077\n\n[Install]\nWantedBy=default.target\n")
     stage(units / "switchboard-waybar.service", f"[Unit]\nDescription=switchboard live Waybar publisher\nPartOf=graphical-session.target\nWants=switchboard.service\nAfter=switchboard.service\n\n[Service]\nExecStart={BIN} waybar serve\nEnvironment=XDG_RUNTIME_DIR=%t\nRestart=on-failure\nRestartSec=2\nUMask=0077\n\n[Install]\nWantedBy=graphical-session.target\n")
     plan = {"files": files, "links": []}
     user_units = Path.home() / ".config/systemd/user"
@@ -241,7 +241,7 @@ def rollback(directory):
 def apply(directory):
     plan = json.loads((directory / "plan.json").read_text())
     if not BIN.is_file():
-        raise ValueError("Build release binaries first")
+        raise ValueError("Run scripts/install first")
     for item in plan["files"]:
         destination = Path(item["destination"])
         current = digest(destination.read_bytes()) if destination.exists() else None

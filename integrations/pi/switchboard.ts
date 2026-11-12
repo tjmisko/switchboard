@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 
 const hook =
-  process.env.SWITCHBOARD_HOOK || path.join(os.homedir(), "Projects/switchboard/target/release/switchboard-hook");
+  process.env.SWITCHBOARD_HOOK || path.join(os.homedir(), ".local/bin/switchboard-hook");
 
 function send(event: string, ctx: any, extra: Record<string, unknown> = {}): void {
   try {
