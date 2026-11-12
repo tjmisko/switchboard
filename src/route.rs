@@ -71,6 +71,7 @@ impl Marker {
         text.parse().ok().map(Some)
     }
 
+    /// The trailing `[sbw:GUI:WINDOW]` of a window title, if it has one.
     pub fn trailing(title: &str) -> Option<Marker> {
         let title = title.trim_end();
         let marker = Marker::parse(&title[title.rfind("[sbw:")?..])?;

@@ -210,7 +210,10 @@ pub fn scripted_app_window(pid: i32, frontmost: Option<i32>) -> Window {
     }
 }
 
-// One window per marked Accessibility window of each marked app, plus an app-level fallback window.
+/// The windows of every WezTerm GUI that has a socket in `dir` and a live process: one
+/// per marked window `ax` lists for it, plus an app-level window `[sbw:GUI:*]` as the
+/// fallback for panes whose window Accessibility does not list (another Space, no
+/// grant, no marker); `nav::resolve` prefers an exact window to it.
 pub fn terminal_windows(
     apps: &[TerminalApp],
     frontmost: Option<i32>,
