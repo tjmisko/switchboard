@@ -1,3 +1,4 @@
+use crate::nav::focus::FocusStrategy;
 use super::{Window, app_address, ax_address, focus_with, focused_address, raise_or_press};
 use crate::{route::Marker, terminal::{AppWindows, TerminalApp}};
 use crate::sys::macos::{self as sys, AxWindow};
@@ -17,18 +18,8 @@ impl Wm {
         Some(Wm::MacOS)
     }
 
-    pub fn reports_focus(self) -> bool {
-        true
-    }
-
-    /// Some windows stand for whole applications, which changes how navigation works:
-    /// panes join a window by GUI pid as well as by title tag, each pane is activated
-    /// before its app so the app comes up showing it, a focus is confirmed by
-    /// `nav::verify` (front-most app and every pane active) rather than by address,
-    /// and an app-level route of a multi-window GUI also asks the terminal's integration
-    /// to raise the window (`SWITCHBOARD_FOCUS`).
-    pub fn app_granular(self) -> bool {
-        true
+    pub fn focus_strategy(self) -> FocusStrategy {
+        FocusStrategy::AppLevel
     }
 
     /// Sample the front-most app quickly for a moment: a focus change is about to land.
@@ -102,7 +93,9 @@ impl Wm {
 pub async fn watch_layout(
     changed: std::sync::Arc<tokio::sync::Notify>,
     active: tokio::sync::watch::Sender<Option<String>>,
+    desktop: tokio::sync::watch::Sender<Option<Wm>>,
 ) {
+    desktop.send_replace(Wm::detect());
     watch_frontmost(changed, active).await
 }
 

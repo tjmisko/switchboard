@@ -358,6 +358,21 @@ fn should_answer_unknown_command_when_a_raw_client_sends_bar() {
 }
 
 #[test]
+fn should_answer_no_desktop_session_when_a_focus_arrives_before_a_desktop_is_found() {
+    let mut session = Session::new("nodesktop");
+    let first = session.agent();
+    // Safe: LOCK serializes every test in this binary.
+    unsafe { std::env::remove_var("HYPRLAND_INSTANCE_SIGNATURE") };
+    let rt = runtime();
+    let daemon = daemon(&rt, &session, &[&first]);
+    rt.block_on(async {
+        let reply = nav::client(&daemon.socket, &focus_command(&first)).await.unwrap();
+        assert_eq!(reply, "error: no desktop session yet\n");
+    });
+    rt.shutdown_background();
+}
+
+#[test]
 fn should_confirm_focus_from_the_compositor_event_when_pane_activation_is_still_running() {
     let mut session = Session::new("event");
     let first = session.agent();

@@ -298,8 +298,8 @@ fn should_join_a_pane_to_the_app_window_when_two_ax_windows_share_a_marker() {
 }
 
 #[test]
-fn should_be_app_granular_when_the_wm_is_macos() {
-    assert!(Wm::MacOS.app_granular());
+fn should_focus_per_app_when_the_wm_is_macos() {
+    assert_eq!(Wm::MacOS.focus_strategy(), switchboard::nav::focus::FocusStrategy::AppLevel);
 }
 
 fn ax_unfocused(title: &str) -> AxWindow {

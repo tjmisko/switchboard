@@ -156,9 +156,9 @@ fn should_still_focus_when_the_raise_fails_after_the_app_activated() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn should_not_be_app_granular_when_the_wm_is_a_linux_desktop() {
+fn should_not_be_app_level_when_the_wm_is_a_linux_desktop() {
     use switchboard::wm::Wm;
-    assert!(!Wm::Hyprland.app_granular() && !Wm::I3.app_granular() && !Wm::X11.app_granular());
+    assert!(![Wm::Hyprland, Wm::I3, Wm::X11].iter().any(|wm| wm.focus_strategy().is_app_level()));
 }
 
 #[test]

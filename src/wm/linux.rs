@@ -1,4 +1,5 @@
 use super::{Tiled, Window, parse_hyprland_windows, parse_i3_windows};
+use crate::nav::focus::FocusStrategy;
 use serde_json::Value;
 use std::io;
 
@@ -49,6 +50,7 @@ async fn import_session_environment() {
 pub async fn watch_layout(
     changed: std::sync::Arc<tokio::sync::Notify>,
     active: tokio::sync::watch::Sender<Option<String>>,
+    desktop: tokio::sync::watch::Sender<Option<Wm>>,
 ) {
     let wm = loop {
         if let Some(wm) = Wm::detect() {
@@ -60,6 +62,7 @@ pub async fn watch_layout(
         }
         tokio::time::sleep(SESSION_POLL).await;
     };
+    desktop.send_replace(Some(wm));
     match wm {
         Wm::I3 => watch_i3(changed).await,
         Wm::X11 => crate::x11::watch_layout(changed, active).await,
@@ -183,12 +186,11 @@ impl Wm {
         None
     }
 
-    pub fn reports_focus(self) -> bool {
-        self == Wm::Hyprland
-    }
-
-    pub fn app_granular(self) -> bool {
-        false
+    pub fn focus_strategy(self) -> FocusStrategy {
+        match self {
+            Wm::Hyprland => FocusStrategy::ExactWindow,
+            Wm::I3 | Wm::X11 => FocusStrategy::ExactWindowUnreported,
+        }
     }
 
     pub fn expect_focus_change(self) {}

@@ -88,7 +88,8 @@ async fn detect_within(wait: Duration) -> Option<Wm> {
 async fn run_watcher_and_detect(wait: Duration) -> Option<Wm> {
     let changed = Arc::new(tokio::sync::Notify::new());
     let (active, _rx) = tokio::sync::watch::channel(None);
-    let task = tokio::spawn(switchboard::wm::watch_layout(changed, active));
+    let (desktop, _found) = tokio::sync::watch::channel(None);
+    let task = tokio::spawn(switchboard::wm::watch_layout(changed, active, desktop));
     let wm = detect_within(wait).await;
     task.abort();
     wm
@@ -132,4 +133,21 @@ fn should_follow_the_manager_environment_when_the_session_appears_after_the_daem
         None
     );
     assert_eq!(detect_after("x11", "echo DISPLAY=:42", long), Some(Wm::X11));
+}
+
+#[test]
+fn should_use_the_strategy_of_the_desktop_that_appears_after_the_daemon_starts() {
+    let _sandbox = Sandbox::new("strategy", "echo DISPLAY=:42");
+    let found = runtime().block_on(async {
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let (active, _rx) = tokio::sync::watch::channel(None);
+        let (desktop, mut found) = tokio::sync::watch::channel(None);
+        assert!(found.borrow().is_none());
+        let task = tokio::spawn(switchboard::wm::watch_layout(changed, active, desktop));
+        let wm = tokio::time::timeout(Duration::from_secs(3), found.wait_for(Option::is_some)).await;
+        task.abort();
+        (*wm.unwrap().unwrap()).unwrap()
+    });
+    assert_eq!(found, Wm::X11);
+    assert_eq!(found.focus_strategy(), switchboard::nav::focus::FocusStrategy::ExactWindowUnreported);
 }

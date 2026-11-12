@@ -227,9 +227,6 @@ async fn spawn_readers(
     let (focused, focus) = watch::channel(None);
     let (focus_edge, edges) = watch::channel(Focus::None);
     tokio::spawn(record_focus(edges, events.downgrade()));
-    if let Some(wm) = wm::Wm::detect() {
-        wm.request_accessibility();
-    }
     tokio::spawn(nav::serve(
         commands,
         live.clone(),

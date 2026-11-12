@@ -17,6 +17,7 @@ Update this file in the same change that adds or renames a type.
 | Window | `Window` | A top-level window as the desktop lists it. | Its address is unique within one listing. On macOS one window may stand for a whole app. |
 | Terminal | `Terminal` | A program that owns panes. | Listed in one table. |
 | Desktop | `Wm` | The program that owns windows and keyboard focus. | Does not change while the daemon runs. |
+| Focus strategy | `FocusStrategy` | How a desktop brings a session forward and how the result is known. | Chosen once, from the desktop; never changes while the daemon runs. |
 | Route | `Route` | How to reach one location: a chain of panes, outermost first, and the window showing the first. | The chain is never empty. The last pane is at the route's location. |
 | Status | `Status` | What an agent is doing: working, idle, waiting on permission, and so on. | Every agent has exactly one. The numbers on disk never change. |
 | Selected | nav state | The row that next and prev move from. | Set by commands, and by focus when no command is in flight. |
