@@ -26,10 +26,10 @@ fn should_match_nothing_when_argv0_is_a_shell_or_missing() {
 
 #[test]
 fn should_identify_the_harness_by_comm_without_reading_argv_when_comm_matches() {
-    let (harness, custom, argv) = process::identify(i32::MAX, "claude", &[]).unwrap();
-    assert_eq!(harness, Harness::Claude);
-    assert!(custom.is_none());
-    assert!(argv.is_none());
+    let found = process::identify(i32::MAX, "claude", &[]).unwrap();
+    assert_eq!(found.harness, Harness::Claude);
+    assert!(found.custom.is_none());
+    assert!(found.args.is_none());
 }
 
 #[test]

@@ -71,7 +71,7 @@ pub fn snapshot(key: ProcessKey, customs: &[Custom]) -> Option<Process> {
     if matches!(stat.state, ProcState::Dead | ProcState::Zombie) {
         return None;
     }
-    let (harness, _, _) = identify(key.pid, &stat.comm, customs)?;
+    let harness = identify(key.pid, &stat.comm, customs)?.harness;
     Some(Process {
         pid: key.pid,
         starttime: key.starttime,
@@ -136,18 +136,24 @@ pub fn definitely_dead(key: ProcessKey) -> bool {
     }
 }
 
-/// A harness, its custom definition when configured, and the command line if it was read.
-pub type Identified<'a> = (Harness, Option<&'a Custom>, Option<Vec<String>>);
+/// A harness and how it was told apart.
+pub struct Identified<'a> {
+    pub harness: Harness,
+    /// The custom definition that matched, when one did.
+    pub custom: Option<&'a Custom>,
+    /// The command line, when `argv[0]` had to be read to decide.
+    pub args: Option<Vec<String>>,
+}
 
 /// Harness for a process, by `comm` first (built-in or a configured custom), then by
 /// the basename of `argv[0]`, for built-ins whose comm is not their name. Returns the
 /// command line when it had to be read, so callers need not read it twice.
 pub fn identify<'a>(pid: i32, comm: &str, customs: &'a [Custom]) -> Option<Identified<'a>> {
     if let Some((harness, custom)) = Harness::from_comm(comm, customs) {
-        return Some((harness, custom, None));
+        return Some(Identified { harness, custom, args: None });
     }
     let args = sys::cmdline(pid)?;
-    Some((Harness::from_argv0(&args)?, None, Some(args)))
+    Some(Identified { harness: Harness::from_argv0(&args)?, custom: None, args: Some(args) })
 }
 
 pub const DAEMON: [&str; 3] = ["app-server", "--daemon", "--daemonize"];
@@ -195,7 +201,7 @@ pub fn scan_harnesses(customs: &[Custom]) -> Option<Vec<Process>> {
         if stat.tty == 0 || matches!(stat.state, ProcState::Zombie | ProcState::Dead) {
             continue;
         }
-        let Some((harness, custom, args)) = identify(pid, &stat.comm, customs) else {
+        let Some(Identified { harness, custom, args }) = identify(pid, &stat.comm, customs) else {
             continue;
         };
         if args

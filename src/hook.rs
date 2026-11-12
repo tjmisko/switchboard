@@ -162,12 +162,9 @@ fn ancestors() -> impl Iterator<Item = Ancestor> {
         }
         steps += 1;
         let stat = crate::sys::stat(pid).ok()??;
-        let args = match process::identify(pid, &stat.comm, &[]) {
-            Some((_, _, Some(args))) => args,
-            Some(_) => crate::sys::cmdline(pid).unwrap_or_default(),
-            None => Vec::new(),
-        };
-        let app_server = args.iter().any(|arg| arg == "app-server");
+        let args = crate::sys::cmdline(pid).unwrap_or_default();
+        let built_in = Harness::from_comm(&stat.comm, &[]).is_some() || Harness::from_argv0(&args).is_some();
+        let app_server = built_in && args.iter().any(|arg| arg == "app-server");
         let ancestor = Ancestor {
             key: ProcessKey {
                 pid,
