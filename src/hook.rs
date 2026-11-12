@@ -37,7 +37,8 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         "PermissionRequest" | "AttentionRaise" => Action::AttentionRaise,
         "PreToolUse" if user_input => Action::AttentionRaise,
         "PreToolUse" | "ToolStart" => Action::ToolStart,
-        "PostToolUse" | "PostToolUseFailure" | "AttentionClear" | "PermissionResolved" => {
+        "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" | "AttentionClear"
+        | "PermissionResolved" => {
             Action::AttentionClear
         }
         "ChildActivity" => Action::RunStart,

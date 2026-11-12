@@ -438,3 +438,27 @@ fn should_send_a_hook_with_the_custom_root_key_when_run_under_the_custom_comm_on
     assert_eq!(hook.session, "pbtool:abc");
     assert_eq!(hook.key, Some(key));
 }
+
+#[test]
+fn should_clear_the_child_call_when_auto_mode_denies_it() {
+    let h = parsed(
+        json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash", "tool_use_id":"call",
+            "tool_input":{"command":"PRIVATE"}, "reason":"PRIVATE REASON"}),
+        "PermissionDenied",
+    )
+    .unwrap();
+    assert_eq!(h.action, Action::AttentionClear);
+    assert_eq!(h.writer, "child");
+    assert_eq!(h.correlation.as_deref(), Some("call"));
+    assert_eq!(h.tool.as_deref(), Some("Bash"));
+}
+
+#[test]
+fn should_clear_nothing_when_a_denial_has_no_call_id() {
+    let mut spans = switchboard::spans::Spans::default();
+    let raise = parsed(json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash", "tool_use_id":"call"}), "PermissionRequest").unwrap();
+    spans.apply(&raise, 10);
+    let denied = parsed(json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash"}), "PermissionDenied").unwrap();
+    spans.apply(&denied, 20);
+    assert_eq!(spans.status(), 3);
+}

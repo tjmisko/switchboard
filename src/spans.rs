@@ -40,6 +40,7 @@ pub struct Spans {
 pub struct Child {
     pub label: String,
     pub last_activity: i64,
+    pub activity_observed: i64,
     pub placeholder: bool,
     pub ended: bool,
 }
@@ -322,17 +323,17 @@ impl Spans {
                     calls.remove(0);
                 }
                 calls.push((tool.clone(), id.clone(), at));
-                if !hook.writer.is_empty() {
-                    return false;
-                }
                 let mut changed = false;
                 for span in self
                     .attention
                     .iter_mut()
-                    .filter(|s| s.writer.is_empty() && s.end.is_none() && s.start <= at)
+                    .filter(|s| s.writer == hook.writer && s.end.is_none() && s.start <= at)
                 {
                     span.end = Some(at);
                     changed = true;
+                }
+                if !hook.writer.is_empty() {
+                    return changed;
                 }
                 return self.resume_root(at) || changed;
             }
@@ -390,6 +391,7 @@ impl Spans {
                 Child {
                     label: String::new(),
                     last_activity: at,
+                    activity_observed: i64::MIN,
                     placeholder: true,
                     ended: false,
                 },
@@ -605,7 +607,7 @@ impl Spans {
         if self
             .children
             .get(&record.id)
-            .is_some_and(|c| !c.placeholder && record.last_activity < c.last_activity)
+            .is_some_and(|c| !c.placeholder && record.last_activity < c.activity_observed)
         {
             return false;
         }
@@ -626,7 +628,7 @@ impl Spans {
         let old = self.children.get(&record.id);
         if old.is_some_and(|c| {
             !c.placeholder
-                && c.last_activity == record.last_activity
+                && c.activity_observed == record.last_activity
                 && c.label == record.label
                 && c.ended == record.end.is_some()
         }) {
@@ -639,11 +641,15 @@ impl Spans {
         });
         let reopen = !covered
             && old.is_none_or(|c| c.placeholder || record.last_activity > c.last_activity);
+        let last_activity = old
+            .filter(|c| !c.placeholder)
+            .map_or(record.last_activity, |c| c.last_activity.max(record.last_activity));
         self.children.insert(
             record.id.clone(),
             Child {
                 label: record.label,
-                last_activity: record.last_activity,
+                last_activity,
+                activity_observed: record.last_activity,
                 placeholder: false,
                 ended: record.end.is_some(),
             },
