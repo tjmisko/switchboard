@@ -20,6 +20,11 @@ pub fn session_var(name: &str) -> Option<std::ffi::OsString> {
         .map(|(_, value)| value.clone())
 }
 
+#[doc(hidden)]
+pub fn clear_session_environment() {
+    SESSION.write().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 pub fn parse_session_environment(text: &str) -> Vec<(String, String)> {
     text.lines()
         .filter_map(|line| line.split_once('='))

@@ -1,7 +1,7 @@
 // The session environment comes from the systemd user manager, so Linux only.
 #![cfg(target_os = "linux")]
 
-use switchboard::wm::{Wm, parse_session_environment};
+use switchboard::wm::{Wm, clear_session_environment, parse_session_environment};
 use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,
@@ -44,6 +44,7 @@ impl Sandbox {
             std::env::set_var("PATH", &dir);
             std::env::set_var("XDG_RUNTIME_DIR", &dir);
         }
+        clear_session_environment();
         Sandbox {
             dir,
             saved,
