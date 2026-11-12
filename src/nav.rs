@@ -535,6 +535,10 @@ async fn dispatch(route: &Route, received: Instant, raise: bool) -> io::Result<u
 /// about 300 ms, and a scripted terminal answers in about 300 ms more.
 pub const VERIFY_FOR: Duration = Duration::from_millis(1500);
 
+/// How far past `VERIFY_FOR` a check may still answer: its last poll can start just
+/// before the window closes, and one scripted terminal request may take up to a second.
+pub const CHECK_SLACK: Duration = Duration::from_millis(1500);
+
 /// Whether the route's app is front-most and each pane of its chain has the keyboard
 /// within its terminal: the pane-level check that an app-level address cannot make.
 pub async fn route_landed(route: &Route) -> bool {
@@ -629,6 +633,17 @@ impl Confirmations {
         };
         self.record(p.dispatch_us, Some(now.duration_since(p.received).as_micros()), p.pid);
         true
+    }
+
+    /// Count the pending focus dispatched at `received` as failed: its check gave up.
+    pub fn fail_verified(&mut self, received: Instant) -> Option<Pending> {
+        if self.pending.as_ref().is_none_or(|p| p.received != received) {
+            return None;
+        }
+        let p = self.pending.take()?;
+        self.failures += 1;
+        self.record(p.dispatch_us, None, p.pid);
+        Some(p)
     }
 
     pub fn confirm(&mut self, address: &str, now: Instant) -> bool {
@@ -849,7 +864,8 @@ pub async fn serve(
     let mut attention_only = false;
     let mut last_completed = Instant::now();
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Done>();
-    let (verified_tx, mut verified_rx) = mpsc::unbounded_channel::<Instant>();
+    let (verified_tx, mut verified_rx) = mpsc::unbounded_channel::<(Instant, bool)>();
+    let mut verifying: Option<tokio::task::AbortHandle> = None;
     let mut last_gate: Option<oneshot::Receiver<()>> = None;
     loop {
         let target = match *focused.borrow() {
@@ -1093,8 +1109,12 @@ pub async fn serve(
                     let _ = release.send(());
                 });
             },
-            Some(received) = verified_rx.recv() => {
-                confirmations.confirm_verified(received, Instant::now());
+            Some((received, landed)) = verified_rx.recv() => {
+                if landed {
+                    confirmations.confirm_verified(received, Instant::now());
+                } else if let Some(p) = confirmations.fail_verified(received) {
+                    eprintln!("focus did not land for pid {} window {}", p.pid, p.address);
+                }
             },
             Some(done) = done_rx.recv() => {
                 in_flight -= 1;
@@ -1107,16 +1127,20 @@ pub async fn serve(
                         let wm = Wm::detect();
                         match (address, route) {
                             (Some(address), Some(route)) if wm.app_granular() => {
+                                // The check's own answer settles it; the deadline only backstops
+                                // a check that never answers. Its window starts now, not at
+                                // receipt, so a dispatch that queued still gets the full window.
                                 let mut pending = Pending::new(address, pid, dispatch_us, received);
-                                let until = received + VERIFY_FOR;
-                                pending.deadline = until + Duration::from_millis(300);
+                                let until = Instant::now() + VERIFY_FOR;
+                                pending.deadline = until + CHECK_SLACK;
                                 confirmations.begin(pending, None, Instant::now());
                                 let verified = verified_tx.clone();
-                                tokio::spawn(async move {
-                                    if verify(&route, until).await {
-                                        let _ = verified.send(received);
-                                    }
-                                });
+                                if let Some(previous) = verifying.take() {
+                                    previous.abort();
+                                }
+                                verifying = Some(tokio::spawn(async move {
+                                    let _ = verified.send((received, verify(&route, until).await));
+                                }).abort_handle());
                             }
                             (Some(address), _) if wm.reports_focus() => {
                                 let active = active_rx.borrow().clone();
