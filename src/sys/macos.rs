@@ -457,7 +457,8 @@ fn ax_windows_of(app: &Owned) -> io::Result<Owned> {
     ax_attribute(app.0, "AXWindows").map_err(|status| ax_error("AXWindows", status))
 }
 
-/// Windows of an application, minimized ones included, in front-to-back order.
+/// Windows of an application, minimized ones included, in front-to-back order, then
+/// the marked windows of its Window menu that Accessibility does not list (other Spaces).
 /// `focused` and `main` are read only when `front`: they cost two requests a window
 /// and only matter for the front-most app. Without the Accessibility grant the
 /// error is `PermissionDenied`.
@@ -466,14 +467,18 @@ pub fn ax_windows(pid: i32, front: bool) -> io::Result<Vec<super::AxWindow>> {
     let list = ax_windows_of(&app)?;
     // SAFETY: elements are borrowed from `list`, which outlives the loop.
     let count = unsafe { CFArrayGetCount(list.0) };
-    Ok((0..count)
+    let mut windows: Vec<super::AxWindow> = (0..count)
         .map(|i| unsafe { CFArrayGetValueAtIndex(list.0, i) })
         .map(|window| super::AxWindow {
             title: ax_string(window, "AXTitle").unwrap_or_default(),
             focused: front && ax_bool(window, "AXFocused"),
             main: front && ax_bool(window, "AXMain"),
         })
-        .collect())
+        .collect();
+    // Windows on other Spaces are missing from AXWindows but listed in the Window menu.
+    let menu = ax_menu_window_titles(pid).unwrap_or_default();
+    windows.extend(super::other_space_windows(&windows, menu));
+    Ok(windows)
 }
 
 /// Title of the window that has the keyboard in `pid`: its focused window, else its
@@ -523,6 +528,82 @@ pub fn ax_raise(pid: i32, title_suffix: &str) -> io::Result<()> {
         return Ok(());
     }
     Err(io::Error::new(io::ErrorKind::NotFound, format!("no window of pid {pid} titled ...{title_suffix}")))
+}
+
+/// Children of an Accessibility element, as owned array.
+fn ax_children(element: CfRef) -> Option<Owned> {
+    ax_attribute(element, "AXChildren").ok()
+}
+
+fn array_items(array: &Owned) -> impl Iterator<Item = CfRef> + '_ {
+    // SAFETY: items are borrowed from `array`, which outlives the iterator.
+    (0..unsafe { CFArrayGetCount(array.0) }).map(|i| unsafe { CFArrayGetValueAtIndex(array.0, i) })
+}
+
+/// How many menu-bar menus are searched for the window list, from the right. The
+/// window list lives in the Window menu, which sits just before Help in every Cocoa
+/// app; searching from the right finds it without knowing the localized name.
+const WINDOW_MENU_SEARCH: usize = 3;
+
+/// Walk the window list of the app's Window menu: `visit` sees each entry and its
+/// title, and returns `Some` to stop. Accessibility lists only the current Space's
+/// windows, but the Window menu holds every window on every Space.
+fn with_window_menu<T>(pid: i32, mut visit: impl FnMut(CfRef, &str) -> Option<T>) -> io::Result<Option<T>> {
+    let app = ax_application(pid)?;
+    let bar = ax_attribute(app.0, "AXMenuBar").map_err(|status| ax_error("AXMenuBar", status))?;
+    let Some(items) = ax_children(bar.0) else {
+        return Ok(None);
+    };
+    let items: Vec<CfRef> = array_items(&items).collect();
+    for item in items.iter().rev().take(WINDOW_MENU_SEARCH) {
+        let Some(menus) = ax_children(*item) else {
+            continue;
+        };
+        for menu in array_items(&menus) {
+            let Some(entries) = ax_children(menu) else {
+                continue;
+            };
+            for entry in array_items(&entries) {
+                let Some(title) = ax_string(entry, "AXTitle") else {
+                    continue;
+                };
+                if let Some(found) = visit(entry, &title) {
+                    return Ok(Some(found));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Titles in the app's Window menu that end with a `[sbw:..]` marker: its windows on
+/// every Space.
+fn ax_menu_window_titles(pid: i32) -> io::Result<Vec<String>> {
+    let mut titles = Vec::new();
+    with_window_menu(pid, |_, title| {
+        if title.trim_end().ends_with(']') && title.contains("[sbw:") {
+            titles.push(title.to_owned());
+        }
+        None::<()>
+    })?;
+    Ok(titles)
+}
+
+/// Bring a window forward through the app's Window menu, which switches to the window's
+/// Space when it is on another one. The caller activates the app afterwards.
+pub fn ax_press_menu_window(pid: i32, title_suffix: &str) -> io::Result<()> {
+    let pressed = with_window_menu(pid, |entry, title| {
+        if !title_has_marker(title, title_suffix) {
+            return None;
+        }
+        // SAFETY: `entry` is live for the call; the action name is owned for it.
+        Some(unsafe { AXUIElementPerformAction(entry, cf_string("AXPress").0) })
+    })?;
+    match pressed {
+        Some(0) => Ok(()),
+        Some(status) => Err(io::Error::other(format!("AXPress status {status}"))),
+        None => Err(io::Error::new(io::ErrorKind::NotFound, format!("no Window menu entry of pid {pid} titled ...{title_suffix}"))),
+    }
 }
 
 pub fn proc_root() -> Option<&'static Path> {

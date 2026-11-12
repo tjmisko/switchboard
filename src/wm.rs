@@ -367,7 +367,23 @@ fn frontmost_address() -> Option<String> {
 /// not flash in front. A raise that fails is logged, not fatal: the pane switch
 /// and the activation still happened, and focus confirmation reports what landed.
 fn focus_macos(address: &str) -> io::Result<()> {
-    focus_with(address, crate::sys::activate_app, crate::sys::ax_raise)
+    focus_with(address, crate::sys::activate_app, |pid, marker| {
+        raise_or_press(pid, marker, crate::sys::ax_raise, crate::sys::ax_press_menu_window)
+    })
+}
+
+/// Raise a window Accessibility lists; one it does not list is on another Space, where
+/// only its Window menu entry reaches it (and switches Spaces on the way).
+pub fn raise_or_press(
+    pid: i32,
+    marker: &str,
+    raise: impl Fn(i32, &str) -> io::Result<()>,
+    press: impl Fn(i32, &str) -> io::Result<()>,
+) -> io::Result<()> {
+    match raise(pid, marker) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => press(pid, marker),
+        raised => raised,
+    }
 }
 
 pub fn focus_with(

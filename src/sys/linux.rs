@@ -107,6 +107,10 @@ pub fn ax_raise(_pid: i32, _title_suffix: &str) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
 }
 
+pub fn ax_press_menu_window(_pid: i32, _title_suffix: &str) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
+}
+
 /// Root of the procfs tree, where per-process fd tables can be scanned.
 pub fn proc_root() -> Option<&'static Path> {
     Some(Path::new("/proc"))

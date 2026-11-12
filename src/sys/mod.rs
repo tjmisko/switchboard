@@ -85,6 +85,19 @@ pub struct AxWindow {
     pub main: bool,
 }
 
+/// Window-menu titles whose marker no listed window carries, as unfocused windows: the
+/// windows Accessibility cannot see because they are on another Space.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn other_space_windows(listed: &[AxWindow], menu: Vec<String>) -> Vec<AxWindow> {
+    let marker = |title: &str| crate::wm::title_marker(title).map(str::to_owned);
+    let known: std::collections::HashSet<String> = listed.iter().filter_map(|w| marker(&w.title)).collect();
+    let mut seen = std::collections::HashSet::new();
+    menu.into_iter()
+        .filter(|title| marker(title).is_some_and(|m| !known.contains(&m) && seen.insert(m)))
+        .map(|title| AxWindow { title, focused: false, main: false })
+        .collect()
+}
+
 /// What the menu-bar board needs from the host process; see `board::run`.
 pub struct Hooks {
     /// Called on every refresh tick; a frame replaces what the bar shows.
