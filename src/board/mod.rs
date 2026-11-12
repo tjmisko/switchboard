@@ -66,7 +66,10 @@ pub fn current_mode() -> Mode {
         .unwrap_or(Mode::Circles)
 }
 
-/// Fill and border colors, from `waybar/circles/style.css`.
+/// Fill and border colors. Working and idle follow the switchboard.nexus chip:
+/// the status hue (#3fb950, #d29922) as the border, 42% of it over #0d1117 as
+/// the fill, and 60% of it over white when focused. The rest are from
+/// `waybar/circles/style.css`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Style {
     pub fill: [u8; 3],
@@ -75,8 +78,8 @@ pub struct Style {
 
 pub fn style(status: Status, focused: bool) -> Style {
     let (fill, border, focus) = match status {
-        Status::Working | Status::Delegating => ([0x24, 0x30, 0x24], [0x3d, 0x5c, 0x42], [0x6f, 0xae, 0x6f]),
-        Status::Idle => ([0x4e, 0x36, 0x1a], [0x7a, 0x55, 0x26], [0xe0, 0xa3, 0x5c]),
+        Status::Working | Status::Delegating => ([0x22, 0x58, 0x2f], [0x3f, 0xb9, 0x50], [0x8c, 0xd5, 0x96]),
+        Status::Idle => ([0x60, 0x4a, 0x1c], [0xd2, 0x99, 0x22], [0xe4, 0xc2, 0x7a]),
         Status::Permission => ([0x5a, 0x1e, 0x1e], [0x8a, 0x3a, 0x3a], [0xec, 0x80, 0x80]),
         Status::Unknown | Status::Suspended | Status::Limited => ([0x24, 0x24, 0x28], [0x3f, 0x3f, 0x4a], [0x8b, 0x8b, 0xa8]),
     };
@@ -643,8 +646,8 @@ mod tests {
     #[test]
     fn should_fill_the_center_with_the_status_fill_when_drawing_a_circle() {
         let image = circle(style(Status::Working, false), 1.);
-        assert_eq!(image.pixel(18, 18), [0x24, 0x30, 0x24, 255]);
-        assert_eq!(circle(style(Status::Idle, false), 1.).pixel(18, 18), [0x4e, 0x36, 0x1a, 255]);
+        assert_eq!(image.pixel(18, 18), [0x22, 0x58, 0x2f, 255]);
+        assert_eq!(circle(style(Status::Idle, false), 1.).pixel(18, 18), [0x60, 0x4a, 0x1c, 255]);
         assert_eq!(circle(style(Status::Permission, false), 1.).pixel(18, 18), [0x5a, 0x1e, 0x1e, 255]);
         assert_eq!(circle(style(Status::Limited, false), 1.).pixel(18, 18), [0x24, 0x24, 0x28, 255]);
     }
@@ -652,17 +655,17 @@ mod tests {
     #[test]
     fn should_draw_the_border_when_the_pixel_is_inside_the_ring() {
         let image = circle(style(Status::Working, false), 1.);
-        assert_eq!(image.pixel(18, 2), [0x3d, 0x5c, 0x42, 255]);
-        assert_eq!(image.pixel(2, 18), [0x3d, 0x5c, 0x42, 255]);
+        assert_eq!(image.pixel(18, 2), [0x3f, 0xb9, 0x50, 255]);
+        assert_eq!(image.pixel(2, 18), [0x3f, 0xb9, 0x50, 255]);
     }
 
     #[test]
     fn should_use_the_focused_border_when_the_session_is_focused() {
-        assert_eq!(circle(style(Status::Working, true), 1.).pixel(18, 2)[..3], [0x6f, 0xae, 0x6f]);
-        assert_eq!(circle(style(Status::Idle, true), 1.).pixel(18, 2)[..3], [0xe0, 0xa3, 0x5c]);
+        assert_eq!(circle(style(Status::Working, true), 1.).pixel(18, 2)[..3], [0x8c, 0xd5, 0x96]);
+        assert_eq!(circle(style(Status::Idle, true), 1.).pixel(18, 2)[..3], [0xe4, 0xc2, 0x7a]);
         assert_eq!(circle(style(Status::Permission, true), 1.).pixel(18, 2)[..3], [0xec, 0x80, 0x80]);
         assert_eq!(circle(style(Status::Unknown, true), 1.).pixel(18, 2)[..3], [0x8b, 0x8b, 0xa8]);
-        assert_eq!(circle(style(Status::Working, true), 1.).pixel(18, 18)[..3], [0x24, 0x30, 0x24]);
+        assert_eq!(circle(style(Status::Working, true), 1.).pixel(18, 18)[..3], [0x22, 0x58, 0x2f]);
     }
 
     #[test]
@@ -689,7 +692,7 @@ mod tests {
     fn should_draw_at_forty_percent_when_the_opacity_is_dim() {
         let image = circle(style(Status::Working, false), DIM);
         // 0.4 of the fill, premultiplied, at 0.4 alpha
-        assert_eq!(image.pixel(18, 18), [14, 19, 14, 102]);
+        assert_eq!(image.pixel(18, 18), [14, 35, 19, 102]);
         assert_eq!(image.pixel(0, 0), [0, 0, 0, 0]);
     }
 
@@ -712,7 +715,7 @@ mod tests {
         assert_eq!(frame.image.height, 36);
         assert_eq!(frame.image.width as f64, (2. * CIRCLE + GAP) * 2.);
         assert!(frame.labels.is_empty());
-        assert_eq!(frame.image.pixel(15, 18)[..3], [0x4e, 0x36, 0x1a]);
+        assert_eq!(frame.image.pixel(15, 18)[..3], [0x60, 0x4a, 0x1c]);
     }
 
     #[test]
