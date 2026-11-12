@@ -565,7 +565,7 @@ async fn should_drop_an_ended_agent_from_the_board_after_its_history_is_sent() {
 }
 
 #[tokio::test]
-async fn should_keep_an_ended_agent_in_memory_when_history_is_disabled() {
+async fn should_drop_an_ended_agent_from_the_board_when_history_is_disabled() {
     let o = chrono::Utc::now().timestamp_millis() - 600_000 - T;
     let mut run = ingest(Switchboard::new());
     drop(std::mem::replace(&mut run.written, std::sync::mpsc::channel().1));
@@ -577,7 +577,7 @@ async fn should_keep_an_ended_agent_in_memory_when_history_is_disabled() {
     settle(&mut run, 44, T + o + 6_000).await;
     let history = ask(&run.queries, T + o, T + o + 10_000).await;
     let pids: Vec<_> = history.agents.iter().map(|a| a.process.pid).collect();
-    assert_eq!(pids, vec![42, 43, 44]);
+    assert_eq!(pids, vec![43, 44]);
     drop(run.events);
     run.task.await.unwrap().unwrap();
 }

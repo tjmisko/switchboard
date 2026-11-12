@@ -27,7 +27,6 @@ pub async fn run(
     flushed: Flushed,
     customs: &'static [crate::harness::Custom],
 ) -> io::Result<()> {
-    let mut persisted = true;
     let mut reconciliation = Vec::new();
     let mut heard = provider::Heard::new();
     let started = chrono::Utc::now().timestamp_millis();
@@ -47,7 +46,7 @@ pub async fn run(
         &mut heard,
         &history,
         &rescan,
-        &mut persisted,
+        chrono::Utc::now().timestamp_millis(),
         &flushed,
     );
     let mut version = 1;
@@ -149,7 +148,7 @@ pub async fn run(
                 &mut heard,
                 &history,
                 &rescan,
-                &mut persisted,
+                chrono::Utc::now().timestamp_millis(),
                 &flushed,
             );
             if dirty {
@@ -176,7 +175,7 @@ fn apply(
     heard: &mut provider::Heard,
     history: &std::sync::mpsc::Sender<Record>,
     rescan: &tokio::sync::Notify,
-    persisted: &mut bool,
+    now: i64,
     flushed: &Flushed,
 ) -> (bool, i64) {
     let mut dirty = false;
@@ -212,20 +211,97 @@ fn apply(
         }
     }
     if !entries.is_empty() {
-        *persisted &= history.send(Record::Journal(entries)).is_ok();
+        let _ = history.send(Record::Journal(entries));
     }
     let closed = board.take_closed();
     if !closed.is_empty() {
-        *persisted &= history.send(Record::Closed(closed)).is_ok();
+        let _ = history.send(Record::Closed(closed));
     }
     let settled = board.take_settled();
     if !settled.is_empty() {
-        *persisted &= history.send(Record::Settled(settled)).is_ok();
+        let _ = history.send(Record::Settled(settled));
     }
     // Ended agents stay a minute so the writer can flush their rows before they leave memory.
-    if *persisted {
-        board.prune(chrono::Utc::now().timestamp_millis() - ENDED_GRACE_MS);
-    }
+    board.prune(now - ENDED_GRACE_MS);
     board.trim_flushed(flushed.activity_at(), flushed.focus_at());
     (dirty, at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Harness, Process};
+
+    const START: i64 = 1_800_000_000_000;
+
+    fn process(pid: i32) -> Process {
+        Process {
+            pid,
+            ppid: 1,
+            tty: pid,
+            harness: Harness::Claude,
+            cwd: Some("/tmp/project".into()),
+            state: crate::sys::ProcState::Sleeping,
+            starttime: 1,
+            boot: 1,
+        }
+    }
+
+    fn run(
+        board: &mut Switchboard,
+        batch: Vec<Event>,
+        history: &std::sync::mpsc::Sender<Record>,
+        now: i64,
+    ) {
+        apply(
+            board,
+            batch,
+            &mut provider::Heard::new(),
+            history,
+            &tokio::sync::Notify::new(),
+            now,
+            &Flushed::default(),
+        );
+    }
+
+    fn start_and_end_one(board: &mut Switchboard, history: &std::sync::mpsc::Sender<Record>) {
+        let ended = process(10);
+        let key = ended.process_key();
+        let batch = vec![
+            Event { at: START, kind: EventKind::ProcessDetect(ended) },
+            Event { at: START + 1, kind: EventKind::ProcessDeath(key) },
+        ];
+        run(board, batch, history, START + 1);
+    }
+
+    #[test]
+    fn should_remove_an_ended_agent_after_the_grace_period_when_the_history_receiver_is_dropped() {
+        let (history, receiver) = std::sync::mpsc::channel();
+        drop(receiver);
+        let mut board = Switchboard::new();
+        start_and_end_one(&mut board, &history);
+        assert_eq!(board.agents().count(), 1);
+        run(&mut board, Vec::new(), &history, START + 1 + ENDED_GRACE_MS + 1);
+        assert_eq!(board.agents().count(), 0);
+    }
+
+    #[test]
+    fn should_keep_an_ended_agent_during_the_grace_period_when_history_is_working() {
+        let (history, _receiver) = std::sync::mpsc::channel();
+        let mut board = Switchboard::new();
+        start_and_end_one(&mut board, &history);
+        run(&mut board, Vec::new(), &history, START + 1 + ENDED_GRACE_MS - 1);
+        assert_eq!(board.agents().count(), 1);
+    }
+
+    #[test]
+    fn should_keep_live_agents_when_the_history_receiver_is_dropped() {
+        let (history, receiver) = std::sync::mpsc::channel();
+        drop(receiver);
+        let mut board = Switchboard::new();
+        let live = Event { at: START, kind: EventKind::ProcessDetect(process(20)) };
+        run(&mut board, vec![live], &history, START);
+        run(&mut board, Vec::new(), &history, START + 10 * ENDED_GRACE_MS);
+        assert_eq!(board.agents().count(), 1);
+    }
 }
