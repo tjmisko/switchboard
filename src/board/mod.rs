@@ -1,6 +1,7 @@
 //! The macOS menu-bar board: one circle or chip per session. Everything here is
-//! portable (model, layout, hit-testing, rasterizing, menu); `sys::run_ui` turns
-//! a `Frame` into a status item image and a menu.
+//! portable (model, layout, hit-testing, rasterizing, menu) and draws its rows from
+//! `waybar::presentation`, so both bars agree on labels and statuses; `macos.rs`
+//! turns a `Frame` into a status item image and a menu.
 
 use crate::{
     config, keys,
@@ -9,6 +10,27 @@ use crate::{
 };
 use serde_json::Value;
 use std::{io, os::unix::fs::MetadataExt, path::PathBuf, time::SystemTime};
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::{show, text_width};
+
+/// Asked for a frame on every refresh tick; `None` keeps what the bar shows.
+pub type Poll = Box<dyn FnMut() -> Option<Frame>>;
+/// Receives clicks on the bar and choices from its menu.
+pub type Act = Box<dyn Fn(Action)>;
+
+/// Off macOS there is no menu bar to put the board in; the Waybar module is the bar there.
+#[cfg(not(target_os = "macos"))]
+fn show(_hotkeys: &[(u32, u32)], _on_press: impl Fn(usize) + 'static, _poll: Poll, _act: Act) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "the menu-bar board is macOS only; use the Waybar module"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn text_width(text: &str) -> f64 {
+    text.chars().count() as f64 * 6.
+}
 
 /// Sessions drawn on the bar, as in Waybar; the menu lists all of them.
 pub const MAX_SEGMENTS: usize = 10;
@@ -528,12 +550,7 @@ pub fn run() -> io::Result<()> {
         .find(|b| b.command == "attention")
         .map(keys::Binding::combo);
     let dashboard = config::listen_address()?;
-    let mut board = Board::new(
-        config::feed_path(),
-        attention,
-        dashboard.is_some(),
-        Box::new(sys::text_width),
-    );
+    let mut board = Board::new(config::feed_path(), attention, dashboard.is_some(), Box::new(text_width));
     let (press, act) = (commands.clone(), commands);
     let hotkeys: Vec<(u32, u32)> = bindings.iter().map(|b| (b.modifiers, b.keycode)).collect();
     let on_press = move |index: usize| {
@@ -541,29 +558,28 @@ pub fn run() -> io::Result<()> {
             let _ = press.try_send(binding.command.clone());
         }
     };
-    sys::run_ui(&hotkeys, on_press, sys::Hooks {
-        poll: Box::new(move || board.poll(current_mode())),
-        act: Box::new(move |action| match action {
-            Action::Focus(selector) => {
-                let _ = act.try_send(format!("focus {selector}"));
+    let poll = move || board.poll(current_mode());
+    let act = move |action| match action {
+        Action::Focus(selector) => {
+            let _ = act.try_send(format!("focus {selector}"));
+        }
+        Action::Attention => {
+            let _ = act.try_send("attention".into());
+        }
+        Action::ToggleMode => {
+            if let Err(error) = waybar::set_mode("toggle") {
+                eprintln!("switchboard ui: display mode: {error}");
             }
-            Action::Attention => {
-                let _ = act.try_send("attention".into());
+        }
+        Action::Dashboard => {
+            if let Some(address) = dashboard
+                && let Err(error) = sys::open_url(&format!("http://{address}"))
+            {
+                eprintln!("switchboard ui: open dashboard: {error}");
             }
-            Action::ToggleMode => {
-                if let Err(error) = waybar::set_mode("toggle") {
-                    eprintln!("switchboard ui: display mode: {error}");
-                }
-            }
-            Action::Dashboard => {
-                if let Some(address) = dashboard
-                    && let Err(error) = sys::open_url(&format!("http://{address}"))
-                {
-                    eprintln!("switchboard ui: open dashboard: {error}");
-                }
-            }
-        }),
-    })
+        }
+    };
+    show(&hotkeys, on_press, Box::new(poll), Box::new(act))
 }
 
 #[cfg(test)]

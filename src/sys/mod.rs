@@ -1,5 +1,8 @@
-//! The only module that touches OS process interfaces: procfs, pidfd,
-//! libproc, sysctl, kqueue. Everything else calls the functions below.
+//! The OS boundary. Process and desktop facts come from here and nowhere else:
+//! procfs, pidfd and inotify on Linux; sysctl, libproc, kqueue, CoreGraphics, the
+//! Carbon process manager and Accessibility on macOS. Each OS answers the whole API.
+//! A capability the OS lacks answers `None`, an empty list or `Unsupported`, so no
+//! caller carries a `#[cfg]`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -7,7 +10,7 @@ use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 
 #[cfg(target_os = "linux")]
 pub use linux::*;
@@ -87,7 +90,6 @@ pub struct AxWindow {
 
 /// Window-menu titles whose marker no listed window carries, as unfocused windows: the
 /// windows Accessibility cannot see because they are on another Space.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn other_space_windows(listed: &[AxWindow], menu: Vec<String>) -> Vec<AxWindow> {
     let marker = |title: &str| crate::wm::title_marker(title).map(str::to_owned);
     let known: std::collections::HashSet<String> = listed.iter().filter_map(|w| marker(&w.title)).collect();
@@ -96,13 +98,6 @@ pub fn other_space_windows(listed: &[AxWindow], menu: Vec<String>) -> Vec<AxWind
         .filter(|title| marker(title).is_some_and(|m| !known.contains(&m) && seen.insert(m)))
         .map(|title| AxWindow { title, focused: false, main: false })
         .collect()
-}
-
-/// What the menu-bar board needs from the host process; see `board::run`.
-pub struct Hooks {
-    /// Called on every refresh tick; a frame replaces what the bar shows.
-    pub poll: Box<dyn FnMut() -> Option<crate::board::Frame>>,
-    pub act: Box<dyn Fn(crate::board::Action)>,
 }
 
 pub fn boot_id() -> u128 {

@@ -1,4 +1,4 @@
-use super::{Hooks, ProcState, Stat};
+use super::{ProcState, Stat};
 use rustix::process::{Pid, PidfdFlags, Signal};
 use std::collections::HashSet;
 use std::io;
@@ -86,7 +86,10 @@ pub fn wezterm_socket_dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("wezterm"))
 }
 
-/// No application-level focus on Linux; the window manager answers instead.
+// The macOS desktop API. Linux has no application-level focus and no Accessibility
+// tree to read: the window manager lists, raises and reports windows, so `wm` never
+// asks for these here.
+
 pub fn frontmost_pid() -> Option<i32> {
     None
 }
@@ -95,7 +98,6 @@ pub fn activate_app(_pid: i32) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
 }
 
-/// No Accessibility API on Linux; the window manager lists and raises windows.
 pub fn ax_trusted(_prompt: bool) -> bool {
     false
 }
@@ -239,18 +241,6 @@ pub fn run_hotkeys(_keys: &[(u32, u32)], _on_press: impl Fn(usize) + 'static) ->
         io::ErrorKind::Unsupported,
         "global hotkeys are macOS only; bind keys in the compositor",
     ))
-}
-
-pub fn run_ui(_hotkeys: &[(u32, u32)], _on_press: impl Fn(usize) + 'static, _hooks: Hooks) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "the menu-bar board is macOS only; use the Waybar module",
-    ))
-}
-
-/// Width in points of `text` in the chip font.
-pub fn text_width(text: &str) -> f64 {
-    text.chars().count() as f64 * 6.
 }
 
 pub fn open_url(_url: &str) -> io::Result<()> {
