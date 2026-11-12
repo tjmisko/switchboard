@@ -86,7 +86,7 @@ fn rotation_rejects_old_session_and_keeps_spans() {
         kind: EventKind::ProcessDetect(process(42, 1)),
     });
     let mut h = hook("", Action::RunStart, None);
-    h.key = Some(key);
+    h.key = Some(key.into());
     assert!(board.apply(Event {
         at: 10,
         kind: EventKind::Hook(h.clone())
@@ -129,7 +129,7 @@ fn inferred_child_expiry_keeps_observed_attention() {
             pid: 42,
             starttime: 1,
             boot: 1,
-        },
+        }.into(),
         session: "s".into(),
         id: "child".into(),
         label: "test".into(),
@@ -308,7 +308,7 @@ fn order_of(places: Vec<(Location, switchboard::events::Place)>, agents: &[(i32,
     switchboard::live::LiveView::new(&board, 1, 100)
         .targets
         .iter()
-        .map(|t| t.key.pid)
+        .map(|t| t.key.process().unwrap().pid)
         .collect()
 }
 
@@ -383,7 +383,7 @@ fn should_reorder_when_a_window_moves_workspace() {
     let pids: Vec<_> = switchboard::live::LiveView::new(&board, 1, 60)
         .targets
         .iter()
-        .map(|t| t.key.pid)
+        .map(|t| t.key.process().unwrap().pid)
         .collect();
     assert_eq!(pids, [20, 10]);
 }
@@ -400,7 +400,7 @@ fn bound_board() -> (Switchboard, ProcessKey) {
         kind: EventKind::ProcessDetect(process(42, 1)),
     });
     let mut h = hook("", Action::RunStart, None);
-    h.key = Some(key);
+    h.key = Some(key.into());
     board.apply(Event {
         at: 10,
         kind: EventKind::Hook(h),
@@ -412,7 +412,7 @@ fn bound_board() -> (Switchboard, ProcessKey) {
 fn should_rotate_the_session_when_a_prompt_arrives_under_a_new_id_after_the_bound_time() {
     let (mut board, key) = bound_board();
     let mut h = hook("", Action::RunStart, None);
-    h.key = Some(key);
+    h.key = Some(key.into());
     h.session = "new".into();
     assert!(board.apply(Event {
         at: 20,
@@ -427,7 +427,7 @@ fn should_rotate_the_session_when_a_prompt_arrives_under_a_new_id_after_the_boun
 fn should_ignore_a_prompt_under_an_id_older_than_the_binding() {
     let (mut board, key) = bound_board();
     let mut h = hook("", Action::RunStart, None);
-    h.key = Some(key);
+    h.key = Some(key.into());
     h.session = "old".into();
     assert!(!board.apply(Event {
         at: 5,
@@ -441,7 +441,7 @@ fn should_ignore_a_prompt_under_an_id_older_than_the_binding() {
 fn should_still_reject_a_tool_event_under_a_foreign_id() {
     let (mut board, key) = bound_board();
     let mut h = tool("", Action::ToolStart, Some("c1"), "Bash");
-    h.key = Some(key);
+    h.key = Some(key.into());
     h.session = "new".into();
     assert!(!board.apply(Event {
         at: 20,

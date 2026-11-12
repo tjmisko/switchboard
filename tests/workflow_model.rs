@@ -21,7 +21,7 @@ fn root(action: Action, at: i64) -> Event {
     Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: Some(KEY),
+            key: Some(KEY.into()),
             session: "s".into(),
             writer: String::new(),
             correlation: None,
@@ -57,7 +57,7 @@ fn workflow(at: i64, end: Option<i64>) -> Event {
     Event {
         at,
         kind: EventKind::WorkflowObserved {
-            key: KEY,
+            key: KEY.into(),
             run: Run {
                 session: "s".into(),
                 id: "wf_x".into(),
@@ -82,7 +82,7 @@ fn worker(id: &str, start: i64, end: Option<i64>, phase: &str) -> Event {
         at: end.unwrap_or(start),
         kind: EventKind::WorkerObserved {
             child: ChildObservation {
-                key: KEY,
+                key: KEY.into(),
                 session: "s".into(),
                 id: id.into(),
                 label: "workflow-subagent".into(),
@@ -235,7 +235,7 @@ fn replaying_legacy_workflow_children_keeps_status_without_creating_work() {
     let event = Event {
         at: 10,
         kind: EventKind::ChildObserved(ChildObservation {
-            key: KEY,
+            key: KEY.into(),
             session: "s".into(),
             id: "wf_old".into(),
             label: "old-workflow".into(),
@@ -263,7 +263,7 @@ fn legacy_completion_closes_the_run_and_unrelated_worker_hooks_do_not_reopen_it(
     board.apply(Event {
         at: 80,
         kind: EventKind::ChildObserved(ChildObservation {
-            key: KEY,
+            key: KEY.into(),
             session: "s".into(),
             id: "wf_x".into(),
             label: "workflow".into(),
@@ -384,7 +384,7 @@ fn stale_backfill_cannot_close_a_live_run_but_expiry_is_persisted() {
     board.apply(Event {
         at: 11,
         kind: EventKind::WorkflowObserved {
-            key: KEY,
+            key: KEY.into(),
             run: stale,
         },
     });

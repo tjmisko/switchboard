@@ -4,6 +4,7 @@ use crate::{
     events::{Event, EventKind},
     harness::Harness,
     live::{LiveView, Target},
+    agents::AgentKey,
     process::{self, ProcessKey},
 };
 use serde_json::{Value, json};
@@ -23,7 +24,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub struct State {
-    pub key: ProcessKey,
+    pub key: AgentKey,
     pub session: String,
     pub previous: Option<String>,
     pub since: i64,
@@ -84,8 +85,8 @@ pub fn status(thread: &Value) -> Option<Status> {
     }
 }
 
-pub fn unique(attachments: &[(String, ProcessKey)]) -> Vec<(String, ProcessKey)> {
-    let mut owners: HashMap<ProcessKey, HashSet<&str>> = HashMap::new();
+pub fn unique(attachments: &[(String, AgentKey)]) -> Vec<(String, AgentKey)> {
+    let mut owners: HashMap<AgentKey, HashSet<&str>> = HashMap::new();
     for (thread, key) in attachments {
         owners.entry(*key).or_default().insert(thread);
     }
@@ -131,7 +132,7 @@ fn listening(path: &Path, address: SocketAddr) -> io::Result<HashSet<u64>> {
     Ok(out)
 }
 
-pub fn owner(address: SocketAddr, targets: &[Target]) -> io::Result<Option<ProcessKey>> {
+pub fn owner(address: SocketAddr, targets: &[Target]) -> io::Result<Option<AgentKey>> {
     let path = if address.is_ipv4() {
         "/proc/net/tcp"
     } else {
@@ -140,10 +141,13 @@ pub fn owner(address: SocketAddr, targets: &[Target]) -> io::Result<Option<Proce
     let inodes = listening(Path::new(path), address)?;
     let mut found = HashSet::new();
     for target in targets.iter().filter(|t| t.harness == Harness::Codex) {
-        if !live(target.key) {
+        let Some(key) = target.key.process() else {
+            continue;
+        };
+        if !live(key) {
             continue;
         }
-        let Ok(fds) = std::fs::read_dir(format!("/proc/{}/fd", target.key.pid)) else {
+        let Ok(fds) = std::fs::read_dir(format!("/proc/{}/fd", key.pid)) else {
             continue;
         };
         for fd in fds.flatten() {
@@ -352,7 +356,7 @@ impl<T: JsonRpcTransport> Client<T> {
             if state.previous.as_ref() != Some(&state.session) {
                 eprintln!(
                     "switchboard: Codex recovery: thread {} belongs to PID {}",
-                    state.session, state.key.pid
+                    state.session, state.key.parts().0
                 );
             }
             tx.send(event).await.map_err(io::Error::other)?;

@@ -20,7 +20,7 @@ fn hook(action: Action, id: Option<&str>, at: i64) -> Event {
     Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: Some(key()),
+            key: Some(key().into()),
             session: "s".into(),
             writer: String::new(),
             correlation: id.map(Into::into),
@@ -37,7 +37,7 @@ fn title(blocked: Option<bool>, pane: &str, at: i64) -> Event {
     Event {
         at,
         kind: EventKind::CodexTitle(CodexTitle {
-            key: key(),
+            key: key().into(),
             session: "s".into(),
             pane: pane.into(),
             blocked,
@@ -203,7 +203,7 @@ fn should_not_transfer_an_answer_edge_across_session_or_process_lifetimes() {
     board.apply(Event {
         at: 35,
         kind: EventKind::SessionStart {
-            key: key(),
+            key: key().into(),
             session: "new".into(),
         },
     });
@@ -217,7 +217,8 @@ fn should_not_transfer_an_answer_edge_across_session_or_process_lifetimes() {
     let mut sample = title(Some(false), "pane", 50);
     if let EventKind::CodexTitle(t) = &mut sample.kind {
         t.session = "new".into();
-        t.key.starttime = 2;
+        let held = t.key.process().unwrap();
+        t.key = switchboard::agents::AgentKey::Process(switchboard::process::ProcessKey { starttime: 2, ..held });
     }
     board.apply(sample);
     assert_eq!(open(&board), 1);
@@ -273,7 +274,7 @@ fn should_journal_only_resolutions_and_keep_them_closed_on_replay() {
         journal::apply(&mut board, event, &mut entries);
     }
     assert_eq!(entries.len(), 4);
-    assert_eq!(entries.last().unwrap().0, Some(key()));
+    assert_eq!(entries.last().unwrap().0, Some(key().into()));
     assert!(matches!(
         entries.last().unwrap().1.kind,
         EventKind::AttentionAnswered(_)
@@ -365,7 +366,7 @@ fn should_reject_invalid_resolution_records() {
     let answer = Event {
         at: 40,
         kind: EventKind::AttentionAnswered(AttentionAnswered {
-            key: key(),
+            key: key().into(),
             session: "s".into(),
             start: 20,
             correlation: None,

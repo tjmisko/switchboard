@@ -1,4 +1,5 @@
 use crate::{
+    agents::AgentKey,
     events::{Event, EventKind},
     history::{Flushed, Record},
     journal,
@@ -31,13 +32,15 @@ pub async fn run(
     let mut heard = provider::Heard::new();
     let started = chrono::Utc::now().timestamp_millis();
     for agent in board.agents().filter(|a| a.ended_at.is_none()) {
-        let key = agent.process.process_key();
-        if key.provided() {
-            heard.insert(key, started);
-            continue;
-        }
-        if key.boot != process::boot_id() || process::definitely_dead(key) {
-            reconciliation.push(Event::now(EventKind::ProcessDeath(key)));
+        match agent.key() {
+            key @ AgentKey::Reported { .. } => {
+                heard.insert(key, started);
+            }
+            AgentKey::Process(key) => {
+                if key.boot != process::boot_id() || process::definitely_dead(key) {
+                    reconciliation.push(Event::now(EventKind::ProcessDeath(key)));
+                }
+            }
         }
     }
     apply(
@@ -75,7 +78,7 @@ pub async fn run(
         let recovered: Vec<_> = events
             .iter()
             .filter_map(|event| match &event.kind {
-                EventKind::CodexState(s) => Some(s.key),
+                EventKind::CodexState(s) => s.key.process().map(|key| (s.key, key)),
                 _ => None,
             })
             .collect();
@@ -83,7 +86,8 @@ pub async fn run(
             let valid: std::collections::HashSet<_> = tokio::task::spawn_blocking(move || {
                 recovered
                     .into_iter()
-                    .filter(|key| crate::codex::recovery::live(*key))
+                    .filter(|(_, key)| crate::codex::recovery::live(*key))
+                    .map(|(agent, _)| agent)
                     .collect()
             })
             .await
@@ -95,7 +99,10 @@ pub async fn run(
         let unknown: std::collections::HashSet<_> = events
             .iter()
             .filter_map(|event| match &event.kind {
-                EventKind::Hook(h) => h.key.filter(|key| !board.contains(*key)),
+                EventKind::Hook(h) => h
+                    .key
+                    .filter(|key| !board.contains(*key))
+                    .and_then(AgentKey::process),
                 _ => None,
             })
             .collect();
@@ -112,7 +119,7 @@ pub async fn run(
             let mut expanded = Vec::new();
             for event in events {
                 if let EventKind::Hook(h) = &event.kind
-                    && let Some(key) = h.key
+                    && let Some(key) = h.key.and_then(AgentKey::process)
                     && let Some(process) = found.remove(&key)
                 {
                     expanded.push(Event::now(EventKind::ProcessDetect(process)));
@@ -198,7 +205,7 @@ fn apply(
             || matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::RunEnd
             && h.writer.is_empty()
             && h.key.is_some_and(|key| board.agents().any(|a| {
-                a.process.process_key() == key && a.process.harness == crate::Harness::Claude
+                a.key() == key && a.harness == crate::Harness::Claude
             })))
         {
             rescan.notify_one();

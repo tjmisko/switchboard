@@ -549,7 +549,7 @@ fn working_hook(at: i64, session: &str) -> Event {
     Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: Some(process(1, 5).process_key()),
+            key: Some(process(1, 5).process_key().into()),
             session: session.into(),
             writer: String::new(),
             correlation: None,

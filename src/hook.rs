@@ -1,4 +1,5 @@
 use crate::{
+    agents::AgentKey,
     events::{Action, Event, EventKind, Hook, Usage},
     harness::{Custom, Harness},
     process::{self, ProcessKey},
@@ -61,7 +62,7 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
     Some(Event {
         at,
         kind: EventKind::Hook(Hook {
-            key,
+            key: key.map(AgentKey::Process),
             session,
             writer,
             correlation,
@@ -112,7 +113,7 @@ fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
         at,
         kind: EventKind::Usage(Usage {
             at,
-            key: key?,
+            key: AgentKey::Process(key?),
             session,
             message: message.to_owned(),
             model,

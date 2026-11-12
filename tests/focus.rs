@@ -56,7 +56,7 @@ fn hook(pid: i32, session: &str, action: Action, at: i64) -> Event {
     Event {
         at: T + at,
         kind: EventKind::Hook(Hook {
-            key: Some(key(pid)),
+            key: Some(key(pid).into()),
             session: session.into(),
             writer: String::new(),
             correlation: None,
@@ -120,30 +120,30 @@ fn live_lane() -> Switchboard {
 #[test]
 fn should_record_one_edge_when_focus_moves_to_a_local_session() {
     let mut board = Switchboard::new();
-    assert!(board.apply(edge(10, Focus::Local(key(1)))));
-    assert_eq!(board.focus(), &[(10, Focus::Local(key(1)))]);
+    assert!(board.apply(edge(10, Focus::Local(key(1).into()))));
+    assert_eq!(board.focus(), &[(10, Focus::Local(key(1).into()))]);
 }
 
 #[test]
 fn should_ignore_an_edge_when_it_repeats_the_last_target() {
     let mut board = Switchboard::new();
-    board.apply(edge(10, Focus::Local(key(1))));
-    assert!(!board.apply(edge(20, Focus::Local(key(1)))));
+    board.apply(edge(10, Focus::Local(key(1).into())));
+    assert!(!board.apply(edge(20, Focus::Local(key(1).into()))));
     assert_eq!(board.focus().len(), 1);
 }
 
 #[test]
 fn should_ignore_an_edge_when_it_is_older_than_the_last_edge() {
     let mut board = Switchboard::new();
-    board.apply(edge(30, Focus::Local(key(1))));
-    assert!(!board.apply(edge(10, Focus::Local(key(2)))));
-    assert_eq!(board.focus(), &[(30, Focus::Local(key(1)))]);
+    board.apply(edge(30, Focus::Local(key(1).into())));
+    assert!(!board.apply(edge(10, Focus::Local(key(2).into()))));
+    assert_eq!(board.focus(), &[(30, Focus::Local(key(1).into()))]);
 }
 
 #[test]
 fn should_record_a_none_edge_when_focus_leaves_all_agents() {
     let mut board = Switchboard::new();
-    board.apply(edge(10, Focus::Local(key(1))));
+    board.apply(edge(10, Focus::Local(key(1).into())));
     assert!(board.apply(edge(20, Focus::None)));
     assert_eq!(board.focus().back(), Some(&(20, Focus::None)));
 }
@@ -166,8 +166,8 @@ fn should_record_a_remote_edge_when_focus_moves_to_a_remote_session() {
 #[test]
 fn should_move_new_edges_into_settled_exactly_once_when_settled_twice() {
     let mut board = Switchboard::new();
-    board.apply(edge(10, Focus::Local(key(1))));
-    assert_eq!(board.take_settled().focus, vec![(10, Focus::Local(key(1)))]);
+    board.apply(edge(10, Focus::Local(key(1).into())));
+    assert_eq!(board.take_settled().focus, vec![(10, Focus::Local(key(1).into()))]);
     assert!(board.take_settled().focus.is_empty());
     assert_eq!(board.focus().len(), 1);
 }
@@ -181,7 +181,7 @@ fn should_reject_encoding_when_the_event_is_a_focus_edge() {
 fn should_round_trip_local_remote_and_none_edges_when_settled_and_read_back() {
     let mut conn = history::open(&temp("round")).unwrap();
     let mut board = Switchboard::new();
-    board.apply(edge(10, Focus::Local(key(1))));
+    board.apply(edge(10, Focus::Local(key(1).into())));
     board.apply(edge(20, Focus::Remote(remote(5))));
     board.apply(edge(30, Focus::None));
     history::write_settled(&mut conn, &board.take_settled()).unwrap();
@@ -189,7 +189,7 @@ fn should_round_trip_local_remote_and_none_edges_when_settled_and_read_back() {
     assert_eq!(
         stored.focus,
         vec![
-            (10, Focus::Local(key(1))),
+            (10, Focus::Local(key(1).into())),
             (20, Focus::Remote(remote(5))),
             (30, Focus::None)
         ]
@@ -200,15 +200,15 @@ fn should_round_trip_local_remote_and_none_edges_when_settled_and_read_back() {
 fn should_include_the_last_edge_before_the_window_when_reading_a_window() {
     let mut conn = history::open(&temp("before")).unwrap();
     let mut board = Switchboard::new();
-    board.apply(edge(10, Focus::Local(key(1))));
-    board.apply(edge(20, Focus::Local(key(2))));
+    board.apply(edge(10, Focus::Local(key(1).into())));
+    board.apply(edge(20, Focus::Local(key(2).into())));
     board.apply(edge(60, Focus::None));
-    board.apply(edge(90, Focus::Local(key(3))));
+    board.apply(edge(90, Focus::Local(key(3).into())));
     history::write_settled(&mut conn, &board.take_settled()).unwrap();
     let stored = history::read_stored(&conn, 30, 70).unwrap();
     assert_eq!(
         stored.focus,
-        vec![(20, Focus::Local(key(2))), (60, Focus::None), (90, Focus::Local(key(3)))]
+        vec![(20, Focus::Local(key(2).into())), (60, Focus::None), (90, Focus::Local(key(3).into()))]
     );
 }
 
@@ -216,7 +216,7 @@ fn should_include_the_last_edge_before_the_window_when_reading_a_window() {
 fn should_not_duplicate_edges_when_the_same_settled_batch_is_written_twice() {
     let mut conn = history::open(&temp("twice")).unwrap();
     let mut board = Switchboard::new();
-    board.apply(edge(10, Focus::Local(key(1))));
+    board.apply(edge(10, Focus::Local(key(1).into())));
     board.apply(edge(20, Focus::None));
     let settled = board.take_settled();
     history::write_settled(&mut conn, &settled).unwrap();
@@ -228,10 +228,10 @@ fn should_not_duplicate_edges_when_the_same_settled_batch_is_written_twice() {
 fn should_merge_stored_and_in_memory_edges_without_duplicates_when_building_the_envelope() {
     let mut conn = history::open(&temp("merge")).unwrap();
     let mut board = closed_lane();
-    board.apply(edge(T + 12_000, Focus::Local(key(42))));
+    board.apply(edge(T + 12_000, Focus::Local(key(42).into())));
     board.apply(edge(T + 20_000, Focus::None));
     history::write_settled(&mut conn, &board.take_settled()).unwrap();
-    board.apply(edge(T + 40_000, Focus::Local(key(42))));
+    board.apply(edge(T + 40_000, Focus::Local(key(42).into())));
     let stored = history::read_stored(&conn, T, T + 100_000).unwrap();
     let history = History {
         version: 1,
@@ -249,9 +249,9 @@ fn should_merge_stored_and_in_memory_edges_without_duplicates_when_building_the_
 fn should_close_a_focus_span_at_the_next_edge_when_focus_moves() {
     let board = live_lane();
     let focus = vec![
-        (T + 12_000, Focus::Local(key(42))),
-        (T + 15_000, Focus::Local(key(43))),
-        (T + 18_000, Focus::Local(key(42))),
+        (T + 12_000, Focus::Local(key(42).into())),
+        (T + 15_000, Focus::Local(key(43).into())),
+        (T + 18_000, Focus::Local(key(42).into())),
         (T + 20_000, Focus::None),
     ];
     let data = envelope(&board, focus, &window(), T + 200_000);
@@ -265,7 +265,7 @@ fn should_clamp_a_focus_span_to_the_lane_bounds_when_focus_began_before_the_lane
         hook(42, "s1", Action::RunStart, 10_000),
         Event { at: T + 30_000, kind: EventKind::ProcessDeath(key(42)) },
     ]);
-    let focus = vec![(T + 1_000, Focus::Local(key(42))), (T + 50_000, Focus::None)];
+    let focus = vec![(T + 1_000, Focus::Local(key(42).into())), (T + 50_000, Focus::None)];
     let data = envelope(&board, focus, &window(), T + 200_000);
     assert_eq!(data["lanes"][0]["focus"], json!([[10_000, 20_000]]));
 }
@@ -273,7 +273,7 @@ fn should_clamp_a_focus_span_to_the_lane_bounds_when_focus_began_before_the_lane
 #[test]
 fn should_leave_the_tail_open_when_the_lane_is_live_and_the_window_reaches_now() {
     let board = live_lane();
-    let focus = vec![(T + 12_000, Focus::Local(key(42)))];
+    let focus = vec![(T + 12_000, Focus::Local(key(42).into()))];
     let data = envelope(&board, focus, &window(), T + 100_000);
     assert_eq!(data["lanes"][0]["focus"], json!([[12_000, null]]));
 }
@@ -281,7 +281,7 @@ fn should_leave_the_tail_open_when_the_lane_is_live_and_the_window_reaches_now()
 #[test]
 fn should_close_the_tail_at_the_window_end_when_the_window_is_in_the_past() {
     let board = live_lane();
-    let focus = vec![(T + 12_000, Focus::Local(key(42)))];
+    let focus = vec![(T + 12_000, Focus::Local(key(42).into()))];
     let data = envelope(&board, focus, &window(), T + 500_000);
     assert_eq!(data["lanes"][0]["focus"], json!([[12_000, 88_000]]));
 }
@@ -289,7 +289,7 @@ fn should_close_the_tail_at_the_window_end_when_the_window_is_in_the_past() {
 #[test]
 fn should_close_the_tail_at_the_lane_end_when_the_lane_has_ended() {
     let board = closed_lane();
-    let focus = vec![(T + 12_000, Focus::Local(key(42)))];
+    let focus = vec![(T + 12_000, Focus::Local(key(42).into()))];
     let data = envelope(&board, focus, &window(), T + 100_000);
     assert_eq!(data["lanes"][0]["focus"], json!([[12_000, 18_000]]));
 }
@@ -297,7 +297,7 @@ fn should_close_the_tail_at_the_lane_end_when_the_lane_has_ended() {
 #[test]
 fn should_not_attribute_focus_to_a_lane_of_another_process_when_keys_differ() {
     let board = live_lane();
-    let focus = vec![(T + 12_000, Focus::Local(key(99)))];
+    let focus = vec![(T + 12_000, Focus::Local(key(99).into()))];
     let data = envelope(&board, focus, &window(), T + 100_000);
     assert_eq!(data["lanes"][0]["focus"], json!([]));
 }
@@ -313,7 +313,7 @@ fn should_emit_an_empty_focus_array_when_the_lane_never_held_focus() {
 fn should_emit_focus_remote_spans_with_the_selector_when_focus_is_remote() {
     let focus = vec![
         (T + 5_000, Focus::Remote(remote(5))),
-        (T + 9_000, Focus::Local(key(42))),
+        (T + 9_000, Focus::Local(key(42).into())),
         (T + 20_000, Focus::Remote(remote(6))),
     ];
     let data = envelope(&live_lane(), focus, &window(), T + 100_000);
@@ -336,9 +336,9 @@ fn should_split_focus_across_lanes_when_one_process_has_two_sessions() {
         hook(42, "s2", Action::RunStart, 11_000),
     ]);
     let focus = vec![
-        (T + 500, Focus::Local(key(42))),
+        (T + 500, Focus::Local(key(42).into())),
         (T + 2_000, Focus::None),
-        (T + 12_000, Focus::Local(key(42))),
+        (T + 12_000, Focus::Local(key(42).into())),
     ];
     let data = envelope(&board, focus, &window(), T + 100_000);
     let lanes = data["lanes"].as_array().unwrap();
@@ -351,24 +351,24 @@ fn should_split_focus_across_lanes_when_one_process_has_two_sessions() {
 fn should_keep_same_millisecond_edges_distinct_when_focus_moves_twice_in_one_millisecond() {
     let mut conn = history::open(&temp("same_ms")).unwrap();
     let mut board = Switchboard::new();
-    assert!(board.apply(edge(10, Focus::Local(key(1)))));
-    assert!(board.apply(edge(10, Focus::Local(key(2)))));
-    assert!(board.apply(edge(10, Focus::Local(key(1)))));
+    assert!(board.apply(edge(10, Focus::Local(key(1).into()))));
+    assert!(board.apply(edge(10, Focus::Local(key(2).into()))));
+    assert!(board.apply(edge(10, Focus::Local(key(1).into()))));
     history::write_settled(&mut conn, &board.take_settled()).unwrap();
     let stored = history::read_stored(&conn, 0, 100).unwrap();
     assert_eq!(
         stored.focus,
         vec![
-            (10, Focus::Local(key(1))),
-            (11, Focus::Local(key(2))),
-            (12, Focus::Local(key(1)))
+            (10, Focus::Local(key(1).into())),
+            (11, Focus::Local(key(2).into())),
+            (12, Focus::Local(key(1).into()))
         ]
     );
-    assert_eq!(board.focus().back(), Some(&(12, Focus::Local(key(1)))));
+    assert_eq!(board.focus().back(), Some(&(12, Focus::Local(key(1).into()))));
 }
 
 fn flip(i: i64) -> Focus {
-    if i % 2 == 0 { Focus::None } else { Focus::Local(key(1)) }
+    if i % 2 == 0 { Focus::None } else { Focus::Local(key(1).into()) }
 }
 
 fn wait_for_focus_mark(flushed: &history::Flushed, at: i64) -> bool {
@@ -452,11 +452,11 @@ fn should_advance_the_focus_watermark_only_after_the_flush_commits() {
 #[test]
 fn should_build_the_same_timeline_when_part_of_the_focus_edges_is_flushed_and_trimmed() {
     let edges = [
-        (T + 12_000, Focus::Local(key(42))),
+        (T + 12_000, Focus::Local(key(42).into())),
         (T + 20_000, Focus::None),
-        (T + 40_000, Focus::Local(key(42))),
+        (T + 40_000, Focus::Local(key(42).into())),
         (T + 60_000, Focus::None),
-        (T + 80_000, Focus::Local(key(42))),
+        (T + 80_000, Focus::Local(key(42).into())),
     ];
     let mut whole = closed_lane();
     let mut split = closed_lane();

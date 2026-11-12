@@ -1,6 +1,6 @@
 use crate::{
     events::{Event, EventKind},
-    process::ProcessKey,
+    agents::AgentKey,
     switchboard::Switchboard,
     wire,
 };
@@ -10,13 +10,15 @@ pub const RETAIN_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 pub const IMPORT_BASE: i64 = i64::MIN / 2;
 const TICK_KIND: u8 = 4;
 
-pub type Entry = (Option<ProcessKey>, Event);
+pub type Entry = (Option<AgentKey>, Event);
 
 pub fn kept(kind: &EventKind) -> bool {
     matches!(
         kind,
         EventKind::ProcessDetect(_)
+            | EventKind::ReportedDetect { .. }
             | EventKind::ProcessDeath(_)
+            | EventKind::ReportedEnd { .. }
             | EventKind::ProcessSuspend { .. }
             | EventKind::SessionStart { .. }
             | EventKind::Hook(_)
@@ -73,12 +75,8 @@ pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) ->
     changed
 }
 
-pub fn key_blob(key: ProcessKey) -> Vec<u8> {
-    let mut out = Vec::with_capacity(28);
-    out.extend(key.pid.to_le_bytes());
-    out.extend(key.starttime.to_le_bytes());
-    out.extend(key.boot.to_le_bytes());
-    out
+pub fn key_blob(key: AgentKey) -> Vec<u8> {
+    key.to_bytes().to_vec()
 }
 
 pub fn write(conn: &mut Connection, entries: &[Entry]) -> rusqlite::Result<()> {
@@ -116,11 +114,19 @@ pub fn write(conn: &mut Connection, entries: &[Entry]) -> rusqlite::Result<()> {
             insert.execute(params![event.at, bytes[1], key, bytes])?;
             match &event.kind {
                 EventKind::ProcessDetect(p) => {
-                    live.execute(params![key_blob(p.process_key())])?;
+                    live.execute(params![key_blob(AgentKey::Process(p.process_key()))])?;
+                }
+                EventKind::ReportedDetect { serial, .. } => {
+                    live.execute(params![key_blob(AgentKey::Reported { serial: *serial })])?;
                 }
                 EventKind::ProcessDeath(k) => {
-                    dead.execute(params![key_blob(*k)])?;
-                    released.execute(params![key_blob(*k)])?;
+                    dead.execute(params![key_blob(AgentKey::Process(*k))])?;
+                    released.execute(params![key_blob(AgentKey::Process(*k))])?;
+                }
+                EventKind::ReportedEnd { serial } => {
+                    let key = key_blob(AgentKey::Reported { serial: *serial });
+                    dead.execute(params![key])?;
+                    released.execute(params![key])?;
                 }
                 _ => {}
             }

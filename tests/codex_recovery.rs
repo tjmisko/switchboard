@@ -40,7 +40,7 @@ fn hook(pid: Option<i32>, session: &str, action: Action, at: i64) -> Event {
     Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: pid.map(key),
+            key: pid.map(key).map(Into::into),
             session: session.into(),
             writer: String::new(),
             correlation: None,
@@ -64,7 +64,7 @@ fn recovered(
     Event {
         at,
         kind: EventKind::CodexState(State {
-            key: key(pid),
+            key: key(pid).into(),
             session: session.into(),
             previous: previous.map(str::to_owned),
             since,
@@ -82,7 +82,7 @@ fn board() -> Switchboard {
 }
 
 fn state(board: &Switchboard, pid: i32) -> (Option<&str>, u8) {
-    let agent = board.agents().find(|a| a.process.pid == pid).unwrap();
+    let agent = board.agents().find(|a| a.process().is_some_and(|p| p.pid == pid)).unwrap();
     (agent.session.as_deref(), agent.spans.status_underlying() as u8)
 }
 
@@ -95,7 +95,7 @@ fn recovers_the_proven_terminal_when_two_clients_share_a_directory() {
     assert!(b.apply(recovered(42, "a", None, 10, 20, 2)));
     assert_eq!(state(&b, 42), (Some("a"), 2));
     assert_eq!(state(&b, 43), (None, 0));
-    let a = b.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = b.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert!(a.spans.activity.is_empty());
     assert_eq!(a.session_started_at, 1);
 }
@@ -107,7 +107,7 @@ fn replays_buffered_hooks_only_inside_the_observed_interval_with_original_times(
     b.apply(hook(None, "a", Action::RunStart, 12));
     b.apply(hook(None, "a", Action::RunEnd, 18));
     b.apply(recovered(42, "a", None, 10, 20, 2));
-    let a = b.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = b.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert_eq!(a.spans.activity.len(), 1);
     assert_eq!(
         (a.spans.activity[0].start, a.spans.activity[0].end),
@@ -172,7 +172,7 @@ fn dead_and_reused_processes_reject_an_old_resolution() {
     assert!(!b.apply(recovered(42, "a", None, 10, 20, 2)));
     assert!(
         b.agents()
-            .find(|a| a.process.starttime == 8)
+            .find(|a| a.process().is_some_and(|p| p.starttime == 8))
             .unwrap()
             .session
             .is_none()
@@ -208,7 +208,7 @@ fn waiting_for_user_input_survives_the_wire_and_restart() {
         s.user_input = true;
     }
     b.apply(wire::decode(&wire::encode(&event).unwrap()).unwrap());
-    let a = b.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = b.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert_eq!(a.spans.status_underlying(), Status::Permission);
     assert!(
         a.spans
@@ -254,9 +254,9 @@ fn restart_replays_unowned_hooks_and_durable_recovery_without_rewriting_raw_even
 
 #[test]
 fn rejects_listener_aliases_and_only_accepts_loopback_connected_endpoints() {
-    assert!(recovery::unique(&[("a".into(), key(42)), ("b".into(), key(42))]).is_empty());
+    assert!(recovery::unique(&[("a".into(), key(42).into()), ("b".into(), key(42).into())]).is_empty());
     assert_eq!(
-        recovery::unique(&[("a".into(), key(42)), ("b".into(), key(43))]).len(),
+        recovery::unique(&[("a".into(), key(42).into()), ("b".into(), key(43).into())]).len(),
         2
     );
     for origin in [
@@ -424,7 +424,7 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
             }
         });
         let target = Target {
-            key,
+            key: key.into(),
             location: Some(switchboard::location::Location::Tty(process.tty)),
             title: String::new(),
             project: String::new(),
@@ -445,10 +445,11 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
                 std::slice::from_ref(&target)
             )
             .unwrap(),
-            Some(key)
+            Some(key.into())
         );
         let mut reused = target.clone();
-        reused.key.starttime += 1;
+        let held = reused.key.process().unwrap();
+        reused.key = switchboard::agents::AgentKey::Process(switchboard::process::ProcessKey { starttime: held.starttime + 1, ..held });
         assert!(
             recovery::owner(format!("127.0.0.1:{port}").parse().unwrap(), &[reused])
                 .unwrap()
@@ -483,12 +484,12 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
                 let EventKind::Hook(h) = event.kind else {
                     panic!()
                 };
-                assert_eq!((h.key, h.action), (Some(key), Action::RunEnd));
+                assert_eq!((h.key, h.action), (Some(key.into()), Action::RunEnd));
             } else {
                 let EventKind::CodexState(s) = event.kind else {
                     panic!()
                 };
-                assert_eq!(s.key, key);
+                assert_eq!(s.key, key.into());
                 assert_eq!(
                     s.session,
                     if mode == Mode::Switch { "next" } else { "root" }

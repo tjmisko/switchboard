@@ -235,7 +235,7 @@ fn should_reject_a_selector_when_it_is_malformed() {
 fn should_never_equal_a_local_row_when_a_remote_key_has_the_same_numbers() {
     let local = ProcessKey { pid: 42, starttime: 100, boot: 1 };
     let remote = RemoteKey { host: "alpha".into(), boot: BOOT.into(), pid: 42, starttime: 100 };
-    assert_ne!(RowId::Local(local), RowId::Remote(remote));
+    assert_ne!(RowId::Local(local.into()), RowId::Remote(remote));
 }
 
 #[test]
@@ -336,7 +336,7 @@ fn place(workspace: i64, x: i64) -> Place {
 
 fn target(pid: i32, place: Option<Place>) -> Target {
     Target {
-        key: ProcessKey { pid, starttime: 1, boot: 1 },
+        key: ProcessKey { pid, starttime: 1, boot: 1 }.into(),
         location: Some(switchboard::location::Location::Tty(1)),
         title: String::new(),
         project: String::new(),
@@ -367,7 +367,7 @@ fn names(merged: &[Merged]) -> Vec<String> {
     merged
         .iter()
         .map(|m| match m {
-            Merged::Local(_, t) => format!("local{}", t.key.pid),
+            Merged::Local(_, t) => format!("local{}", t.key.process().unwrap().pid),
             Merged::Remote(r) => format!("{}{}", r.key.host, r.key.pid),
         })
         .collect()
@@ -438,7 +438,7 @@ fn remote_rows(hosts: &Hosts, bound: &[(i64, PaneId, Option<Place>)]) -> Vec<Rem
 }
 
 fn local_id(pid: i32) -> RowId {
-    RowId::Local(ProcessKey { pid, starttime: 1, boot: 1 })
+    RowId::Local(ProcessKey { pid, starttime: 1, boot: 1 }.into())
 }
 
 fn remote_id(pid: i64) -> RowId {

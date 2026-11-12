@@ -113,6 +113,14 @@ impl Daemon {
             .cloned()
     }
 
+    fn reported_row(&self, agent: &str) -> Option<Value> {
+        self.command("list")?["targets"]
+            .as_array()?
+            .iter()
+            .find(|t| t["pid"].is_null() && t["agent"] == agent)
+            .cloned()
+    }
+
     fn stderr(&self) -> String {
         std::fs::read_to_string(self.root.join("stderr")).unwrap_or_default()
     }
@@ -253,7 +261,8 @@ fn should_fall_back_to_a_keyless_row_when_the_claimed_pid_is_foreign() {
     start["starttime"] = json!(switchboard::process::key_for_pid(1).unwrap().starttime);
     daemon.send_json(start);
     daemon.wait_for(|| !daemon.targets().is_empty());
-    assert_eq!(daemon.targets()[0]["pid"], i32::MAX);
+    assert!(daemon.targets()[0]["pid"].is_null());
+    assert!(daemon.targets()[0]["serial"].is_u64());
 }
 
 #[test]
@@ -404,8 +413,7 @@ fn should_not_let_another_source_claim_a_configured_process() {
     let pty = Pty::spawn(&tool, &["300"], &[]);
     within(THREE, || daemon.row(pty.pid).is_some());
     daemon.send_json(datagram("other", "abc", pty.pid));
-    within(THREE, || daemon.row(i32::MAX).is_some());
-    assert_eq!(daemon.row(i32::MAX).unwrap()["agent"], "other");
+    within(THREE, || daemon.reported_row("other").is_some());
     assert_eq!(daemon.row(pty.pid).unwrap()["agent"], "pbtool");
     assert_ne!(daemon.row(pty.pid).unwrap()["session"], "other:abc");
 }

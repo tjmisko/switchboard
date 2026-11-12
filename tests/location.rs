@@ -34,7 +34,7 @@ fn board_with(processes: &[Process]) -> Switchboard {
 
 fn target(pid: i32, location: Option<Location>) -> Target {
     Target {
-        key: ProcessKey { pid, starttime: 1, boot: 1 },
+        key: ProcessKey { pid, starttime: 1, boot: 1 }.into(),
         location,
         title: String::new(),
         project: String::new(),
@@ -75,7 +75,7 @@ fn should_leave_a_session_out_of_next_prev_and_attention_when_it_has_no_location
         target(2, None),
         target(3, Some(Location::Tty(3))),
     ]);
-    let pid = |key: Option<ProcessKey>| key.map(|k| k.pid);
+    let pid = |key: Option<switchboard::agents::AgentKey>| key.map(|k| k.process().unwrap().pid);
     for command in ["next", "prev", "attention"] {
         let mut visited = Vec::new();
         let mut selected = None;
@@ -96,7 +96,7 @@ fn should_give_a_session_its_place_when_a_placement_arrives_for_its_location() {
         kind: EventKind::Placement([(Location::Tty(7), place)].into()),
     });
     let live = LiveView::new(&board, 1, 10);
-    let placed = |pid| live.targets.iter().find(|t| t.key.pid == pid).unwrap().place;
+    let placed = |pid| live.targets.iter().find(|t| t.key.process().is_some_and(|k| k.pid == pid)).unwrap().place;
     assert_eq!(placed(1), Some(place));
     assert_eq!(placed(2), None);
 }
@@ -117,8 +117,8 @@ fn should_write_tty_0_and_navigable_false_to_live_json_when_a_session_has_no_loc
 fn should_refuse_a_focus_when_the_process_no_longer_holds_the_tty_it_was_routed_by() {
     let key = key_for_pid(std::process::id() as i32).unwrap();
     let held = switchboard::sys::stat(key.pid).unwrap().unwrap().tty;
-    assert!(holds_location(key, Location::Tty(held)));
-    assert!(!holds_location(key, Location::Tty(held + 1)));
+    assert!(holds_location(key.into(), Location::Tty(held)));
+    assert!(!holds_location(key.into(), Location::Tty(held + 1)));
 }
 
 #[test]
@@ -126,5 +126,5 @@ fn should_refuse_a_focus_when_the_process_lifetime_differs() {
     let key = key_for_pid(std::process::id() as i32).unwrap();
     let held = switchboard::sys::stat(key.pid).unwrap().unwrap().tty;
     let reused = ProcessKey { starttime: key.starttime + 1, ..key };
-    assert!(!holds_location(reused, Location::Tty(held)));
+    assert!(!holds_location(reused.into(), Location::Tty(held)));
 }

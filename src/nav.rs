@@ -4,7 +4,7 @@ use crate::{
     remote::{Link, Msg},
     live::{LiveView, Target},
     location::Location,
-    process::ProcessKey,
+    agents::AgentKey,
     terminal::{Pane, PaneHandle, Terminal, WindowHint},
     wm::{Window, Wm},
 };
@@ -402,8 +402,8 @@ fn ring_status(status: Status, suspended: bool) -> Status {
     if suspended { Status::Suspended } else { status }
 }
 
-pub fn attention_target(rows: &[Target], focused: Option<ProcessKey>) -> Option<ProcessKey> {
-    let rows: Vec<(ProcessKey, Status)> = rows
+pub fn attention_target(rows: &[Target], focused: Option<AgentKey>) -> Option<AgentKey> {
+    let rows: Vec<(AgentKey, Status)> = rows
         .iter()
         .filter(|t| t.navigable())
         .map(|t| (t.key, ring_status(t.status, t.suspended)))
@@ -483,7 +483,7 @@ pub fn choose_any(
     Some(rows[index].clone())
 }
 
-pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> Option<ProcessKey> {
+pub fn choose(view: &LiveView, selected: Option<AgentKey>, command: &str) -> Option<AgentKey> {
     let rows: Vec<Target> = view.targets.iter().filter(|t| t.navigable()).cloned().collect();
     let rows = &rows;
     if rows.is_empty() {
@@ -499,13 +499,20 @@ pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> O
                 .strip_prefix("focus ")
                 .and_then(|id| {
                     rows.iter().find(|t| {
-                        id == format!("{}:{}", t.key.pid, t.key.starttime)
-                            || id
-                                == format!(
-                                    "boot:{:032x}:pid:{}:start:{}",
-                                    t.key.boot, t.key.pid, t.key.starttime
-                                )
-                            || t.session.as_deref() == Some(id)
+                        let named = match t.key {
+                            AgentKey::Process(key) => {
+                                id == format!("{}:{}", key.pid, key.starttime)
+                                    || id
+                                        == format!(
+                                            "boot:{:032x}:pid:{}:start:{}",
+                                            key.boot, key.pid, key.starttime
+                                        )
+                            }
+                            AgentKey::Reported { serial } => {
+                                id == format!("{}:{serial}", t.harness.name())
+                            }
+                        };
+                        named || t.session.as_deref() == Some(id)
                     })
                 })
                 .map(|t| t.key);
@@ -514,7 +521,10 @@ pub fn choose(view: &LiveView, selected: Option<ProcessKey>, command: &str) -> O
     Some(rows[index].key)
 }
 
-pub fn holds_location(key: ProcessKey, location: Location) -> bool {
+pub fn holds_location(key: AgentKey, location: Location) -> bool {
+    let Some(key) = key.process() else {
+        return false;
+    };
     let Ok(Some(stat)) = crate::sys::stat(key.pid) else {
         return false;
     };
@@ -524,7 +534,7 @@ pub fn holds_location(key: ProcessKey, location: Location) -> bool {
 }
 
 async fn focus(
-    key: ProcessKey,
+    key: AgentKey,
     location: Location,
     route: &Route,
     received: Instant,
@@ -739,7 +749,7 @@ struct Done {
     address: Option<String>,
     route: Option<Route>,
     pid: i64,
-    local: Option<ProcessKey>,
+    local: Option<AgentKey>,
     remote: Option<RemoteKey>,
     received: Instant,
 }
@@ -753,7 +763,7 @@ struct Request {
 pub async fn serve(
     listener: UnixListener,
     mut views: watch::Receiver<Arc<LiveView>>,
-    focused: watch::Sender<Option<ProcessKey>>,
+    focused: watch::Sender<Option<AgentKey>>,
     focus_edge: watch::Sender<crate::events::Focus>,
     events: mpsc::WeakSender<crate::events::Event>,
     queries: mpsc::Sender<crate::ingest::Query>,
@@ -1155,7 +1165,7 @@ pub async fn serve(
                 let mut address = None;
                 let mut verify_route = None;
                 let received = req.received;
-                let (work, pid, local, remote_key): (Work, i64, Option<ProcessKey>, Option<RemoteKey>) = match &chosen {
+                let (work, pid, local, remote_key): (Work, i64, Option<AgentKey>, Option<RemoteKey>) = match &chosen {
                     RowId::Local(key) => {
                         selected = Some(*key);
                         selected_remote = None;
@@ -1176,7 +1186,7 @@ pub async fn serve(
                             }
                             None => Box::pin(async { Err(io::Error::other("terminal/window route unavailable")) }),
                         };
-                        (work, i64::from(key.pid), Some(key), None)
+                        (work, i64::from(key.parts().0), Some(key), None)
                     }
                     RowId::Remote(key) => {
                         selected = None;

@@ -1,4 +1,4 @@
-use crate::{live::LiveView, process::ProcessKey};
+use crate::{agents::AgentKey, live::LiveView, process::ProcessKey};
 use std::{
     collections::HashSet,
     io::Write,
@@ -137,15 +137,16 @@ pub async fn run(mut live: watch::Receiver<Arc<LiveView>>) {
     if hostname.is_empty() {
         return;
     }
-    let mut seen: HashSet<ProcessKey> = HashSet::new();
+    let mut seen: HashSet<AgentKey> = HashSet::new();
     loop {
         let view = live.borrow_and_update().clone();
         seen.retain(|key| view.targets.iter().any(|t| t.key == *key));
         for target in &view.targets {
             if seen.insert(target.key)
+                && let Some(key) = target.key.process()
                 && let Some(tty) = target.location.and_then(crate::location::Location::tty)
             {
-                let (key, hostname) = (target.key, hostname.clone());
+                let hostname = hostname.clone();
                 tokio::task::spawn_blocking(move || announce_one(key, tty, &hostname));
             }
         }

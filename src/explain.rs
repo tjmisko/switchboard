@@ -37,10 +37,13 @@ fn line(e: &Evidence, now: i64) -> String {
 pub fn report(agent: &Agent, now: i64) -> String {
     let explained = agent.spans.explain();
     let printable = |text: &str| text.replace(|c: char| c.is_control(), " ");
+    let who = match agent.key() {
+        crate::agents::AgentKey::Process(key) => format!("pid {}", key.pid),
+        crate::agents::AgentKey::Reported { serial } => format!("reported {serial}"),
+    };
     let mut out = format!(
-        "pid {} {} {} {}\n",
-        agent.process.pid,
-        agent.process.harness.name(),
+        "{who} {} {} {}\n",
+        agent.harness.name(),
         printable(&agent.project),
         printable(&agent.title)
     );
@@ -82,7 +85,7 @@ pub fn pick(history: &History, pid: i32) -> Option<&Agent> {
     history
         .agents
         .iter()
-        .filter(|a| a.process.pid == pid)
+        .filter(|a| a.process().is_some_and(|p| p.pid == pid))
         .max_by_key(|a| (a.ended_at.is_none(), a.observed_at))
 }
 

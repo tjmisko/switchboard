@@ -165,6 +165,9 @@ pub fn selector(row: &Value) -> String {
     {
         return selector.to_owned();
     }
+    if let (None, Some(serial)) = (row["pid"].as_i64(), row["serial"].as_u64()) {
+        return format!("{}:{serial}", row["agent"].as_str().unwrap_or_default());
+    }
     format!(
         "boot:{}:pid:{}:start:{}",
         row["boot"].as_str().unwrap_or_default(),

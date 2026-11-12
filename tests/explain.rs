@@ -163,7 +163,7 @@ fn should_pick_the_live_session_when_a_pid_was_reused() {
         activity: Vec::new(),
         focus: Vec::new(),
     };
-    assert_eq!(explain::pick(&history, 42).unwrap().process.starttime, 2);
+    assert_eq!(explain::pick(&history, 42).unwrap().process().unwrap().starttime, 2);
     assert!(explain::pick(&history, 99).is_none());
 }
 

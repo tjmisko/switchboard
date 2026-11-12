@@ -32,7 +32,7 @@ fn process() -> Process {
 
 fn hook(writer: &str, action: Action, call: Option<&str>, tool: Option<&str>) -> Hook {
     Hook {
-        key: Some(process().process_key()),
+        key: Some(process().process_key().into()),
         session: SESSION.into(),
         writer: writer.into(),
         correlation: call.map(String::from),
@@ -56,7 +56,7 @@ fn worker_seen(at: i64, last_activity: i64, ended: bool) -> Event {
         at,
         kind: EventKind::WorkerObserved {
             child: ChildObservation {
-                key: process().process_key(),
+                key: process().process_key().into(),
                 session: SESSION.into(),
                 id: WORKER.into(),
                 label: "workflow-subagent".into(),

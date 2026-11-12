@@ -25,11 +25,11 @@ fn roundtrip_every_record_and_reject_bad_frames() {
         }),
         EventKind::ProcessDeath(key),
         EventKind::SessionStart {
-            key,
+            key: key.into(),
             session: "test".into(),
         },
         EventKind::Hook(Hook {
-            key: Some(key),
+            key: Some(key.into()),
             session: "test".into(),
             writer: "ap0a-scan-freshness-6899fae2bd311b32".into(),
             correlation: Some("call".into()),

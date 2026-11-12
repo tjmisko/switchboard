@@ -31,7 +31,7 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
     board.apply(Event {
         at: 2,
         kind: EventKind::Hook(Hook {
-            key: Some(key),
+            key: Some(key.into()),
             session: "session".into(),
             writer: "".into(),
             correlation: None,
@@ -120,13 +120,13 @@ fn named_board_for(tag: &str, harness: Harness) -> (std::path::PathBuf, Switchbo
     if harness == Harness::Codex {
         board.apply(Event {
             at: 2,
-            kind: EventKind::SessionStart { key, session: "session".into() },
+            kind: EventKind::SessionStart { key: key.into(), session: "session".into() },
         });
     }
     board.apply(Event {
         at: 2,
         kind: EventKind::Hook(Hook {
-            key: Some(key),
+            key: Some(key.into()),
             session: "session".into(),
             writer: "".into(),
             correlation: None,
@@ -234,7 +234,7 @@ fn should_not_log_name_events() {
                 boot: 1,
                 pid: 42,
                 starttime: 7,
-            },
+            }.into(),
             name: "n".into(),
         },
     };
@@ -299,7 +299,7 @@ fn should_keep_default_codex_title_when_index_is_missing_unmatched_or_blank() {
 #[test]
 fn should_title_pi_session_when_hook_carries_session_name() {
     let (dir, mut board) = named_board_for("pi", Harness::Pi);
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     for (name, expected) in [("fix tests", "fix tests"), ("renamed", "renamed")] {
         let payload = serde_json::json!({"session_id": "session", "session_name": name});
         let event = switchboard::hook::parse(&payload, "SessionStart", Some(key), 10).unwrap();
@@ -552,7 +552,7 @@ fn should_produce_the_same_usage_as_backfill_when_both_read_the_same_transcripts
         })
         .collect();
     let request = switchboard::backfill::BackfillRequest {
-        key: targets[0].key,
+        key: targets[0].key.process().unwrap(),
         session: "session".into(),
         dir: session,
         run: None,
@@ -610,11 +610,11 @@ fn should_keep_cursors_and_skip_a_second_backfill_when_the_project_dir_is_briefl
 
 fn board_with_run(tag: &str) -> (std::path::PathBuf, Switchboard, switchboard::process::ProcessKey) {
     let (dir, mut board) = named_board(tag);
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     board.apply(Event {
         at: 1_000,
         kind: EventKind::ChildObserved(switchboard::events::ChildObservation {
-            key,
+            key: key.into(),
             session: "session".into(),
             id: "wf_run".into(),
             label: "workflow".into(),
@@ -625,7 +625,7 @@ fn board_with_run(tag: &str) -> (std::path::PathBuf, Switchboard, switchboard::p
     });
     for id in ["a6385268df932968b", "agent"] {
         board.apply(Event { at: 1_000, kind: EventKind::WorkerObserved {
-            child: switchboard::events::ChildObservation { key, session: "session".into(), id: id.into(),
+            child: switchboard::events::ChildObservation { key: key.into(), session: "session".into(), id: id.into(),
                 label: "workflow-subagent".into(), start: 1_000, last_activity: 1_000, end: Some(1_000) },
             worker: switchboard::workflows::Worker { session: "session".into(), id: id.into(), workflow: "wf_run".into(),
                 description: "impl:task".into(), phase: "Implement".into() } } });
@@ -686,7 +686,7 @@ fn child(key: switchboard::process::ProcessKey, id: &str, last: i64, end: Option
     Event {
         at: last,
         kind: EventKind::ChildObserved(switchboard::events::ChildObservation {
-            key,
+            key: key.into(),
             session: "session".into(),
             id: id.into(),
             label: "agent".into(),
@@ -705,7 +705,7 @@ fn counts(board: &Switchboard) -> (usize, u64) {
 #[test]
 fn should_count_only_running_children_when_some_have_finished() {
     let (dir, mut board) = named_board("count-live");
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     board.apply(child(key, "a", 1_000, None));
     board.apply(child(key, "b", 1_000, Some(2_000)));
     board.apply(child(key, "c", 1_000, None));
@@ -716,7 +716,7 @@ fn should_count_only_running_children_when_some_have_finished() {
 #[test]
 fn should_not_count_seen_twice_when_child_is_observed_again() {
     let (dir, mut board) = named_board("count-again");
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     board.apply(child(key, "a", 1_000, None));
     board.apply(child(key, "a", 5_000, None));
     board.apply(child(key, "a", 6_000, Some(6_000)));
@@ -727,7 +727,7 @@ fn should_not_count_seen_twice_when_child_is_observed_again() {
 #[test]
 fn should_keep_counting_past_the_child_cap_when_many_children_roll_through() {
     let (dir, mut board) = named_board("count-many");
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     for i in 0..300i64 {
         let at = 1_000 + i * 200_000;
         board.apply(child(key, &format!("agent-{i}"), at, Some(at + 1)));
@@ -740,7 +740,7 @@ fn should_keep_counting_past_the_child_cap_when_many_children_roll_through() {
 #[test]
 fn should_stop_counting_child_as_running_when_it_goes_quiet() {
     let (dir, mut board) = named_board("count-quiet");
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     board.apply(child(key, "a", 1_000, None));
     board.apply(Event { at: 200_000, kind: EventKind::Tick });
     std::fs::remove_dir_all(&dir).unwrap();
@@ -750,7 +750,7 @@ fn should_stop_counting_child_as_running_when_it_goes_quiet() {
 #[test]
 fn should_count_each_child_once_when_evicted_children_are_observed_again() {
     let (dir, mut board) = named_board("count-evicted");
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     for round in 0..3i64 {
         for i in 0..200i64 {
             let at = 1_000 + (round * 200 + i) * 200_000;

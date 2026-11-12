@@ -66,7 +66,7 @@ fn hook(pid: Option<i32>, session: &str, writer: &str, action: Action, correlati
     Event {
         at: T + at,
         kind: EventKind::Hook(Hook {
-            key: pid.map(key),
+            key: pid.map(key).map(Into::into),
             session: session.into(),
             writer: writer.into(),
             correlation: correlation.map(Into::into),
@@ -87,7 +87,7 @@ fn observe(pid: i32, session: &str, id: &str, start: i64, last: i64, end: Option
     Event {
         at: T + at,
         kind: EventKind::ChildObserved(ChildObservation {
-            key: key(pid),
+            key: key(pid).into(),
             session: session.into(),
             id: id.into(),
             label: "worker".into(),
@@ -103,7 +103,7 @@ fn usage(at: i64) -> Event {
         at: T + at,
         kind: EventKind::Usage(Usage {
             at: T + at,
-            key: key(42),
+            key: key(42).into(),
             session: "s1".into(),
             message: "m".into(),
             model: "x".into(),
@@ -207,7 +207,7 @@ fn live_state(board: &Switchboard) -> Vec<String> {
                 .collect();
             format!(
                 "{:?} {:?} {} {} {:?}",
-                a.process.process_key(),
+                a.process().unwrap().process_key(),
                 a.session,
                 a.title,
                 spans_state(&a.spans),
@@ -257,7 +257,7 @@ fn should_rebuild_the_same_live_view_when_the_agent_that_took_a_session_dies_bef
     let targets = |board: &Switchboard| LiveView::new(board, 1, NOW).targets;
     assert_eq!(targets(&board), targets(&running.board));
     assert_eq!(live_state(&board), live_state(&running.board));
-    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = board.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert_eq!(a.session, None);
     assert_eq!(a.previous.len(), 1);
 }
@@ -296,7 +296,7 @@ fn should_keep_old_events_of_an_agent_that_took_a_session_from_a_live_agent() {
     assert_eq!(journal::retain(&conn, NOW).unwrap(), 0);
     let board = journal::replay(journal::read_live(&conn).unwrap());
     assert_eq!(live_state(&board), live_state(&running.board));
-    journal::write(&mut conn, &[(Some(key(42)), death(42, o + 5))]).unwrap();
+    journal::write(&mut conn, &[(Some(key(42).into()), death(42, o + 5))]).unwrap();
     assert_eq!(count(&conn, "SELECT count(*) FROM takeovers"), 0);
     assert_eq!(journal::retain(&conn, NOW).unwrap(), 6);
 }
@@ -308,20 +308,20 @@ fn should_journal_only_events_the_board_cannot_get_back_when_classifying_kinds()
     assert!(journal::kept(&tick(0).kind));
     assert!(journal::kept(&root(1, "s", Action::RunStart, 0).kind));
     assert!(journal::kept(&observe(1, "s", "c", 0, 0, None, 0).kind));
-    assert!(journal::kept(&EventKind::SessionStart { key: key(1), session: "s".into() }));
+    assert!(journal::kept(&EventKind::SessionStart { key: key(1).into(), session: "s".into() }));
     assert!(journal::kept(&suspend(1, true, 0).kind));
     assert!(!journal::kept(&usage(0).kind));
     assert!(!journal::kept(&EventKind::Activity { active: true }));
     assert!(!journal::kept(&EventKind::Placement(HashMap::new())));
     assert!(!journal::kept(&EventKind::HerdrStatus(HashMap::new())));
-    assert!(!journal::kept(&EventKind::Named { key: key(1), name: "n".into() }));
+    assert!(!journal::kept(&EventKind::Named { key: key(1).into(), name: "n".into() }));
 }
 
 #[test]
 fn should_file_a_keyless_hook_under_the_agent_that_holds_its_session() {
     let running = run(vec![detect(42, 0), root(42, "s", Action::RunStart, 1), hook(None, "s", "", Action::RunEnd, None, 2), hook(None, "other", "", Action::RunEnd, None, 3)]);
     let owners: Vec<_> = running.entries.iter().map(|(owner, _)| *owner).collect();
-    assert_eq!(owners, vec![Some(key(42)), Some(key(42)), Some(key(42)), None]);
+    assert_eq!(owners, vec![Some(key(42).into()), Some(key(42).into()), Some(key(42).into()), None]);
 }
 
 #[test]
@@ -342,13 +342,13 @@ fn should_replay_nothing_for_an_agent_that_died_before_shutdown() {
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
-    assert_eq!(live, vec![journal::key_blob(key(43))]);
+    assert_eq!(live, vec![journal::key_blob(key(43).into())]);
     let events = journal::read_live(&conn).unwrap();
     assert_eq!(events.len(), 2);
     let board = journal::replay(events);
     assert_eq!(board.agents().count(), 1);
-    assert!(board.contains(key(43)));
-    assert!(!board.contains(key(42)));
+    assert!(board.contains(key(43).into()));
+    assert!(!board.contains(key(42).into()));
 }
 
 #[test]
@@ -363,7 +363,7 @@ fn should_keep_the_first_detect_as_since_when_an_agent_is_detected_twice() {
     let running = run(vec![detect(42, 0), root(42, "a", Action::RunStart, 1)]);
     let (_, mut conn) = store("twice");
     journal::write(&mut conn, &running.entries).unwrap();
-    journal::write(&mut conn, &[(Some(key(42)), detect(42, 5))]).unwrap();
+    journal::write(&mut conn, &[(Some(key(42).into()), detect(42, 5))]).unwrap();
     let since = count(&conn, "SELECT since FROM live");
     assert_eq!(since, count(&conn, "SELECT min(seq) FROM events"));
     let board = journal::replay(journal::read_live(&conn).unwrap());
@@ -386,7 +386,7 @@ fn should_skip_a_corrupt_journal_row_and_replay_the_rest() {
     journal::write(&mut conn, &running.entries).unwrap();
     conn.execute(
         "INSERT INTO events (at, kind, key, bytes) VALUES (?1, 3, ?2, ?3)",
-        params![T + 2, journal::key_blob(key(42)), vec![9u8, 9, 9]],
+        params![T + 2, journal::key_blob(key(42).into()), vec![9u8, 9, 9]],
     )
     .unwrap();
     let events = journal::read_live(&conn).unwrap();
@@ -425,7 +425,7 @@ fn me_hook(session: &str, action: Action, at: i64) -> Event {
     Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: Some(me().process_key()),
+            key: Some(me().process_key().into()),
             session: session.into(),
             writer: "".into(),
             correlation: None,
@@ -462,7 +462,7 @@ async fn settle(run: &mut Ingest, pid: i32, at: i64) {
         .unwrap();
     tokio::time::timeout(
         Duration::from_secs(5),
-        run.live.wait_for(|view| view.targets.iter().any(|t| t.key.pid == pid)),
+        run.live.wait_for(|view| view.targets.iter().any(|t| t.key.process().is_some_and(|k| k.pid == pid))),
     )
     .await
     .unwrap()
@@ -529,7 +529,7 @@ async fn should_hand_raw_events_to_the_history_thread_and_touch_no_disk_when_eve
         .flatten()
         .map(|(owner, event)| (owner, event.at - T))
         .collect();
-    let mut expected: Vec<_> = [0, 1, 2].iter().map(|at| (Some(key(42)), *at)).collect();
+    let mut expected: Vec<_> = [0, 1, 2].iter().map(|at| (Some(key(42).into()), *at)).collect();
     expected.push((None, 6));
     assert_eq!(journaled, expected);
 }
@@ -548,7 +548,7 @@ async fn should_drop_an_ended_agent_from_the_board_after_its_history_is_sent() {
     }
     settle(&mut run, 43, T + o + 4_000).await;
     let history = ask(&run.queries, T + o, T + o + 10_000).await;
-    let pids: Vec<_> = history.agents.iter().map(|a| a.process.pid).collect();
+    let pids: Vec<_> = history.agents.iter().map(|a| a.process().unwrap().pid).collect();
     assert_eq!(pids, vec![43]);
     drop(run.events);
     run.task.await.unwrap().unwrap();
@@ -560,7 +560,7 @@ async fn should_drop_an_ended_agent_from_the_board_after_its_history_is_sent() {
             _ => None,
         })
         .collect();
-    assert!(settled.iter().flat_map(|s| &s.agents).any(|a| a.key == key(42) && a.ended_at == Some(T + o + 3_000)));
+    assert!(settled.iter().flat_map(|s| &s.agents).any(|a| a.key == key(42).into() && a.ended_at == Some(T + o + 3_000)));
     let runs: Vec<_> = settled.iter().flat_map(|s| &s.runs).map(|r| (r.start - T - o, r.end - T - o, r.status)).collect();
     assert_eq!(runs, vec![(0, 1_000, 0), (1_000, 2_000, 1), (2_000, 3_000, 2)]);
 }
@@ -577,7 +577,7 @@ async fn should_drop_an_ended_agent_from_the_board_when_history_is_disabled() {
     run.events.send(tick(o + 5_000)).await.unwrap();
     settle(&mut run, 44, T + o + 6_000).await;
     let history = ask(&run.queries, T + o, T + o + 10_000).await;
-    let pids: Vec<_> = history.agents.iter().map(|a| a.process.pid).collect();
+    let pids: Vec<_> = history.agents.iter().map(|a| a.process().unwrap().pid).collect();
     assert_eq!(pids, vec![43, 44]);
     drop(run.events);
     run.task.await.unwrap().unwrap();
@@ -591,7 +591,7 @@ async fn should_keep_a_just_ended_agent_in_memory_until_the_grace_passes() {
     run.events.send(Event { at: now, kind: EventKind::ProcessDeath(key(42)) }).await.unwrap();
     settle(&mut run, 43, now).await;
     let history = ask(&run.queries, now - 10_000, now + 10_000).await;
-    let ended: Vec<_> = history.agents.iter().map(|a| (a.process.pid, a.ended_at.is_some())).collect();
+    let ended: Vec<_> = history.agents.iter().map(|a| (a.process().unwrap().pid, a.ended_at.is_some())).collect();
     assert_eq!(ended, vec![(42, true), (43, false)]);
     drop(run.events);
     run.task.await.unwrap().unwrap();
@@ -670,7 +670,7 @@ fn should_import_an_old_log_on_the_writer_thread_while_it_keeps_writing_live_rec
 fn put(conn: &Connection, at: i64, kind: u8, key: Option<ProcessKey>) {
     conn.execute(
         "INSERT INTO events (at, kind, key, bytes) VALUES (?1, ?2, ?3, x'00')",
-        params![at, kind, key.map(journal::key_blob)],
+        params![at, kind, key.map(|key| journal::key_blob(key.into()))],
     )
     .unwrap();
 }
@@ -847,7 +847,7 @@ fn should_serve_navigation_with_the_replayed_status_within_a_second_of_startup()
     let now = chrono::Utc::now().timestamp_millis();
     let hook = |action, at| Event {
         at,
-        kind: EventKind::Hook(Hook { key: Some(agent.process_key()), ..match me_hook("s", action, at).kind { EventKind::Hook(h) => h, _ => unreachable!() } }),
+        kind: EventKind::Hook(Hook { key: Some(agent.process_key().into()), ..match me_hook("s", action, at).kind { EventKind::Hook(h) => h, _ => unreachable!() } }),
     };
     let mut events = vec![Event { at: now - 3_600_000, kind: EventKind::ProcessDetect(agent.clone()) }];
     for i in 0..2_000 {
@@ -862,7 +862,7 @@ fn should_serve_navigation_with_the_replayed_status_within_a_second_of_startup()
     let entries: Vec<_> = events
         .into_iter()
         .map(|e| {
-            let owner = if matches!(e.kind, EventKind::Tick) { None } else { Some(agent.process_key()) };
+            let owner = if matches!(e.kind, EventKind::Tick) { None } else { Some(agent.process_key().into()) };
             (owner, e)
         })
         .collect();

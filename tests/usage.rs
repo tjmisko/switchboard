@@ -38,7 +38,7 @@ fn report(session: &str, message: &str, at: i64, output: u64) -> Usage {
             pid: 42,
             starttime: 1,
             boot: 1,
-        },
+        }.into(),
         session: session.into(),
         message: message.into(),
         model: "test".into(),
@@ -66,7 +66,8 @@ fn should_keep_the_latest_revision_of_a_message_s_usage_when_it_is_reported_seve
     let mut first = report("s", "m", 10, 2);
     history::write_usage(&mut conn, &[(20, first.clone())]).unwrap();
     history::write_usage(&mut conn, &[(21, first.clone())]).unwrap();
-    first.key.pid = 43;
+    let held = first.key.process().unwrap();
+    first.key = switchboard::agents::AgentKey::Process(switchboard::process::ProcessKey { pid: 43, ..held });
     first.tokens[1] = 5;
     history::write_usage(&mut conn, &[(22, first.clone())]).unwrap();
     first.tokens[1] = 3;
@@ -74,7 +75,7 @@ fn should_keep_the_latest_revision_of_a_message_s_usage_when_it_is_reported_seve
     let rows = history::read_usage(&conn, 0, 1000).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].tokens, [10, 5, 0, 0]);
-    assert_eq!(rows[0].key.pid, 43);
+    assert_eq!(rows[0].key.process().unwrap().pid, 43);
 }
 
 #[test]
@@ -96,8 +97,12 @@ fn should_keep_the_latest_revision_when_the_writer_receives_reports_out_of_order
 fn should_keep_cost_and_large_counts_when_usage_round_trips_through_sqlite() {
     let (_, mut conn) = store("roundtrip");
     let mut full = report("s", "m", 10, 2);
-    full.key.boot = u128::MAX;
-    full.key.starttime = u64::from(u32::MAX) * 4;
+    let held = full.key.process().unwrap();
+    full.key = switchboard::agents::AgentKey::Process(switchboard::process::ProcessKey {
+        boot: u128::MAX - 1,
+        starttime: u64::from(u32::MAX) * 4,
+        ..held
+    });
     full.cost_micros = Some(1_234_567);
     history::write_usage(&mut conn, &[(10, full.clone())]).unwrap();
     assert_eq!(history::read_usage(&conn, 0, 1000).unwrap(), vec![full]);
@@ -176,7 +181,7 @@ fn lane_board(session: &str, at: i64) -> Switchboard {
     board.apply(Event {
         at: at + 1,
         kind: EventKind::Hook(Hook {
-            key: Some(process().process_key()),
+            key: Some(process().process_key().into()),
             session: session.into(),
             writer: "".into(),
             correlation: None,
@@ -257,4 +262,13 @@ fn should_not_drop_the_writer_s_records_when_usage_and_children_arrive_together(
     let conn = history::open(&path).unwrap();
     assert_eq!(history::read(&conn, 0, 100).unwrap().len(), 1);
     assert_eq!(history::read_usage(&conn, 0, 100).unwrap().len(), 1);
+}
+
+#[test]
+fn should_read_back_a_reported_agent_s_key_when_its_usage_round_trips_through_sqlite() {
+    let (_, mut conn) = store("reported-key");
+    let mut reported = report("s", "m", 10, 2);
+    reported.key = switchboard::agents::AgentKey::Reported { serial: 1_800_000_000_000 };
+    history::write_usage(&mut conn, &[(10, reported.clone())]).unwrap();
+    assert_eq!(history::read_usage(&conn, 0, 1000).unwrap(), vec![reported]);
 }

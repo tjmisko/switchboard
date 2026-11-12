@@ -247,7 +247,6 @@ use switchboard::{
     history::Record,
     ingest,
     live::{LiveView, Target},
-    process::ProcessKey,
     view::Window,
 };
 use std::{sync::Arc, time::Duration};
@@ -325,7 +324,7 @@ impl Rig {
             .unwrap();
         tokio::time::timeout(
             Duration::from_secs(5),
-            self.live.wait_for(|view| view.targets.iter().any(|t| t.key.pid == pid)),
+            self.live.wait_for(|view| view.targets.iter().any(|t| t.key.process().is_some_and(|k| k.pid == pid))),
         )
         .await
         .unwrap()
@@ -353,7 +352,7 @@ impl Rig {
             .unwrap()
             .agents
             .into_iter()
-            .filter(|a| matches!(a.process.harness, Harness::External(_)))
+            .filter(|a| matches!(a.harness, Harness::External(_)))
             .map(|a| (a.session.unwrap_or_default(), a.ended_at))
             .collect();
         agents.sort();
@@ -385,7 +384,7 @@ async fn should_mint_one_working_row_named_for_its_source_when_run_start_arrives
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].harness.name(), "aider");
-    assert!(rows[0].key.provided());
+    assert!(rows[0].key.reported());
     assert_eq!(rows[0].location, None);
     assert_eq!(rows[0].status, Status::Working);
     assert_eq!(rows[0].session.as_deref(), Some("aider:a"));
@@ -555,8 +554,8 @@ async fn should_not_end_a_pid_bound_row_by_the_stale_cap_when_it_is_silent() {
     rig.tick(600_000).await;
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].key.pid, 555);
-    assert!(!rows[0].key.provided());
+    assert_eq!(rows[0].key.process().unwrap().pid, 555);
+    assert!(!rows[0].key.reported());
 }
 
 #[tokio::test]
@@ -615,7 +614,7 @@ fn local_row() -> Switchboard {
     };
     let key = process.process_key();
     board.apply(Event { at: 1, kind: EventKind::ProcessDetect(process) });
-    board.apply(Event { at: 2, kind: EventKind::SessionStart { key, session: "x".into() } });
+    board.apply(Event { at: 2, kind: EventKind::SessionStart { key: key.into(), session: "x".into() } });
     board
 }
 
@@ -626,7 +625,7 @@ async fn should_leave_the_local_row_untouched_when_a_provider_names_a_session_he
     rig.send(start(&rig, "aider", "x", "SessionEnd", 10)).await;
     rig.rows().await;
     let view = rig.live.borrow().clone();
-    let local = view.targets.iter().find(|t| t.key.pid == std::process::id() as i32).unwrap();
+    let local = view.targets.iter().find(|t| t.key.process().is_some_and(|k| k.pid == std::process::id() as i32)).unwrap();
     assert_eq!(local.session.as_deref(), Some("x"));
     assert_eq!(local.status, Status::Unknown);
 }
@@ -668,7 +667,7 @@ async fn should_keep_restored_rows_live_when_startup_reconciliation_runs() {
     let mut restarted = Rig::new(board);
     tokio::time::timeout(
         Duration::from_secs(5),
-        restarted.live.wait_for(|view| view.targets.iter().any(|t| t.key.provided())),
+        restarted.live.wait_for(|view| view.targets.iter().any(|t| t.key.reported())),
     )
     .await
     .unwrap()
@@ -693,14 +692,6 @@ async fn should_give_restored_rows_a_full_timeout_when_the_daemon_restarts() {
     assert_eq!(rows[0].session.as_deref(), Some("aider:a"));
 }
 
-#[test]
-fn should_not_treat_real_keys_as_provided_when_checking_the_sentinel() {
-    let real = ProcessKey { pid: 1, starttime: 1, boot: 1 };
-    assert!(!real.provided());
-    let synthetic = ProcessKey { pid: i32::MAX, starttime: 1, boot: u128::MAX };
-    assert!(synthetic.provided());
-}
-
 use switchboard::{harness::Source, process};
 
 fn spawn_sleep() -> std::process::Child {
@@ -721,7 +712,7 @@ fn should_bind_to_a_live_child_when_pid_and_starttime_match() {
     let pid = child.id() as i32;
     let p = process::bind(aider(), pid, starttime(pid), Some("/tmp".into()), &[]).unwrap();
     assert_eq!(p.process_key(), process::key_for_pid(pid).unwrap());
-    assert!(!p.process_key().provided());
+    assert!(!switchboard::agents::AgentKey::from(p.process_key()).reported());
     assert_eq!((p.tty, p.harness.name()), (0, "aider"));
     assert_eq!(p.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
     let found = process::bind(aider(), pid, starttime(pid), None, &[]).unwrap();
@@ -811,7 +802,7 @@ async fn should_end_a_bound_row_when_its_process_dies() {
     child.kill().unwrap();
     tokio::time::timeout(
         Duration::from_secs(3),
-        rig.live.wait_for(|view| !view.targets.iter().any(|t| t.key.pid == pid)),
+        rig.live.wait_for(|view| !view.targets.iter().any(|t| t.key.process().is_some_and(|k| k.pid == pid))),
     )
     .await
     .unwrap()
@@ -834,7 +825,7 @@ async fn should_leave_a_discovered_custom_row_alive_when_stale_runs_ten_minutes_
     rig.tick(600_000).await;
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].key.pid, 556);
+    assert_eq!(rows[0].key.process().unwrap().pid, 556);
     assert!(rows[0].navigable());
 }
 
@@ -853,7 +844,7 @@ async fn should_join_a_discovered_custom_row_when_a_datagram_binds_its_pid() {
     rig.events.send(provided_with(&rig, "abc", Some(row))).await.unwrap();
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].key.pid, 556);
+    assert_eq!(rows[0].key.process().unwrap().pid, 556);
     assert_eq!(rows[0].session.as_deref(), Some("aider:abc"));
     assert!(rows[0].navigable());
     assert_eq!(rows[0].status, Status::Working);
@@ -868,7 +859,7 @@ async fn should_land_a_pidless_datagram_on_the_hook_bound_row_when_the_session_i
     let hook = |action| Event {
         at: rig.now - 100,
         kind: EventKind::Hook(switchboard::events::Hook {
-            key: Some(key),
+            key: Some(key.into()),
             session: "aider:abc".into(),
             writer: String::new(),
             correlation: None,
@@ -885,7 +876,7 @@ async fn should_land_a_pidless_datagram_on_the_hook_bound_row_when_the_session_i
     rig.events.send(provided_with(&rig, "abc", None)).await.unwrap();
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].key, key);
+    assert_eq!(rows[0].key, key.into());
     assert_eq!(rows[0].status, Status::Working);
 }
 

@@ -1,8 +1,8 @@
-use crate::{children::Closed, events::Focus, process::ProcessKey};
+use crate::{agents::AgentKey, children::Closed, events::Focus};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentRow {
-    pub key: ProcessKey,
+    pub key: AgentKey,
     pub harness: String,
     pub project: String,
     pub title: String,
@@ -13,7 +13,7 @@ pub struct AgentRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunRow {
-    pub key: ProcessKey,
+    pub key: AgentKey,
     pub session: String,
     pub start: i64,
     pub end: i64,
@@ -36,7 +36,7 @@ pub struct Settled {
     pub workers: Vec<crate::workflows::Worker>,
     pub agents: Vec<AgentRow>,
     pub runs: Vec<RunRow>,
-    pub revised: Vec<(ProcessKey, String, i64)>,
+    pub revised: Vec<(AgentKey, String, i64)>,
     pub attention: Vec<ClosedAttention>,
     pub activity: Vec<(i64, bool)>,
     pub focus: Vec<(i64, Focus)>,

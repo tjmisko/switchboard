@@ -178,8 +178,8 @@ fn spawn_sources(
 ) -> Vec<AbortHandle> {
     let restored = board
         .agents()
-        .filter(|a| a.ended_at.is_none() && !a.process.process_key().provided())
-        .map(|a| (a.process.process_key(), a.spans.is_suspended()))
+        .filter(|a| a.ended_at.is_none())
+        .filter_map(|a| Some((a.process()?.process_key(), a.spans.is_suspended())))
         .collect();
     let (backfills, requests) = mpsc::unbounded_channel();
     vec![

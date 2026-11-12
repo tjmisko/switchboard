@@ -1,11 +1,11 @@
 use crate::location::Location;
-use crate::process::ProcessKey;
+use crate::agents::AgentKey;
 use crate::status::Status;
 use crate::switchboard::Switchboard;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
-    pub key: ProcessKey,
+    pub key: AgentKey,
     pub location: Option<Location>,
     pub title: String,
     pub project: String,
@@ -41,7 +41,7 @@ impl LiveView {
             .agents()
             .filter(|a| a.ended_at.is_none())
             .map(|a| Target {
-                key: a.process.process_key(),
+                key: a.key(),
                 location: a.location,
                 title: a.title.chars().take(256).collect(),
                 project: a.project.chars().take(256).collect(),
@@ -55,8 +55,8 @@ impl LiveView {
                     .last()
                     .or_else(|| a.spans.settled.last())
                     .map_or(a.observed_at, |s| s.start),
-                harness: a.process.harness,
-                cwd: a.process.cwd.clone(),
+                harness: a.harness,
+                cwd: a.cwd.clone(),
                 children: a.spans.live_children(),
                 children_seen: a.spans.children_seen(),
                 place: a.location.and_then(|l| board.place(l)),
@@ -75,19 +75,35 @@ impl LiveView {
 
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({"v": 2, "version": self.version, "generated_at": self.generated_at, "omitted": self.omitted,
-            "targets": self.targets.iter().map(|t| serde_json::json!({
-                "pid": t.key.pid, "starttime": t.key.starttime, "tty": t.location.and_then(Location::tty).unwrap_or(0),
-                "boot": format!("{:032x}", t.key.boot),
-                "title": t.title, "project": t.project, "session": t.session,
-                "observed_at": t.observed_at,
-                "status": t.status as u8,
-                "status_name": t.status.name(),
-                "suspended": t.suspended,
-                "status_since": t.status_since,
-                "agent": t.harness.name(), "navigable": t.navigable(), "children": t.children, "children_seen": t.children_seen,
-                "cwd": t.cwd,
-                "workspace": t.place.map(|p| p.workspace),
-            })).collect::<Vec<_>>()})
+            "targets": self.targets.iter().map(Target::json).collect::<Vec<_>>()})
+    }
+}
+
+impl Target {
+    fn json(&self) -> serde_json::Value {
+        let mut row = serde_json::json!({
+            "tty": self.location.and_then(Location::tty).unwrap_or(0),
+            "title": self.title, "project": self.project, "session": self.session,
+            "observed_at": self.observed_at,
+            "status": self.status as u8,
+            "status_name": self.status.name(),
+            "suspended": self.suspended,
+            "status_since": self.status_since,
+            "agent": self.harness.name(), "navigable": self.navigable(), "children": self.children, "children_seen": self.children_seen,
+            "cwd": self.cwd,
+            "workspace": self.place.map(|p| p.workspace),
+        });
+        match self.key {
+            AgentKey::Process(key) => {
+                row["pid"] = key.pid.into();
+                row["starttime"] = key.starttime.into();
+                row["boot"] = format!("{:032x}", key.boot).into();
+            }
+            AgentKey::Reported { serial } => {
+                row["serial"] = serial.into();
+            }
+        }
+        row
     }
 }
 
@@ -95,5 +111,5 @@ type Order = (bool, Option<(bool, crate::events::Place)>, i64, i32);
 
 fn order(t: &Target) -> Order {
     let place = t.place.map(|p| (p.workspace < 0, p));
-    (place.is_none(), place, t.observed_at, t.key.pid)
+    (place.is_none(), place, t.observed_at, t.key.parts().0)
 }

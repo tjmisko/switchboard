@@ -54,7 +54,7 @@ fn hook(pid: i32, session: &str, writer: &str, action: Action, correlation: Opti
     Event {
         at: T + at,
         kind: EventKind::Hook(Hook {
-            key: Some(key(pid)),
+            key: Some(key(pid).into()),
             session: session.into(),
             writer: writer.into(),
             correlation: correlation.map(Into::into),
@@ -94,7 +94,7 @@ fn scenario() -> Vec<Event> {
         Event {
             at: T + 120_000,
             kind: EventKind::ChildObserved(ChildObservation {
-                key: key(43),
+                key: key(43).into(),
                 session: "b1".into(),
                 id: "kid".into(),
                 label: "worker".into(),
@@ -266,7 +266,7 @@ fn should_record_lane_metadata_changes_when_title_session_or_end_change() {
     assert_eq!(row(&conn), ("claude".into(), Some("s1".into()), None));
     board.apply(Event {
         at: T + 20,
-        kind: EventKind::Named { key: key(42), name: "plan".into() },
+        kind: EventKind::Named { key: key(42).into(), name: "plan".into() },
     });
     persist(&mut board, &mut conn);
     assert_eq!(row(&conn).0, "plan");
@@ -286,7 +286,7 @@ fn should_send_each_run_once_when_settled_runs_are_taken_after_every_event() {
         taken.extend(board.take_settled().runs);
     }
     let mut once = board_of(scenario()).take_settled().runs;
-    let order = |a: &RunRow, b: &RunRow| (a.key.pid, a.start).cmp(&(b.key.pid, b.start));
+    let order = |a: &RunRow, b: &RunRow| (a.key.process().unwrap().pid, a.start).cmp(&(b.key.process().unwrap().pid, b.start));
     taken.sort_by(order);
     once.sort_by(order);
     assert_eq!(taken, once);
@@ -392,7 +392,7 @@ fn backdated() -> Vec<Event> {
         Event {
             at: T + 200_500,
             kind: EventKind::ChildObserved(ChildObservation {
-                key: key(42),
+                key: key(42).into(),
                 session: "s1".into(),
                 id: "late".into(),
                 label: "worker".into(),
@@ -688,7 +688,7 @@ fn should_ignore_process_suspend_when_the_key_is_unknown_or_the_agent_has_ended(
 }
 
 fn assert_rotated_suspension(board: &Switchboard, pid: i32) {
-    let a = board.agents().find(|a| a.process.pid == pid).unwrap();
+    let a = board.agents().find(|a| a.process().is_some_and(|p| p.pid == pid)).unwrap();
     let mut archived = a.previous.last().unwrap().1.clone();
     let runs = statuses(&mut archived, Some(T + 3_000));
     assert_eq!(runs.last(), Some(&(T + 2_000, Some(T + 3_000), 5)), "{runs:?}");
@@ -715,7 +715,7 @@ fn should_keep_the_session_suspended_when_a_session_start_rotation_lands_after_t
         suspend(42, true, 2_000),
         root(43, "s1", Action::SessionStart, 3_000),
     ]);
-    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = board.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert!(a.spans.is_suspended());
     assert_rotated_suspension(&board, 42);
 }
@@ -742,7 +742,7 @@ fn should_stay_suspended_when_a_session_end_hook_arrives_while_the_process_is_st
         suspend(42, true, 2_000),
         root(42, "s1", Action::SessionEnd, 3_000),
     ]);
-    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = board.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert!(a.spans.is_suspended());
     assert_eq!(live_target(&board)["suspended"], true);
     assert_ne!(live_status(&board).0, 1);
@@ -762,7 +762,7 @@ fn should_not_start_a_suspension_when_a_session_end_hook_arrives_for_a_running_p
         root(42, "s1", Action::RunStart, 1_000),
         root(42, "s1", Action::SessionEnd, 3_000),
     ]);
-    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = board.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert!(a.spans.suspended.is_empty());
     assert!(!a.spans.is_suspended());
 }
@@ -776,7 +776,7 @@ fn should_end_the_carried_suspension_at_death_when_the_process_dies_after_a_sess
         root(42, "s1", Action::SessionEnd, 3_000),
         Event { at: T + 5_000, kind: EventKind::ProcessDeath(key(42)) },
     ]);
-    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = board.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert!(a.spans.suspended.iter().all(|s| s.end.is_some()));
     assert_eq!(a.spans.suspended.last().unwrap().end, Some(T + 5_000));
     board.apply(Event { at: T + 500_000, kind: EventKind::Tick });

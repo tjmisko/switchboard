@@ -1,3 +1,4 @@
+use crate::agents::AgentKey;
 use crate::process::{Process, ProcessKey};
 
 #[derive(Debug, Clone)]
@@ -18,13 +19,21 @@ impl Event {
 #[derive(Debug, Clone)]
 pub enum EventKind {
     ProcessDetect(Process),
+    ReportedDetect {
+        source: crate::harness::Source,
+        serial: u64,
+        cwd: Option<std::path::PathBuf>,
+    },
     ProcessDeath(ProcessKey),
+    ReportedEnd {
+        serial: u64,
+    },
     ProcessSuspend {
         key: ProcessKey,
         suspended: bool,
     },
     SessionStart {
-        key: ProcessKey,
+        key: AgentKey,
         session: String,
     },
     Hook(Hook),
@@ -34,7 +43,7 @@ pub enum EventKind {
     AttentionAnswered(AttentionAnswered),
     ChildObserved(ChildObservation),
     WorkflowObserved {
-        key: ProcessKey,
+        key: AgentKey,
         run: crate::workflows::Run,
     },
     WorkerObserved {
@@ -44,7 +53,7 @@ pub enum EventKind {
     Usage(Usage),
     Placement(std::collections::HashMap<crate::location::Location, Place>),
     Named {
-        key: ProcessKey,
+        key: AgentKey,
         name: String,
     },
     HerdrStatus(std::collections::HashMap<crate::location::Location, crate::status::Status>),
@@ -70,7 +79,7 @@ pub struct Provided {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Focus {
     None,
-    Local(ProcessKey),
+    Local(AgentKey),
     Remote(crate::federation::RemoteKey),
 }
 
@@ -86,7 +95,7 @@ pub struct Place {
 
 #[derive(Debug, Clone)]
 pub struct ChildObservation {
-    pub key: ProcessKey,
+    pub key: AgentKey,
     pub session: String,
     pub id: String,
     pub label: String,
@@ -98,7 +107,7 @@ pub struct ChildObservation {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Usage {
     pub at: i64,
-    pub key: ProcessKey,
+    pub key: AgentKey,
     pub session: String,
     pub message: String,
     pub model: String,
@@ -122,7 +131,7 @@ pub enum Action {
 
 #[derive(Debug, Clone)]
 pub struct Hook {
-    pub key: Option<ProcessKey>,
+    pub key: Option<AgentKey>,
     pub session: String,
     pub writer: String,
     pub correlation: Option<String>,
@@ -135,7 +144,7 @@ pub struct Hook {
 
 #[derive(Debug, Clone)]
 pub struct CodexTitle {
-    pub key: ProcessKey,
+    pub key: AgentKey,
     pub session: String,
     pub pane: String,
     pub blocked: Option<bool>,
@@ -143,7 +152,7 @@ pub struct CodexTitle {
 
 #[derive(Debug, Clone)]
 pub struct AttentionAnswered {
-    pub key: ProcessKey,
+    pub key: AgentKey,
     pub session: String,
     pub start: i64,
     pub correlation: Option<String>,

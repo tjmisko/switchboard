@@ -14,7 +14,7 @@ fn key(pid: i32) -> ProcessKey {
 
 fn lane(stored: &mut Stored, pid: i32, session: &str, runs: &[(i64, i64)]) {
     stored.agents.push(AgentRow {
-        key: key(pid),
+        key: key(pid).into(),
         harness: "claude".into(),
         project: "project".into(),
         title: "claude".into(),
@@ -24,7 +24,7 @@ fn lane(stored: &mut Stored, pid: i32, session: &str, runs: &[(i64, i64)]) {
     });
     for (start, end) in runs {
         stored.runs.push(RunRow {
-            key: key(pid),
+            key: key(pid).into(),
             session: session.into(),
             start: T + start,
             end: T + end,

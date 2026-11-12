@@ -157,7 +157,7 @@ impl Drop for Session {
 
 fn target(agent: &Agent) -> Target {
     Target {
-        key: agent.key,
+        key: agent.key.into(),
         location: Some(switchboard::location::Location::Tty(agent.tty)),
         title: String::new(),
         project: String::new(),
@@ -280,7 +280,7 @@ fn compositor(rt: &tokio::runtime::Runtime, session: &Session, clients: String) 
 
 struct Daemon {
     socket: PathBuf,
-    focused: watch::Receiver<Option<ProcessKey>>,
+    focused: watch::Receiver<Option<switchboard::agents::AgentKey>>,
     _events: mpsc::Sender<switchboard::Event>,
     _views: watch::Sender<Arc<LiveView>>,
 }
@@ -374,7 +374,7 @@ fn should_confirm_focus_from_the_compositor_event_when_pane_activation_is_still_
         compositor.activate(0);
         let confirmed = tokio::time::timeout(Duration::from_millis(300), daemon.focused.changed()).await;
         assert!(confirmed.is_ok(), "the event arm stayed blocked behind dispatch");
-        assert_eq!(*daemon.focused.borrow(), Some(first.key));
+        assert_eq!(*daemon.focused.borrow(), Some(first.key.into()));
         assert!(!reply.is_finished(), "dispatch should still be running");
         assert_eq!(reply.await.unwrap().unwrap(), "ok\n");
         let metrics = nav::client(&daemon.socket, "metrics").await.unwrap();
@@ -415,7 +415,7 @@ fn should_keep_the_final_focus_on_the_last_command_when_commands_arrive_during_a
         for reply in replies {
             assert_eq!(reply.await.unwrap().unwrap(), "ok\n");
         }
-        assert_eq!(*daemon.focused.borrow(), Some(first.key));
+        assert_eq!(*daemon.focused.borrow(), Some(first.key.into()));
         let metrics = nav::client(&daemon.socket, "metrics").await.unwrap();
         let metrics: serde_json::Value = serde_json::from_str(&metrics).unwrap();
         let pids: Vec<_> = metrics["samples"]
@@ -455,7 +455,7 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_compositor_events_land_
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(*daemon.focused.borrow(), Some(first.key));
+        assert_eq!(*daemon.focused.borrow(), Some(first.key.into()));
         let mut replies = Vec::new();
         for _ in 0..3 {
             let socket = daemon.socket.clone();
@@ -533,7 +533,7 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_a_map_refresh_lands_mid
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(*daemon.focused.borrow(), Some(first.key));
+        assert_eq!(*daemon.focused.borrow(), Some(first.key.into()));
         let mut replies = Vec::new();
         for _ in 0..6 {
             let socket = daemon.socket.clone();

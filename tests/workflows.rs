@@ -44,7 +44,7 @@ impl Fixture {
         board.apply(Event {
             at: 2,
             kind: EventKind::Hook(Hook {
-                key: Some(key),
+                key: Some(key.into()),
                 session: "session".into(),
                 writer: "".into(),
                 correlation: None,

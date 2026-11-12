@@ -2,7 +2,7 @@ use crate::{
     children::Closed,
     events::{Event, Focus, Usage},
     journal,
-    process::ProcessKey,
+    agents::AgentKey,
     stored::{AgentRow, ClosedAttention, RunRow, Settled, Stored},
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -288,9 +288,9 @@ pub fn write_usage(conn: &mut Connection, reports: &[(i64, Usage)]) -> rusqlite:
                 u.message,
                 event_at,
                 u.at,
-                u.key.pid,
-                sql_count(u.key.starttime),
-                u.key.boot.to_le_bytes().to_vec(),
+                u.key.parts().0,
+                sql_count(u.key.parts().1),
+                boot_blob(u.key),
                 u.model,
                 sql_count(u.tokens[0]),
                 sql_count(u.tokens[1]),
@@ -303,8 +303,12 @@ pub fn write_usage(conn: &mut Connection, reports: &[(i64, Usage)]) -> rusqlite:
     tx.commit()
 }
 
-fn boot_blob(key: ProcessKey) -> Vec<u8> {
-    key.boot.to_le_bytes().to_vec()
+fn boot_blob(key: AgentKey) -> Vec<u8> {
+    key.parts().2.to_le_bytes().to_vec()
+}
+
+fn key_from(pid: i32, starttime: i64, boot: Vec<u8>) -> AgentKey {
+    AgentKey::from_parts(pid, starttime.max(0) as u64, boot_from(boot))
 }
 
 fn boot_from(blob: Vec<u8>) -> u128 {
@@ -316,8 +320,8 @@ fn focus_columns(target: &Focus) -> (i64, i64, i64, Vec<u8>, String, String) {
         Focus::None => (0, 0, 0, Vec::new(), String::new(), String::new()),
         Focus::Local(key) => (
             1,
-            key.pid.into(),
-            sql_count(key.starttime),
+            key.parts().0.into(),
+            sql_count(key.parts().1),
             boot_blob(*key),
             String::new(),
             String::new(),
@@ -336,11 +340,7 @@ fn focus_columns(target: &Focus) -> (i64, i64, i64, Vec<u8>, String, String) {
 fn focus_from(row: &rusqlite::Row) -> rusqlite::Result<(i64, Focus)> {
     let at = row.get(0)?;
     let target = match row.get::<_, i64>(1)? {
-        1 => Focus::Local(ProcessKey {
-            pid: row.get(2)?,
-            starttime: row.get::<_, i64>(3)?.max(0) as u64,
-            boot: boot_from(row.get(4)?),
-        }),
+        1 => Focus::Local(key_from(row.get(2)?, row.get(3)?, row.get(4)?)),
         2 => Focus::Remote(crate::federation::RemoteKey {
             pid: row.get(2)?,
             starttime: row.get::<_, i64>(3)?.max(0) as u64,
@@ -383,8 +383,8 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
         )?;
         for row in &settled.agents {
             agent.execute(params![
-                row.key.pid,
-                sql_count(row.key.starttime),
+                row.key.parts().0,
+                sql_count(row.key.parts().1),
                 boot_blob(row.key),
                 row.harness,
                 row.project,
@@ -400,8 +400,8 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
         )?;
         for (key, session, from) in &settled.revised {
             revise.execute(params![
-                key.pid,
-                sql_count(key.starttime),
+                key.parts().0,
+                sql_count(key.parts().1),
                 boot_blob(*key),
                 session,
                 from,
@@ -415,8 +415,8 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
         )?;
         for row in &settled.runs {
             run.execute(params![
-                row.key.pid,
-                sql_count(row.key.starttime),
+                row.key.parts().0,
+                sql_count(row.key.parts().1),
                 boot_blob(row.key),
                 row.session,
                 row.start,
@@ -506,11 +506,7 @@ pub fn read_stored(
     let agents = agents
         .query_map(params![window_start, window_end], |row| {
             Ok(AgentRow {
-                key: ProcessKey {
-                    pid: row.get(0)?,
-                    starttime: row.get::<_, i64>(1)?.max(0) as u64,
-                    boot: boot_from(row.get(2)?),
-                },
+                key: key_from(row.get(0)?, row.get(1)?, row.get(2)?),
                 harness: row.get(3)?,
                 project: row.get(4)?,
                 title: row.get(5)?,
@@ -527,11 +523,7 @@ pub fn read_stored(
     let runs = runs
         .query_map(params![window_start, window_end], |row| {
             Ok(RunRow {
-                key: ProcessKey {
-                    pid: row.get(0)?,
-                    starttime: row.get::<_, i64>(1)?.max(0) as u64,
-                    boot: boot_from(row.get(2)?),
-                },
+                key: key_from(row.get(0)?, row.get(1)?, row.get(2)?),
                 session: row.get(3)?,
                 start: row.get(4)?,
                 end: row.get(5)?,
@@ -649,11 +641,7 @@ pub fn read_usage(
                 session: row.get(0)?,
                 message: row.get(1)?,
                 at: row.get(2)?,
-                key: ProcessKey {
-                    pid: row.get(3)?,
-                    starttime: count(4)?,
-                    boot: boot_from(boot),
-                },
+                key: AgentKey::from_parts(row.get(3)?, count(4)?, boot_from(boot)),
                 model: row.get(6)?,
                 tokens: [count(7)?, count(8)?, count(9)?, count(10)?],
                 cost_micros: row.get::<_, Option<i64>>(11)?.map(|n| n.max(0) as u64),
@@ -983,9 +971,9 @@ struct Pending {
     workers: HashMap<(String, String), crate::workflows::Worker>,
     children: HashMap<(String, String), Closed>,
     usage: HashMap<(String, String), (i64, Usage)>,
-    agents: HashMap<ProcessKey, AgentRow>,
-    runs: HashMap<(ProcessKey, String, i64), RunRow>,
-    revised: HashMap<(ProcessKey, String), i64>,
+    agents: HashMap<AgentKey, AgentRow>,
+    runs: HashMap<(AgentKey, String, i64), RunRow>,
+    revised: HashMap<(AgentKey, String), i64>,
     attention: HashMap<(String, String, i64), ClosedAttention>,
     activity: Vec<(i64, bool)>,
     focus: Vec<(i64, Focus)>,

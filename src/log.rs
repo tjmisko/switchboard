@@ -141,7 +141,7 @@ pub fn import(
     let open: Vec<_> = board
         .agents()
         .filter(|a| a.ended_at.is_none())
-        .map(|a| a.process.process_key())
+        .filter_map(|a| a.process().map(|p| p.process_key()))
         .filter(|key| process::definitely_dead(*key))
         .collect();
     for key in open {

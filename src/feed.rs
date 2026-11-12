@@ -88,7 +88,7 @@ pub fn pick(view: &serde_json::Value, names: &serde_json::Value) -> String {
 
 pub async fn publish(
     rx: watch::Receiver<Arc<LiveView>>,
-    focused: watch::Receiver<Option<crate::process::ProcessKey>>,
+    focused: watch::Receiver<Option<crate::agents::AgentKey>>,
     path: PathBuf,
 ) {
     publish_with(rx, focused, path, None).await
@@ -123,7 +123,7 @@ pub fn combine(
 
 pub async fn publish_with(
     mut rx: watch::Receiver<Arc<LiveView>>,
-    mut focused: watch::Receiver<Option<crate::process::ProcessKey>>,
+    mut focused: watch::Receiver<Option<crate::agents::AgentKey>>,
     path: PathBuf,
     mut remote: Option<watch::Receiver<Arc<crate::federation::RemoteView>>>,
 ) {

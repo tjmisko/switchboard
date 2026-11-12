@@ -1,7 +1,7 @@
 use crate::agents::Agent;
 use crate::events::{Action, Event, EventKind, Focus};
 use crate::location::Location;
-use crate::process::ProcessKey;
+use crate::agents::AgentKey;
 use crate::status::Status;
 use crate::stored::{AgentRow, ClosedAttention, RunRow, Settled};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -12,8 +12,8 @@ const FOCUS_EDGES: usize = 100_000;
 #[derive(Default)]
 pub struct Switchboard {
     agents: Vec<Agent>,
-    index: HashMap<ProcessKey, usize>,
-    sessions: HashMap<String, ProcessKey>,
+    index: HashMap<AgentKey, usize>,
+    sessions: HashMap<String, AgentKey>,
     horizon: i64,
     places: HashMap<Location, crate::events::Place>,
     herdr: HashMap<Location, Status>,
@@ -22,11 +22,11 @@ pub struct Switchboard {
     focus: VecDeque<(i64, Focus)>,
     focus_new: Vec<(i64, Focus)>,
     focus_seen: i64,
-    dirty: HashSet<ProcessKey>,
+    dirty: HashSet<AgentKey>,
     deferred: bool,
-    codex_titles: HashMap<ProcessKey, crate::codex::TitleState>,
+    codex_titles: HashMap<AgentKey, crate::codex::TitleState>,
     unresolved: crate::codex::recovery::Pending,
-    last_hooks: HashMap<ProcessKey, i64>,
+    last_hooks: HashMap<AgentKey, i64>,
 }
 
 impl Switchboard {
@@ -36,10 +36,14 @@ impl Switchboard {
 
     pub fn apply(&mut self, event: Event) -> bool {
         let affected = match &event.kind {
-            EventKind::ProcessDetect(p) => Some(p.process_key()),
-            EventKind::ProcessDeath(k)
-            | EventKind::ProcessSuspend { key: k, .. }
-            | EventKind::SessionStart { key: k, .. } => Some(*k),
+            EventKind::ProcessDetect(p) => Some(AgentKey::Process(p.process_key())),
+            EventKind::ReportedDetect { serial, .. } | EventKind::ReportedEnd { serial } => {
+                Some(AgentKey::Reported { serial: *serial })
+            }
+            EventKind::ProcessDeath(k) | EventKind::ProcessSuspend { key: k, .. } => {
+                Some(AgentKey::Process(*k))
+            }
+            EventKind::SessionStart { key: k, .. } => Some(*k),
             EventKind::Hook(h) => h.key.or_else(|| self.sessions.get(&h.session).copied()),
             EventKind::AttentionAnswered(a) => Some(a.key),
             EventKind::CodexTitle(t) => Some(t.key),
@@ -68,7 +72,7 @@ impl Switchboard {
             for agent in self
                 .agents
                 .iter_mut()
-                .filter(|a| Some(a.process.process_key()) == affected)
+                .filter(|a| Some(a.key()) == affected)
             {
                 agent
                     .spans
@@ -78,12 +82,12 @@ impl Switchboard {
         changed
     }
 
-    fn sync_herdr(&mut self, key: Option<ProcessKey>, at: i64) -> bool {
+    fn sync_herdr(&mut self, key: Option<AgentKey>, at: i64) -> bool {
         let mut changed = false;
         for agent in self
             .agents
             .iter_mut()
-            .filter(|a| a.ended_at.is_none() && Some(a.process.process_key()) == key)
+            .filter(|a| a.ended_at.is_none() && Some(a.key()) == key)
         {
             changed |= agent
                 .spans
@@ -92,40 +96,46 @@ impl Switchboard {
         changed
     }
 
+    fn detect(&mut self, agent: Agent) -> bool {
+        let key = agent.key();
+        if self.index.contains_key(&key) {
+            return false;
+        }
+        self.index.insert(key, self.agents.len());
+        self.agents.push(agent);
+        true
+    }
+
+    fn end(&mut self, key: AgentKey, at: i64) -> bool {
+        self.codex_titles.remove(&key);
+        let Some(a) = self.agents.iter_mut().find(|a| a.key() == key) else {
+            return false;
+        };
+        if a.ended_at.is_some() {
+            return false;
+        }
+        a.ended_at = Some(at.max(a.observed_at));
+        a.spans.close(at);
+        true
+    }
+
     fn apply_inner(&mut self, event: Event) -> bool {
         match event.kind {
-            EventKind::ProcessDetect(process) => {
-                if self.index.contains_key(&process.process_key()) {
-                    return false;
-                }
-                self.index.insert(process.process_key(), self.agents.len());
-                self.agents.push(Agent::new(process, event.at));
-                true
+            EventKind::ProcessDetect(process) => self.detect(Agent::new(process, event.at)),
+            EventKind::ReportedDetect { source, serial, cwd } => {
+                self.detect(Agent::reported(source, serial, cwd, event.at))
             }
-            EventKind::ProcessDeath(key) => {
-                self.codex_titles.remove(&key);
-                let Some(a) = self
-                    .agents
-                    .iter_mut()
-                    .find(|a| a.process.process_key() == key)
-                else {
-                    return false;
-                };
-                if a.ended_at.is_some() {
-                    return false;
-                }
-                a.ended_at = Some(event.at.max(a.observed_at));
-                a.spans.close(event.at);
-                true
-            }
+            EventKind::ProcessDeath(key) => self.end(AgentKey::Process(key), event.at),
+            EventKind::ReportedEnd { serial } => self.end(AgentKey::Reported { serial }, event.at),
             EventKind::ProcessSuspend { key, suspended } => {
+                let key = AgentKey::Process(key);
                 if suspended {
                     self.codex_titles.remove(&key);
                 }
                 let Some(a) = self
                     .agents
                     .iter_mut()
-                    .find(|a| a.process.process_key() == key && a.ended_at.is_none())
+                    .find(|a| a.key() == key && a.ended_at.is_none())
                 else {
                     return false;
                 };
@@ -135,7 +145,7 @@ impl Switchboard {
                 let Some(target) = self
                     .agents
                     .iter()
-                    .find(|a| a.process.process_key() == key && a.ended_at.is_none())
+                    .find(|a| a.key() == key && a.ended_at.is_none())
                 else {
                     return false;
                 };
@@ -152,7 +162,7 @@ impl Switchboard {
                     && let Some(old) = self
                         .agents
                         .iter_mut()
-                        .find(|a| a.process.process_key() == other && a.ended_at.is_none())
+                        .find(|a| a.key() == other && a.ended_at.is_none())
                 {
                     if event.at < old.session_bound_at {
                         return false;
@@ -169,7 +179,7 @@ impl Switchboard {
                 let Some(a) = self
                     .agents
                     .iter_mut()
-                    .find(|a| a.process.process_key() == key && a.ended_at.is_none())
+                    .find(|a| a.key() == key && a.ended_at.is_none())
                 else {
                     return false;
                 };
@@ -200,7 +210,7 @@ impl Switchboard {
                     .filter(|key| {
                         self.agents
                             .iter()
-                            .any(|a| a.process.process_key() == *key && a.ended_at.is_none())
+                            .any(|a| a.key() == *key && a.ended_at.is_none())
                     })
                     .or_else(|| self.sessions.get(&hook.session).copied());
                 let Some(key) = key else {
@@ -213,7 +223,7 @@ impl Switchboard {
                 let Some(agent) = self
                     .agents
                     .iter()
-                    .find(|a| a.process.process_key() == key && a.ended_at.is_none())
+                    .find(|a| a.key() == key && a.ended_at.is_none())
                 else {
                     return false;
                 };
@@ -223,7 +233,7 @@ impl Switchboard {
                             || (hook.action == Action::RunStart
                                 && hook.writer.is_empty()
                                 && event.at > agent.session_bound_at)));
-                if agent.process.harness == crate::Harness::Codex
+                if agent.harness == crate::Harness::Codex
                     && needs_binding
                     && matches!(
                         hook.action,
@@ -259,7 +269,7 @@ impl Switchboard {
                 let agent = self
                     .agents
                     .iter_mut()
-                    .find(|a| a.process.process_key() == key)
+                    .find(|a| a.key() == key)
                     .unwrap();
                 if let Some(label) = &hook.label
                     && agent.title != *label
@@ -286,8 +296,8 @@ impl Switchboard {
             EventKind::CodexState(state) => self.restore_codex(state, event.at),
             EventKind::AttentionAnswered(answer) => {
                 let Some(agent) = self.agents.iter_mut().find(|a| {
-                    a.process.process_key() == answer.key
-                        && a.process.harness == crate::harness::Harness::Codex
+                    a.key() == answer.key
+                        && a.harness == crate::harness::Harness::Codex
                         && a.session.as_deref() == Some(&answer.session)
                         && a.ended_at.is_none()
                 }) else {
@@ -311,7 +321,7 @@ impl Switchboard {
             }
             EventKind::ChildObserved(c) => {
                 let Some(agent) = self.agents.iter_mut().find(|a| {
-                    a.process.process_key() == c.key
+                    a.key() == c.key
                         && a.session.as_deref() == Some(&c.session)
                         && a.ended_at.is_none()
                 }) else {
@@ -327,7 +337,7 @@ impl Switchboard {
             }
             EventKind::WorkflowObserved { key, mut run } => {
                 let Some(agent) = self.agents.iter_mut().find(|a| {
-                    a.process.process_key() == key
+                    a.key() == key
                         && a.session.as_deref() == Some(&run.session)
                         && a.ended_at.is_none()
                 }) else {
@@ -338,7 +348,7 @@ impl Switchboard {
             }
             EventKind::WorkerObserved { child, worker } => {
                 let Some(agent) = self.agents.iter_mut().find(|a| {
-                    a.process.process_key() == child.key
+                    a.key() == child.key
                         && a.session.as_deref() == Some(&child.session)
                         && a.ended_at.is_none()
                 }) else {
@@ -351,7 +361,7 @@ impl Switchboard {
                 let Some(agent) = self
                     .agents
                     .iter_mut()
-                    .find(|a| a.process.process_key() == key && a.ended_at.is_none())
+                    .find(|a| a.key() == key && a.ended_at.is_none())
                 else {
                     return false;
                 };
@@ -485,7 +495,7 @@ impl Switchboard {
     pub fn take_settled(&mut self) -> Settled {
         let mut out = Settled::default();
         for agent in &mut self.agents {
-            let key = agent.process.process_key();
+            let key = agent.key();
             let before = out.runs.len() + out.revised.len();
             for (session, spans) in &mut agent.previous {
                 drain_runs(&mut out, key, session, spans, true);
@@ -515,7 +525,7 @@ impl Switchboard {
             };
             out.agents.push(AgentRow {
                 key,
-                harness: agent.process.harness.name().into(),
+                harness: agent.harness.name().into(),
                 project: agent.project.clone(),
                 title: agent.title.clone(),
                 session: agent.session.clone(),
@@ -528,7 +538,7 @@ impl Switchboard {
         out
     }
 
-    pub fn holder(&self, session: &str) -> Option<ProcessKey> {
+    pub fn holder(&self, session: &str) -> Option<AgentKey> {
         self.sessions.get(session).copied().filter(|key| {
             self.index
                 .get(key)
@@ -538,8 +548,8 @@ impl Switchboard {
 
     fn restore_codex(&mut self, state: crate::codex::recovery::State, at: i64) -> bool {
         let Some(agent) = self.agents.iter().find(|a| {
-            a.process.process_key() == state.key
-                && a.process.harness == crate::Harness::Codex
+            a.key() == state.key
+                && a.harness == crate::Harness::Codex
                 && a.ended_at.is_none()
         }) else {
             return false;
@@ -644,7 +654,7 @@ impl Switchboard {
             })
     }
 
-    pub fn contains(&self, key: ProcessKey) -> bool {
+    pub fn contains(&self, key: AgentKey) -> bool {
         self.index.contains_key(&key)
     }
 
@@ -666,8 +676,8 @@ impl Switchboard {
         at: i64,
     ) -> Vec<Event> {
         let Some(agent) = self.agents.iter().find(|a| {
-            a.process.process_key() == title.key
-                && a.process.harness == crate::harness::Harness::Codex
+            a.key() == title.key
+                && a.harness == crate::harness::Harness::Codex
                 && a.session.as_deref() == Some(&title.session)
                 && a.ended_at.is_none()
                 && !a.spans.is_suspended()
@@ -722,12 +732,16 @@ impl Switchboard {
         }
     }
 
-    pub fn owner(&self, event: &Event) -> Option<ProcessKey> {
+    pub fn owner(&self, event: &Event) -> Option<AgentKey> {
         match &event.kind {
-            EventKind::ProcessDetect(p) => Some(p.process_key()),
-            EventKind::ProcessDeath(k)
-            | EventKind::ProcessSuspend { key: k, .. }
-            | EventKind::SessionStart { key: k, .. } => Some(*k),
+            EventKind::ProcessDetect(p) => Some(AgentKey::Process(p.process_key())),
+            EventKind::ReportedDetect { serial, .. } | EventKind::ReportedEnd { serial } => {
+                Some(AgentKey::Reported { serial: *serial })
+            }
+            EventKind::ProcessDeath(k) | EventKind::ProcessSuspend { key: k, .. } => {
+                Some(AgentKey::Process(*k))
+            }
+            EventKind::SessionStart { key: k, .. } => Some(*k),
             EventKind::AttentionAnswered(a) => Some(a.key),
             EventKind::CodexState(s) => Some(s.key),
             EventKind::ChildObserved(c) => Some(c.key),
@@ -759,7 +773,7 @@ impl Switchboard {
             .agents
             .iter()
             .enumerate()
-            .map(|(i, a)| (a.process.process_key(), i))
+            .map(|(i, a)| (a.key(), i))
             .collect();
         let index = &self.index;
         self.sessions.retain(|_, key| index.contains_key(key));
@@ -780,7 +794,7 @@ fn around<T: Clone>(edges: &VecDeque<(i64, T)>, start: i64, end: i64) -> Vec<(i6
 
 fn drain_runs(
     out: &mut Settled,
-    key: ProcessKey,
+    key: AgentKey,
     session: &str,
     spans: &mut crate::spans::Spans,
     finished: bool,

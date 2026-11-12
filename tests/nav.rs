@@ -68,7 +68,7 @@ fn waybar_selectors_reject_a_different_boot() {
             None,
             "focus boot:00000000000000000000000000000001:pid:42:start:100"
         ),
-        Some(key)
+        Some(key.into())
     );
     assert_eq!(
         choose(
@@ -481,7 +481,7 @@ mod idle_hint {
 
 fn target(pid: i32, status: u8) -> switchboard::live::Target {
     switchboard::live::Target {
-        key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 },
+        key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 }.into(),
         location: Some(switchboard::location::Location::Tty(pid)),
         title: String::new(),
         project: String::new(),
@@ -508,12 +508,12 @@ fn should_leave_a_suspended_session_out_of_the_attention_ring_when_other_session
         targets: vec![suspended_target(1, 3), target(2, 3), target(3, 2)],
         ..Default::default()
     };
-    let key = |pid| switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 };
+    let key = |pid| switchboard::agents::AgentKey::Process(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
     let mut seen = Vec::new();
     let mut at = Some(key(2));
     for _ in 0..4 {
         at = switchboard::nav::choose(&view, at, "attention");
-        seen.push(at.unwrap().pid);
+        seen.push(at.unwrap().process().unwrap().pid);
     }
     assert!(!seen.contains(&1), "{seen:?}");
     assert_eq!(switchboard::nav::choose(&view, Some(key(3)), "next"), Some(key(1)));
@@ -526,7 +526,7 @@ fn should_never_pick_a_suspended_permission_row_when_cycling_in_attention_mode()
         targets: vec![suspended_target(1, 3), target(2, 3), target(3, 2)],
         ..Default::default()
     };
-    let id = |pid| switchboard::federation::RowId::Local(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
+    let id = |pid| switchboard::federation::RowId::Local(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 }.into());
     for from in [None, Some(id(1)), Some(id(2)), Some(id(3))] {
         for command in ["next", "prev", "cycle"] {
             let got = switchboard::nav::choose_any(&view, &[], from.as_ref(), command, true);
@@ -553,11 +553,11 @@ fn should_skip_provider_rows_when_cycling_next_prev_cycle_and_attention() {
         targets: vec![target(1, 2), provider_target(2, 3), target(3, 2), provider_target(4, 3)],
         ..Default::default()
     };
-    let key = |pid| switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 };
+    let key = |pid| switchboard::agents::AgentKey::Process(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
     let id = |pid| switchboard::federation::RowId::Local(key(pid));
     for command in ["next", "prev", "cycle", "attention"] {
         for from in [None, Some(1), Some(2), Some(3), Some(4)] {
-            let got = switchboard::nav::choose(&view, from.map(key), command).map(|k| k.pid);
+            let got = switchboard::nav::choose(&view, from.map(key), command).map(|k| k.process().unwrap().pid);
             assert!(matches!(got, Some(1 | 3) | None), "{command} {from:?} {got:?}");
             let got = switchboard::nav::choose_any(&view, &[], from.map(id).as_ref(), command, false);
             assert_ne!(got, Some(id(2)), "{command} {from:?}");
@@ -622,7 +622,7 @@ fn should_visit_custom_rows_with_a_tty_and_skip_those_without_when_cycling() {
         targets: vec![target(1, 2), custom_target(2, 3), target(3, 2), provider_target(4, 3)],
         ..Default::default()
     };
-    let key = |pid| switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 };
+    let key = |pid| switchboard::agents::AgentKey::Process(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
     assert_eq!(switchboard::nav::choose(&view, Some(key(1)), "next"), Some(key(2)));
     assert_eq!(switchboard::nav::choose(&view, Some(key(2)), "next"), Some(key(3)));
     assert_eq!(switchboard::nav::choose(&view, Some(key(3)), "next"), Some(key(1)));

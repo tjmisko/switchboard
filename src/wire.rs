@@ -1,8 +1,9 @@
 use crate::status::Status;
 use crate::{
+    agents::AgentKey,
     events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
     harness::Harness,
-    process::{Process, ProcessKey},
+    process::Process,
 };
 use std::{
     io,
@@ -49,10 +50,8 @@ fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid switchboard record")
 }
 
-fn key(out: &mut Vec<u8>, key: ProcessKey) {
-    out.extend(key.pid.to_le_bytes());
-    out.extend(key.starttime.to_le_bytes());
-    out.extend(key.boot.to_le_bytes());
+fn key(out: &mut Vec<u8>, key: AgentKey) {
+    out.extend(key.to_bytes());
 }
 
 fn field(out: &mut Vec<u8>, tag: u8, bytes: &[u8]) -> io::Result<()> {
@@ -67,8 +66,8 @@ pub const USAGE_KIND: u8 = 6;
 
 pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
     let kind = match event.kind {
-        EventKind::ProcessDetect(_) => 0,
-        EventKind::ProcessDeath(_) => 1,
+        EventKind::ProcessDetect(_) | EventKind::ReportedDetect { .. } => 0,
+        EventKind::ProcessDeath(_) | EventKind::ReportedEnd { .. } => 1,
         EventKind::SessionStart { .. } => 2,
         EventKind::Hook(_) => 3,
         EventKind::Tick => 4,
@@ -92,8 +91,19 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
     let mut out = vec![1, kind];
     out.extend(event.at.to_le_bytes());
     match &event.kind {
+        EventKind::ReportedDetect { source, serial, cwd } => {
+            key(&mut out, AgentKey::Reported { serial: *serial });
+            out.extend(0i32.to_le_bytes());
+            out.extend(0i32.to_le_bytes());
+            out.push(3);
+            out.push(crate::sys::ProcState::Sleeping.to_char() as u8);
+            if let Some(cwd) = cwd {
+                field(&mut out, 1, cwd.as_os_str().as_bytes())?;
+            }
+            field(&mut out, 2, source.as_str().as_bytes())?;
+        }
         EventKind::ProcessDetect(p) => {
-            key(&mut out, p.process_key());
+            key(&mut out, AgentKey::Process(p.process_key()));
             out.extend(p.ppid.to_le_bytes());
             out.extend(p.tty.to_le_bytes());
             out.push(match p.harness {
@@ -110,7 +120,8 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 field(&mut out, 2, source.as_str().as_bytes())?;
             }
         }
-        EventKind::ProcessDeath(k) => key(&mut out, *k),
+        EventKind::ProcessDeath(k) => key(&mut out, AgentKey::Process(*k)),
+        EventKind::ReportedEnd { serial } => key(&mut out, AgentKey::Reported { serial: *serial }),
         EventKind::SessionStart { key: k, session } => {
             key(&mut out, *k);
             field(&mut out, 2, session.as_bytes())?;
@@ -156,7 +167,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         | EventKind::Provided(_) => {}
         EventKind::Activity { active } => out.push(u8::from(*active)),
         EventKind::ProcessSuspend { key: k, suspended } => {
-            key(&mut out, *k);
+            key(&mut out, AgentKey::Process(*k));
             out.push(u8::from(*suspended));
         }
         EventKind::ChildObserved(c) => {
@@ -233,13 +244,10 @@ impl<'a> Reader<'a> {
     fn byte(&mut self) -> io::Result<u8> {
         Ok(self.take::<1>()?[0])
     }
-    fn key(&mut self) -> io::Result<ProcessKey> {
-        let key = ProcessKey {
-            pid: i32::from_le_bytes(self.take()?),
-            starttime: u64::from_le_bytes(self.take()?),
-            boot: u128::from_le_bytes(self.take()?),
-        };
-        if key.pid <= 0 || key.boot == 0 {
+    fn key(&mut self) -> io::Result<AgentKey> {
+        let key = AgentKey::from_bytes(self.take()?);
+        let (pid, _, boot) = key.parts();
+        if pid <= 0 || boot == 0 {
             return Err(invalid());
         }
         Ok(key)
@@ -305,21 +313,32 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let cwd = fields
                 .get(&1)
                 .map(|b| PathBuf::from(std::ffi::OsString::from_vec(b.to_vec())));
-            EventKind::ProcessDetect(Process {
-                pid: k.pid,
-                starttime: k.starttime,
-                boot: k.boot,
-                ppid,
-                tty,
-                harness,
-                state,
-                cwd,
-            })
+            match k {
+                AgentKey::Process(k) => EventKind::ProcessDetect(Process {
+                    pid: k.pid,
+                    starttime: k.starttime,
+                    boot: k.boot,
+                    ppid,
+                    tty,
+                    harness,
+                    state,
+                    cwd,
+                }),
+                AgentKey::Reported { serial } => {
+                    let Harness::External(source) = harness else {
+                        return Err(invalid());
+                    };
+                    EventKind::ReportedDetect { source, serial, cwd }
+                }
+            }
         }
         1 => {
             let k = r.key()?;
             r.fields()?;
-            EventKind::ProcessDeath(k)
+            match k {
+                AgentKey::Process(k) => EventKind::ProcessDeath(k),
+                AgentKey::Reported { serial } => EventKind::ReportedEnd { serial },
+            }
         }
         2 => {
             let key = r.key()?;
@@ -526,7 +545,9 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             EventKind::Activity { active }
         }
         8 => {
-            let key = r.key()?;
+            let AgentKey::Process(key) = r.key()? else {
+                return Err(invalid());
+            };
             let suspended = match r.byte()? {
                 0 => false,
                 1 => true,

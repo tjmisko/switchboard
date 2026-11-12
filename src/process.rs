@@ -43,15 +43,6 @@ pub struct ProcessKey {
 
 pub use crate::sys::boot_id;
 
-pub const PROVIDER_PID: i32 = i32::MAX;
-pub const PROVIDER_BOOT: u128 = u128::MAX;
-
-impl ProcessKey {
-    pub fn provided(&self) -> bool {
-        self.boot == PROVIDER_BOOT
-    }
-}
-
 pub fn key_for_pid(pid: i32) -> Option<ProcessKey> {
     Some(ProcessKey {
         pid,
@@ -91,7 +82,7 @@ pub fn bind(
     cwd: Option<PathBuf>,
     customs: &[Custom],
 ) -> Option<Process> {
-    if pid <= 0 || pid == PROVIDER_PID {
+    if pid <= 0 {
         return None;
     }
     let stat = sys::stat(pid).ok()??;
@@ -249,6 +240,10 @@ async fn watch_death(key: ProcessKey, pidfd: sys::ExitWatch, deaths: mpsc::Sende
     }
 }
 
+pub fn watchable(targets: &[crate::live::Target]) -> Vec<ProcessKey> {
+    targets.iter().filter_map(|t| t.key.process()).collect()
+}
+
 pub fn suspended(state: ProcState) -> bool {
     state == ProcState::Stopped
 }
@@ -301,9 +296,9 @@ pub async fn poll_processes(
         tokio::select! {
             _ = tick.tick() => {
                 let published = views.borrow().clone();
-                for target in published.targets.iter().filter(|t| !t.key.provided()) {
-                    if watched.insert(target.key) && let Some(pidfd) = open_watch(target.key) {
-                        tokio::spawn(watch_death(target.key, pidfd, deaths_tx.clone()));
+                for key in watchable(&published.targets) {
+                    if watched.insert(key) && let Some(pidfd) = open_watch(key) {
+                        tokio::spawn(watch_death(key, pidfd, deaths_tx.clone()));
                     }
                 }
                 let keys: Vec<_> = watched.iter().copied().collect();

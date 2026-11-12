@@ -46,7 +46,7 @@ fn key() -> ProcessKey {
 
 fn root(harness: Harness, session: Option<&str>) -> Target {
     Target {
-        key: key(),
+        key: key().into(),
         location: Some(switchboard::location::Location::Tty(1)),
         title: String::new(),
         project: String::new(),
@@ -194,7 +194,7 @@ fn should_map_observations_to_hooks_when_the_thread_is_a_codex_root() {
         assert_eq!(events.len(), 1);
         assert_eq!(hook_action(&events[0]), action);
         let EventKind::Hook(h) = &events[0].kind else { panic!() };
-        assert_eq!((h.key, h.session.as_str(), h.writer.as_str()), (Some(key()), THREAD, ""));
+        assert_eq!((h.key, h.session.as_str(), h.writer.as_str()), (Some(key().into()), THREAD, ""));
     }
 }
 
@@ -222,7 +222,7 @@ fn should_key_usage_by_turn_and_running_total_when_tokens_update() {
     let first = observer.events(codex::notification(&tokens(), NOW), &codex_root());
     let EventKind::Usage(u) = &first[0].kind else { panic!() };
     assert_eq!(u.message, "01890f00-0000-7000-8000-000000000010:1200");
-    assert_eq!((u.key, u.session.as_str(), u.tokens, u.cost_micros), (key(), THREAD, [30, 20, 60, 10], None));
+    assert_eq!((u.key, u.session.as_str(), u.tokens, u.cost_micros), (key().into(), THREAD, [30, 20, 60, 10], None));
     let mut later = tokens();
     later["params"]["tokenUsage"]["total"]["totalTokens"] = json!(1500);
     let second = observer.events(codex::notification(&later, NOW), &codex_root());
@@ -420,7 +420,7 @@ fn board_with_running_codex() -> switchboard::Switchboard {
     board.apply(Event {
         at: 2,
         kind: EventKind::SessionStart {
-            key: key(),
+            key: key().into(),
             session: THREAD.into(),
         },
     });
@@ -431,7 +431,7 @@ fn run_start(at: i64) -> Event {
     Event {
         at,
         kind: EventKind::Hook(switchboard::events::Hook {
-            key: Some(key()),
+            key: Some(key().into()),
             session: THREAD.into(),
             writer: String::new(),
             correlation: None,

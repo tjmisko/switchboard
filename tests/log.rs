@@ -33,7 +33,7 @@ fn hook(pid: i32, session: &str, action: Action, at: i64) -> Event {
     Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: Some(process(pid).process_key()),
+            key: Some(process(pid).process_key().into()),
             session: session.into(),
             writer: "".into(),
             correlation: None,
@@ -65,7 +65,7 @@ fn scenario(at: i64) -> Vec<Event> {
 
 fn agents(at: i64, a: i32, b: i32) -> Vec<Event> {
     let child = ChildObservation {
-        key: process(a).process_key(),
+        key: process(a).process_key().into(),
         session: "s".into(),
         id: "kid".into(),
         label: "worker".into(),
@@ -120,9 +120,9 @@ fn should_import_an_old_log_once_and_archive_it_when_the_daemon_first_starts() {
     assert!(logs.join("archive/2026-11-01.sblog").exists());
     let stored = history::read_stored(&conn, T, NOW).unwrap();
     assert_eq!(stored.agents.len(), 2);
-    assert!(stored.agents.iter().any(|a| a.key.pid == 42 && a.ended_at == Some(T + 6_000)));
-    assert!(stored.runs.iter().any(|r| r.key.pid == 42 && r.session == "s" && r.status == 1));
-    assert!(stored.runs.iter().any(|r| r.key.pid == 43 && r.session == "t"));
+    assert!(stored.agents.iter().any(|a| a.key.process().is_some_and(|k| k.pid == 42) && a.ended_at == Some(T + 6_000)));
+    assert!(stored.runs.iter().any(|r| r.key.process().is_some_and(|k| k.pid == 42) && r.session == "s" && r.status == 1));
+    assert!(stored.runs.iter().any(|r| r.key.process().is_some_and(|k| k.pid == 43) && r.session == "t"));
     assert_eq!(stored.children.len(), 1);
     assert_eq!(stored.activity, vec![(T + 1_500, true)]);
     let before = tables(&conn);
@@ -249,7 +249,7 @@ fn should_skip_usage_frames_in_an_old_log_without_decoding_them() {
         at: T + 1,
         kind: EventKind::Usage(Usage {
             at: T + 1,
-            key: process(42).process_key(),
+            key: process(42).process_key().into(),
             session: "s".into(),
             message: "m".into(),
             model: "x".into(),
@@ -312,7 +312,7 @@ fn should_end_agents_left_open_by_the_old_log_at_its_last_event_unless_still_run
         ..process(0)
     };
     let child = ChildObservation {
-        key: process(50).process_key(),
+        key: process(50).process_key().into(),
         session: "s".into(),
         id: "open".into(),
         label: "worker".into(),
@@ -335,7 +335,7 @@ fn should_end_agents_left_open_by_the_old_log_at_its_last_event_unless_still_run
     assert_eq!(ended(50), Some(T + 300_000));
     assert_eq!(ended(alive.pid), None);
     let stored = history::read_stored(&conn, T, NOW).unwrap();
-    let last = stored.runs.iter().filter(|r| r.key.pid == 50).map(|r| r.end).max();
+    let last = stored.runs.iter().filter(|r| r.key.process().is_some_and(|k| k.pid == 50)).map(|r| r.end).max();
     assert_eq!(last, Some(T + 300_000));
     assert!(stored.children.iter().any(|c| c.id == "open" && c.end == T + 300_000));
     std::fs::remove_dir_all(dir).unwrap();

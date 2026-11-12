@@ -10,7 +10,7 @@ const EXPIRY: i64 = 120_000;
 fn observation(id: &str, start: i64, last_activity: i64, end: Option<i64>) -> ChildObservation {
     let p = process();
     ChildObservation {
-        key: p.process_key(),
+        key: p.process_key().into(),
         session: "session".into(),
         id: id.into(),
         label: "workflow-subagent".into(),
@@ -37,7 +37,7 @@ fn hook(session: &str, action: Action, at: i64) -> Event {
     Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: Some(process().process_key()),
+            key: Some(process().process_key().into()),
             session: session.into(),
             writer: "".into(),
             correlation: None,

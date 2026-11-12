@@ -1,8 +1,8 @@
 use crate::{
-    Harness, Process, Switchboard,
+    Harness, Switchboard,
+    agents::AgentKey,
     events::{Action, Event, EventKind, Hook, Provided},
     harness::{Custom, Source},
-    process::{PROVIDER_BOOT, PROVIDER_PID, ProcessKey},
 };
 use serde_json::Value;
 use std::{
@@ -12,7 +12,7 @@ use std::{
 };
 use tokio::{net::UnixDatagram, sync::mpsc};
 
-pub type Heard = HashMap<ProcessKey, i64>;
+pub type Heard = HashMap<AgentKey, i64>;
 
 pub static RECEIVED: AtomicU64 = AtomicU64::new(0);
 pub static REJECTED: AtomicU64 = AtomicU64::new(0);
@@ -117,13 +117,13 @@ pub fn parse(bytes: &[u8], now: i64) -> Result<Event, &'static str> {
     })
 }
 
-fn live(board: &Switchboard, key: ProcessKey) -> bool {
+fn live(board: &Switchboard, key: AgentKey) -> bool {
     board
         .agents()
-        .any(|a| a.ended_at.is_none() && a.process.process_key() == key)
+        .any(|a| a.ended_at.is_none() && a.key() == key)
 }
 
-fn hook(key: ProcessKey, session: &str, action: Action, label: Option<String>, at: i64) -> Event {
+fn hook(key: AgentKey, session: &str, action: Action, label: Option<String>, at: i64) -> Event {
     let correlation = matches!(action, Action::AttentionRaise | Action::AttentionClear)
         .then(|| "attention".to_string());
     Event {
@@ -142,25 +142,12 @@ fn hook(key: ProcessKey, session: &str, action: Action, label: Option<String>, a
     }
 }
 
-fn synthetic(board: &Switchboard, source: Source, cwd: Option<std::path::PathBuf>, at: i64) -> Process {
-    let mut starttime = at.max(0) as u64;
-    while board.contains(ProcessKey {
-        pid: PROVIDER_PID,
-        starttime,
-        boot: PROVIDER_BOOT,
-    }) {
-        starttime += 1;
+fn next_serial(board: &Switchboard, at: i64) -> u64 {
+    let mut serial = at.max(0) as u64;
+    while board.contains(AgentKey::Reported { serial }) {
+        serial += 1;
     }
-    Process {
-        pid: PROVIDER_PID,
-        ppid: 0,
-        tty: 0,
-        harness: Harness::External(source),
-        cwd,
-        state: crate::sys::ProcState::Sleeping,
-        starttime,
-        boot: PROVIDER_BOOT,
-    }
+    serial
 }
 
 pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i64) -> Vec<Event> {
@@ -175,19 +162,21 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
         ..
     } = provided;
     if let Some(held) = board.holder(&session) {
-        if held.provided() {
+        if held.reported() {
             heard.insert(held, received);
         }
         let Some(action) = action else {
             return Vec::new();
         };
-        let ends = action == Action::SessionEnd && held.provided();
+        let ends = action == Action::SessionEnd;
         let mut out = vec![hook(held, &session, action, label, at)];
-        if ends {
+        if ends
+            && let AgentKey::Reported { serial } = held
+        {
             heard.remove(&held);
             out.push(Event {
                 at,
-                kind: EventKind::ProcessDeath(held),
+                kind: EventKind::ReportedEnd { serial },
             });
         }
         return out;
@@ -201,7 +190,7 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
     let mut out = Vec::new();
     let existing = process
         .as_ref()
-        .map(Process::process_key)
+        .map(|p| AgentKey::Process(p.process_key()))
         .filter(|key| live(board, *key));
     let key = match existing {
         Some(key) => key,
@@ -210,26 +199,36 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
                 .agents()
                 .filter(|a| {
                     a.ended_at.is_none()
-                        && a.process.tty == 0
-                        && matches!(a.process.harness, Harness::External(_))
+                        && a.location.is_none()
+                        && matches!(a.harness, Harness::External(_))
                 })
                 .count();
             if rows >= PROVIDER_SESSIONS {
                 reject("too many provider sessions");
                 return Vec::new();
             }
-            let process = process
-                .filter(|p| !board.contains(p.process_key()))
-                .unwrap_or_else(|| synthetic(board, source, cwd, at));
-            let key = process.process_key();
-            out.push(Event {
-                at,
-                kind: EventKind::ProcessDetect(process),
-            });
-            key
+            let process = process.filter(|p| !board.contains(AgentKey::Process(p.process_key())));
+            match process {
+                Some(process) => {
+                    let key = AgentKey::Process(process.process_key());
+                    out.push(Event {
+                        at,
+                        kind: EventKind::ProcessDetect(process),
+                    });
+                    key
+                }
+                None => {
+                    let serial = next_serial(board, at);
+                    out.push(Event {
+                        at,
+                        kind: EventKind::ReportedDetect { source, serial, cwd },
+                    });
+                    AgentKey::Reported { serial }
+                }
+            }
         }
     };
-    if key.provided() {
+    if key.reported() {
         heard.insert(key, received);
     }
     out.push(Event {
@@ -245,10 +244,10 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
 }
 
 pub fn stale(board: &Switchboard, heard: &mut Heard, now: i64) -> Vec<Event> {
-    let keys: Vec<ProcessKey> = board
+    let keys: Vec<AgentKey> = board
         .agents()
-        .filter(|a| a.ended_at.is_none() && a.process.process_key().provided())
-        .map(|a| a.process.process_key())
+        .filter(|a| a.ended_at.is_none() && a.key().reported())
+        .map(|a| a.key())
         .collect();
     heard.retain(|key, _| keys.contains(key));
     let mut out = Vec::new();
@@ -258,9 +257,12 @@ pub fn stale(board: &Switchboard, heard: &mut Heard, now: i64) -> Vec<Event> {
             continue;
         }
         heard.remove(&key);
+        let AgentKey::Reported { serial } = key else {
+            continue;
+        };
         out.push(Event {
             at: last,
-            kind: EventKind::ProcessDeath(key),
+            kind: EventKind::ReportedEnd { serial },
         });
     }
     out

@@ -437,7 +437,7 @@ fn should_send_a_hook_with_the_custom_root_key_when_run_under_the_custom_comm_on
     let hook = rig.receive().expect("hook datagram");
     let key = switchboard::process::key_for_pid(pty.pid).unwrap();
     assert_eq!(hook.session, "pbtool:abc");
-    assert_eq!(hook.key, Some(key));
+    assert_eq!(hook.key, Some(key.into()));
 }
 
 #[test]
