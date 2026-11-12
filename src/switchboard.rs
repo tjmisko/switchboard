@@ -11,6 +11,19 @@ const FOCUS_EDGES: usize = 100_000;
 
 const MAX_UNBOUND: usize = 4096;
 
+/// Evidence: where a session binding came from, with what that source must satisfy.
+pub(crate) enum Evidence<'a> {
+    Link,
+    Hook(&'a crate::events::Hook),
+    Snapshot { state: &'a crate::events::Snapshot, now: i64 },
+}
+
+pub(crate) enum Bound {
+    Refused,
+    Unchanged,
+    Changed,
+}
+
 /// Sighting: what the store remembers of the last blocked sighting for one agent.
 #[derive(Default)]
 pub(crate) struct Sighting {
@@ -186,67 +199,10 @@ impl Switchboard {
                 a.spans.set_suspended(suspended, event.at)
             }
             EventKind::SessionStart { key, session } => {
-                let Some(target) = self
-                    .agents
-                    .iter()
-                    .find(|a| a.key() == key && a.ended_at.is_none())
-                else {
-                    return false;
-                };
-                if target.session.as_ref() == Some(&session)
-                    || (target.session.is_some() && event.at < target.session_bound_at)
-                {
-                    return false;
-                }
-                if let Some(other) = self
-                    .sessions
-                    .get(&session)
-                    .copied()
-                    .filter(|other| *other != key)
-                    && let Some(old) = self
-                        .agents
-                        .iter_mut()
-                        .find(|a| a.key() == other && a.ended_at.is_none())
-                {
-                    if event.at < old.session_bound_at {
-                        return false;
-                    }
-                    self.dirty.insert(other);
-                    let mut archived = old.spans.rotate(event.at);
-                    archived.project(old.session_started_at, Some(event.at), self.horizon);
-                    old.previous.push((session.clone(), archived));
-                    old.session = None;
-                    old.session_started_at = event.at;
-                    old.session_bound_at = event.at;
-                    old.spans.project(event.at, None, self.horizon);
-                }
-                let Some(a) = self
-                    .agents
-                    .iter_mut()
-                    .find(|a| a.key() == key && a.ended_at.is_none())
-                else {
-                    return false;
-                };
-                if a.session.as_ref() == Some(&session) {
-                    return false;
-                }
-                if a.session.is_some() && event.at < a.session_bound_at {
-                    return false;
-                }
-                if let Some(old) = a.session.take() {
-                    if self.sessions.get(&old) == Some(&key) {
-                        self.sessions.remove(&old);
-                    }
-                    let mut archived = a.spans.rotate(event.at);
-                    archived.project(a.session_started_at, Some(event.at), self.horizon);
-                    a.previous.push((old, archived));
-                    a.session_started_at = event.at;
-                }
-                self.sightings.remove(&key);
-                self.sessions.insert(session.clone(), key);
-                a.session = Some(session);
-                a.session_bound_at = event.at;
-                true
+                matches!(
+                    self.bind(key, &session, event.at, Evidence::Link),
+                    Bound::Changed
+                )
             }
             EventKind::Hook(hook) => {
                 let key = hook
@@ -264,52 +220,11 @@ impl Switchboard {
                     });
                     return false;
                 };
-                let Some(agent) = self
-                    .agents
-                    .iter()
-                    .find(|a| a.key() == key && a.ended_at.is_none())
-                else {
-                    return false;
+                let mut changed = match self.bind(key, &hook.session, event.at, Evidence::Hook(&hook)) {
+                    Bound::Refused => return false,
+                    Bound::Unchanged => false,
+                    Bound::Changed => self.settle_binding(key, event.at),
                 };
-                let needs_binding = agent.session.is_none()
-                    || (agent.session.as_deref() != Some(&hook.session)
-                        && (hook.action == Action::SessionStart
-                            || (hook.action == Action::RunStart
-                                && hook.writer.is_empty()
-                                && event.at > agent.session_bound_at)));
-                if !agent.harness.rules().binds_on_closing_hook
-                    && needs_binding
-                    && matches!(
-                        hook.action,
-                        Action::SessionEnd
-                            | Action::RunEnd
-                            | Action::RunFailed
-                            | Action::RunLimited
-                            | Action::AttentionClear
-                    )
-                {
-                    return false;
-                }
-                if !needs_binding && agent.session.as_deref() != Some(&hook.session) {
-                    return false;
-                }
-                if needs_binding && agent.session.is_some() && event.at < agent.session_bound_at {
-                    return false;
-                }
-                self.last_hooks
-                    .entry(key)
-                    .and_modify(|at| *at = (*at).max(event.at))
-                    .or_insert(event.at);
-                let mut changed = false;
-                if needs_binding {
-                    changed = self.apply(Event {
-                        at: event.at,
-                        kind: EventKind::SessionStart {
-                            key,
-                            session: hook.session.clone(),
-                        },
-                    });
-                }
                 let agent = self
                     .agents
                     .iter_mut()
@@ -595,7 +510,82 @@ impl Switchboard {
         })
     }
 
-    fn restore_snapshot(&mut self, state: crate::events::Snapshot, at: i64) -> bool {
+    fn bind(&mut self, key: AgentKey, session: &str, at: i64, evidence: Evidence) -> Bound {
+        let binds = match evidence {
+            Evidence::Link => true,
+            Evidence::Hook(hook) => match self.hook_binds(key, hook, at) {
+                Some(binds) => binds,
+                None => return Bound::Refused,
+            },
+            Evidence::Snapshot { state, now } => {
+                if !self.snapshot_binds(state, now) {
+                    return Bound::Refused;
+                }
+                true
+            }
+        };
+        if matches!(evidence, Evidence::Hook(_)) {
+            self.last_hooks
+                .entry(key)
+                .and_modify(|last| *last = (*last).max(at))
+                .or_insert(at);
+        }
+        if !binds {
+            return Bound::Unchanged;
+        }
+        if !self.rebind(key, session, at) {
+            return Bound::Unchanged;
+        }
+        self.dirty.insert(key);
+        Bound::Changed
+    }
+
+    fn settle_binding(&mut self, key: AgentKey, at: i64) -> bool {
+        self.sync_claims(Some(key), at);
+        if !self.deferred {
+            for agent in self.agents.iter_mut().filter(|a| a.key() == key) {
+                agent
+                    .spans
+                    .project(agent.session_started_at, agent.ended_at, self.horizon);
+            }
+        }
+        true
+    }
+
+    fn hook_binds(&self, key: AgentKey, hook: &crate::events::Hook, at: i64) -> Option<bool> {
+        let agent = self
+            .agents
+            .iter()
+            .find(|a| a.key() == key && a.ended_at.is_none())?;
+        let needs_binding = agent.session.is_none()
+            || (agent.session.as_deref() != Some(&hook.session)
+                && (hook.action == Action::SessionStart
+                    || (hook.action == Action::RunStart
+                        && hook.writer.is_empty()
+                        && at > agent.session_bound_at)));
+        if !agent.harness.rules().binds_on_closing_hook
+            && needs_binding
+            && matches!(
+                hook.action,
+                Action::SessionEnd
+                    | Action::RunEnd
+                    | Action::RunFailed
+                    | Action::RunLimited
+                    | Action::AttentionClear
+            )
+        {
+            return None;
+        }
+        if !needs_binding && agent.session.as_deref() != Some(&hook.session) {
+            return None;
+        }
+        if needs_binding && agent.session.is_some() && at < agent.session_bound_at {
+            return None;
+        }
+        Some(needs_binding)
+    }
+
+    fn snapshot_binds(&self, state: &crate::events::Snapshot, at: i64) -> bool {
         let Some(agent) = self.agents.iter().find(|a| {
             a.key() == state.key
                 && a.harness.rules().takes_snapshots
@@ -625,13 +615,84 @@ impl Switchboard {
         {
             return false;
         }
-        let mut changed = self.apply(Event {
-            at: state.since,
-            kind: EventKind::SessionStart {
-                key: state.key,
-                session: state.session.clone(),
-            },
-        });
+        true
+    }
+
+    fn rebind(&mut self, key: AgentKey, session: &str, at: i64) -> bool {
+        let Some(target) = self
+            .agents
+            .iter()
+            .find(|a| a.key() == key && a.ended_at.is_none())
+        else {
+            return false;
+        };
+        if target.session.as_deref() == Some(session)
+            || (target.session.is_some() && at < target.session_bound_at)
+        {
+            return false;
+        }
+        if let Some(other) = self
+            .sessions
+            .get(session)
+            .copied()
+            .filter(|other| *other != key)
+            && let Some(old) = self
+                .agents
+                .iter_mut()
+                .find(|a| a.key() == other && a.ended_at.is_none())
+        {
+            if at < old.session_bound_at {
+                return false;
+            }
+            self.dirty.insert(other);
+            let mut archived = old.spans.rotate(at);
+            archived.project(old.session_started_at, Some(at), self.horizon);
+            old.previous.push((session.to_string(), archived));
+            old.session = None;
+            old.session_started_at = at;
+            old.session_bound_at = at;
+            old.spans.project(at, None, self.horizon);
+        }
+        let Some(a) = self
+            .agents
+            .iter_mut()
+            .find(|a| a.key() == key && a.ended_at.is_none())
+        else {
+            return false;
+        };
+        if a.session.as_deref() == Some(session) {
+            return false;
+        }
+        if a.session.is_some() && at < a.session_bound_at {
+            return false;
+        }
+        if let Some(old) = a.session.take() {
+            if self.sessions.get(&old) == Some(&key) {
+                self.sessions.remove(&old);
+            }
+            let mut archived = a.spans.rotate(at);
+            archived.project(a.session_started_at, Some(at), self.horizon);
+            a.previous.push((old, archived));
+            a.session_started_at = at;
+        }
+        self.sightings.remove(&key);
+        self.sessions.insert(session.to_string(), key);
+        a.session = Some(session.to_string());
+        a.session_bound_at = at;
+        true
+    }
+
+    fn restore_snapshot(&mut self, state: crate::events::Snapshot, at: i64) -> bool {
+        let mut changed = match self.bind(
+            state.key,
+            &state.session,
+            state.since,
+            Evidence::Snapshot { state: &state, now: at },
+        ) {
+            Bound::Refused => return false,
+            Bound::Unchanged => false,
+            Bound::Changed => self.settle_binding(state.key, state.since),
+        };
         if self.holder(&state.session) != Some(state.key) {
             return changed;
         }
