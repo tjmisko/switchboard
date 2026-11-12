@@ -2,10 +2,10 @@ use switchboard::{
     nav::{Confirmations, Pending, gui_windows, join, multi_window, raise_tty},
     terminal::{WindowHint, parse_wezterm_panes},
     sys::AxWindow,
-    wm::{Wm, app_address, ax_address, addresses_agree, focused_address, macos_windows, macos_windows_ax, parse_app_address, parse_ax_address, title_marker},
+    wm::{Window, Wm, app_address, ax_address, addresses_agree, focused_address, parse_app_address, parse_ax_address, title_marker, wezterm_gui_windows},
 };
 use serde_json::json;
-use std::{path::PathBuf, time::{Duration, Instant}};
+use std::{path::{Path, PathBuf}, time::{Duration, Instant}};
 
 fn socket_dir(name: &str, sockets: &[&str]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("switchboard-macos-nav-{}-{name}", std::process::id()));
@@ -17,10 +17,15 @@ fn socket_dir(name: &str, sockets: &[&str]) -> PathBuf {
     dir
 }
 
+/// One app-level window per live GUI: what Accessibility leaves when it lists nothing.
+fn app_windows(dir: &Path, frontmost: Option<i32>, alive: impl Fn(i32) -> bool) -> Vec<Window> {
+    wezterm_gui_windows(dir, frontmost, alive, |_| Vec::new())
+}
+
 #[test]
 fn should_list_a_window_per_live_gui_when_sockets_exist() {
     let dir = socket_dir("live", &["gui-sock-300", "gui-sock-100", "gui-sock-200", "gui-sock-999", "mux-sock", "gui-sock-x", "gui-sock-0"]);
-    let windows = macos_windows(&dir, Some(200), |pid| pid != 999);
+    let windows = app_windows(&dir, Some(200), |pid| pid != 999);
     let addresses: Vec<&str> = windows.iter().map(|w| w.address.as_str()).collect();
     assert_eq!(addresses, ["pid:100", "pid:200", "pid:300"]);
     assert_eq!(windows.iter().map(|w| w.focused).collect::<Vec<_>>(), [false, true, false]);
@@ -32,14 +37,14 @@ fn should_list_a_window_per_live_gui_when_sockets_exist() {
 #[test]
 fn should_list_no_window_when_the_socket_dir_is_missing() {
     let dir = std::env::temp_dir().join("switchboard-macos-nav-missing-dir");
-    assert!(macos_windows(&dir, None, |_| true).is_empty());
+    assert!(app_windows(&dir, None, |_| true).is_empty());
 }
 
 #[test]
 fn should_focus_no_window_when_the_frontmost_app_is_not_wezterm() {
     let dir = socket_dir("front", &["gui-sock-100"]);
-    assert!(macos_windows(&dir, Some(7), |_| true).iter().all(|w| !w.focused));
-    assert!(macos_windows(&dir, None, |_| true).iter().all(|w| !w.focused));
+    assert!(app_windows(&dir, Some(7), |_| true).iter().all(|w| !w.focused));
+    assert!(app_windows(&dir, None, |_| true).iter().all(|w| !w.focused));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -50,7 +55,7 @@ fn pinned(gui: i32, panes: serde_json::Value) -> Vec<switchboard::terminal::Pane
 #[test]
 fn should_join_a_pane_to_its_own_gui_window_when_the_wm_is_app_granular() {
     let dir = socket_dir("join", &["gui-sock-100", "gui-sock-200"]);
-    let windows = macos_windows(&dir, Some(100), |_| true);
+    let windows = app_windows(&dir, Some(100), |_| true);
     let panes = pinned(200, json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]));
     assert_eq!(panes[0].window, WindowHint::Tag("[sbw:200:0]".into()));
     let routes = join(&panes, &windows);
@@ -64,7 +69,7 @@ fn should_join_a_pane_to_its_own_gui_window_when_the_wm_is_app_granular() {
 #[test]
 fn should_join_nothing_when_the_pane_gui_has_no_window() {
     let dir = socket_dir("nojoin", &["gui-sock-100"]);
-    let windows = macos_windows(&dir, None, |_| true);
+    let windows = app_windows(&dir, None, |_| true);
     let panes = pinned(200, json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]));
     assert!(join(&panes, &windows).is_empty());
     std::fs::remove_dir_all(dir).unwrap();
@@ -73,7 +78,7 @@ fn should_join_nothing_when_the_pane_gui_has_no_window() {
 #[test]
 fn should_report_a_focused_route_when_the_gui_is_frontmost_and_the_pane_active() {
     let dir = socket_dir("focused", &["gui-sock-100"]);
-    let windows = macos_windows(&dir, Some(100), |_| true);
+    let windows = app_windows(&dir, Some(100), |_| true);
     let panes = parse_wezterm_panes(&json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]), Some(100), None, Some(3));
     assert!(join(&panes, &windows).values().next().unwrap().focused());
     std::fs::remove_dir_all(dir).unwrap();
@@ -89,7 +94,7 @@ fn should_keep_the_title_tag_when_the_wm_is_not_app_granular() {
 #[test]
 fn should_count_the_mux_windows_of_one_gui_when_panes_span_windows() {
     let dir = socket_dir("count", &["gui-sock-100", "gui-sock-200"]);
-    let windows = macos_windows(&dir, None, |_| true);
+    let windows = app_windows(&dir, None, |_| true);
     let mut panes = pinned(100, json!([
         {"tty_name":"/dev/tty", "pane_id":1, "window_id":0},
         {"tty_name":"/dev/null", "pane_id":2, "window_id":1},
@@ -163,7 +168,7 @@ fn should_fail_to_activate_when_the_pid_is_not_an_application() {
 
 fn two_window_routes(name: &str) -> std::collections::HashMap<i32, switchboard::nav::Route> {
     let dir = socket_dir(name, &["gui-sock-100"]);
-    let windows = macos_windows(&dir, None, |_| true);
+    let windows = app_windows(&dir, None, |_| true);
     std::fs::remove_dir_all(dir).unwrap();
     join(&pinned(100, json!([
         {"tty_name":"/dev/tty", "pane_id":1, "window_id":0},
@@ -189,7 +194,7 @@ fn should_not_need_a_window_raise_when_the_wm_is_not_app_granular() {
 #[test]
 fn should_not_need_a_window_raise_when_the_gui_has_one_window() {
     let dir = socket_dir("single", &["gui-sock-100"]);
-    let windows = macos_windows(&dir, None, |_| true);
+    let windows = app_windows(&dir, None, |_| true);
     std::fs::remove_dir_all(dir).unwrap();
     let routes = join(&pinned(100, json!([
         {"tty_name":"/dev/tty", "pane_id":1, "window_id":0},
@@ -220,7 +225,7 @@ fn should_carry_the_token_and_nonce_when_building_the_raise_request() {
 #[test]
 fn should_not_join_a_pane_when_a_window_claims_a_gui_it_does_not_own() {
     let dir = socket_dir("claim", &["gui-sock-300"]);
-    let mut windows = macos_windows(&dir, None, |_| true);
+    let mut windows = app_windows(&dir, None, |_| true);
     std::fs::remove_dir_all(dir).unwrap();
     windows[0].tag = Some("[sbw:200:*]".into());
     let panes = pinned(200, json!([{"tty_name":"/dev/tty", "pane_id":3, "window_id":0}]));
@@ -235,7 +240,7 @@ fn ax(title: &str, focused: bool, main: bool) -> AxWindow {
 fn ax_windows(frontmost: Option<i32>, listed: Vec<AxWindow>) -> Vec<switchboard::wm::Window> {
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = socket_dir(&format!("ax{}", COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)), &["gui-sock-100"]);
-    let windows = macos_windows_ax(&dir, frontmost, |_| true, move |_| listed.clone());
+    let windows = wezterm_gui_windows(&dir, frontmost, |_| true, move |_| listed.clone());
     std::fs::remove_dir_all(dir).unwrap();
     windows
 }

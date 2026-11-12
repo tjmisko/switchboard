@@ -1,3 +1,4 @@
+use crate::sys::AxWindow;
 use serde_json::Value;
 use std::io;
 
@@ -289,8 +290,8 @@ impl Wm {
             Wm::MacOS => tokio::task::spawn_blocking(|| {
                 let dir = crate::terminal::wezterm_socket_dir().ok_or_else(|| io::Error::other("no wezterm socket dir"))?;
                 let frontmost = crate::sys::frontmost_pid();
-                let ax = |pid| crate::sys::ax_windows(pid, frontmost == Some(pid)).unwrap_or_default();
-                let mut windows = macos_windows_ax(&dir, frontmost, is_ax_terminal, ax);
+                let ax = |pid| ax_windows_on_every_space(pid, frontmost == Some(pid));
+                let mut windows = wezterm_gui_windows(&dir, frontmost, is_ax_terminal, ax);
                 windows.extend(crate::apple_terminal::running().map(|pid| scripted_app_window(pid, frontmost)));
                 Ok(windows)
             })
@@ -379,8 +380,31 @@ pub fn title_marker(title: &str) -> Option<&str> {
     (digits(gui) && digits(window)).then_some(marker)
 }
 
+/// Window-menu titles whose marker no listed window carries, as unfocused windows: the
+/// windows Accessibility cannot see because they are on another Space.
+pub fn other_space_windows(listed: &[AxWindow], menu: Vec<String>) -> Vec<AxWindow> {
+    let marker = |title: &str| title_marker(title).map(str::to_owned);
+    let known: std::collections::HashSet<String> = listed.iter().filter_map(|w| marker(&w.title)).collect();
+    let mut seen = std::collections::HashSet::new();
+    menu.into_iter()
+        .filter(|title| marker(title).is_some_and(|m| !known.contains(&m) && seen.insert(m)))
+        .map(|title| AxWindow { title, focused: false, main: false })
+        .collect()
+}
+
+/// An app's Accessibility windows plus, from its Window menu, the marked ones on other
+/// Spaces. Empty without the Accessibility grant.
+fn ax_windows_on_every_space(pid: i32, front: bool) -> Vec<AxWindow> {
+    let Ok(mut listed) = crate::sys::ax_windows(pid, front) else {
+        return Vec::new();
+    };
+    let menu = crate::sys::ax_menu_window_titles(pid).unwrap_or_default();
+    listed.extend(other_space_windows(&listed, menu));
+    listed
+}
+
 /// Marker of the window that has the keyboard: the focused one, else the main one.
-fn focused_marker(ax: &[crate::sys::AxWindow]) -> Option<&str> {
+fn focused_marker(ax: &[AxWindow]) -> Option<&str> {
     let window = ax.iter().find(|w| w.focused).or_else(|| ax.iter().find(|w| w.main))?;
     title_marker(&window.title)
 }
@@ -491,20 +515,15 @@ pub fn scripted_app_window(pid: i32, frontmost: Option<i32>) -> Window {
     }
 }
 
-/// An app-level window per WezTerm GUI that has a socket in `dir` and a live process.
-pub fn macos_windows(dir: &std::path::Path, frontmost: Option<i32>, alive: impl Fn(i32) -> bool) -> Vec<Window> {
-    macos_windows_ax(dir, frontmost, alive, |_| Vec::new())
-}
-
-/// `macos_windows` plus a window for each marked Accessibility window of each GUI.
-/// The app-level window `[sbw:GUI:*]` stays as the fallback for panes whose window
-/// Accessibility does not list (another Space, no grant, no marker); `nav::resolve`
-/// prefers an exact window to it.
-pub fn macos_windows_ax(
+/// The windows of every WezTerm GUI that has a socket in `dir` and a live process: one
+/// per marked window `ax` lists for it, plus an app-level window `[sbw:GUI:*]` as the
+/// fallback for panes whose window Accessibility does not list (another Space, no
+/// grant, no marker); `nav::resolve` prefers an exact window to it.
+pub fn wezterm_gui_windows(
     dir: &std::path::Path,
     frontmost: Option<i32>,
     alive: impl Fn(i32) -> bool,
-    ax: impl Fn(i32) -> Vec<crate::sys::AxWindow>,
+    ax: impl Fn(i32) -> Vec<AxWindow>,
 ) -> Vec<Window> {
     let mut pids: Vec<i32> = std::fs::read_dir(dir)
         .into_iter()

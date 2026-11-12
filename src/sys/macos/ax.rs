@@ -3,6 +3,7 @@
 //! `PermissionDenied`.
 
 use super::cf::{self, CfRef, Owned};
+use crate::sys::AxWindow;
 use std::io;
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -86,25 +87,20 @@ fn ax_windows_of(app: &Owned) -> io::Result<Owned> {
     ax_attribute(app.0, "AXWindows").map_err(|status| ax_error("AXWindows", status))
 }
 
-/// Windows of an application, minimized ones included, in front-to-back order, then
-/// the marked windows of its Window menu that Accessibility does not list (other Spaces).
-/// `focused` and `main` are read only when `front`: they cost two requests a window
-/// and only matter for the front-most app. Without the Accessibility grant the
-/// error is `PermissionDenied`.
-pub fn ax_windows(pid: i32, front: bool) -> io::Result<Vec<super::super::AxWindow>> {
+/// Windows of an application on the current Space, minimized ones included, in
+/// front-to-back order. `focused` and `main` are read only when `front`: they cost two
+/// requests a window and only matter for the front-most app. Without the
+/// Accessibility grant the error is `PermissionDenied`.
+pub fn ax_windows(pid: i32, front: bool) -> io::Result<Vec<AxWindow>> {
     let app = ax_application(pid)?;
     let list = ax_windows_of(&app)?;
-    let mut windows: Vec<super::super::AxWindow> = cf::items(&list)
-        .map(|window| super::super::AxWindow {
+    Ok(cf::items(&list)
+        .map(|window| AxWindow {
             title: ax_string(window, "AXTitle").unwrap_or_default(),
             focused: front && ax_bool(window, "AXFocused"),
             main: front && ax_bool(window, "AXMain"),
         })
-        .collect();
-    // Windows on other Spaces are missing from AXWindows but listed in the Window menu.
-    let menu = ax_menu_window_titles(pid).unwrap_or_default();
-    windows.extend(super::super::other_space_windows(&windows, menu));
-    Ok(windows)
+        .collect())
 }
 
 /// Title of the window that has the keyboard in `pid`: its focused window, else its
@@ -195,14 +191,12 @@ fn with_window_menu<T>(pid: i32, mut visit: impl FnMut(CfRef, &str) -> Option<T>
     Ok(None)
 }
 
-/// Titles in the app's Window menu that end with a `[sbw:..]` marker: its windows on
-/// every Space.
-fn ax_menu_window_titles(pid: i32) -> io::Result<Vec<String>> {
+/// Titles of the entries in the app's Window menu, which lists its windows on every
+/// Space; the menu's own commands (Minimize, Zoom, ...) are among them.
+pub fn ax_menu_window_titles(pid: i32) -> io::Result<Vec<String>> {
     let mut titles = Vec::new();
     with_window_menu(pid, |_, title| {
-        if title.trim_end().ends_with(']') && title.contains("[sbw:") {
-            titles.push(title.to_owned());
-        }
+        titles.push(title.to_owned());
         None::<()>
     })?;
     Ok(titles)

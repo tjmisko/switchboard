@@ -12,7 +12,7 @@ pub(crate) mod hotkeys;
 mod proc;
 
 pub use appkit::open_url;
-pub use ax::{ax_focused_title, ax_press_menu_window, ax_raise, ax_trusted, ax_windows};
+pub use ax::{ax_focused_title, ax_menu_window_titles, ax_press_menu_window, ax_raise, ax_trusted, ax_windows};
 pub use desktop::{activate_app, frontmost_pid};
 pub use hotkeys::run_hotkeys;
 pub use proc::*;

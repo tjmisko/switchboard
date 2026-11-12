@@ -88,18 +88,6 @@ pub struct AxWindow {
     pub main: bool,
 }
 
-/// Window-menu titles whose marker no listed window carries, as unfocused windows: the
-/// windows Accessibility cannot see because they are on another Space.
-pub fn other_space_windows(listed: &[AxWindow], menu: Vec<String>) -> Vec<AxWindow> {
-    let marker = |title: &str| crate::wm::title_marker(title).map(str::to_owned);
-    let known: std::collections::HashSet<String> = listed.iter().filter_map(|w| marker(&w.title)).collect();
-    let mut seen = std::collections::HashSet::new();
-    menu.into_iter()
-        .filter(|title| marker(title).is_some_and(|m| !known.contains(&m) && seen.insert(m)))
-        .map(|title| AxWindow { title, focused: false, main: false })
-        .collect()
-}
-
 pub fn boot_id() -> u128 {
     static BOOT: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
     *BOOT.get_or_init(|| {

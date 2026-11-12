@@ -1,6 +1,6 @@
 use switchboard::{
-    sys::{AxWindow, other_space_windows},
-    wm::{Raised, focus_with, raise_or_press},
+    sys::AxWindow,
+    wm::{Raised, focus_with, other_space_windows, raise_or_press},
 };
 use std::{cell::RefCell, io};
 

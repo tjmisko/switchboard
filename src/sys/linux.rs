@@ -110,6 +110,10 @@ pub fn ax_focused_title(_pid: i32) -> io::Result<Option<String>> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
 }
 
+pub fn ax_menu_window_titles(_pid: i32) -> io::Result<Vec<String>> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
+}
+
 pub fn ax_raise(_pid: i32, _title_suffix: &str) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
 }
