@@ -4,6 +4,7 @@
 //! turns a `Frame` into a status item image and a menu.
 
 use crate::{
+    status::Status,
     config, keys,
     process::ProcessKey,
     sys, waybar,
@@ -82,12 +83,12 @@ pub struct Style {
     pub border: [u8; 3],
 }
 
-pub fn style(status: &str, focused: bool) -> Style {
+pub fn style(status: Status, focused: bool) -> Style {
     let (fill, border, focus) = match status {
-        "working" | "delegating" => ([0x24, 0x30, 0x24], [0x3d, 0x5c, 0x42], [0x6f, 0xae, 0x6f]),
-        "idle" => ([0x4e, 0x36, 0x1a], [0x7a, 0x55, 0x26], [0xe0, 0xa3, 0x5c]),
-        "permission" => ([0x5a, 0x1e, 0x1e], [0x8a, 0x3a, 0x3a], [0xec, 0x80, 0x80]),
-        _ => ([0x24, 0x24, 0x28], [0x3f, 0x3f, 0x4a], [0x8b, 0x8b, 0xa8]),
+        Status::Working | Status::Delegating => ([0x24, 0x30, 0x24], [0x3d, 0x5c, 0x42], [0x6f, 0xae, 0x6f]),
+        Status::Idle => ([0x4e, 0x36, 0x1a], [0x7a, 0x55, 0x26], [0xe0, 0xa3, 0x5c]),
+        Status::Permission => ([0x5a, 0x1e, 0x1e], [0x8a, 0x3a, 0x3a], [0xec, 0x80, 0x80]),
+        Status::Unknown | Status::Suspended | Status::Limited => ([0x24, 0x24, 0x28], [0x3f, 0x3f, 0x4a], [0x8b, 0x8b, 0xa8]),
     };
     Style {
         fill,
@@ -102,7 +103,7 @@ pub struct Session {
     pub label: String,
     /// The label fitted to the bar, for chips.
     pub short: String,
-    pub status: String,
+    pub status: Status,
     pub focused: bool,
     /// Suspended or stale rows are drawn at 40% opacity.
     pub dim: bool,
@@ -144,7 +145,7 @@ pub fn model(view: &Value, names: &Value, mode: &str, owner: Option<ProcessKey>,
                 selector: text(row, "focus_selector"),
                 short: fitted.next().unwrap_or_else(|| label.clone()),
                 label,
-                status: text(row, "status"),
+                status: Status::from_name(&text(row, "status")),
                 focused: row["focused"] == true,
                 dim: classes.iter().any(|c| c == "suspended" || c == "stale"),
                 tooltip: text(row, "tooltip"),
@@ -318,7 +319,7 @@ pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f
     let cells: Vec<Cell> = match placeholder {
         Some(text) => vec![Cell {
             text: text.into(),
-            style: style("unknown", false),
+            style: style(Status::Unknown, false),
             opacity: DIM,
         }],
         None => model
@@ -327,7 +328,7 @@ pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f
             .take(MAX_SEGMENTS)
             .map(|s| Cell {
                 text: s.short.clone(),
-                style: style(&s.status, s.focused),
+                style: style(s.status, s.focused),
                 opacity: if s.dim { DIM } else { 1. },
             })
             .collect(),
@@ -437,10 +438,10 @@ pub fn menu(model: &Model, mode: Mode, attention: Option<&str>, dashboard: bool)
         .iter()
         .map(|s| {
             Entry::Item(Item {
-                title: format!("{}  ·  {}", s.label, s.status),
+                title: format!("{}  ·  {}", s.label, s.status.name()),
                 action: Some(Action::Focus(s.selector.clone())),
                 checked: s.focused,
-                dot: Some(style(&s.status, s.focused)),
+                dot: Some(style(s.status, s.focused)),
             })
         })
         .collect();
@@ -593,7 +594,7 @@ mod tests {
             selector: format!("sel-{label}"),
             label: label.into(),
             short: label.into(),
-            status: status.into(),
+            status: Status::from_name(status),
             focused,
             dim: status == "suspended",
             tooltip: format!("{label}\n{status}"),
@@ -662,37 +663,37 @@ mod tests {
 
     #[test]
     fn should_fill_the_center_with_the_status_fill_when_drawing_a_circle() {
-        let image = circle(style("working", false), 1.);
+        let image = circle(style(Status::Working, false), 1.);
         assert_eq!(image.pixel(18, 18), [0x24, 0x30, 0x24, 255]);
-        assert_eq!(circle(style("idle", false), 1.).pixel(18, 18), [0x4e, 0x36, 0x1a, 255]);
-        assert_eq!(circle(style("permission", false), 1.).pixel(18, 18), [0x5a, 0x1e, 0x1e, 255]);
-        assert_eq!(circle(style("limited", false), 1.).pixel(18, 18), [0x24, 0x24, 0x28, 255]);
+        assert_eq!(circle(style(Status::Idle, false), 1.).pixel(18, 18), [0x4e, 0x36, 0x1a, 255]);
+        assert_eq!(circle(style(Status::Permission, false), 1.).pixel(18, 18), [0x5a, 0x1e, 0x1e, 255]);
+        assert_eq!(circle(style(Status::Limited, false), 1.).pixel(18, 18), [0x24, 0x24, 0x28, 255]);
     }
 
     #[test]
     fn should_draw_the_border_when_the_pixel_is_inside_the_ring() {
-        let image = circle(style("working", false), 1.);
+        let image = circle(style(Status::Working, false), 1.);
         assert_eq!(image.pixel(18, 2), [0x3d, 0x5c, 0x42, 255]);
         assert_eq!(image.pixel(2, 18), [0x3d, 0x5c, 0x42, 255]);
     }
 
     #[test]
     fn should_use_the_focused_border_when_the_session_is_focused() {
-        assert_eq!(circle(style("working", true), 1.).pixel(18, 2)[..3], [0x6f, 0xae, 0x6f]);
-        assert_eq!(circle(style("idle", true), 1.).pixel(18, 2)[..3], [0xe0, 0xa3, 0x5c]);
-        assert_eq!(circle(style("permission", true), 1.).pixel(18, 2)[..3], [0xec, 0x80, 0x80]);
-        assert_eq!(circle(style("unknown", true), 1.).pixel(18, 2)[..3], [0x8b, 0x8b, 0xa8]);
-        assert_eq!(circle(style("working", true), 1.).pixel(18, 18)[..3], [0x24, 0x30, 0x24]);
+        assert_eq!(circle(style(Status::Working, true), 1.).pixel(18, 2)[..3], [0x6f, 0xae, 0x6f]);
+        assert_eq!(circle(style(Status::Idle, true), 1.).pixel(18, 2)[..3], [0xe0, 0xa3, 0x5c]);
+        assert_eq!(circle(style(Status::Permission, true), 1.).pixel(18, 2)[..3], [0xec, 0x80, 0x80]);
+        assert_eq!(circle(style(Status::Unknown, true), 1.).pixel(18, 2)[..3], [0x8b, 0x8b, 0xa8]);
+        assert_eq!(circle(style(Status::Working, true), 1.).pixel(18, 18)[..3], [0x24, 0x30, 0x24]);
     }
 
     #[test]
     fn should_treat_delegating_like_working_when_choosing_colors() {
-        assert_eq!(style("delegating", false), style("working", false));
+        assert_eq!(style(Status::Delegating, false), style(Status::Working, false));
     }
 
     #[test]
     fn should_leave_the_corners_transparent_when_drawing_a_circle() {
-        let image = circle(style("working", false), 1.);
+        let image = circle(style(Status::Working, false), 1.);
         for (x, y) in [(0, 0), (35, 0), (0, 35), (35, 35)] {
             assert_eq!(image.pixel(x, y), [0, 0, 0, 0]);
         }
@@ -700,14 +701,14 @@ mod tests {
 
     #[test]
     fn should_blend_the_edge_when_the_circle_is_anti_aliased() {
-        let image = circle(style("working", false), 1.);
+        let image = circle(style(Status::Working, false), 1.);
         let alpha = image.pixel(4, 6)[3];
         assert!(alpha > 0 && alpha < 255, "{alpha}");
     }
 
     #[test]
     fn should_draw_at_forty_percent_when_the_opacity_is_dim() {
-        let image = circle(style("working", false), DIM);
+        let image = circle(style(Status::Working, false), DIM);
         // 0.4 of the fill, premultiplied, at 0.4 alpha
         assert_eq!(image.pixel(18, 18), [14, 19, 14, 102]);
         assert_eq!(image.pixel(0, 0), [0, 0, 0, 0]);
@@ -795,7 +796,7 @@ mod tests {
         let Entry::Item(second) = &entries[1] else { panic!() };
         assert_eq!((first.checked, second.checked), (false, true));
         assert_eq!(first.action, Some(Action::Focus("sel-a".into())));
-        assert_eq!(second.dot, Some(style("working", true)));
+        assert_eq!(second.dot, Some(style(Status::Working, true)));
     }
 
     #[test]
@@ -830,7 +831,7 @@ mod tests {
         assert!(model.up);
         let names: Vec<_> = model.sessions.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(names, ["proj", "other"]);
-        assert_eq!(model.sessions[0].status, "working");
+        assert_eq!(model.sessions[0].status, Status::Working);
         assert!(model.sessions[0].focused && !model.sessions[1].focused);
         assert!(model.sessions[1].dim && !model.sessions[0].dim);
         assert_eq!(model.sessions[0].selector, "boot:00000000000000000000000000000001:pid:42:start:100");

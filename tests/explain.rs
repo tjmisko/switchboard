@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     Harness, Process,
     agents::Agent,
@@ -46,7 +47,7 @@ fn agreed(spans: &Spans) {
 fn should_name_no_evidence_when_nothing_is_open() {
     let spans = Spans::default();
     let e = spans.explain();
-    assert_eq!(e.status, 0);
+    assert_eq!(e.status, Status::Unknown);
     assert!(e.deciding.is_none());
     agreed(&spans);
 }
@@ -57,7 +58,7 @@ fn should_decide_by_the_root_run_when_only_it_is_open() {
     spans.apply(&hook("", Action::RunStart, None), 1000);
     let e = spans.explain();
     let deciding = e.deciding.unwrap();
-    assert_eq!((deciding.kind, deciding.status, deciding.start), ("activity", 1, 1000));
+    assert_eq!((deciding.kind, deciding.status, deciding.start), ("activity", Status::Working, 1000));
     agreed(&spans);
 }
 
@@ -79,10 +80,10 @@ fn should_let_attention_win_and_list_the_run_as_lost_when_both_are_open() {
 fn should_let_herdr_win_over_attention_when_the_pane_is_owned() {
     let mut spans = Spans::default();
     spans.apply(&hook("", Action::AttentionRaise, Some("c")), 1000);
-    spans.set_herdr(Some(1), 1500);
+    spans.set_herdr(Some(Status::Working), 1500);
     let e = spans.explain();
     assert_eq!(e.deciding.unwrap().kind, "herdr");
-    assert_eq!(e.status, 1);
+    assert_eq!(e.status, Status::Working);
     assert_eq!(e.rest[0].kind, "attention");
     agreed(&spans);
 }
@@ -96,7 +97,7 @@ fn should_report_delegating_when_only_a_child_is_open() {
     spans.apply(&hook("child", Action::RunStart, None), 1700);
     spans.apply(&hook("", Action::RunEnd, None), 1800);
     let e = spans.explain();
-    assert_eq!(e.status, 4);
+    assert_eq!(e.status, Status::Delegating);
     assert_eq!(e.deciding.unwrap().writer, "child");
     agreed(&spans);
 }

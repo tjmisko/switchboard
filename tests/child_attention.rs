@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     events::{Action, ChildObservation, Event, EventKind, Hook},
     spans::Spans,
@@ -109,7 +110,7 @@ fn open_worker_attention(board: &Switchboard) -> usize {
         .count()
 }
 
-fn status(board: &Switchboard) -> u8 {
+fn status(board: &Switchboard) -> Status {
     board.agents().next().unwrap().spans.status()
 }
 
@@ -118,7 +119,7 @@ fn should_hold_the_worker_red_when_its_call_is_waiting_on_permission() {
     let mut board = board();
     raise_denied_call(&mut board);
     assert_eq!(open_worker_attention(&board), 1);
-    assert_eq!(status(&board), 3);
+    assert_eq!(status(&board), Status::Permission);
 }
 
 #[test]
@@ -143,7 +144,7 @@ fn should_clear_the_red_when_a_safety_denied_worker_finishes_without_any_clear_h
         kind: EventKind::Tick,
     });
     assert_eq!(open_worker_attention(&board), 0);
-    assert_ne!(status(&board), 3);
+    assert_ne!(status(&board), Status::Permission);
 }
 
 #[test]
@@ -227,7 +228,7 @@ fn should_keep_a_child_red_when_a_different_child_starts_a_tool() {
     spans.apply(&child("a", Action::AttentionRaise, "t1"), 100);
     spans.apply(&child("b", Action::ToolStart, "t2"), 200);
     assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 1);
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
 }
 
 #[test]
@@ -236,7 +237,7 @@ fn should_keep_the_root_red_when_a_child_starts_a_tool() {
     spans.apply(&child("", Action::AttentionRaise, "t1"), 100);
     spans.apply(&child("a", Action::ToolStart, "t2"), 200);
     assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 1);
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
 }
 
 #[test]

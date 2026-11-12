@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     events::{Action, ChildObservation, Event, EventKind, Hook},
     live::{LiveView, Target},
@@ -166,7 +167,7 @@ fn should_track_live_worker_and_journal_completion_without_another_transcript_wr
     assert_eq!(child.end, Some(ms(25)));
     for event in events { f.board.apply(event); }
     let spans = &f.board.agents().next().unwrap().spans;
-    assert_eq!(spans.status(), 4);
+    assert_eq!(spans.status(), Status::Delegating);
     assert_eq!(spans.children.len(), 1);
     assert!(!spans.children.contains_key(RUN));
 }
@@ -274,17 +275,17 @@ fn should_set_root_status_to_4_after_the_observation_is_applied_and_to_2_after_a
     for event in events {
         f.board.apply(event);
     }
-    assert_eq!(f.board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(f.board.agents().next().unwrap().spans.status(), Status::Delegating);
     f.board.apply(Event {
         at: ms(20) + 119_999,
         kind: EventKind::Tick,
     });
-    assert_eq!(f.board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(f.board.agents().next().unwrap().spans.status(), Status::Delegating);
     f.board.apply(Event {
         at: ms(20) + 120_000,
         kind: EventKind::Tick,
     });
-    assert_eq!(f.board.agents().next().unwrap().spans.status(), 2);
+    assert_eq!(f.board.agents().next().unwrap().spans.status(), Status::Idle);
 }
 
 impl Fixture {
@@ -435,7 +436,7 @@ fn should_admit_the_live_run_when_the_children_map_is_full_of_stale_children() {
         at: ms(411),
         kind: EventKind::Tick,
     });
-    assert_eq!(f.board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(f.board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
 
 #[test]

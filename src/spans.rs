@@ -1,4 +1,5 @@
 use crate::events::{Action, ChildObservation, Hook};
+use crate::status::Status;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,7 +49,7 @@ pub struct Child {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Evidence {
     pub kind: &'static str,
-    pub status: u8,
+    pub status: Status,
     pub start: i64,
     pub writer: String,
     pub correlation: Option<String>,
@@ -56,7 +57,7 @@ pub struct Evidence {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Explanation {
-    pub status: u8,
+    pub status: Status,
     pub deciding: Option<Evidence>,
     pub rest: Vec<Evidence>,
 }
@@ -65,7 +66,7 @@ pub struct Explanation {
 pub struct StatusSpan {
     pub start: i64,
     pub end: Option<i64>,
-    pub status: u8,
+    pub status: Status,
 }
 
 impl Spans {
@@ -73,39 +74,39 @@ impl Spans {
         self.suspended.iter().any(|s| s.end.is_none())
     }
 
-    pub fn status(&self) -> u8 {
+    pub fn status(&self) -> Status {
         if self.is_suspended() {
-            5
+            Status::Suspended
         } else {
             self.status_underlying()
         }
     }
 
-    pub fn status_underlying(&self) -> u8 {
+    pub fn status_underlying(&self) -> Status {
         let workflow = self.workflows.values().any(|run| run.end.is_none());
-        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none() && (s.status != 2 || !workflow)) {
+        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none() && (s.status != Status::Idle || !workflow)) {
             run.status
         } else if self.attention.iter().any(|s| s.end.is_none()) {
-            3
+            Status::Permission
         } else if self
             .activity
             .iter()
             .any(|s| s.end.is_none() && s.writer.is_empty())
         {
-            1
+            Status::Working
         } else if workflow || self.activity.iter().any(|s| s.end.is_none()) {
-            4
+            Status::Delegating
         } else if self.limits.iter().any(|s| s.end.is_none()) {
-            6
+            Status::Limited
         } else if self.idle {
-            2
+            Status::Idle
         } else {
-            0
+            Status::Unknown
         }
     }
 
     pub fn explain(&self) -> Explanation {
-        let open = |spans: &[Span], kind: &'static str, status: u8| {
+        let open = |spans: &[Span], kind: &'static str, status: Status| {
             spans
                 .iter()
                 .filter(|s| s.end.is_none())
@@ -119,9 +120,9 @@ impl Spans {
                 .collect::<Vec<_>>()
         };
         let mut found: Vec<Evidence> = Vec::new();
-        found.extend(open(&self.suspended, "suspended", 5));
+        found.extend(open(&self.suspended, "suspended", Status::Suspended));
         let workflow = self.workflows.values().any(|run| run.end.is_none());
-        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none() && (s.status != 2 || !workflow)) {
+        if let Some(run) = self.herdr.last().filter(|s| s.end.is_none() && (s.status != Status::Idle || !workflow)) {
             found.push(Evidence {
                 kind: "herdr",
                 status: run.status,
@@ -130,21 +131,21 @@ impl Spans {
                 correlation: None,
             });
         }
-        found.extend(open(&self.attention, "attention", 3));
-        let (root, child): (Vec<_>, Vec<_>) = open(&self.activity, "activity", 1)
+        found.extend(open(&self.attention, "attention", Status::Permission));
+        let (root, child): (Vec<_>, Vec<_>) = open(&self.activity, "activity", Status::Working)
             .into_iter()
             .partition(|e| e.writer.is_empty());
         found.extend(root);
-        found.extend(child.into_iter().map(|e| Evidence { status: 4, ..e }));
+        found.extend(child.into_iter().map(|e| Evidence { status: Status::Delegating, ..e }));
         let mut workflows: Vec<_> = self.workflows.values().filter(|run| run.end.is_none()).collect();
         workflows.sort_by_key(|run| (&run.id, run.start));
-        found.extend(workflows.into_iter().map(|run| Evidence { kind: "workflow", status: 4,
+        found.extend(workflows.into_iter().map(|run| Evidence { kind: "workflow", status: Status::Delegating,
             start: run.start, writer: run.id.clone(), correlation: None }));
-        found.extend(open(&self.limits, "usage limit", 6));
+        found.extend(open(&self.limits, "usage limit", Status::Limited));
         if self.idle {
             found.push(Evidence {
                 kind: "idle",
-                status: 2,
+                status: Status::Idle,
                 start: self.idle_since.unwrap_or_default(),
                 writer: String::new(),
                 correlation: None,
@@ -153,13 +154,13 @@ impl Spans {
         let mut found = found.into_iter();
         let deciding = found.next();
         Explanation {
-            status: deciding.as_ref().map_or(0, |e| e.status),
+            status: deciding.as_ref().map_or(Status::Unknown, |e| e.status),
             deciding,
             rest: found.collect(),
         }
     }
 
-    pub fn set_herdr(&mut self, status: Option<u8>, at: i64) -> bool {
+    pub fn set_herdr(&mut self, status: Option<Status>, at: i64) -> bool {
         let open = self.herdr.last_mut().filter(|s| s.end.is_none());
         match (open, status) {
             (None, None) => return false,
@@ -902,30 +903,30 @@ impl Spans {
             let contains = |s: &&Span| s.start <= at && s.end.is_none_or(|end| end > at);
             let workflow = self.workflows.values().any(|run| run.start <= at && run.end.is_none_or(|end| end > at));
             let status = if self.suspended.iter().any(|s| contains(&s)) {
-                5
+                Status::Suspended
             } else if let Some(run) = self
                 .herdr
                 .iter()
-                .find(|s| s.start <= at && s.end.is_none_or(|end| end > at) && (s.status != 2 || !workflow))
+                .find(|s| s.start <= at && s.end.is_none_or(|end| end > at) && (s.status != Status::Idle || !workflow))
             {
                 run.status
             } else if self.attention.iter().any(|s| contains(&s)) {
-                3
+                Status::Permission
             } else if self
                 .activity
                 .iter()
                 .filter(contains)
                 .any(|s| s.writer.is_empty())
             {
-                1
+                Status::Working
             } else if workflow || self.activity.iter().any(|s| contains(&s)) {
-                4
+                Status::Delegating
             } else if self.limits.iter().any(|s| contains(&s)) {
-                6
+                Status::Limited
             } else if self.idle_since.is_some_and(|idle| idle <= at) {
-                2
+                Status::Idle
             } else {
-                0
+                Status::Unknown
             };
             let stop = points.get(i + 1).copied().or(end);
             if let Some(last) = runs.last_mut().filter(|s| s.status == status) {

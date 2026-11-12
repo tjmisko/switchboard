@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
     log,
@@ -179,7 +180,7 @@ fn spans_state(spans: &Spans) -> String {
         .collect();
     children.sort();
     format!(
-        "{:?} {:?} {:?} {:?} {} {:?} {:?} {:?} {:?} {} {}",
+        "{:?} {:?} {:?} {:?} {} {:?} {:?} {:?} {:?} {:?} {}",
         spans.activity,
         spans.attention,
         spans.limits,
@@ -233,7 +234,7 @@ fn should_rebuild_the_same_live_view_and_open_spans_from_the_live_agent_journal_
     assert_eq!(live_state(&board), live_state(&full));
     assert_eq!(live_state(&board), live_state(&running.board));
     let status: Vec<_> = targets(&board).iter().map(|t| t.status).collect();
-    assert_eq!(status, vec![1, 3]);
+    assert_eq!(status, vec![Status::Working, Status::Permission]);
 }
 
 #[test]
@@ -366,7 +367,7 @@ fn should_keep_the_first_detect_as_since_when_an_agent_is_detected_twice() {
     let since = count(&conn, "SELECT since FROM live");
     assert_eq!(since, count(&conn, "SELECT min(seq) FROM events"));
     let board = journal::replay(journal::read_live(&conn).unwrap());
-    assert_eq!(board.agents().next().unwrap().spans.status(), 1);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Working);
 }
 
 #[test]
@@ -946,7 +947,7 @@ fn should_rebuild_a_suspended_agent_when_replaying_a_journal_that_ends_in_a_susp
     let before: Vec<_> = LiveView::new(&running.board, 1, NOW).targets.iter().map(|t| t.status).collect();
     let after: Vec<_> = LiveView::new(&board, 1, NOW).targets.iter().map(|t| t.status).collect();
     assert_eq!(after, before);
-    assert_eq!(after[1], 3);
+    assert_eq!(after[1], Status::Permission);
 }
 
 #[test]
@@ -958,7 +959,7 @@ fn should_rebuild_the_prior_status_when_replaying_a_suspend_followed_by_a_resume
     let board = restarted(&running, "resume-replay");
     assert_eq!(live_state(&board), live_state(&running.board));
     let status: Vec<_> = LiveView::new(&board, 1, NOW).targets.iter().map(|t| t.status).collect();
-    assert_eq!(status, vec![1, 3]);
+    assert_eq!(status, vec![Status::Working, Status::Permission]);
 }
 
 #[test]

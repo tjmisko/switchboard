@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     events::{Action, EventKind, Hook},
     hook, limit,
@@ -95,9 +96,9 @@ fn should_not_forward_failure_text_when_encoding_a_limited_hook() {
 fn should_report_limited_when_the_run_ends_on_a_usage_limit() {
     let mut spans = Spans::default();
     spans.apply(&top(Action::RunStart), 10);
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
     assert!(spans.apply(&top(Action::RunLimited), 20));
-    assert_eq!(spans.status(), 6);
+    assert_eq!(spans.status(), Status::Limited);
 }
 
 #[test]
@@ -105,7 +106,7 @@ fn should_report_idle_when_the_run_fails_without_a_limit() {
     let mut spans = Spans::default();
     spans.apply(&top(Action::RunStart), 10);
     spans.apply(&top(Action::RunFailed), 20);
-    assert_eq!(spans.status(), 2);
+    assert_eq!(spans.status(), Status::Idle);
 }
 
 #[test]
@@ -114,9 +115,9 @@ fn should_leave_limited_when_the_next_run_starts() {
     spans.apply(&top(Action::RunStart), 10);
     spans.apply(&top(Action::RunLimited), 20);
     spans.apply(&top(Action::RunStart), 30);
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
     spans.apply(&top(Action::RunEnd), 40);
-    assert_eq!(spans.status(), 2);
+    assert_eq!(spans.status(), Status::Idle);
 }
 
 #[test]
@@ -135,7 +136,7 @@ fn should_not_reopen_limited_when_a_late_limit_follows_a_newer_run() {
     spans.apply(&top(Action::RunLimited), 20);
     spans.apply(&top(Action::RunStart), 30);
     spans.apply(&top(Action::RunLimited), 15);
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
 }
 
 #[test]
@@ -148,7 +149,7 @@ fn should_ignore_limit_when_a_subagent_hits_it() {
     };
     spans.apply(&child, 20);
     assert!(spans.limits.is_empty());
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
 }
 
 #[test]
@@ -157,7 +158,7 @@ fn should_close_limited_when_the_session_closes() {
     spans.apply(&top(Action::RunStart), 10);
     spans.apply(&top(Action::RunLimited), 20);
     spans.close(50);
-    assert_ne!(spans.status(), 6);
+    assert_ne!(spans.status(), Status::Limited);
 }
 
 #[test]
@@ -167,6 +168,6 @@ fn should_project_a_limited_segment_when_history_is_replayed() {
     spans.apply(&top(Action::RunLimited), 20);
     spans.apply(&top(Action::RunStart), 30);
     spans.project(0, Some(40), 0);
-    let all: Vec<_> = spans.settled.iter().chain(&spans.hot).map(|s| (s.start, s.status)).collect();
+    let all: Vec<_> = spans.settled.iter().chain(&spans.hot).map(|s| (s.start, s.status as u8)).collect();
     assert_eq!(all, vec![(0, 0), (10, 1), (20, 6), (30, 1)]);
 }

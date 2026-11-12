@@ -29,6 +29,7 @@ pub mod provider;
 pub mod remote;
 pub mod scan;
 pub mod spans;
+pub mod status;
 pub mod stored;
 pub mod stream;
 pub mod sys;

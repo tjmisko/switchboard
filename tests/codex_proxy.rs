@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     Harness, codex,
     events::{Action, EventKind},
@@ -43,7 +44,7 @@ async fn should_spawn_the_read_only_proxy_and_forward_turn_evidence() {
         project: String::new(),
         session: Some("thread-1".into()),
         observed_at: 0,
-        status: 1,
+        status: Status::Working,
         suspended: false,
         status_since: 0,
         harness: Harness::Codex,
@@ -93,7 +94,7 @@ async fn should_back_off_and_stop_when_the_binary_is_missing_and_the_receiver_cl
         project: String::new(),
         session: Some("thread-1".into()),
         observed_at: 0,
-        status: 1,
+        status: Status::Working,
         suspended: false,
         status_since: 0,
         harness: Harness::Codex,

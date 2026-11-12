@@ -1,4 +1,5 @@
 use crate::{
+    status::Status,
     federation::{self, RemoteKey, RemoteRow, RowId},
     remote::{Link, Msg},
     live::{LiveView, Target},
@@ -19,6 +20,7 @@ use tokio::{
     sync::{mpsc, oneshot, watch},
 };
 
+/// Route: how to reach one location.
 #[derive(Clone, Debug)]
 pub struct Route {
     pub chain: Vec<Pane>,
@@ -205,7 +207,7 @@ impl IdleHints {
         &mut self,
         tty: i32,
         idle: bool,
-        status: u8,
+        status: Status,
         status_since: i64,
         now: Instant,
         now_ms: i64,
@@ -215,7 +217,7 @@ impl IdleHints {
             return false;
         }
         let since = *self.idle_since.entry(tty).or_insert(now);
-        if status != 1 || now.duration_since(since) < HINT_AFTER {
+        if status != Status::Working || now.duration_since(since) < HINT_AFTER {
             return false;
         }
         if now_ms.saturating_sub(status_since) < HINT_AFTER.as_millis() as i64 {
@@ -380,12 +382,12 @@ pub fn pane_tty(routes: &HashMap<i32, Route>, state: &PaneState) -> Option<i32> 
     matches.next().is_none().then_some(*tty)
 }
 
-fn ring_status(status: u8, suspended: bool) -> u8 {
-    if suspended { 5 } else { status }
+fn ring_status(status: Status, suspended: bool) -> Status {
+    if suspended { Status::Suspended } else { status }
 }
 
 pub fn attention_target(rows: &[Target], focused: Option<ProcessKey>) -> Option<ProcessKey> {
-    let rows: Vec<(ProcessKey, u8)> = rows
+    let rows: Vec<(ProcessKey, Status)> = rows
         .iter()
         .filter(|t| t.navigable())
         .map(|t| (t.key, ring_status(t.status, t.suspended)))
@@ -393,7 +395,7 @@ pub fn attention_target(rows: &[Target], focused: Option<ProcessKey>) -> Option<
     attention_pick(&rows, focused.as_ref())
 }
 
-pub fn attention_pick<K: Clone + PartialEq>(rows: &[(K, u8)], focused: Option<&K>) -> Option<K> {
+pub fn attention_pick<K: Clone + PartialEq>(rows: &[(K, Status)], focused: Option<&K>) -> Option<K> {
     let start = focused
         .and_then(|key| rows.iter().position(|(k, _)| k == key))
         .map_or(0, |i| i + 1);
@@ -401,10 +403,10 @@ pub fn attention_pick<K: Clone + PartialEq>(rows: &[(K, u8)], focused: Option<&K
     for step in 0..rows.len() {
         let (key, status) = &rows[(start + step) % rows.len()];
         match status {
-            3 => permission.push(key.clone()),
-            2 => idle.push(key.clone()),
-            1 | 4 => working.push(key.clone()),
-            _ => {}
+            Status::Permission => permission.push(key.clone()),
+            Status::Idle => idle.push(key.clone()),
+            Status::Working | Status::Delegating => working.push(key.clone()),
+            Status::Unknown | Status::Suspended | Status::Limited => {}
         }
     }
     let ring = if !permission.is_empty() {
@@ -428,13 +430,13 @@ pub fn choose_any(
         let key = RemoteKey::from_selector(&format!("host:{id}"))?;
         return remote.iter().find(|r| r.key == key).map(|r| RowId::Remote(r.key.clone()));
     }
-    let rows: Vec<(RowId, u8)> = federation::merge(&view.targets, remote)
+    let rows: Vec<(RowId, Status)> = federation::merge(&view.targets, remote)
         .into_iter()
         .filter_map(|m| match m {
             federation::Merged::Local(_, t) if !t.navigable() => None,
             federation::Merged::Local(_, t) => Some((RowId::Local(t.key), ring_status(t.status, t.suspended))),
             federation::Merged::Remote(r) => {
-                Some((RowId::Remote(r.key.clone()), ring_status(r.status, r.suspended)))
+                Some((RowId::Remote(r.key.clone()), ring_status(Status::from_u8(r.status), r.suspended)))
             }
         })
         .collect();
@@ -451,7 +453,7 @@ pub fn choose_any(
     }
     let rows: Vec<RowId> = rows
         .into_iter()
-        .filter(|(_, status)| !attention_only || *status == 3)
+        .filter(|(_, status)| !attention_only || *status == Status::Permission)
         .map(|(id, _)| id)
         .collect();
     if rows.is_empty() {
@@ -1093,21 +1095,11 @@ pub async fn serve(
                     let _ = req.reply.send(format!("{}\n", view.json()));
                     continue;
                 }
-                if req.text == "bar" {
-                    let attention = view.targets.iter().filter(|t| ring_status(t.status, t.suspended) == 3).count();
-                    let working = view.targets.iter().filter(|t| ring_status(t.status, t.suspended) == 1).count();
-                    let _ = req.reply.send(format!("{}\n", serde_json::json!({
-                        "text": format!("{} agents · {} working · {} attention", view.targets.len(), working, attention),
-                        "class": if attention > 0 { "attention" } else { "normal" },
-                        "tooltip": view.targets.iter().map(|t| format!("{} · {}", t.title, t.project)).collect::<Vec<_>>().join("\n")
-                    })));
-                    continue;
-                }
                 let filtered;
                 let candidates = if attention_only && matches!(req.text.as_str(), "next" | "prev" | "cycle") {
                     filtered = LiveView { version: view.version, generated_at: view.generated_at,
                         omitted: view.omitted,
-                        targets: view.targets.iter().filter(|t| ring_status(t.status, t.suspended) == 3).cloned().collect() };
+                        targets: view.targets.iter().filter(|t| ring_status(t.status, t.suspended) == Status::Permission).cloned().collect() };
                     &filtered
                 } else { &view };
                 let remote = link.view.borrow().clone();

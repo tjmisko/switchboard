@@ -1,4 +1,5 @@
 use crate::{
+    status::Status,
     agents::Agent,
     children::Closed,
     events::Focus,
@@ -215,7 +216,7 @@ fn merge_runs(spans: &mut Spans, runs: &[&RunRow]) {
         .map(|run| StatusSpan {
             start: run.start,
             end: Some(run.end),
-            status: run.status,
+            status: Status::from_u8(run.status),
         })
         .collect();
     if keep.is_empty() {
@@ -472,11 +473,11 @@ fn build(
             };
             let start = runs[0].start.max(window.start);
             let end = runs.last().unwrap().end.map(|end| end.min(window.end));
-            let before = (runs[0].status == 5)
+            let before = (runs[0].status == Status::Suspended)
                 .then(|| spans.settled.iter().chain(&spans.hot).rfind(|run| run.end == Some(runs[0].start)))
                 .flatten()
                 .map(|run| run.status)
-                .filter(|status| *status != 0 && *status != 5);
+                .filter(|status| *status != Status::Unknown && *status != Status::Suspended);
             let mut segments = Vec::new();
             for run in runs {
                 let a = run.start.max(window.start);
@@ -484,12 +485,12 @@ fn build(
                 let dur = b.map(|end| (end - a).max(0));
                 if let Some(dur) = dur {
                     by_status[run.status as usize] += dur;
-                    if run.status == 3 {
+                    if run.status == Status::Permission {
                         attention.push((a, b.unwrap()));
                         fanout += dur;
                     }
                 }
-                segments.push(json!([dur, run.status]));
+                segments.push(json!([dur, run.status as u8]));
             }
             let reports: Vec<_> = usage.get(id).into_iter().flat_map(|models| models.iter()).map(|(model,(tokens,cost))|
                 json!({"model": model, "tokens": {"input": tokens[0], "output": tokens[1], "cache_read": tokens[2], "cache_create": tokens[3]}, "cost_usd": cost.map(|n| n as f64 / 1_000_000.)})).collect();
@@ -649,7 +650,7 @@ fn build(
                 "start": start - window.start, "end": end.map(|end| end - window.start),
                 "segments": segments, "children": children, "workflows": lane_workflows, "focus": focus, "suspect": false });
             if let Some(status) = before {
-                lane["before"] = json!(status);
+                lane["before"] = json!(status as u8);
             }
             lanes.push(lane);
         }

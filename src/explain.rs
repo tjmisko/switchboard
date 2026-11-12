@@ -1,7 +1,7 @@
 use crate::{
     agents::Agent,
     ingest::Query,
-    live::status_name,
+    status::Status,
     spans::Evidence,
     view::{History, Window},
 };
@@ -29,7 +29,7 @@ fn line(e: &Evidence, now: i64) -> String {
     format!(
         "{} writer={writer}{call} votes {} opened {} ago",
         e.kind,
-        status_name(e.status),
+        e.status.name(),
         age(now, e.start)
     )
 }
@@ -51,7 +51,7 @@ pub fn report(agent: &Agent, now: i64) -> String {
         "session: {}\n",
         agent.session.as_deref().map_or("none".into(), printable)
     );
-    out += &format!("status: {}", status_name(explained.status));
+    out += &format!("status: {}", explained.status.name());
     let Some(deciding) = &explained.deciding else {
         out += "\ndecided by: no open evidence\n";
         return out;
@@ -72,7 +72,7 @@ pub fn report(agent: &Agent, now: i64) -> String {
             out += &format!("  {}\n", line(e, now));
         }
     }
-    if explained.status == 2 && agent.spans.idle_hint {
+    if explained.status == Status::Idle && agent.spans.idle_hint {
         out += "pane title idle hint\n";
     }
     out

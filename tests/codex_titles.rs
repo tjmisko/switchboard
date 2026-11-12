@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     Harness, Process, Switchboard, codex,
     events::{Action, CodexTitle, Event, EventKind, Hook},
@@ -68,7 +69,7 @@ fn board() -> Switchboard {
     board
 }
 
-fn status(board: &Switchboard) -> u8 {
+fn status(board: &Switchboard) -> Status {
     board.agents().next().unwrap().spans.status()
 }
 
@@ -88,10 +89,10 @@ fn open(board: &Switchboard) -> usize {
 fn should_clear_before_the_approved_command_finishes() {
     let mut board = board();
     board.apply(title(Some(true), "pane", 30));
-    assert_eq!(status(&board), 3);
+    assert_eq!(status(&board), Status::Permission);
     assert!(board.apply(title(Some(false), "pane", 40)));
     assert_eq!(open(&board), 0);
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
     assert!(
         board
             .agents()
@@ -103,9 +104,9 @@ fn should_clear_before_the_approved_command_finishes() {
             .any(|s| s.end.is_none())
     );
     board.apply(hook(Action::AttentionClear, Some("call"), 60_000));
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
     board.apply(hook(Action::RunEnd, None, 70_000));
-    assert_eq!(status(&board), 2);
+    assert_eq!(status(&board), Status::Idle);
 }
 
 #[test]
@@ -161,7 +162,7 @@ fn should_keep_multiple_requests_until_the_title_clears() {
     board.apply(title(Some(true), "pane", 30));
     board.apply(hook(Action::AttentionClear, Some("call"), 35));
     board.apply(title(Some(true), "pane", 40));
-    assert_eq!(status(&board), 3);
+    assert_eq!(status(&board), Status::Permission);
     board.apply(title(Some(false), "pane", 50));
     assert_eq!(open(&board), 0);
 }
@@ -177,7 +178,7 @@ fn should_leave_child_attention_alone() {
     board.apply(title(Some(true), "pane", 30));
     board.apply(title(Some(false), "pane", 40));
     assert_eq!(open(&board), 1);
-    assert_eq!(status(&board), 3);
+    assert_eq!(status(&board), Status::Permission);
 }
 
 #[test]
@@ -231,7 +232,7 @@ fn should_not_resume_a_turn_that_already_ended_or_was_limited() {
         let before = status(&board);
         board.apply(title(Some(false), "pane", 40));
         assert_eq!(status(&board), before);
-        assert_ne!(status(&board), 1);
+        assert_ne!(status(&board), Status::Working);
     }
 }
 
@@ -245,17 +246,17 @@ fn should_preserve_herdr_authority_while_retiring_the_hook_latch() {
     board.apply(title(Some(true), "pane", 30));
     board.apply(title(Some(false), "pane", 40));
     assert_eq!(open(&board), 0);
-    assert_eq!(status(&board), 3);
+    assert_eq!(status(&board), Status::Permission);
     board.apply(Event {
         at: 45,
         kind: EventKind::HerdrStatus([(5, 1)].into()),
     });
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
     board.apply(Event {
         at: 50,
         kind: EventKind::HerdrStatus(Default::default()),
     });
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
 }
 
 #[test]
@@ -281,7 +282,7 @@ fn should_journal_only_resolutions_and_keep_them_closed_on_replay() {
     journal::write(&mut conn, &entries).unwrap();
     let replayed = journal::replay(journal::read_live(&conn).unwrap());
     assert_eq!(open(&replayed), 0);
-    assert_eq!(status(&replayed), 1);
+    assert_eq!(status(&replayed), Status::Working);
 }
 
 #[test]

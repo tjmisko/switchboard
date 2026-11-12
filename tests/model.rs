@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     Harness, Switchboard,
     events::{Action, Event, EventKind, Hook},
@@ -55,7 +56,7 @@ fn duplicate_lifecycle_and_pid_reuse() {
     }));
     assert_eq!(board.agents().count(), 2);
     assert_eq!(board.agents().next().unwrap().ended_at, Some(20));
-    assert_eq!(board.agents().last().unwrap().spans.status(), 0);
+    assert_eq!(board.agents().last().unwrap().spans.status(), Status::Unknown);
 }
 
 #[test]
@@ -65,9 +66,9 @@ fn writer_and_call_owned_attention() {
     assert!(!spans.apply(&hook("root", Action::AttentionClear, Some("a")), 20));
     assert!(!spans.apply(&hook("child", Action::AttentionClear, Some("b")), 20));
     assert!(!spans.apply(&hook("child", Action::AttentionClear, None), 30));
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
     assert!(spans.apply(&hook("child", Action::AttentionClear, Some("a")), 40));
-    assert_eq!(spans.status(), 0);
+    assert_eq!(spans.status(), Status::Unknown);
     assert!(!spans.apply(&hook("child", Action::AttentionRaise, Some("a")), 10));
 }
 
@@ -102,7 +103,7 @@ fn rotation_rejects_old_session_and_keeps_spans() {
         kind: EventKind::Hook(h)
     }));
     let a = board.agents().next().unwrap();
-    assert_eq!(a.spans.status(), 0);
+    assert_eq!(a.spans.status(), Status::Unknown);
     assert_eq!(a.previous[0].1.activity[0].end, Some(20));
 }
 
@@ -112,10 +113,10 @@ fn parallel_calls_and_same_millisecond_close() {
     assert!(spans.apply(&hook("root", Action::AttentionRaise, Some("a")), 20));
     assert!(spans.apply(&hook("root", Action::AttentionRaise, Some("b")), 10));
     assert!(spans.apply(&hook("root", Action::AttentionClear, Some("a")), 20));
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
     assert!(!spans.apply(&hook("root", Action::AttentionRaise, Some("a")), 20));
     assert!(spans.apply(&hook("root", Action::AttentionClear, Some("b")), 25));
-    assert_eq!(spans.status(), 0);
+    assert_eq!(spans.status(), Status::Unknown);
 }
 
 #[test]
@@ -137,11 +138,11 @@ fn inferred_child_expiry_keeps_observed_attention() {
     });
     spans.apply(&hook("child", Action::AttentionRaise, Some("call")), 30);
     spans.expire(200_000);
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
     let mut placeholder = Spans::default();
     placeholder.apply(&hook("missing", Action::AttentionRaise, None), 30);
     placeholder.expire(200_000);
-    assert_eq!(placeholder.status(), 0);
+    assert_eq!(placeholder.status(), Status::Unknown);
 }
 
 fn tool(writer: &str, action: Action, call: Option<&str>, name: &str) -> Hook {
@@ -158,9 +159,9 @@ fn should_clear_permission_when_the_adopted_call_completes() {
     spans.apply(&hook("", Action::RunStart, None), 1);
     assert!(!spans.apply(&tool("", Action::ToolStart, Some("x"), "Bash"), 10));
     assert!(spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 12));
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
     assert!(spans.apply(&tool("", Action::AttentionClear, Some("x"), "Bash"), 30));
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
 }
 
 #[test]
@@ -169,9 +170,9 @@ fn should_clear_a_bash_permission_red_when_its_post_tool_use_arrives() {
     spans.apply(&hook("", Action::RunStart, None), 1);
     spans.apply(&tool("", Action::ToolStart, Some("bash1"), "Bash"), 10);
     spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 12);
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
     assert!(spans.apply(&tool("", Action::AttentionClear, Some("bash1"), "Bash"), 30));
-    assert_ne!(spans.status(), 3);
+    assert_ne!(spans.status(), Status::Permission);
 }
 
 #[test]
@@ -184,7 +185,7 @@ fn should_keep_permission_when_a_sibling_call_completes() {
         &tool("", Action::AttentionClear, Some("y"), "view_image"),
         20
     ));
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
 }
 
 #[test]
@@ -196,7 +197,7 @@ fn should_not_adopt_a_call_from_another_writer() {
         &tool("child", Action::AttentionClear, Some("x"), "Bash"),
         20
     ));
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
 }
 
 #[test]
@@ -206,7 +207,7 @@ fn should_not_adopt_a_call_that_already_completed() {
     spans.apply(&tool("", Action::AttentionClear, Some("x"), "Bash"), 11);
     spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 12);
     assert!(!spans.apply(&tool("", Action::AttentionClear, Some("x"), "Bash"), 20));
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
 }
 
 #[test]
@@ -216,11 +217,11 @@ fn should_clear_a_denied_permission_when_the_run_stops() {
     spans.apply(&tool("", Action::ToolStart, Some("x"), "Bash"), 10);
     spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 12);
     assert!(spans.apply(&hook("", Action::RunEnd, None), 40));
-    assert_eq!(spans.status(), 2);
+    assert_eq!(spans.status(), Status::Idle);
     spans.apply(&hook("", Action::RunStart, None), 50);
     spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 52);
     assert!(!spans.apply(&tool("", Action::AttentionClear, Some("x"), "Bash"), 60));
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
 }
 
 #[test]
@@ -244,9 +245,9 @@ fn should_give_two_parallel_bash_prompts_their_own_spans_and_clear_each_by_its_o
     spans.apply(&tool("", Action::ToolStart, Some("b"), "Bash"), 2);
     spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 3);
     spans.apply(&tool("", Action::AttentionRaise, None, "Bash"), 4);
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
     assert!(spans.apply(&tool("", Action::AttentionClear, Some("a"), "Bash"), 5));
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
     let correlations: Vec<_> = spans
         .attention
         .iter()
@@ -261,16 +262,16 @@ fn should_give_two_parallel_bash_prompts_their_own_spans_and_clear_each_by_its_o
         .collect();
     assert_eq!(open, vec![Some("b")]);
     spans.apply(&tool("", Action::AttentionClear, Some("b"), "Bash"), 6);
-    assert_ne!(spans.status(), 3);
+    assert_ne!(spans.status(), Status::Permission);
 }
 
 #[test]
 fn should_idle_after_interrupt_when_codex_turn_is_cancelled() {
     let mut spans = Spans::default();
     spans.apply(&hook("", Action::RunStart, None), 1);
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
     assert!(spans.apply(&hook("", Action::RunEnd, None), 5));
-    assert_eq!(spans.status(), 2);
+    assert_eq!(spans.status(), Status::Idle);
 }
 
 fn on(tty: i32, workspace: i64, x: i64, col: u64) -> (i32, switchboard::events::Place) {

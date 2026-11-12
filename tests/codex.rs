@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     Harness,
     codex::{self, Observation, Observer},
@@ -51,7 +52,7 @@ fn root(harness: Harness, session: Option<&str>) -> Target {
         project: String::new(),
         session: session.map(str::to_owned),
         observed_at: 0,
-        status: 1,
+        status: Status::Working,
         suspended: false,
         status_since: 0,
         harness,
@@ -443,7 +444,7 @@ fn run_start(at: i64) -> Event {
     }
 }
 
-fn status(board: &switchboard::Switchboard) -> u8 {
+fn status(board: &switchboard::Switchboard) -> Status {
     board.agents().next().unwrap().spans.status()
 }
 
@@ -451,14 +452,14 @@ fn status(board: &switchboard::Switchboard) -> u8 {
 fn should_show_limited_when_the_observer_sees_the_cap_after_a_run_started() {
     let mut board = board_with_running_codex();
     board.apply(run_start(1_699_999_000_000));
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
     let mut observer = Observer::default();
     for event in observer.events(codex::notification(&limited(), NOW), &codex_root()) {
         board.apply(event);
     }
-    assert_eq!(status(&board), 6);
+    assert_eq!(status(&board), Status::Limited);
     board.apply(run_start(NOW + 1000));
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
 }
 
 #[test]
@@ -469,7 +470,7 @@ fn should_go_idle_when_the_observer_sees_an_interrupted_turn() {
     for event in observer.events(codex::notification(&interrupted(), NOW), &codex_root()) {
         board.apply(event);
     }
-    assert_eq!(status(&board), 2);
+    assert_eq!(status(&board), Status::Idle);
 }
 
 #[test]
@@ -480,7 +481,7 @@ fn should_keep_working_when_an_old_turn_end_arrives_after_a_newer_run_started() 
     for event in observer.events(codex::notification(&completed(), NOW + 5000), &codex_root()) {
         board.apply(event);
     }
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
 }
 
 #[test]

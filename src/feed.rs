@@ -1,4 +1,5 @@
 use crate::live::LiveView;
+use crate::status::Status;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
@@ -8,10 +9,8 @@ pub fn bar(view: &serde_json::Value) -> serde_json::Value {
         .map(Vec::as_slice)
         .unwrap_or_default();
     let live = || rows.iter().filter(|t| t["suspended"] != true);
-    let attention = live().filter(|t| t["status"] == 3).count();
-    let working = live()
-        .filter(|t| t["status"] == 1 || t["status"] == 4)
-        .count();
+    let attention = live().filter(|t| Status::from_json(&t["status"]) == Status::Permission).count();
+    let working = live().filter(|t| Status::from_json(&t["status"]).is_working()).count();
     serde_json::json!({"text": format!("{} agents · {} working · {} attention", rows.len(), working, attention),
         "class": if attention > 0 { "attention" } else { "normal" },
         "tooltip": rows.iter().map(|t| format!("{} · {}", t["title"].as_str().unwrap_or_default(), t["project"].as_str().unwrap_or_default())).collect::<Vec<_>>().join("\n") })
@@ -47,12 +46,10 @@ pub fn polybar(view: &serde_json::Value, names: &serde_json::Value) -> String {
     rows(view)
         .iter()
         .map(|row| {
-            let colour = match row["status"].as_u64().filter(|_| row["stale"] != true && row["suspended"] != true) {
-                Some(1 | 4) => "#a6e3a1",
-                Some(2) => "#f9e2af",
-                Some(3) => "#f38ba8",
-                Some(6) => "#fab387",
-                _ => "#9399b2",
+            let colour = if row["stale"] == true || row["suspended"] == true {
+                Status::Unknown.colour()
+            } else {
+                Status::from_json(&row["status"]).colour()
             };
             let text: String = label(row, names).chars().take(24).collect();
             let text = text.replace('%', "%%");

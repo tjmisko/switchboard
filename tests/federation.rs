@@ -342,7 +342,7 @@ fn target(pid: i32, place: Option<Place>) -> Target {
         project: String::new(),
         session: None,
         observed_at: pid.into(),
-        status: 2,
+        status: switchboard::status::Status::Idle,
         suspended: false,
         status_since: 0,
         harness: Harness::Claude,

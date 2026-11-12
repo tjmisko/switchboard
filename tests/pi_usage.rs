@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     Harness, Switchboard,
     events::{Event, EventKind},
@@ -105,7 +106,7 @@ fn should_keep_the_agent_unchanged_when_only_usage_arrives() {
         kind: EventKind::ProcessDetect(process),
     });
     assert!(!board.apply(hook::parse(&fixture(), "Usage", Some(key()), 100).unwrap()));
-    assert_eq!(board.agents().next().unwrap().spans.status(), 0);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Unknown);
 }
 
 #[tokio::test]

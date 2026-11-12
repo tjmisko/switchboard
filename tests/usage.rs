@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
     events::{Action, Event, EventKind, Hook, Usage},
@@ -163,7 +164,7 @@ fn should_hold_no_usage_in_the_board_and_leave_the_agent_unchanged_when_usage_is
         kind: EventKind::ProcessDetect(process()),
     });
     assert!(!board.apply(usage_event(5, report("s", "m", 5, 1))));
-    assert_eq!(board.agents().next().unwrap().spans.status(), 0);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Unknown);
 }
 
 fn lane_board(session: &str, at: i64) -> Switchboard {

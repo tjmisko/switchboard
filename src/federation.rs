@@ -426,7 +426,7 @@ pub fn render(
             json["boot"] = key.boot.clone().into();
             json["tty"] = 0.into();
             json["status"] = row.status.into();
-            json["status_name"] = crate::live::status_name(row.status).into();
+            json["status_name"] = crate::status::Status::from_u8(row.status).name().into();
             json["workspace"] = place.map(|p| p.workspace).into();
             json["focused"] = false.into();
             json["stale"] = stale.into();

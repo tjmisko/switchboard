@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     Harness,
     events::{Action, Hook},
@@ -22,7 +23,7 @@ fn rows(statuses: &[u8]) -> Vec<Target> {
             project: String::new(),
             session: None,
             observed_at: 0,
-            status: *status,
+            status: switchboard::status::Status::from_u8(*status),
             suspended: false,
             status_since: 0,
             harness: Harness::Claude,
@@ -114,9 +115,9 @@ fn hold_one_red_through_prompt(tool: &str) {
     spans.apply(&prompt_hook(Action::AttentionRaise, Some("c1"), tool, true), 100);
     spans.apply(&prompt_hook(Action::AttentionRaise, None, tool, false), 200);
     assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 1);
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
     spans.apply(&prompt_hook(Action::AttentionClear, Some("c1"), tool, false), 300);
-    assert_ne!(spans.status(), 3);
+    assert_ne!(spans.status(), Status::Permission);
 }
 
 #[test]
@@ -155,10 +156,10 @@ fn open_root_runs(spans: &Spans) -> usize {
 fn should_show_the_root_working_when_a_tool_starts_after_its_last_stop_without_a_new_prompt() {
     let mut spans = Spans::default();
     spans.apply(&root_stop_hook(), 100);
-    assert_ne!(spans.status(), 1);
+    assert_ne!(spans.status(), Status::Working);
     assert!(spans.apply(&root_tool_hook(Action::ToolStart, "t1"), 200));
     assert_eq!(open_root_runs(&spans), 1);
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
 }
 
 #[test]
@@ -171,7 +172,7 @@ fn should_end_that_run_at_the_following_stop() {
     assert_eq!(open_root_runs(&spans), 0);
     let run = spans.activity.iter().find(|s| s.writer.is_empty()).unwrap();
     assert_eq!(run.end, Some(300));
-    assert_ne!(spans.status(), 1);
+    assert_ne!(spans.status(), Status::Working);
 }
 
 #[test]
@@ -179,10 +180,10 @@ fn should_clear_a_stale_root_red_when_the_root_starts_another_tool() {
     let mut spans = Spans::default();
     spans.apply(&root_tool_hook(Action::ToolStart, "t1"), 100);
     spans.apply(&root_tool_hook(Action::AttentionRaise, "t1"), 150);
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
     assert!(spans.apply(&root_tool_hook(Action::ToolStart, "t2"), 200));
     assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 0);
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
 }
 
 #[test]
@@ -195,7 +196,7 @@ fn should_not_reopen_a_run_for_a_child_tool_start() {
     };
     assert!(!spans.apply(&child, 200));
     assert!(spans.activity.is_empty());
-    assert_ne!(spans.status(), 1);
+    assert_ne!(spans.status(), Status::Working);
 }
 
 #[test]
@@ -203,7 +204,7 @@ fn should_show_the_root_working_when_a_clear_arrives_after_its_last_stop() {
     let mut spans = Spans::default();
     spans.apply(&root_stop_hook(), 100);
     assert!(spans.apply(&root_tool_hook(Action::AttentionClear, "t1"), 200));
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
 }
 
 #[test]
@@ -217,17 +218,17 @@ fn should_not_reopen_a_run_when_a_tool_less_clear_arrives_after_the_stop() {
     };
     spans.apply(&clear, 200);
     assert_eq!(open_root_runs(&spans), 0);
-    assert_ne!(spans.status(), 1);
+    assert_ne!(spans.status(), Status::Working);
 }
 
 #[test]
 fn should_clear_a_root_permission_red_when_the_user_submits_a_new_prompt() {
     let mut spans = Spans::default();
     spans.apply(&root_tool_hook(Action::AttentionRaise, "t1"), 100);
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
     assert!(spans.apply(&prompt_hook(Action::RunStart, None, "", true), 200));
     assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 0);
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
 }
 
 #[test]
@@ -240,7 +241,7 @@ fn should_keep_a_child_permission_red_when_the_root_submits_a_new_prompt() {
     spans.apply(&child, 100);
     spans.apply(&prompt_hook(Action::RunStart, None, "", true), 200);
     assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 1);
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
 }
 
 #[test]

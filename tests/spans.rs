@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
     agents::Agent,
@@ -482,7 +483,7 @@ fn statuses(spans: &mut Spans, end: Option<i64>) -> Vec<(i64, Option<i64>, u8)> 
         .settled
         .iter()
         .chain(&spans.hot)
-        .map(|r| (r.start, r.end, r.status))
+        .map(|r| (r.start, r.end, r.status as u8))
         .collect()
 }
 
@@ -496,7 +497,7 @@ fn running() -> Spans {
 fn should_report_suspended_when_the_process_is_stopped_mid_turn() {
     let mut spans = running();
     assert!(spans.set_suspended(true, 2000));
-    assert_eq!(spans.status(), 5);
+    assert_eq!(spans.status(), Status::Suspended);
     assert!(spans.is_suspended());
 }
 
@@ -505,7 +506,7 @@ fn should_return_to_working_when_a_suspended_mid_turn_process_resumes() {
     let mut spans = running();
     spans.set_suspended(true, 2000);
     assert!(spans.set_suspended(false, 3000));
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
     assert_eq!(
         statuses(&mut spans, Some(4000)),
         vec![(0, Some(1000), 0), (1000, Some(2000), 1), (2000, Some(3000), 5), (3000, Some(4000), 1)]
@@ -535,25 +536,25 @@ fn should_return_to_idle_when_a_process_suspended_while_idle_resumes() {
 #[test]
 fn should_outrank_herdr_when_a_herdr_pane_reports_working_while_the_process_is_stopped() {
     let mut spans = Spans::default();
-    spans.set_herdr(Some(1), 1000);
+    spans.set_herdr(Some(Status::Working), 1000);
     spans.set_suspended(true, 2000);
-    assert_eq!(spans.status(), 5);
+    assert_eq!(spans.status(), Status::Suspended);
     spans.set_suspended(false, 3000);
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
 }
 
 #[test]
 fn should_outrank_usage_limit_and_attention_when_stopped() {
     let mut spans = running();
     spans.apply(&plain(Action::RunLimited, "", None), 2000);
-    assert_eq!(spans.status(), 6);
+    assert_eq!(spans.status(), Status::Limited);
     spans.set_suspended(true, 3000);
-    assert_eq!(spans.status(), 5);
+    assert_eq!(spans.status(), Status::Suspended);
     let mut spans = Spans::default();
     spans.apply(&plain(Action::AttentionRaise, "", Some("c")), 1000);
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
     spans.set_suspended(true, 2000);
-    assert_eq!(spans.status(), 5);
+    assert_eq!(spans.status(), Status::Suspended);
 }
 
 #[test]
@@ -570,7 +571,7 @@ fn should_ignore_a_resume_when_not_suspended() {
     let mut spans = running();
     assert!(!spans.set_suspended(false, 2000));
     assert!(spans.suspended.is_empty());
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
 }
 
 #[test]
@@ -591,7 +592,7 @@ fn should_close_the_suspended_span_at_death_when_the_process_dies_while_stopped(
     spans.close(5000);
     assert_eq!(spans.suspended[0].end, Some(5000));
     assert!(!spans.is_suspended());
-    assert_eq!(spans.status(), 0);
+    assert_eq!(spans.status(), Status::Unknown);
 }
 
 #[test]
@@ -633,7 +634,7 @@ fn should_agree_between_status_and_the_last_projected_run_when_suspended_over_ea
         setup(&mut spans);
         spans.set_suspended(true, 2000);
         let last = statuses(&mut spans, None).last().copied().unwrap();
-        assert_eq!(last.2, spans.status());
+        assert_eq!(last.2, spans.status() as u8);
         assert_eq!(last.2, 5);
     }
 }
@@ -643,9 +644,9 @@ fn should_list_suspended_as_the_deciding_evidence_when_explaining_a_stopped_proc
     let mut spans = running();
     spans.set_suspended(true, 2000);
     let e = spans.explain();
-    assert_eq!(e.status, 5);
+    assert_eq!(e.status, Status::Suspended);
     let deciding = e.deciding.unwrap();
-    assert_eq!((deciding.kind, deciding.status, deciding.start), ("suspended", 5, 2000));
+    assert_eq!((deciding.kind, deciding.status, deciding.start), ("suspended", Status::Suspended, 2000));
     assert_eq!(e.rest[0].kind, "activity");
 }
 
@@ -655,7 +656,7 @@ fn suspend(pid: i32, suspended: bool, at: i64) -> Event {
 
 fn live_status(board: &Switchboard) -> (u8, i64) {
     let t = &LiveView::new(board, 1, T + 1_000_000).targets[0];
-    (t.status, t.status_since)
+    (t.status as u8, t.status_since)
 }
 
 fn live_target(board: &Switchboard) -> serde_json::Value {
@@ -843,9 +844,9 @@ fn should_report_the_underlying_status_when_suspended_over_each_status() {
     for (setup, underlying) in build {
         let mut spans = Spans::default();
         setup(&mut spans);
-        assert_eq!(spans.status(), underlying);
+        assert_eq!(spans.status(), Status::from_u8(underlying));
         spans.set_suspended(true, 2000);
-        assert_eq!(spans.status(), 5);
-        assert_eq!(spans.status_underlying(), underlying);
+        assert_eq!(spans.status(), Status::Suspended);
+        assert_eq!(spans.status_underlying(), Status::from_u8(underlying));
     }
 }

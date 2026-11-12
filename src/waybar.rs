@@ -1,4 +1,5 @@
 use crate::{
+    status::Status,
     config,
     process::{self, ProcessKey},
     sys,
@@ -228,21 +229,14 @@ pub fn presentation(
     let mut slots = Vec::new();
     if connected {
         for (index, row) in rows.iter().enumerate() {
-            let status = match row["status"].as_u64() {
-                Some(1) => "working",
-                Some(2) => "idle",
-                Some(3) => "permission",
-                Some(4) => "delegating",
-                Some(5) => "suspended",
-                Some(6) => "limited",
-                _ => "unknown",
-            };
-            let mut classes = vec![if status == "delegating" {
+            let kind = Status::from_json(&row["status"]);
+            let status = kind.name();
+            let mut classes = vec![if kind == Status::Delegating {
                 "working"
             } else {
                 status
             }];
-            if status == "delegating" {
+            if kind == Status::Delegating {
                 classes.push("delegating");
             }
             if row["focused"] == true {
@@ -251,8 +245,8 @@ pub fn presentation(
             if row["stale"] == true {
                 classes.push("stale");
             }
-            let suspended = row["suspended"] == true || row["status"] == 5;
-            if suspended && status != "suspended" {
+            let suspended = row["suspended"] == true || kind == Status::Suspended;
+            if suspended && kind != Status::Suspended {
                 classes.push("suspended");
             }
             let (project, full, task) = display_name(row, names);
@@ -269,15 +263,9 @@ pub fn presentation(
                 .unwrap_or(now);
             let age = (now - since).max(0) / 60000;
             let up = (now - row["observed_at"].as_i64().unwrap_or(now)).max(0) / 60000;
-            let colour = match status {
-                "working" | "delegating" => "#a6e3a1",
-                "idle" => "#f9e2af",
-                "permission" => "#f38ba8",
-                "limited" => "#fab387",
-                _ => "#9399b2",
-            };
+            let colour = kind.colour();
             let cwd = row["cwd"].as_str().unwrap_or_default();
-            let state = if suspended && status != "suspended" {
+            let state = if suspended && kind != Status::Suspended {
                 format!("{status} · suspended")
             } else {
                 format!("{status} · {age}m")
@@ -296,7 +284,7 @@ pub fn presentation(
             let select = selector(row);
             sessions.push(json!({"key": select, "index": index, "pid": row["pid"], "label": label, "status": status,
                 "classes": classes, "suspended": suspended, "focused": row["focused"] == true, "navigable": row["navigable"].as_bool().unwrap_or_else(|| row["tty"].as_i64().is_some_and(|tty| tty != 0)),
-                "focus_selector": select, "tooltip": if suspended && status != "suspended" { format!("{label}\n{status} · suspended") } else { format!("{label}\n{status}") }, "tooltip_markup": tooltip}));
+                "focus_selector": select, "tooltip": if suspended && kind != Status::Suspended { format!("{label}\n{status} · suspended") } else { format!("{label}\n{status}") }, "tooltip_markup": tooltip}));
             let fitted: String = task.chars().take(36).collect();
             slots.push(json!({"text": format!("<span size='90%'><b>{}</b>{}</span>", escape(&project), if fitted.is_empty() { String::new() } else { format!(" {}{}", escape(&fitted), if fitted != task { "…" } else { "" }) }),
                 "tooltip": tooltip, "class": classes, "alt": classes[0], "selector": select}));

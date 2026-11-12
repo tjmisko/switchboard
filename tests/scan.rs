@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
     events::{Action, Event, EventKind, Hook},
@@ -73,14 +74,14 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
     }
     assert_eq!(reports.len(), 2);
     assert_eq!(reports.iter().map(|(_, u)| u.tokens[0]).sum::<u64>(), 20);
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
     assert!(scanner.scan(&dir, &view.targets, 200).is_empty());
     let last = board.agents().next().unwrap().spans.children["child"].last_activity;
     board.apply(Event {
         at: last + 120_000,
         kind: EventKind::Tick,
     });
-    assert_eq!(board.agents().next().unwrap().spans.status(), 2);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Idle);
     for path in [
         project.join("session.jsonl"),
         children.join("agent-child.meta.json"),
@@ -643,7 +644,7 @@ fn should_keep_run_delegating_when_its_agents_send_tool_hooks() {
     board.apply(tool_hook(key, "a6385268df932968b", 100_000));
     board.apply(Event { at: 200_000, kind: EventKind::Tick });
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
 
 #[test]
@@ -651,7 +652,7 @@ fn should_let_run_expire_when_no_heartbeat_arrives() {
     let (dir, mut board, _) = board_with_run("hb-quiet");
     board.apply(Event { at: 200_000, kind: EventKind::Tick });
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_ne!(board.agents().next().unwrap().spans.status(), 4);
+    assert_ne!(board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
 
 #[test]
@@ -660,7 +661,7 @@ fn should_revive_expired_run_when_a_tool_hook_arrives_within_the_stall_cap() {
     board.apply(Event { at: 200_000, kind: EventKind::Tick });
     board.apply(tool_hook(key, "agent", 300_000));
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
 
 #[test]
@@ -669,7 +670,7 @@ fn should_not_revive_run_when_tool_hook_comes_from_main_thread() {
     board.apply(Event { at: 200_000, kind: EventKind::Tick });
     board.apply(tool_hook(key, "", 300_000));
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_ne!(board.agents().next().unwrap().spans.status(), 4);
+    assert_ne!(board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
 
 #[test]
@@ -678,7 +679,7 @@ fn should_not_revive_run_when_it_has_been_silent_past_the_stall_cap() {
     board.apply(tool_hook(key, "agent", 1_000 + 30 * 60_000 + 1));
     board.apply(Event { at: 1_000 + 31 * 60_000, kind: EventKind::Tick });
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_ne!(board.agents().next().unwrap().spans.status(), 4);
+    assert_ne!(board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
 
 fn child(key: switchboard::process::ProcessKey, id: &str, last: i64, end: Option<i64>) -> Event {

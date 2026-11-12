@@ -1,3 +1,4 @@
+use crate::status::Status;
 use super::{JsonRpcTransport, WebSocketTransport, initialize, initialized, request};
 use crate::{
     events::{Event, EventKind},
@@ -26,7 +27,7 @@ pub struct State {
     pub session: String,
     pub previous: Option<String>,
     pub since: i64,
-    pub status: u8,
+    pub status: crate::status::Status,
     pub user_input: bool,
 }
 
@@ -66,9 +67,9 @@ pub fn endpoint(status: &Value) -> Option<SocketAddr> {
     (address.ip().is_loopback() && address.port() != 0).then_some(address)
 }
 
-pub fn status(thread: &Value) -> Option<u8> {
+pub fn status(thread: &Value) -> Option<Status> {
     match thread["status"]["type"].as_str()? {
-        "idle" => Some(2),
+        "idle" => Some(Status::Idle),
         "active" => {
             let flags = thread["status"]["activeFlags"].as_array()?;
             if flags
@@ -77,7 +78,7 @@ pub fn status(thread: &Value) -> Option<u8> {
             {
                 return None;
             }
-            Some(if flags.is_empty() { 1 } else { 3 })
+            Some(if flags.is_empty() { Status::Working } else { Status::Permission })
         }
         _ => None,
     }
@@ -306,7 +307,7 @@ impl<T: JsonRpcTransport> Client<T> {
                 continue;
             };
             if root.session.as_ref() == Some(&session)
-                && (root.status == status || (root.status == 6 && status == 2))
+                && (root.status == status || (root.status == Status::Limited && status == Status::Idle))
             {
                 continue;
             }

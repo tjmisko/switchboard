@@ -1,6 +1,7 @@
 use crate::agents::Agent;
 use crate::events::{Action, Event, EventKind, Focus};
 use crate::process::ProcessKey;
+use crate::status::Status;
 use crate::stored::{AgentRow, ClosedAttention, RunRow, Settled};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -85,7 +86,7 @@ impl Switchboard {
         {
             changed |= agent
                 .spans
-                .set_herdr(self.herdr.get(&agent.process.tty).copied(), at);
+                .set_herdr(self.herdr.get(&agent.process.tty).copied().map(Status::from_u8), at);
         }
         changed
     }
@@ -372,7 +373,7 @@ impl Switchboard {
                 for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
                     if agent
                         .spans
-                        .set_herdr(self.herdr.get(&agent.process.tty).copied(), event.at)
+                        .set_herdr(self.herdr.get(&agent.process.tty).copied().map(Status::from_u8), event.at)
                     {
                         agent
                             .spans
@@ -546,7 +547,7 @@ impl Switchboard {
             || state.since < agent.observed_at
             || state.since > at
             || agent.session_bound_at > state.since
-            || !(1..=3).contains(&state.status)
+            || !matches!(state.status, Status::Working | Status::Idle | Status::Permission)
             || (agent.session.as_ref() != Some(&state.session)
                 && self
                     .last_hooks
@@ -588,10 +589,10 @@ impl Switchboard {
             return changed;
         }
         let agent = &self.agents[self.index[&state.key]];
-        if state.status == 2 && agent.spans.status_underlying() == 6 {
+        if state.status == Status::Idle && agent.spans.status_underlying() == Status::Limited {
             return changed;
         }
-        let answers: Vec<_> = if state.status != 3 {
+        let answers: Vec<_> = if state.status != Status::Permission {
             agent
                 .spans
                 .attention
@@ -620,9 +621,9 @@ impl Switchboard {
             return changed;
         }
         let action = match state.status {
-            1 => Action::RunStart,
-            2 => Action::RunEnd,
-            3 => Action::AttentionRaise,
+            Status::Working => Action::RunStart,
+            Status::Idle => Action::RunEnd,
+            Status::Permission => Action::AttentionRaise,
             _ => unreachable!(),
         };
         changed
@@ -632,7 +633,7 @@ impl Switchboard {
                     key: Some(state.key),
                     session: state.session,
                     writer: String::new(),
-                    correlation: (state.status == 3).then(|| "codex:snapshot".into()),
+                    correlation: (state.status == Status::Permission).then(|| "codex:snapshot".into()),
                     action,
                     user_input: state.user_input,
                     label: None,
@@ -814,7 +815,7 @@ fn drain_runs(
             session: session.into(),
             start: run.start,
             end,
-            status: run.status,
+            status: run.status as u8,
         });
     }
 }

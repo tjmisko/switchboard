@@ -1,5 +1,6 @@
 // Helpers for the Linux-only renamed-process tests are unused elsewhere.
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
+use switchboard::status::Status;
 use switchboard::{
     Event,
     events::{Action, EventKind, Provided},
@@ -386,7 +387,7 @@ async fn should_mint_one_working_row_named_for_its_source_when_run_start_arrives
     assert_eq!(rows[0].harness.name(), "aider");
     assert!(rows[0].key.provided());
     assert_eq!(rows[0].tty, 0);
-    assert_eq!(rows[0].status, 1);
+    assert_eq!(rows[0].status, Status::Working);
     assert_eq!(rows[0].session.as_deref(), Some("aider:a"));
     assert_eq!(rows[0].project, "project");
 }
@@ -397,7 +398,7 @@ async fn should_mint_an_idle_row_when_heartbeat_arrives_for_a_new_session() {
     rig.send(start(&rig, "aider", "a", "Heartbeat", 0)).await;
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].status, 2);
+    assert_eq!(rows[0].status, Status::Idle);
 }
 
 #[tokio::test]
@@ -445,9 +446,9 @@ async fn should_go_to_permission_then_back_to_working_when_attention_raise_then_
     let mut rig = Rig::new(Switchboard::new());
     rig.send(start(&rig, "aider", "a", "RunStart", 0)).await;
     rig.send(start(&rig, "aider", "a", "AttentionRaise", 10)).await;
-    assert_eq!(rig.rows().await[0].status, 3);
+    assert_eq!(rig.rows().await[0].status, Status::Permission);
     rig.send(start(&rig, "aider", "a", "AttentionClear", 20)).await;
-    assert_eq!(rig.rows().await[0].status, 1);
+    assert_eq!(rig.rows().await[0].status, Status::Working);
 }
 
 #[tokio::test]
@@ -525,7 +526,7 @@ async fn should_keep_the_row_when_any_non_heartbeat_event_arrives_within_the_sil
     rig.tick(40_000).await;
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].status, 2);
+    assert_eq!(rows[0].status, Status::Idle);
 }
 
 fn bound(pid: i32, source: &str) -> Process {
@@ -627,7 +628,7 @@ async fn should_leave_the_local_row_untouched_when_a_provider_names_a_session_he
     let view = rig.live.borrow().clone();
     let local = view.targets.iter().find(|t| t.key.pid == std::process::id() as i32).unwrap();
     assert_eq!(local.session.as_deref(), Some("x"));
-    assert_eq!(local.status, 0);
+    assert_eq!(local.status, Status::Unknown);
 }
 
 fn replayed(events: Vec<Event>) -> Switchboard {
@@ -855,7 +856,7 @@ async fn should_join_a_discovered_custom_row_when_a_datagram_binds_its_pid() {
     assert_eq!(rows[0].key.pid, 556);
     assert_eq!(rows[0].session.as_deref(), Some("aider:abc"));
     assert!(rows[0].navigable());
-    assert_eq!(rows[0].status, 1);
+    assert_eq!(rows[0].status, Status::Working);
 }
 
 #[tokio::test]
@@ -880,12 +881,12 @@ async fn should_land_a_pidless_datagram_on_the_hook_bound_row_when_the_session_i
     };
     rig.events.send(hook(Action::SessionStart)).await.unwrap();
     rig.events.send(hook(Action::RunEnd)).await.unwrap();
-    assert_eq!(rig.rows().await[0].status, 2);
+    assert_eq!(rig.rows().await[0].status, Status::Idle);
     rig.events.send(provided_with(&rig, "abc", None)).await.unwrap();
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].key, key);
-    assert_eq!(rows[0].status, 1);
+    assert_eq!(rows[0].status, Status::Working);
 }
 
 #[tokio::test]

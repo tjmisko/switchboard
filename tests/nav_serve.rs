@@ -160,7 +160,7 @@ fn target(agent: &Agent) -> Target {
         project: String::new(),
         session: None,
         observed_at: 0,
-        status: 2,
+        status: switchboard::status::Status::Idle,
         suspended: false,
         status_since: 0,
         harness: Harness::Claude,
@@ -340,6 +340,18 @@ fn runtime() -> tokio::runtime::Runtime {
         .enable_all()
         .build()
         .unwrap()
+}
+
+#[test]
+fn should_answer_unknown_command_when_a_raw_client_sends_bar() {
+    let session = Session::new("bar");
+    let rt = runtime();
+    let daemon = daemon(&rt, &session, &[]);
+    rt.block_on(async {
+        let reply = nav::client(&daemon.socket, "bar").await.unwrap();
+        assert_eq!(reply, "error: target unavailable or unknown command\n");
+    });
+    rt.shutdown_background();
 }
 
 #[test]

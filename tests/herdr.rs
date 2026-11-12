@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{
     Harness, Switchboard,
     events::{Action, Event, EventKind, Hook},
@@ -554,7 +555,7 @@ fn working_hook(at: i64, session: &str) -> Event {
     }
 }
 
-fn status(board: &Switchboard) -> u8 {
+fn status(board: &Switchboard) -> Status {
     board.agents().next().unwrap().spans.status()
 }
 
@@ -563,11 +564,11 @@ fn should_report_herdr_status_when_hooks_disagree() {
     let mut board = Switchboard::new();
     detect(&mut board, 1, 5, 10);
     assert!(board.apply(working_hook(20, "s")));
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
     assert!(board.apply(herdr_event(30, &[(5, herdr::IDLE)])));
-    assert_eq!(status(&board), 2);
+    assert_eq!(status(&board), Status::Idle);
     assert!(board.apply(herdr_event(40, &[(5, herdr::BLOCKED)])));
-    assert_eq!(status(&board), 3);
+    assert_eq!(status(&board), Status::Permission);
 }
 
 #[test]
@@ -577,7 +578,7 @@ fn should_fall_back_to_hooks_when_herdr_releases_the_pane() {
     board.apply(working_hook(20, "s"));
     board.apply(herdr_event(30, &[(5, herdr::IDLE)]));
     assert!(board.apply(herdr_event(40, &[])));
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
 }
 
 #[test]
@@ -585,7 +586,7 @@ fn should_ignore_herdr_status_when_it_names_another_tty() {
     let mut board = Switchboard::new();
     detect(&mut board, 1, 5, 10);
     assert!(!board.apply(herdr_event(30, &[(6, herdr::BLOCKED)])));
-    assert_eq!(status(&board), 0);
+    assert_eq!(status(&board), Status::Unknown);
 }
 
 #[test]
@@ -601,7 +602,7 @@ fn should_apply_herdr_status_when_the_process_is_detected_after_the_snapshot() {
     let mut board = Switchboard::new();
     board.apply(herdr_event(5, &[(5, herdr::BLOCKED)]));
     detect(&mut board, 1, 5, 10);
-    assert_eq!(status(&board), 3);
+    assert_eq!(status(&board), Status::Permission);
 }
 
 #[test]
@@ -615,7 +616,7 @@ fn should_close_the_herdr_span_when_the_process_dies() {
         kind: EventKind::ProcessDeath(key)
     }));
     let spans = &board.agents().next().unwrap().spans;
-    assert_eq!(spans.status(), 0);
+    assert_eq!(spans.status(), Status::Unknown);
     assert_eq!(spans.herdr[0].end, Some(50));
     assert!(!board.apply(herdr_event(60, &[(5, herdr::IDLE)])));
 }
@@ -632,7 +633,7 @@ fn should_project_herdr_status_over_hook_status_when_building_history() {
         .settled
         .iter()
         .chain(&spans.hot)
-        .map(|r| (r.start, r.status))
+        .map(|r| (r.start, r.status as u8))
         .collect();
     assert_eq!(runs, [(10, 0), (20, 1), (30, 2), (40, 1)]);
 }

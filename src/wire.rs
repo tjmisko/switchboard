@@ -1,3 +1,4 @@
+use crate::status::Status;
 use crate::{
     events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
     harness::Harness,
@@ -194,7 +195,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::CodexState(s) => {
             key(&mut out, s.key);
             out.extend(s.since.to_le_bytes());
-            out.push(s.status);
+            out.push(s.status as u8);
             out.push(u8::from(s.user_input));
             field(&mut out, 2, s.session.as_bytes())?;
             if let Some(previous) = &s.previous {
@@ -393,7 +394,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
         12 => {
             let key = r.key()?;
             let since = i64::from_le_bytes(r.take()?);
-            let status = r.byte()?;
+            let status = crate::status::Status::from_u8(r.byte()?);
             let user_input = match r.byte()? {
                 0 => false,
                 1 => true,
@@ -404,7 +405,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let previous = text(&fields, 3)?;
             if since < 0
                 || since > at
-                || !(1..=3).contains(&status)
+                || !matches!(status, Status::Working | Status::Idle | Status::Permission)
                 || session.is_empty()
                 || session.len() > 200
                 || previous

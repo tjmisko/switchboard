@@ -1,5 +1,6 @@
 // Helpers for the Linux-only socket-owner test are unused elsewhere.
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
+use switchboard::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
     codex::recovery::{self, State},
@@ -67,7 +68,7 @@ fn recovered(
             session: session.into(),
             previous: previous.map(str::to_owned),
             since,
-            status,
+            status: Status::from_u8(status),
             user_input: false,
         }),
     }
@@ -82,7 +83,7 @@ fn board() -> Switchboard {
 
 fn state(board: &Switchboard, pid: i32) -> (Option<&str>, u8) {
     let agent = board.agents().find(|a| a.process.pid == pid).unwrap();
-    (agent.session.as_deref(), agent.spans.status_underlying())
+    (agent.session.as_deref(), agent.spans.status_underlying() as u8)
 }
 
 #[test]
@@ -208,7 +209,7 @@ fn waiting_for_user_input_survives_the_wire_and_restart() {
     }
     b.apply(wire::decode(&wire::encode(&event).unwrap()).unwrap());
     let a = b.agents().find(|a| a.process.pid == 42).unwrap();
-    assert_eq!(a.spans.status_underlying(), 3);
+    assert_eq!(a.spans.status_underlying(), Status::Permission);
     assert!(
         a.spans
             .attention
@@ -429,7 +430,7 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
             project: String::new(),
             session: (mode == Mode::Observer).then(|| "root".into()),
             observed_at: chrono::Utc::now().timestamp_millis() - 10000,
-            status: 0,
+            status: Status::Unknown,
             suspended: false,
             status_since: 0,
             harness: Harness::Codex,
@@ -492,7 +493,7 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
                     s.session,
                     if mode == Mode::Switch { "next" } else { "root" }
                 );
-                assert_eq!(s.status, 2);
+                assert_eq!(s.status, Status::Idle);
             }
         }
         task.abort();

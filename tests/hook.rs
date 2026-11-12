@@ -1,5 +1,6 @@
 // Helpers for the Linux-only renamed-process tests are unused elsewhere.
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
+use switchboard::status::Status;
 use switchboard::{
     events::{Action, EventKind},
     harness::Harness,
@@ -184,7 +185,7 @@ fn should_end_the_run_when_a_tool_is_interrupted() {
     feed("PermissionRequest", &pre, 20);
     feed("PostToolUseFailure", &fail, 30);
     assert!(spans.attention.iter().all(|s| s.end.is_some()));
-    assert_eq!(spans.status(), 2);
+    assert_eq!(spans.status(), Status::Idle);
     let sub = json!({"session_id":"s", "agent_id":"a1", "tool_use_id":"c2", "is_interrupt":true});
     let hooks = hooks_of(hook::parse_all(&sub, "PostToolUseFailure", None, 40));
     assert_eq!(hooks[1].action, Action::RunEnd);
@@ -460,5 +461,5 @@ fn should_clear_nothing_when_a_denial_has_no_call_id() {
     spans.apply(&raise, 10);
     let denied = parsed(json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash"}), "PermissionDenied").unwrap();
     spans.apply(&denied, 20);
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
 }

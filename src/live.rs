@@ -1,4 +1,5 @@
 use crate::process::ProcessKey;
+use crate::status::Status;
 use crate::switchboard::Switchboard;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,7 +10,7 @@ pub struct Target {
     pub project: String,
     pub session: Option<String>,
     pub observed_at: i64,
-    pub status: u8,
+    pub status: Status,
     pub suspended: bool,
     pub status_since: i64,
     pub harness: crate::harness::Harness,
@@ -78,26 +79,14 @@ impl LiveView {
                 "boot": format!("{:032x}", t.key.boot),
                 "title": t.title, "project": t.project, "session": t.session,
                 "observed_at": t.observed_at,
-                "status": t.status,
-                "status_name": status_name(t.status),
+                "status": t.status as u8,
+                "status_name": t.status.name(),
                 "suspended": t.suspended,
                 "status_since": t.status_since,
                 "agent": t.harness.name(), "navigable": t.navigable(), "children": t.children, "children_seen": t.children_seen,
                 "cwd": t.cwd,
                 "workspace": t.place.map(|p| p.workspace),
             })).collect::<Vec<_>>()})
-    }
-}
-
-pub fn status_name(status: u8) -> &'static str {
-    match status {
-        1 => "working",
-        2 => "idle",
-        3 => "permission",
-        4 => "delegating",
-        5 => "suspended",
-        6 => "limited",
-        _ => "unknown",
     }
 }
 

@@ -1,3 +1,4 @@
+use switchboard::status::Status;
 use switchboard::{feed, live::LiveView, utils};
 use serde_json::{Value, json};
 
@@ -10,7 +11,7 @@ fn should_publish_version_two_with_status_names_when_view_is_serialized() {
     let json = LiveView::default().json();
     assert_eq!(json["v"], 2);
     assert_eq!(json["targets"], json!([]));
-    let named: Vec<_> = (0u8..=7).map(switchboard::live::status_name).collect();
+    let named: Vec<_> = (0u8..=7).map(|n| Status::from_u8(n).name()).collect();
     assert_eq!(
         named,
         ["unknown", "working", "idle", "permission", "delegating", "suspended", "limited", "unknown"]
@@ -153,7 +154,7 @@ fn should_publish_a_boolean_suspended_flag_on_every_target_when_the_view_is_seri
         project: String::new(),
         session: None,
         observed_at: 0,
-        status: 3,
+        status: Status::Permission,
         suspended,
         status_since: 0,
         harness: Harness::Claude,

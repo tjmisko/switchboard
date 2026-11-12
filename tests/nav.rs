@@ -403,7 +403,7 @@ mod idle_hint {
     use switchboard::nav::{IdleHints, idle_hint};
     use std::time::{Duration, Instant};
 
-    const WORKING: u8 = 1;
+    const WORKING: switchboard::status::Status = switchboard::status::Status::Working;
     const SECS: Duration = Duration::from_secs(1);
 
     #[test]
@@ -444,9 +444,9 @@ mod idle_hint {
     fn should_not_act_while_a_permission_is_open() {
         let mut hints = IdleHints::default();
         let t0 = Instant::now();
-        hints.observe(7, true, 3, 0, t0, 100_000);
-        assert!(!hints.observe(7, true, 3, 0, t0 + 30 * SECS, 130_000));
-        assert!(!hints.observe(7, true, 4, 0, t0 + 31 * SECS, 131_000));
+        hints.observe(7, true, switchboard::status::Status::Permission, 0, t0, 100_000);
+        assert!(!hints.observe(7, true, switchboard::status::Status::Permission, 0, t0 + 30 * SECS, 130_000));
+        assert!(!hints.observe(7, true, switchboard::status::Status::Delegating, 0, t0 + 31 * SECS, 131_000));
     }
 
     #[test]
@@ -487,7 +487,7 @@ fn target(pid: i32, status: u8) -> switchboard::live::Target {
         project: String::new(),
         session: None,
         observed_at: 0,
-        status,
+        status: switchboard::status::Status::from_u8(status),
         suspended: false,
         status_since: 0,
         harness: switchboard::Harness::Claude,
