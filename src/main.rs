@@ -205,7 +205,10 @@ fn announce_accessibility() {
     if !wm::Wm::detect().app_granular() {
         return;
     }
-    let exe = std::env::current_exe().ok();
+    // Under `switchboard-launch` the grant belongs to the launcher, the responsible process.
+    let exe = std::env::var_os("SWITCHBOARD_LAUNCHER")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_exe().ok());
     let stamp = exe.as_ref().map(|exe| {
         let modified = std::fs::metadata(exe).and_then(|m| m.modified()).ok();
         let seconds = modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());

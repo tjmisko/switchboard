@@ -29,12 +29,25 @@ fi
 bin=${1:-$(command -v switchboard || true)}
 [ -x "$bin" ] || { echo "no switchboard binary; run cargo install --path . or pass its path" >&2; exit 1; }
 mkdir -p "$agents"
+# launchd runs a small launcher that holds the privacy grants (see the comment in
+# switchboard-launch.c). It is rebuilt only when its source changes, so a rebuilt switchboard
+# keeps the grant.
+support="$HOME/Library/Application Support/switchboard"
+launcher=$support/switchboard-launch
+mkdir -p "$support"
+if ! cmp -s "$repo/scripts/switchboard-launch.c" "$support/switchboard-launch.c" || [ ! -x "$launcher" ]; then
+  cc -O2 -o "$launcher" "$repo/scripts/switchboard-launch.c"
+  codesign --force --sign - --identifier com.switchboard.launch "$launcher"
+  cp "$repo/scripts/switchboard-launch.c" "$support/switchboard-launch.c"
+  echo "built $launcher; grant it Accessibility in System Settings > Privacy & Security"
+fi
 # com.switchboard.keys is replaced by com.switchboard.ui, which registers the hotkeys itself.
 unload com.switchboard.keys
 rm -f "$agents/com.switchboard.keys.plist"
 for pair in switchboard:com.switchboard.daemon switchboard-ui:com.switchboard.ui; do
   example=${pair%%:*} label=${pair#*:}
-  sed -e "s#/Users/YOU/Projects/switchboard/target/release/switchboard#$bin#" -e "s#/Users/YOU#$HOME#" \
+  sed -e "s#/Users/YOU/Projects/switchboard/target/release/switchboard#$bin#" \
+    -e "s#/Users/YOU/Library/Application Support/switchboard/switchboard-launch#$launcher#" -e "s#/Users/YOU#$HOME#" \
     "$repo/examples/$example.plist" >| "$agents/$label.plist"
   plutil -lint -s "$agents/$label.plist"
   unload "$label"
@@ -42,3 +55,4 @@ for pair in switchboard:com.switchboard.daemon switchboard-ui:com.switchboard.ui
   echo "loaded $label from $agents/$label.plist"
 done
 echo "logs: ~/Library/Logs/switchboard.log and ~/Library/Logs/switchboard-ui.log"
+echo "Accessibility belongs to $launcher, not to switchboard"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Sign the installed binaries with a stable local identity, so macOS keeps the
-# Accessibility grant across rebuilds. An ad-hoc signature changes with every
-# build, and the grant is tied to it.
+# Sign the installed binaries with a stable local identity. Not needed for the
+# Accessibility grant: tccd on macOS 27 rejects this self-signed requirement even
+# when the certificate is trusted, so the LaunchAgents hold the grant through
+# switchboard-launch instead (see scripts/switchboard-launch.c).
 #   sign-macos.sh [BINARY...]   default: switchboard and switchboard-hook on PATH
 # Creates the self-signed identity in the login keychain on first use.
 set -euo pipefail
