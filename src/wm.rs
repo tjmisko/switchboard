@@ -212,6 +212,7 @@ pub async fn hyprland_request(request: &str) -> io::Result<Vec<u8>> {
     tokio::time::timeout(std::time::Duration::from_millis(750), exchange).await?
 }
 
+/// Desktop: the program that owns windows and keyboard focus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wm {
     Hyprland,
@@ -224,6 +225,7 @@ pub enum Wm {
     None,
 }
 
+/// Window: a top-level window as the desktop lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Window {
     pub address: String,

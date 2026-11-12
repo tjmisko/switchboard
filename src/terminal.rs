@@ -40,6 +40,7 @@ pub fn tty_number(path: &str) -> Option<i32> {
     Some(dev as i32)
 }
 
+/// Terminal: a program that owns panes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Terminal {
     WezTerm,
@@ -130,6 +131,7 @@ pub fn last_good_panes(key: &str, result: io::Result<Vec<Pane>>) -> Option<Vec<P
     Some(panes)
 }
 
+/// Pane: the smallest thing a terminal can bring forward by itself.
 #[derive(Clone, Debug)]
 pub struct Pane {
     pub tty: i32,

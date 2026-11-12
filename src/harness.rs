@@ -43,6 +43,7 @@ impl Source {
     }
 }
 
+/// Harness: the program that runs an agent.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Harness {
     Claude,

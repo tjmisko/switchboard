@@ -1,5 +1,6 @@
 use crate::Process;
 
+/// Agent: one running instance of a harness.
 #[derive(Debug, Clone)]
 pub struct Agent {
     pub title: String,
