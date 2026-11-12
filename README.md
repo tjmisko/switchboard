@@ -37,19 +37,20 @@ the [Hyprland CLI documentation](https://wiki.hypr.land/configuring/core/advance
 
 ## macOS
 
-WezTerm only; no window manager is needed. The runtime directory defaults to
+WezTerm and Terminal.app; no window manager is needed. The runtime directory defaults to
 `~/Library/Caches/switchboard` unless `SWITCHBOARD_RUNTIME_DIR` or
 `XDG_RUNTIME_DIR` is set.
 
-Install with `cargo install --path .` and sign with `scripts/sign-macos.sh`
-(see Accessibility below), then run the daemon and the menu-bar board under
-launchd. `scripts/install-launchd.sh` writes both LaunchAgents from
+Install with `cargo install --path .`, then run the daemon and the menu-bar
+board under launchd. `scripts/install-launchd.sh` writes both LaunchAgents from
 `examples/` with the installed binary's path and loads them; `--uninstall`
-removes them. The daemon's plist sets `PATH` so it finds Homebrew's `wezterm`,
+removes them. Both run through `switchboard-launch` (see Accessibility below), which
+the script builds into `~/Library/Application Support/switchboard/` from
+`scripts/switchboard-launch.c` when that source changes. The daemon's plist sets `PATH` so it finds Homebrew's `wezterm`,
 and both load only in the Aqua session, which raising and hotkeys need:
 
 ```sh
-cargo install --path . && scripts/sign-macos.sh
+cargo install --path .
 scripts/install-launchd.sh
 ```
 
@@ -65,20 +66,37 @@ grant. WezTerm's window titles end in a marker `[sbw:GUI:WINDOW]` (see
 `integrations/wezterm/switchboard.lua`); switchboard reads each GUI's windows through the
 Accessibility API, joins panes to them by that marker, and focus runs
 `wezterm cli activate-pane`, activates the app, and raises and mains the
-window (restoring it if minimized). The front-most window is read back the same
-way (every 100 ms for a second after a focus, every 500 ms otherwise) and
-confirms focus. A GUI without a socket in `~/.local/share/wezterm` is not
-navigable.
+window (restoring it if minimized). Accessibility lists only the current
+Space's windows, so windows on other Spaces (desktops) are read from the app's
+Window menu, and focus reaches them by activating the app and pressing that
+menu entry, which switches to the window's Space. The front-most window is read
+back every 100 ms for a second after a focus and every 500 ms otherwise. A GUI
+without a socket in `~/.local/share/wezterm` is not navigable.
+
+A focus counts as verified only when the target app is front-most and every
+pane on the route has the keyboard in its terminal (WezTerm's
+`list-clients` `focused_pane_id`, Terminal.app's selected tab of its front
+window), checked for 1.5 s after the dispatch; otherwise `metrics` counts a
+failure.
+
+Terminal.app has no CLI, so switchboard drives it over AppleScript, keyed by each
+tab's tty: one listing per route refresh, and a focus that selects the tab,
+activates Terminal and brings the tab's window to the front, switching Spaces.
+The first listing asks for the Automation grant ("switchboard-launch wants to
+control Terminal"); a denial makes switchboard leave Terminal alone and ask again a
+minute later. switchboard never launches Terminal.
 
 Grant it in System Settings > Privacy & Security > Accessibility (named Device
 Control and Data Access on macOS 27). The daemon asks once at start and logs
 which binary to add:
 
-- Started by launchd, `~/.cargo/bin/switchboard` needs its own entry. The grant is
-  tied to the binary's signature, and `cargo install` signs ad hoc, which
-  changes with every build. Run `scripts/sign-macos.sh` after each install: it
-  signs both binaries with a self-signed `switchboard local signing` identity
-  (created in the login keychain on first use), so the grant survives rebuilds.
+- Started by launchd, the grant belongs to
+  `~/Library/Application Support/switchboard/switchboard-launch`. macOS grants privacy
+  permissions to a job's responsible process, which children inherit, and the
+  launcher starts switchboard as a child. switchboard itself is rebuilt by every
+  `cargo install`, which changes its ad-hoc signature and voids a grant, and
+  tccd on macOS 27 rejects a self-signed certificate requirement even when the
+  certificate is trusted. The launcher is rebuilt only when its source changes.
 - Started from a terminal that holds the grant (WezTerm does), the daemon
   inherits it and needs no entry of its own.
 
