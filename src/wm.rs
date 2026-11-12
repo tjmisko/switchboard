@@ -218,7 +218,8 @@ pub enum Wm {
     X11,
     I3,
     /// A window per marked Accessibility window of each WezTerm GUI, plus one app-level
-    /// window per GUI (`pid:PID`) for what Accessibility cannot list or is not granted.
+    /// window per GUI (`pid:PID`) for what Accessibility cannot list or is not granted,
+    /// and one app-level window for Terminal.app, which raises its own tabs.
     MacOS,
     None,
 }
@@ -259,7 +260,12 @@ impl Wm {
         matches!(self, Wm::Hyprland | Wm::MacOS)
     }
 
-    /// Some windows stand for whole applications, so panes may join them by GUI pid.
+    /// Some windows stand for whole applications, which changes how navigation works:
+    /// panes join a window by GUI pid as well as by title tag, each pane is activated
+    /// before its app so the app comes up showing it, a focus is confirmed by
+    /// `nav::verify` (front-most app and every pane active) rather than by address,
+    /// and an app-level route of a multi-window GUI also asks the WezTerm integration
+    /// to raise the window (`SWITCHBOARD_FOCUS`).
     pub fn app_granular(self) -> bool {
         self == Wm::MacOS
     }

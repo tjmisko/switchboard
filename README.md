@@ -227,6 +227,28 @@ the store. Navigation and publication receive independent latest values.
 Times are millisecond offsets from `t0`; null durations remain open. Responses
 support gzip and ETags. `/api/live` returns the compact live view.
 
+## Layout
+
+One daemon, CLI and dashboard run on both OSes; the platform work sits at the
+edges, and the layers depend downward only.
+
+- `src/sys/` is the OS boundary: processes, exits and runtime paths on both,
+  and on macOS the desktop (front-most app, activation, Accessibility, hotkeys).
+  Each OS answers the whole API, so no other module carries a `#[cfg]` for a
+  process or desktop fact.
+- `wm.rs` models windows: Hyprland, i3 and Sway, and X11 on Linux; on macOS the
+  WezTerm GUIs and Terminal.app as `Wm::MacOS`. `terminal.rs` models panes, with
+  one adapter per terminal (`apple_terminal.rs`, `herdr.rs`). `nav.rs` joins
+  windows and panes into routes and dispatches focus.
+- The bars are the platform front ends. `waybar.rs` holds the shared
+  presentation and, on Linux, the publisher; `board/` renders the macOS menu-bar
+  board from the same rows and `board/macos.rs` puts it on screen. `keys.rs`
+  parses hotkey bindings and `sys` registers them.
+- Everything else is the shared core: events in (`collector.rs`, `hook.rs`,
+  `provider.rs`), state and history (`switchboard.rs`, `ingest.rs`,
+  `history.rs`, `spans.rs`), and the live view and timeline out (`view.rs`,
+  `feed.rs`, `web.rs`).
+
 ## Validation
 
 ```sh
