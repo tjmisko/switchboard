@@ -198,6 +198,9 @@ after resume. Unreported cost stays null.
 | `SWITCHBOARD_LISTEN` | `127.0.0.1:8788`; `off` disables HTTP |
 | `SWITCHBOARD_RECORD` | `dashboard`; `history` or `nothing` keep less |
 | `SWITCHBOARD_CONFIG` | `$XDG_CONFIG_HOME/switchboard/config`, or `~/.config/switchboard/config` |
+| `SWITCHBOARD_WAYBAR_HIDDEN_FLAG` | unset; a file whose presence hides the bar |
+| `SWITCHBOARD_WAYBAR_COMBINED` | unset; `1` selects the combined Waybar profile |
+| `SWITCHBOARD_KITTY_SOCKET` | unset; a kitty socket path with `{pid}` |
 | `SWITCHBOARD_CLAUDE_PROJECTS` | `~/.claude/projects` |
 | `SWITCHBOARD_PROJECTS` | `$XDG_CONFIG_HOME/switchboard/projects.json`, or `~/.config/switchboard/projects.json` |
 
@@ -264,9 +267,8 @@ edges, and the layers depend downward only.
   board from the same rows and `board/macos.rs` puts it on screen. `keys.rs`
   parses hotkey bindings and `sys` registers them.
 - Everything else is the shared core: events in (`collector.rs`, `hook.rs`,
-  `provider.rs`), state and history (`switchboard.rs`, `ingest.rs`,
-  `history.rs`, `spans.rs`), and the live view and timeline out (`view.rs`,
-  `feed.rs`, `web.rs`).
+  `provider.rs`), state and history (`model/`, `history/`), and the live view
+  and timeline out (`view.rs`, `feed.rs`, `web.rs`).
 
 ## Validation
 
@@ -276,6 +278,11 @@ cargo clippy --all-targets -- -D warnings
 python3 scripts/smoke.py
 python3 scripts/verify-focus.py
 ```
+
+`scripts/check-linux` and `scripts/check-macos` type-check and lint for the other
+OS from any host; `scripts/check-features` checks each Cargo feature set.
+`scripts/release-check` runs all of it and the smoke tests; run it on a Linux
+machine and on a Mac before any tag.
 
 Build debug binaries before `smoke.py`, and release binaries before
 `verify-focus.py`. The smoke test uses a temporary pseudo-terminal, runtime,

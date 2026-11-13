@@ -235,7 +235,7 @@ unchanged.
 1. Use `kitty @ --to unix:<socket> ls` for windows, tabs and `is_focused`, and
    `focus-window --match id:N` to activate.
 2. The socket comes from `listen_on` (the default `kitty.conf` on Omarchy
-   enables it).
+   enables it). `SWITCHBOARD_KITTY_SOCKET` adds a path template with `{pid}`.
 
 ### Phase 6 — i3 / sway
 
