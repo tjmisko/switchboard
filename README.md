@@ -196,8 +196,27 @@ after resume. Unreported cost stays null.
 | `SWITCHBOARD_RUNTIME_DIR` | `$XDG_RUNTIME_DIR/switchboard` |
 | `SWITCHBOARD_STATE_DIR` | `$XDG_STATE_HOME/switchboard`, or `~/.local/state/switchboard` |
 | `SWITCHBOARD_LISTEN` | `127.0.0.1:8788`; `off` disables HTTP |
+| `SWITCHBOARD_RECORD` | `dashboard`; `history` or `nothing` keep less |
+| `SWITCHBOARD_CONFIG` | `$XDG_CONFIG_HOME/switchboard/config`, or `~/.config/switchboard/config` |
 | `SWITCHBOARD_CLAUDE_PROJECTS` | `~/.claude/projects` |
 | `SWITCHBOARD_PROJECTS` | `$XDG_CONFIG_HOME/switchboard/projects.json`, or `~/.config/switchboard/projects.json` |
+
+The `config` file holds two settings, one per line, `#` starts a comment:
+
+```
+record dashboard    # nothing | history | dashboard
+listen 127.0.0.1:8788
+```
+
+`record` is what the daemon keeps beyond the live board. `nothing` keeps no
+history and starts from an empty board; `history` keeps the SQLite history;
+`dashboard` also serves it over HTTP on the `listen` address. With no file the
+value is `dashboard`. `SWITCHBOARD_RECORD` and `SWITCHBOARD_LISTEN` win over the file.
+`switchboard config record history` rewrites the line; restart the daemon after.
+
+Cargo features `history` and `dashboard` (both on by default) leave the SQLite
+code and the HTTP server out of the build. `scripts/check-features` checks each
+combination.
 
 `projects.json` maps an absolute directory to a short and a full project name.
 The longest matching directory wins, and either name may be left out:

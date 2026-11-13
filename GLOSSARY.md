@@ -26,6 +26,8 @@ Update this file in the same change that adds or renames a type.
 | Unbound hooks | `UnboundHooks` | Hooks that arrived before their session was bound to an agent. | Holds at most 4096; handed back when a snapshot binds the session. |
 | Status claims | `StatusClaims` | What one outside source says each location's status is. | Replaced whole on each update; the source names itself. |
 | Status | `Status` | What an agent is doing: working, idle, waiting on permission, and so on. | Every agent has exactly one. The numbers on disk never change. |
+| Record | `Record` | What the daemon keeps beyond the live board: nothing, history, or history served as a dashboard. | One value, so a dashboard without history cannot be asked for. A build lacking a feature has no matching value. |
+| History | `History` | The one handle the ingest loop holds for everything kept on disk. Off is a real state. | Off opens, journals and writes nothing and never fails the core; a dead writer turns it off once. |
 | Selected | nav state | The row that next and prev move from. | Set by commands, and by focus when no command is in flight. |
 | Focused | nav state | The row whose pane has the keyboard, as last observed. | At most one. May differ from selected while a focus is in flight. |
 
