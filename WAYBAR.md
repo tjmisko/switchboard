@@ -25,6 +25,12 @@ Selectors include boot identity, PID, and starttime. Project abbreviations come
 from the existing `switchboard/projects.json`. Labels fit a shared width budget;
 `SWITCHBOARD_WAYBAR_WIDTH` overrides its conservative 1,400-pixel default.
 
+Personal setup comes from the environment of `switchboard waybar serve` and the daemon:
+
+- `SWITCHBOARD_WAYBAR_HIDDEN_FLAG`: a file path. While the file exists the bar counts as hidden. Unset means always visible.
+- `SWITCHBOARD_WAYBAR_COMBINED=1`: the combined Waybar profile instead of the standalone bottom bar.
+- `SWITCHBOARD_KITTY_SOCKET`: a kitty socket path with `{pid}` for the kitty process, tried besides the sockets it is seen listening on. Unset means only those.
+
 ```sh
 target/release/switchboard display status
 target/release/switchboard display mode circles
