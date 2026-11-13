@@ -2,7 +2,7 @@ use switchboard::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
     events::{Action, Event, EventKind, Hook, Usage},
-    history::{self, Record},
+    history::{self, Message},
     process::ProcessKey,
     view::{History, Window},
 };
@@ -82,7 +82,7 @@ fn should_keep_the_latest_revision_of_a_message_s_usage_when_it_is_reported_seve
 fn should_keep_the_latest_revision_when_the_writer_receives_reports_out_of_order() {
     let (path, _conn) = store("writer-order");
     let (sender, writer) = history::spawn(path.clone(), Duration::from_millis(10)).unwrap();
-    let send = |at, usage| sender.send(Record::Usage { at, usage }).unwrap();
+    let send = |at, usage| sender.send(Message::Usage { at, usage }).unwrap();
     send(22, report("s", "m", 10, 5));
     send(19, report("s", "m", 10, 3));
     send(20, report("s", "other", 10, 1));
@@ -140,8 +140,7 @@ async fn should_not_grow_the_log_or_the_board_when_usage_events_arrive() {
         views,
         query_inbox,
         Default::default(),
-        history,
-        Default::default(),
+        switchboard::history::History::detached(history),
         Default::default(),
     ));
     for i in 0..3 {
@@ -158,7 +157,7 @@ async fn should_not_grow_the_log_or_the_board_when_usage_events_arrive() {
     task.await.unwrap().unwrap();
     let records: Vec<_> = written.try_iter().collect();
     assert_eq!(records.len(), 3);
-    assert!(records.iter().all(|r| matches!(r, Record::Usage { .. })));
+    assert!(records.iter().all(|r| matches!(r, Message::Usage { .. })));
 }
 
 #[test]
@@ -242,7 +241,7 @@ fn should_not_drop_the_writer_s_records_when_usage_and_children_arrive_together(
     let (path, _conn) = store("mixed");
     let (sender, writer) = history::spawn(path.clone(), Duration::from_millis(10)).unwrap();
     sender
-        .send(Record::Closed(vec![switchboard::children::Closed {
+        .send(Message::Closed(vec![switchboard::children::Closed {
             session: "s".into(),
             id: "c".into(),
             label: "a".into(),
@@ -252,7 +251,7 @@ fn should_not_drop_the_writer_s_records_when_usage_and_children_arrive_together(
         }]))
         .unwrap();
     sender
-        .send(Record::Usage {
+        .send(Message::Usage {
             at: 3,
             usage: report("s", "m", 3, 1),
         })

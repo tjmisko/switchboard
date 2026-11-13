@@ -4,7 +4,7 @@ use switchboard::{
     Harness, Process, Switchboard,
     agents::Agent,
     events::{Action, ChildObservation, Event, EventKind, Hook},
-    history::{self, Record},
+    history::{self, Message},
     live::LiveView,
     process::ProcessKey,
     spans::Spans,
@@ -110,6 +110,16 @@ fn scenario() -> Vec<Event> {
     ]
 }
 
+fn scenario_edges() -> history::EdgeLog {
+    let mut log = history::EdgeLog::new();
+    for event in scenario() {
+        if let EventKind::Activity { active } = event.kind {
+            log.push(event.at, history::Edge::Activity(active));
+        }
+    }
+    log
+}
+
 fn board_of(events: Vec<Event>) -> Switchboard {
     let mut board = Switchboard::new();
     for event in events {
@@ -124,9 +134,17 @@ fn store(name: &str) -> (PathBuf, rusqlite::Connection) {
     (path, conn)
 }
 
+fn take_settled(board: &mut Switchboard) -> switchboard::settled::Settled {
+    let mut settled = board.take_settled();
+    let new = scenario_edges().take_new();
+    settled.activity = new.activity;
+    settled.focus = new.focus;
+    settled
+}
+
 fn persist(board: &mut Switchboard, conn: &mut rusqlite::Connection) {
     history::write(conn, &board.take_closed()).unwrap();
-    history::write_settled(conn, &board.take_settled()).unwrap();
+    history::write_settled(conn, &take_settled(board)).unwrap();
 }
 
 fn pruned(board: &Switchboard) -> Vec<Agent> {
@@ -160,7 +178,7 @@ fn history_of(agents: Vec<Agent>, activity: Vec<(i64, bool)>, generated_at: i64)
 
 fn full_envelope(board: &Switchboard, window: &Window, now: i64) -> serde_json::Value {
     let agents = board.agents().cloned().collect();
-    envelope_with(history_of(agents, board.activity().iter().copied().collect(), now), window, &[])
+    envelope_with(history_of(agents, scenario_edges().activity().iter().copied().collect(), now), window, &[])
 }
 
 fn stored_envelope(
@@ -169,7 +187,7 @@ fn stored_envelope(
     window: &Window,
     now: i64,
 ) -> serde_json::Value {
-    let last: Vec<_> = board.activity().back().copied().into_iter().collect();
+    let last: Vec<_> = scenario_edges().activity().back().copied().into_iter().collect();
     let stored = history::read_stored(conn, window.start, window.end).unwrap();
     envelope_stored(history_of(pruned(board), last, now), window, &stored)
 }
@@ -222,7 +240,7 @@ fn should_draw_a_span_once_when_it_is_both_open_in_memory_and_closed_in_sqlite()
     let stored = history::read_stored(&conn, window.start, window.end).unwrap();
     let agents = board.agents().cloned().collect();
     let both = envelope_stored(
-        history_of(agents, board.activity().iter().copied().collect(), T + 2 * hour),
+        history_of(agents, scenario_edges().activity().iter().copied().collect(), T + 2 * hour),
         &window,
         &stored,
     );
@@ -321,7 +339,7 @@ fn should_draw_an_agent_that_ended_without_a_session_from_sqlite() {
 fn should_write_nothing_new_when_the_same_settled_rows_are_written_again() {
     let mut board = board_of(scenario());
     let (_, mut conn) = store("again");
-    let settled = board.take_settled();
+    let settled = take_settled(&mut board);
     history::write_settled(&mut conn, &settled).unwrap();
     let count = |conn: &rusqlite::Connection| -> Vec<i64> {
         ["agents", "runs", "child_attention", "activity_edges"]
@@ -361,7 +379,7 @@ fn should_write_settled_rows_through_the_history_thread() {
     let path = temp("thread").join("history.sqlite");
     let (sender, thread) = history::spawn(path.clone(), Duration::from_millis(10)).unwrap();
     let mut board = board_of(scenario());
-    sender.send(Record::Settled(board.take_settled())).unwrap();
+    sender.send(Message::Settled(take_settled(&mut board))).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let stored = history::read_stored_file(&path, T, T + 3_600_000);
@@ -453,7 +471,7 @@ fn should_replace_sent_runs_when_revisions_are_merged_in_the_history_thread() {
     let mut board = Switchboard::new();
     for event in backdated() {
         board.apply(event);
-        sender.send(Record::Settled(board.take_settled())).unwrap();
+        sender.send(Message::Settled(board.take_settled())).unwrap();
     }
     drop(sender);
     thread.join().unwrap();

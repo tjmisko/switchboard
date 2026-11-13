@@ -1,7 +1,9 @@
 use switchboard::{
     backfill, collector, config,
     events::{Event, EventKind, Focus},
-    federation, feed, ingest,
+    federation, feed,
+    history::History,
+    ingest,
     live::LiveView,
     nav, process, scan,
     switchboard::Switchboard,
@@ -22,8 +24,6 @@ const QUERY_QUEUE: usize = 8;
 const CLOCK_TICK: Duration = Duration::from_secs(20);
 const RENDER_TICK: Duration = Duration::from_millis(250);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
-const HISTORY_RETRY: Duration = Duration::from_secs(1);
-const HISTORY_DRAIN: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -68,17 +68,8 @@ async fn daemon() -> io::Result<()> {
     let hooks = bind_datagram(&config::hooks_socket())?;
     let providers = bind_datagram(&config::providers_socket())?;
     let commands = bind_listener(&config::commands_socket())?;
-    let flushed = switchboard::history::Flushed::default();
-    let (history, journal, writer) =
-        match switchboard::history::start(config::history_path(), HISTORY_RETRY, flushed.clone()) {
-            Ok((history, journal, writer)) => (history, Some(journal), Some(writer)),
-            Err(error) => {
-                eprintln!("switchboard: child history disabled: {error}");
-                (std::sync::mpsc::channel().0, None, None)
-            }
-        };
-    let board = recover(journal).await?;
-    let _ = history.send(switchboard::history::Record::Import(config::log_dir()));
+    let record = config::record()?;
+    let (history, board) = recover(record).await?;
 
     let (events, inbox) = mpsc::channel::<Event>(EVENT_QUEUE);
     let now = chrono::Utc::now().timestamp_millis();
@@ -98,10 +89,9 @@ async fn daemon() -> io::Result<()> {
         query_inbox,
         rescan,
         history,
-        flushed,
         customs,
     ));
-    spawn_readers(commands, &live, queries, &events, link, samples_tx).await?;
+    spawn_readers(commands, &live, queries, &events, link, samples_tx, record).await?;
 
     // Receive events or render
     tokio::select! {
@@ -110,24 +100,23 @@ async fn daemon() -> io::Result<()> {
         }
         _ = shutdown_signal() => {}
     }
-    drain(worker, sources, events, writer).await?;
+    drain(worker, sources, events).await?;
     utils::restore_terminal();
     Ok(())
 }
 
-async fn recover(
-    journal: Option<std::sync::mpsc::Receiver<Vec<Event>>>,
-) -> io::Result<Switchboard> {
+async fn recover(record: config::Record) -> io::Result<(History, Switchboard)> {
     tokio::task::spawn_blocking(move || {
         let started = std::time::Instant::now();
-        let events = journal.and_then(|j| j.recv().ok()).unwrap_or_default();
+        let (mut history, events) = History::open(&record);
         let count = events.len();
         let board = switchboard::journal::replay(events);
         eprintln!(
             "switchboard: replayed {count} journal events in {} ms",
             started.elapsed().as_millis()
         );
-        board
+        history.import_logs(config::log_dir());
+        (history, board)
     })
     .await
     .map_err(io::Error::other)
@@ -247,6 +236,7 @@ async fn spawn_readers(
     events: &mpsc::Sender<Event>,
     link: switchboard::remote::Link,
     samples: watch::Sender<Arc<switchboard::nav::PaneSample>>,
+    record: config::Record,
 ) -> io::Result<()> {
     let (focused, focus) = watch::channel(None);
     let (focus_edge, edges) = watch::channel(Focus::None);
@@ -269,7 +259,7 @@ async fn spawn_readers(
         config::feed_path(),
         Some(link.view),
     ));
-    if let Some(address) = config::listen_address()? {
+    if let config::Record::Dashboard(address) = record {
         let http = TcpListener::bind(address).await?;
         tokio::spawn(web::serve(http, queries, live.clone()));
     }
@@ -310,24 +300,15 @@ async fn drain(
     worker: JoinHandle<io::Result<()>>,
     sources: Vec<AbortHandle>,
     events: mpsc::Sender<Event>,
-    writer: Option<std::thread::JoinHandle<()>>,
 ) -> io::Result<()> {
     for source in sources {
         source.abort();
     }
     drop(events);
-    let result = match tokio::time::timeout(DRAIN_TIMEOUT, worker).await {
+    match tokio::time::timeout(DRAIN_TIMEOUT, worker).await {
         Ok(Ok(Ok(()))) => Ok(()),
         error => Err(io::Error::other(format!(
             "shutdown drain failed: {error:?}"
         ))),
-    };
-    // The writer gets a bounded wait for its final write, then is left behind.
-    let deadline = tokio::time::Instant::now() + HISTORY_DRAIN;
-    while writer.as_ref().is_some_and(|w| !w.is_finished())
-        && tokio::time::Instant::now() < deadline
-    {
-        tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    result
 }

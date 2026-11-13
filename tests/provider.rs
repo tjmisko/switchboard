@@ -244,7 +244,7 @@ fn should_reject_a_wire_record_when_it_arrives_as_a_provider_datagram() {
 
 use switchboard::{
     Harness, Process, Switchboard,
-    history::Record,
+    history::Message,
     ingest,
     live::{LiveView, Target},
     view::Window,
@@ -256,7 +256,7 @@ struct Rig {
     events: mpsc::Sender<Event>,
     queries: mpsc::Sender<ingest::Query>,
     live: watch::Receiver<Arc<LiveView>>,
-    written: std::sync::mpsc::Receiver<Record>,
+    written: std::sync::mpsc::Receiver<Message>,
     now: i64,
     _task: tokio::task::JoinHandle<std::io::Result<()>>,
 }
@@ -273,8 +273,7 @@ impl Rig {
             views,
             query_inbox,
             Default::default(),
-            history,
-            Default::default(),
+            switchboard::history::History::detached(history),
             Default::default(),
         ));
         Rig {
@@ -363,7 +362,7 @@ impl Rig {
         self.written
             .try_iter()
             .filter_map(|record| match record {
-                Record::Journal(entries) => Some(entries),
+                Message::Journal(entries) => Some(entries),
                 _ => None,
             })
             .flatten()

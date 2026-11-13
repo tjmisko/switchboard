@@ -3,7 +3,7 @@ use switchboard::{
     Harness, Process, Switchboard,
     log,
     events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
-    history::{self, Record},
+    history::{self, Message},
     journal,
     live::LiveView,
     process::ProcessKey,
@@ -442,7 +442,7 @@ struct Ingest {
     events: tokio::sync::mpsc::Sender<Event>,
     queries: tokio::sync::mpsc::Sender<switchboard::ingest::Query>,
     live: tokio::sync::watch::Receiver<std::sync::Arc<LiveView>>,
-    written: std::sync::mpsc::Receiver<Record>,
+    written: std::sync::mpsc::Receiver<Message>,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
@@ -451,7 +451,7 @@ fn ingest(board: Switchboard) -> Ingest {
     let (views, live) = tokio::sync::watch::channel(Default::default());
     let (queries, query_inbox) = tokio::sync::mpsc::channel(1);
     let (history, written) = std::sync::mpsc::channel();
-    let task = tokio::spawn(switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), history, Default::default(), Default::default()));
+    let task = tokio::spawn(switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), switchboard::history::History::detached(history), Default::default()));
     Ingest { events, queries, live, written, task }
 }
 
@@ -495,8 +495,8 @@ async fn should_not_write_history_rows_again_when_ingest_starts_from_a_replayed_
     run.task.await.unwrap().unwrap();
     for record in run.written.try_iter() {
         match record {
-            Record::Closed(_) => panic!("children written again"),
-            Record::Settled(settled) => assert!(settled.runs.is_empty() && settled.agents.is_empty()),
+            Message::Closed(_) => panic!("children written again"),
+            Message::Settled(settled) => assert!(settled.runs.is_empty() && settled.agents.is_empty()),
             _ => {}
         }
     }
@@ -523,7 +523,7 @@ async fn should_hand_raw_events_to_the_history_thread_and_touch_no_disk_when_eve
         .written
         .try_iter()
         .filter_map(|record| match record {
-            Record::Journal(entries) => Some(entries),
+            Message::Journal(entries) => Some(entries),
             _ => None,
         })
         .flatten()
@@ -556,7 +556,7 @@ async fn should_drop_an_ended_agent_from_the_board_after_its_history_is_sent() {
         .written
         .try_iter()
         .filter_map(|record| match record {
-            Record::Settled(settled) => Some(settled),
+            Message::Settled(settled) => Some(settled),
             _ => None,
         })
         .collect();
@@ -609,7 +609,7 @@ async fn should_end_and_journal_a_replayed_agent_when_it_died_while_switchboard_
     let (sender, writer) = history::spawn(path, Duration::from_millis(10)).unwrap();
     let mut deaths = 0;
     for record in run.written.try_iter() {
-        if let Record::Journal(entries) = &record {
+        if let Message::Journal(entries) = &record {
             deaths += entries.iter().filter(|(_, e)| matches!(e.kind, EventKind::ProcessDeath(_))).count();
         }
         sender.send(record).unwrap();
@@ -626,10 +626,10 @@ fn should_hand_back_the_live_journal_at_startup_when_the_writer_starts() {
     let (path, _conn) = store("start");
     let (sender, writer) = history::spawn(path.clone(), Duration::from_millis(10)).unwrap();
     let running = run(vec![detect(42, 0), root(42, "s", Action::RunStart, 1), detect(43, 2), death(43, 3)]);
-    sender.send(Record::Journal(running.entries)).unwrap();
+    sender.send(Message::Journal(running.entries)).unwrap();
     drop(sender);
     writer.join().unwrap();
-    let (sender, journal, writer) = history::start(path, Duration::from_millis(10), Default::default()).unwrap();
+    let (sender, journal, writer) = history::start(path, Duration::from_millis(10)).unwrap();
     let events = journal.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(events.len(), 2);
     drop(sender);
@@ -651,9 +651,9 @@ fn should_import_an_old_log_on_the_writer_thread_while_it_keeps_writing_live_rec
     std::fs::write(logs.join("2026-11-01.sblog"), bytes).unwrap();
     let path = dir.join("history.sqlite");
     let (sender, writer) = history::spawn(path.clone(), Duration::from_millis(10)).unwrap();
-    sender.send(Record::Import(logs.clone())).unwrap();
+    sender.send(Message::Import(logs.clone())).unwrap();
     let running = run(vec![detect(42, 0)]);
-    sender.send(Record::Journal(running.entries)).unwrap();
+    sender.send(Message::Journal(running.entries)).unwrap();
     let conn = Connection::open(&path).unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
     while !logs.join("archive/2026-11-01.sblog").exists() {

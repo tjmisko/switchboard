@@ -1,13 +1,10 @@
 use crate::agents::Agent;
-use crate::events::{Action, Event, EventKind, Focus};
+use crate::events::{Action, Event, EventKind};
 use crate::location::Location;
 use crate::agents::AgentKey;
 use crate::status::Status;
 use crate::settled::{AgentRow, ClosedAttention, RunRow, Settled};
 use std::collections::{HashMap, HashSet, VecDeque};
-
-const ACTIVITY_EDGES: usize = 100_000;
-const FOCUS_EDGES: usize = 100_000;
 
 const MAX_UNBOUND: usize = 4096;
 
@@ -70,11 +67,6 @@ pub struct Switchboard {
     places: HashMap<Location, crate::events::Place>,
     claims: HashMap<Location, Status>,
     claim_source: &'static str,
-    activity: VecDeque<(i64, bool)>,
-    activity_new: Vec<(i64, bool)>,
-    focus: VecDeque<(i64, Focus)>,
-    focus_new: Vec<(i64, Focus)>,
-    focus_seen: i64,
     dirty: HashSet<AgentKey>,
     deferred: bool,
     sightings: HashMap<AgentKey, Sighting>,
@@ -358,72 +350,15 @@ impl Switchboard {
                 }
                 changed
             }
-            EventKind::Activity { active } => {
-                if self
-                    .activity
-                    .back()
-                    .is_some_and(|(at, state)| *state == active || event.at < *at)
-                {
-                    return false;
-                }
-                if self.activity.len() >= ACTIVITY_EDGES {
-                    self.activity.pop_front();
-                }
-                self.activity.push_back((event.at, active));
-                self.activity_new.push((event.at, active));
-                true
-            }
-            EventKind::Focus(target) => {
-                if self
-                    .focus
-                    .back()
-                    .is_some_and(|(_, last)| *last == target || event.at < self.focus_seen)
-                {
-                    return false;
-                }
-                if self.focus.len() >= FOCUS_EDGES {
-                    self.focus.pop_front();
-                }
-                let at = self
-                    .focus
-                    .back()
-                    .map_or(event.at, |(last, _)| event.at.max(last + 1));
-                self.focus_seen = event.at;
-                self.focus.push_back((at, target.clone()));
-                self.focus_new.push((at, target));
-                true
-            }
-            EventKind::Usage(_) | EventKind::Provided(_) => false,
+            EventKind::Usage(_)
+            | EventKind::Provided(_)
+            | EventKind::Activity { .. }
+            | EventKind::Focus(_) => false,
         }
     }
 
     pub fn agents(&self) -> std::slice::Iter<'_, Agent> {
         self.agents.iter()
-    }
-
-    pub fn activity(&self) -> &VecDeque<(i64, bool)> {
-        &self.activity
-    }
-
-    pub fn focus(&self) -> &VecDeque<(i64, Focus)> {
-        &self.focus
-    }
-
-    pub fn activity_around(&self, start: i64, end: i64) -> Vec<(i64, bool)> {
-        around(&self.activity, start, end)
-    }
-
-    pub fn focus_around(&self, start: i64, end: i64) -> Vec<(i64, Focus)> {
-        around(&self.focus, start, end)
-    }
-
-    pub fn trim_flushed(&mut self, activity_at: i64, focus_at: i64) {
-        while self.activity.len() > 1 && self.activity.front().is_some_and(|e| e.0 < activity_at) {
-            self.activity.pop_front();
-        }
-        while self.focus.len() > 1 && self.focus.front().is_some_and(|e| e.0 <= focus_at) {
-            self.focus.pop_front();
-        }
     }
 
     pub fn place(&self, location: Location) -> Option<crate::events::Place> {
@@ -497,8 +432,6 @@ impl Switchboard {
                 ended_at: agent.ended_at,
             });
         }
-        out.activity = std::mem::take(&mut self.activity_new);
-        out.focus = std::mem::take(&mut self.focus_new);
         out
     }
 
@@ -893,15 +826,6 @@ impl Switchboard {
         self.last_hooks.retain(|key, _| index.contains_key(key));
         removed
     }
-}
-
-fn around<T: Clone>(edges: &VecDeque<(i64, T)>, start: i64, end: i64) -> Vec<(i64, T)> {
-    let before = edges.partition_point(|e| e.0 < start);
-    let inside = edges.partition_point(|e| e.0 < end);
-    edges
-        .range(before.saturating_sub(1)..(inside + 1).min(edges.len()))
-        .cloned()
-        .collect()
 }
 
 fn drain_runs(

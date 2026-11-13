@@ -6,6 +6,7 @@ use crate::{
     settled::{AgentRow, ClosedAttention, RunRow, Settled},
     stored::Stored,
 };
+use super::edges::EdgeLog;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
     collections::HashMap,
@@ -20,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub enum Record {
+pub enum Message {
     Closed(Vec<Closed>),
     Usage { at: i64, usage: Usage },
     Settled(Settled),
@@ -29,9 +30,9 @@ pub enum Record {
 }
 
 #[derive(Clone)]
-pub struct Flushed {
-    pub activity: Arc<AtomicI64>,
-    pub focus: Arc<AtomicI64>,
+pub(super) struct Flushed {
+    activity: Arc<AtomicI64>,
+    focus: Arc<AtomicI64>,
 }
 
 impl Default for Flushed {
@@ -44,11 +45,11 @@ impl Default for Flushed {
 }
 
 impl Flushed {
-    pub fn activity_at(&self) -> i64 {
+    pub(super) fn activity_at(&self) -> i64 {
         self.activity.load(Ordering::Acquire)
     }
 
-    pub fn focus_at(&self) -> i64 {
+    pub(super) fn focus_at(&self) -> i64 {
         self.focus.load(Ordering::Acquire)
     }
 }
@@ -767,7 +768,7 @@ pub fn read_file(path: &Path, window_start: i64, window_end: i64) -> Vec<Closed>
     })
 }
 
-pub fn spawn(path: PathBuf, retry: Duration) -> io::Result<(Sender<Record>, JoinHandle<()>)> {
+pub fn spawn(path: PathBuf, retry: Duration) -> io::Result<(Sender<Message>, JoinHandle<()>)> {
     let (sender, receiver) = mpsc::channel();
     let thread = std::thread::Builder::new()
         .name("switchboard-history".into())
@@ -775,9 +776,13 @@ pub fn spawn(path: PathBuf, retry: Duration) -> io::Result<(Sender<Record>, Join
     Ok((sender, thread))
 }
 
-pub type Started = (Sender<Record>, Receiver<Vec<Event>>, JoinHandle<()>);
+pub type Started = (Sender<Message>, Receiver<Vec<Event>>, JoinHandle<()>);
 
-pub fn start(path: PathBuf, retry: Duration, flushed: Flushed) -> io::Result<Started> {
+pub fn start(path: PathBuf, retry: Duration) -> io::Result<Started> {
+    start_with(path, retry, Flushed::default())
+}
+
+pub(super) fn start_with(path: PathBuf, retry: Duration, flushed: Flushed) -> io::Result<Started> {
     let (sender, receiver) = mpsc::channel();
     let (replay, journal) = mpsc::channel();
     let thread = std::thread::Builder::new()
@@ -817,16 +822,16 @@ fn retain(path: &Path, conn: &mut Option<Connection>) {
     }
 }
 
-fn take(record: Record, pending: &mut Pending, imports: &mut Vec<PathBuf>) {
+fn take(record: Message, pending: &mut Pending, imports: &mut Vec<PathBuf>) {
     match record {
-        Record::Import(dir) => imports.push(dir),
+        Message::Import(dir) => imports.push(dir),
         record => pending.merge(record),
     }
 }
 
 fn run(
     path: &Path,
-    receiver: Receiver<Record>,
+    receiver: Receiver<Message>,
     retry: Duration,
     replay: Option<Sender<Vec<Event>>>,
     flushed: &Flushed,
@@ -917,7 +922,7 @@ fn import(
     path: &Path,
     conn: &mut Option<Connection>,
     dir: &Path,
-    receiver: &Receiver<Record>,
+    receiver: &Receiver<Message>,
     pending: &mut Pending,
     imports: &mut Vec<PathBuf>,
     flushed: &Flushed,
@@ -996,13 +1001,13 @@ impl Pending {
             && self.journal.is_empty()
     }
 
-    fn merge(&mut self, record: Record) {
+    fn merge(&mut self, record: Message) {
         match record {
-            Record::Closed(batch) => self.merge_children(batch),
-            Record::Usage { at, usage } => self.merge_usage(at, usage),
-            Record::Settled(settled) => self.merge_settled(settled),
-            Record::Journal(entries) => self.journal.extend(entries),
-            Record::Import(_) => {}
+            Message::Closed(batch) => self.merge_children(batch),
+            Message::Usage { at, usage } => self.merge_usage(at, usage),
+            Message::Settled(settled) => self.merge_settled(settled),
+            Message::Journal(entries) => self.journal.extend(entries),
+            Message::Import(_) => {}
         }
     }
 
@@ -1131,6 +1136,58 @@ fn flush_into(
     }
     *pending = Pending::default();
     Ok(())
+}
+
+pub struct Writer {
+    pub(super) sender: Sender<Message>,
+    thread: Option<JoinHandle<()>>,
+    flushed: Flushed,
+    pub(super) log: EdgeLog,
+    pub(super) entries: Vec<journal::Entry>,
+}
+
+const HISTORY_RETRY: Duration = Duration::from_secs(1);
+const HISTORY_DRAIN: Duration = Duration::from_secs(2);
+
+impl Writer {
+    pub(super) fn open(path: PathBuf) -> io::Result<(Writer, Vec<Event>)> {
+        let flushed = Flushed::default();
+        let (sender, journal, thread) = start_with(path, HISTORY_RETRY, flushed.clone())?;
+        let events = journal.recv().unwrap_or_default();
+        let writer = Writer {
+            sender,
+            thread: Some(thread),
+            flushed,
+            log: EdgeLog::new(),
+            entries: Vec::new(),
+        };
+        Ok((writer, events))
+    }
+
+    pub fn detached(sender: Sender<Message>) -> Writer {
+        Writer {
+            sender,
+            thread: None,
+            flushed: Flushed::default(),
+            log: EdgeLog::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    pub(super) fn trim(&mut self) {
+        self.log
+            .trim_flushed(self.flushed.activity_at(), self.flushed.focus_at());
+    }
+
+    pub(super) fn close(self) {
+        let Writer { sender, thread, .. } = self;
+        drop(sender);
+        // The writer gets a bounded wait for its final write, then is left behind.
+        let deadline = Instant::now() + HISTORY_DRAIN;
+        while thread.as_ref().is_some_and(|t| !t.is_finished()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,8 +1,7 @@
 use crate::{
     agents::AgentKey,
     events::{Event, EventKind},
-    history::{Flushed, Record},
-    journal,
+    history::{Edge, History},
     live::LiveView,
     process, provider,
     switchboard::Switchboard,
@@ -17,15 +16,13 @@ pub struct Query {
     pub reply: oneshot::Sender<crate::view::History>,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn run(
     mut board: Switchboard,
     mut rx: mpsc::Receiver<Event>,
     views: watch::Sender<Arc<LiveView>>,
     mut queries: mpsc::Receiver<Query>,
     rescan: Arc<tokio::sync::Notify>,
-    history: std::sync::mpsc::Sender<Record>,
-    flushed: Flushed,
+    mut history: History,
     customs: &'static [crate::harness::Custom],
 ) -> io::Result<()> {
     let mut reconciliation = Vec::new();
@@ -47,10 +44,9 @@ pub async fn run(
         &mut board,
         reconciliation,
         &mut heard,
-        &history,
+        &mut history,
         &rescan,
         chrono::Utc::now().timestamp_millis(),
-        &flushed,
     );
     let mut version = 1;
     let mut generated_at = chrono::Utc::now().timestamp_millis();
@@ -61,10 +57,19 @@ pub async fn run(
     )));
     loop {
         let first = tokio::select! {
-            event = rx.recv() => match event { Some(event) => event, None => return Ok(()) },
+            event = rx.recv() => match event {
+                Some(event) => event,
+                None => {
+                    tokio::task::spawn_blocking(move || history.close())
+                        .await
+                        .map_err(io::Error::other)?;
+                    return Ok(());
+                }
+            },
             Some(query) = queries.recv() => {
                 let agents = board.agents().filter(|a| a.observed_at < query.window.end && a.ended_at.is_none_or(|end| end > query.window.start)).cloned().collect();
-                let _ = query.reply.send(crate::view::History { version, generated_at, agents, usage: Vec::new(), activity: board.activity_around(query.window.start, query.window.end), focus: board.focus_around(query.window.start, query.window.end) });
+                let edges = history.edges_around(query.window.start, query.window.end);
+                let _ = query.reply.send(crate::view::History { version, generated_at, agents, usage: Vec::new(), activity: edges.activity, focus: edges.focus });
                 continue;
             }
         };
@@ -139,13 +144,18 @@ pub async fn run(
             }
             let (reports, batch): (Vec<_>, Vec<_>) = batch
                 .into_iter()
-                .partition(|event| matches!(event.kind, EventKind::Usage(_)));
+                .partition(|event| {
+                    matches!(
+                        event.kind,
+                        EventKind::Usage(_) | EventKind::Activity { .. } | EventKind::Focus(_)
+                    )
+                });
             for event in reports {
-                if let EventKind::Usage(usage) = event.kind {
-                    let _ = history.send(Record::Usage {
-                        at: event.at,
-                        usage,
-                    });
+                match event.kind {
+                    EventKind::Usage(usage) => history.usage(event.at, usage),
+                    EventKind::Activity { active } => history.edge(event.at, Edge::Activity(active)),
+                    EventKind::Focus(target) => history.edge(event.at, Edge::Focus(target)),
+                    _ => {}
                 }
             }
             if batch.is_empty() {
@@ -156,10 +166,9 @@ pub async fn run(
                 &mut board,
                 batch,
                 &mut heard,
-                &history,
+                &mut history,
                 &rescan,
                 chrono::Utc::now().timestamp_millis(),
-                &flushed,
             );
             if dirty {
                 version += 1;
@@ -183,20 +192,18 @@ fn apply(
     board: &mut Switchboard,
     batch: Vec<Event>,
     heard: &mut provider::Heard,
-    history: &std::sync::mpsc::Sender<Record>,
+    history: &mut History,
     rescan: &tokio::sync::Notify,
     now: i64,
-    flushed: &Flushed,
 ) -> (bool, i64) {
     let mut dirty = false;
     let mut at = 0;
-    let mut entries = Vec::new();
     for event in batch {
         at = at.max(event.at);
         let event = match event.kind {
             EventKind::Provided(provided) => {
                 for expanded in provider::expand(board, heard, provided, event.at) {
-                    dirty |= journal::apply(board, expanded, &mut entries);
+                    dirty |= history.apply(board, expanded);
                 }
                 continue;
             }
@@ -213,27 +220,18 @@ fn apply(
         {
             rescan.notify_one();
         }
-        dirty |= journal::apply(board, event, &mut entries);
+        dirty |= history.apply(board, event);
         if tick {
             for ended in provider::stale(board, heard, tick_at) {
-                dirty |= journal::apply(board, ended, &mut entries);
+                dirty |= history.apply(board, ended);
             }
         }
     }
-    if !entries.is_empty() {
-        let _ = history.send(Record::Journal(entries));
-    }
     let closed = board.take_closed();
-    if !closed.is_empty() {
-        let _ = history.send(Record::Closed(closed));
-    }
     let settled = board.take_settled();
-    if !settled.is_empty() {
-        let _ = history.send(Record::Settled(settled));
-    }
+    history.record(settled, closed);
     // Ended agents stay a minute so the writer can flush their rows before they leave memory.
     board.prune(now - ENDED_GRACE_MS);
-    board.trim_flushed(flushed.activity_at(), flushed.focus_at());
     (dirty, at)
 }
 
@@ -257,12 +255,7 @@ mod tests {
         }
     }
 
-    fn run(
-        board: &mut Switchboard,
-        batch: Vec<Event>,
-        history: &std::sync::mpsc::Sender<Record>,
-        now: i64,
-    ) {
+    fn run(board: &mut Switchboard, batch: Vec<Event>, history: &mut History, now: i64) {
         apply(
             board,
             batch,
@@ -270,11 +263,10 @@ mod tests {
             history,
             &tokio::sync::Notify::new(),
             now,
-            &Flushed::default(),
         );
     }
 
-    fn start_and_end_one(board: &mut Switchboard, history: &std::sync::mpsc::Sender<Record>) {
+    fn start_and_end_one(board: &mut Switchboard, history: &mut History) {
         let ended = process(10);
         let key = ended.process_key();
         let batch = vec![
@@ -284,34 +276,60 @@ mod tests {
         run(board, batch, history, START + 1);
     }
 
+    fn history_with_dropped_writer() -> History {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        drop(receiver);
+        History::detached(sender)
+    }
+
+    #[test]
+    fn should_remove_an_ended_agent_after_the_grace_period_when_history_is_off() {
+        let mut history = History::Off;
+        let mut board = Switchboard::new();
+        start_and_end_one(&mut board, &mut history);
+        assert_eq!(board.agents().count(), 1);
+        run(&mut board, Vec::new(), &mut history, START + 1 + ENDED_GRACE_MS + 1);
+        assert_eq!(board.agents().count(), 0);
+    }
+
     #[test]
     fn should_remove_an_ended_agent_after_the_grace_period_when_the_history_receiver_is_dropped() {
-        let (history, receiver) = std::sync::mpsc::channel();
-        drop(receiver);
+        let mut history = history_with_dropped_writer();
         let mut board = Switchboard::new();
-        start_and_end_one(&mut board, &history);
+        start_and_end_one(&mut board, &mut history);
         assert_eq!(board.agents().count(), 1);
-        run(&mut board, Vec::new(), &history, START + 1 + ENDED_GRACE_MS + 1);
+        run(&mut board, Vec::new(), &mut history, START + 1 + ENDED_GRACE_MS + 1);
         assert_eq!(board.agents().count(), 0);
     }
 
     #[test]
     fn should_keep_an_ended_agent_during_the_grace_period_when_history_is_working() {
-        let (history, _receiver) = std::sync::mpsc::channel();
+        let (sender, _receiver) = std::sync::mpsc::channel();
+        let mut history = History::detached(sender);
         let mut board = Switchboard::new();
-        start_and_end_one(&mut board, &history);
-        run(&mut board, Vec::new(), &history, START + 1 + ENDED_GRACE_MS - 1);
+        start_and_end_one(&mut board, &mut history);
+        run(&mut board, Vec::new(), &mut history, START + 1 + ENDED_GRACE_MS - 1);
         assert_eq!(board.agents().count(), 1);
     }
 
     #[test]
     fn should_keep_live_agents_when_the_history_receiver_is_dropped() {
-        let (history, receiver) = std::sync::mpsc::channel();
-        drop(receiver);
+        let mut history = history_with_dropped_writer();
         let mut board = Switchboard::new();
         let live = Event { at: START, kind: EventKind::ProcessDetect(process(20)) };
-        run(&mut board, vec![live], &history, START);
-        run(&mut board, Vec::new(), &history, START + 10 * ENDED_GRACE_MS);
+        run(&mut board, vec![live], &mut history, START);
+        run(&mut board, Vec::new(), &mut history, START + 10 * ENDED_GRACE_MS);
         assert_eq!(board.agents().count(), 1);
+    }
+
+    #[test]
+    fn should_turn_itself_off_and_keep_ingesting_when_the_writer_thread_has_exited() {
+        let mut history = history_with_dropped_writer();
+        let mut board = Switchboard::new();
+        start_and_end_one(&mut board, &mut history);
+        assert!(!history.is_on());
+        let live = Event { at: START + 2, kind: EventKind::ProcessDetect(process(30)) };
+        run(&mut board, vec![live], &mut history, START + 2);
+        assert_eq!(board.agents().count(), 2);
     }
 }

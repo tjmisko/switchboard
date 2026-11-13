@@ -2,7 +2,7 @@ use switchboard::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
     events::{Action, BlockSighting, Event, EventKind, Hook, Snapshot},
-    history::Record,
+    history::Message,
     process::ProcessKey,
 };
 
@@ -188,8 +188,7 @@ async fn should_drop_a_snapshot_before_journaling_when_its_process_is_no_longer_
         views,
         query_inbox,
         Default::default(),
-        history,
-        Default::default(),
+        switchboard::history::History::detached(history),
         Default::default(),
     ));
     let now = chrono::Utc::now().timestamp_millis();
@@ -200,7 +199,7 @@ async fn should_drop_a_snapshot_before_journaling_when_its_process_is_no_longer_
     let kinds: Vec<u8> = written
         .try_iter()
         .filter_map(|record| match record {
-            Record::Journal(entries) => Some(entries),
+            Message::Journal(entries) => Some(entries),
             _ => None,
         })
         .flatten()

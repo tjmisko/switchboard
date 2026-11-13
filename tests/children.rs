@@ -153,11 +153,11 @@ async fn should_write_no_children_again_when_the_journal_is_replayed_at_startup(
     let (history, written) = std::sync::mpsc::channel();
     events.send(Event::now(EventKind::Tick)).await.unwrap();
     drop(events);
-    switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), history, Default::default(), Default::default())
+    switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), switchboard::history::History::detached(history), Default::default())
         .await
         .unwrap();
     while let Ok(record) = written.try_recv() {
-        assert!(!matches!(record, history::Record::Closed(_)));
+        assert!(!matches!(record, history::Message::Closed(_)));
     }
 }
 
