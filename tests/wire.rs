@@ -1,6 +1,6 @@
 use switchboard::{
     Harness,
-    events::{Action, Event, EventKind, Hook},
+    model::events::{Action, Event, EventKind, Hook},
     process::{Process, ProcessKey},
     wire,
 };

@@ -1,7 +1,7 @@
 #![cfg(feature = "history")]
 use switchboard::{
     Harness, Process, Switchboard,
-    events::{Action, Event, EventKind, Focus, Hook},
+    model::events::{Action, Event, EventKind, Focus, Hook},
     federation::RemoteKey,
     history::{self, EdgeLog},
     process::ProcessKey,

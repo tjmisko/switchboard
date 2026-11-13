@@ -56,7 +56,7 @@ fn should_join_terminal_tabs_to_the_scripted_app_window() {
     let routes = join(&panes, &windows);
     assert_eq!(routes.len(), 3);
     assert!(routes.values().all(|r| r.window.address == "pid:500"));
-    let focused: Vec<switchboard::location::Location> = routes.iter().filter(|(_, r)| r.focused()).map(|(tty, _)| *tty).collect();
+    let focused: Vec<switchboard::model::location::Location> = routes.iter().filter(|(_, r)| r.focused()).map(|(tty, _)| *tty).collect();
     assert_eq!(focused, [panes[1].location()]);
 }
 

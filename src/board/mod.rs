@@ -5,7 +5,7 @@
 
 use crate::{
     present::{self, Cell, Feed, Projects},
-    status::Status,
+    model::status::Status,
 };
 #[cfg(target_os = "macos")]
 use crate::{config, keys, sys};

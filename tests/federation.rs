@@ -1,8 +1,8 @@
 use switchboard::{
     Harness,
-    events::Place,
+    model::events::Place,
     federation::*,
-    live::Target,
+    model::live::Target,
     process::ProcessKey,
 };
 use serde_json::{Value, json};
@@ -337,12 +337,12 @@ fn place(workspace: i64, x: i64) -> Place {
 fn target(pid: i32, place: Option<Place>) -> Target {
     Target {
         key: ProcessKey { pid, starttime: 1, boot: 1 }.into(),
-        location: Some(switchboard::location::Location::Tty(1)),
+        location: Some(switchboard::model::location::Location::Tty(1)),
         title: String::new(),
         project: String::new(),
         session: None,
         observed_at: pid.into(),
-        status: switchboard::status::Status::Idle,
+        status: switchboard::model::status::Status::Idle,
         suspended: false,
         status_since: 0,
         harness: Harness::Claude,
@@ -429,8 +429,8 @@ fn should_pass_remote_status_and_children_through_unchanged() {
     assert_eq!(rows[0].json["status"], 4);
 }
 
-fn view_of(targets: Vec<Target>) -> switchboard::live::LiveView {
-    switchboard::live::LiveView { version: 10, generated_at: 1, targets, omitted: 0 }
+fn view_of(targets: Vec<Target>) -> switchboard::model::live::LiveView {
+    switchboard::model::live::LiveView { version: 10, generated_at: 1, targets, omitted: 0 }
 }
 
 fn remote_rows(hosts: &Hosts, bound: &[(i64, PaneId, Option<Place>)]) -> Vec<RemoteRow> {

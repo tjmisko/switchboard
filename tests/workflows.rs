@@ -1,7 +1,7 @@
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
-    events::{Action, ChildObservation, Event, EventKind, Hook},
-    live::{LiveView, Target},
+    model::events::{Action, ChildObservation, Event, EventKind, Hook},
+    model::live::{LiveView, Target},
     scan::Scanner,
     Harness, Process, Switchboard,
 };

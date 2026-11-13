@@ -1,4 +1,4 @@
-use crate::live::LiveView;
+use crate::model::live::LiveView;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
@@ -19,7 +19,7 @@ pub fn capabilities() -> serde_json::Value {
 
 pub async fn publish(
     rx: watch::Receiver<Arc<LiveView>>,
-    focused: watch::Receiver<Option<crate::agents::AgentKey>>,
+    focused: watch::Receiver<Option<crate::model::agents::AgentKey>>,
     path: PathBuf,
 ) {
     publish_with(rx, focused, path, None).await
@@ -54,7 +54,7 @@ pub fn combine(
 
 pub async fn publish_with(
     mut rx: watch::Receiver<Arc<LiveView>>,
-    mut focused: watch::Receiver<Option<crate::agents::AgentKey>>,
+    mut focused: watch::Receiver<Option<crate::model::agents::AgentKey>>,
     path: PathBuf,
     mut remote: Option<watch::Receiver<Arc<crate::federation::RemoteView>>>,
 ) {

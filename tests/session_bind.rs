@@ -1,9 +1,9 @@
-use switchboard::agents::AgentKey;
-use switchboard::location::Location;
-use switchboard::status::Status;
+use switchboard::model::agents::AgentKey;
+use switchboard::model::location::Location;
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
-    events::{Action, Event, EventKind, Hook, Snapshot},
+    model::events::{Action, Event, EventKind, Hook, Snapshot},
     journal,
     process::ProcessKey,
 };
@@ -71,7 +71,7 @@ fn session(board: &Switchboard, pid: i32) -> Option<String> {
     agent(board, pid).session.clone()
 }
 
-fn agent(board: &Switchboard, pid: i32) -> &switchboard::agents::Agent {
+fn agent(board: &Switchboard, pid: i32) -> &switchboard::model::agents::Agent {
     board.agents().find(|a| a.process().is_some_and(|p| p.pid == pid)).unwrap()
 }
 
@@ -394,7 +394,7 @@ fn should_bind_when_a_snapshot_for_a_session_held_by_the_same_agent_replays_buff
 fn claims(tty: i32, status: Status, at: i64) -> Event {
     Event {
         at,
-        kind: EventKind::StatusClaims(switchboard::events::StatusClaims {
+        kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims {
             source: "herdr",
             claims: [(Location::Tty(tty), status)].into(),
         }),

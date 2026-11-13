@@ -1,4 +1,3 @@
-pub mod agents;
 #[cfg(target_os = "macos")]
 pub mod apple_terminal;
 pub mod backfill;
@@ -10,7 +9,6 @@ pub mod cli;
 pub mod codex;
 pub mod collector;
 pub mod config;
-pub mod events;
 pub mod explain;
 pub mod federation;
 pub mod feed;
@@ -19,14 +17,12 @@ pub mod harness;
 pub mod herdr;
 pub mod history;
 pub mod hook;
-pub mod ingest;
 pub mod journal;
 pub mod keys;
 pub mod limit;
-pub mod live;
-pub mod location;
 #[cfg(feature = "history")]
 pub mod log;
+pub mod model;
 pub mod names;
 pub mod nav;
 pub mod present;
@@ -35,13 +31,10 @@ pub mod provider;
 pub mod remote;
 pub mod route;
 pub mod scan;
-pub mod spans;
-pub mod status;
 pub mod settled;
 pub mod stored;
 pub mod stream;
 pub mod sys;
-pub mod switchboard;
 pub mod terminal;
 pub mod transcript;
 pub mod utils;
@@ -55,9 +48,9 @@ pub mod workflows;
 #[cfg(target_os = "linux")]
 pub mod x11;
 
-pub use events::Event;
+pub use model::events::Event;
 pub use harness::Harness;
 pub use process::Process;
-pub use switchboard::Switchboard;
+pub use model::switchboard::Switchboard;
 
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("BUILD_REVISION"));

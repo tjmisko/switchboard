@@ -1,5 +1,5 @@
 use crate::harness::{Harness, Source};
-use crate::location::Location;
+use crate::model::location::Location;
 use crate::process::ProcessKey;
 use crate::Process;
 
@@ -82,8 +82,8 @@ pub struct Agent {
     pub observed_at: i64,
     pub ended_at: Option<i64>,
     pub session: Option<String>,
-    pub spans: crate::spans::Spans,
-    pub previous: Vec<(String, crate::spans::Spans)>,
+    pub spans: crate::model::spans::Spans,
+    pub previous: Vec<(String, crate::model::spans::Spans)>,
     pub session_started_at: i64,
     pub session_bound_at: i64,
 }

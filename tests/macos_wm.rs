@@ -127,7 +127,7 @@ fn should_fail_to_activate_when_the_pid_is_not_an_application() {
     assert!(switchboard::sys::macos::activate_app(i32::MAX).is_err());
 }
 
-fn two_window_routes(name: &str) -> std::collections::HashMap<switchboard::location::Location, switchboard::route::Route> {
+fn two_window_routes(name: &str) -> std::collections::HashMap<switchboard::model::location::Location, switchboard::route::Route> {
     let dir = socket_dir(name, &["gui-sock-100"]);
     let windows = app_windows(&dir, None, |_| true);
     std::fs::remove_dir_all(dir).unwrap();
@@ -232,7 +232,7 @@ fn should_join_each_pane_to_its_own_window_when_one_gui_has_two_marked_windows()
         Some(2),
     );
     let routes = join(&panes, &windows);
-    let address = |tty: switchboard::location::Location| routes[&tty].window.address.as_str();
+    let address = |tty: switchboard::model::location::Location| routes[&tty].window.address.as_str();
     assert_eq!(address(panes[0].location()), "ax:100:[sbw:100:0]");
     assert_eq!(address(panes[1].location()), "ax:100:[sbw:100:1]");
     assert!(!routes[&panes[0].location()].focused());

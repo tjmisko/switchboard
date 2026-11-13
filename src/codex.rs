@@ -1,8 +1,8 @@
 use crate::{
-    events::{Action, Event, EventKind, Hook, Usage},
+    model::events::{Action, Event, EventKind, Hook, Usage},
     harness::Harness,
     limit,
-    live::{LiveView, Target},
+    model::live::{LiveView, Target},
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};

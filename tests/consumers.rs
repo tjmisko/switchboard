@@ -1,7 +1,7 @@
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
     feed,
-    live::LiveView,
+    model::live::LiveView,
     present::{self, Cell, Feed, Projects},
     utils,
 };
@@ -171,7 +171,7 @@ fn should_show_suspended_instead_of_the_status_name_when_watching_a_suspended_ro
 
 #[test]
 fn should_publish_a_boolean_suspended_flag_on_every_target_when_the_view_is_serialized() {
-    use switchboard::{Harness, live::Target, process::ProcessKey};
+    use switchboard::{Harness, model::live::Target, process::ProcessKey};
     let target = |pid, suspended| Target {
         key: ProcessKey { pid, starttime: 1, boot: 1 }.into(),
         location: None,

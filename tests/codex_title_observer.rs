@@ -1,12 +1,12 @@
 use switchboard::{
     Harness,
     codex::titles::title_events,
-    events::{Event, EventKind},
-    live::Target,
-    location::Location,
+    model::events::{Event, EventKind},
+    model::live::Target,
+    model::location::Location,
     nav::{PaneSample, PaneTitle},
     process::ProcessKey,
-    status::Status,
+    model::status::Status,
 };
 
 fn codex(pid: i32, session: Option<&str>) -> Target {
@@ -41,7 +41,7 @@ fn sample(ok: bool, titles: &[(i32, &str)]) -> PaneSample {
     sample
 }
 
-fn title(event: &Event) -> &switchboard::events::BlockSighting {
+fn title(event: &Event) -> &switchboard::model::events::BlockSighting {
     let EventKind::BlockSighting(title) = &event.kind else {
         panic!("expected a title event");
     };

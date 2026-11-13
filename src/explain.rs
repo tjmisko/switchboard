@@ -1,8 +1,8 @@
 use crate::{
-    agents::Agent,
-    ingest::Query,
-    status::Status,
-    spans::Evidence,
+    model::agents::Agent,
+    model::ingest::Query,
+    model::status::Status,
+    model::spans::Evidence,
     view::{History, Window},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -38,8 +38,8 @@ pub fn report(agent: &Agent, now: i64) -> String {
     let explained = agent.spans.explain();
     let printable = |text: &str| text.replace(|c: char| c.is_control(), " ");
     let who = match agent.key() {
-        crate::agents::AgentKey::Process(key) => format!("pid {}", key.pid),
-        crate::agents::AgentKey::Reported { serial } => format!("reported {serial}"),
+        crate::model::agents::AgentKey::Process(key) => format!("pid {}", key.pid),
+        crate::model::agents::AgentKey::Reported { serial } => format!("reported {serial}"),
     };
     let mut out = format!(
         "{who} {} {} {}\n",

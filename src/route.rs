@@ -1,5 +1,5 @@
 use crate::{
-    location::Location,
+    model::location::Location,
     terminal::{Pane, PaneHandle},
     wm::Window,
 };
@@ -21,12 +21,12 @@ impl Route {
         self.window.focused && self.chain.iter().all(|p| p.focused)
     }
 
-    pub fn place(&self) -> Option<crate::events::Place> {
+    pub fn place(&self) -> Option<crate::model::events::Place> {
         if self.window.workspace == 0 {
             return None;
         }
         let pane = self.pane();
-        Some(crate::events::Place {
+        Some(crate::model::events::Place {
             workspace: self.window.workspace,
             x: self.window.at.0,
             y: self.window.at.1,

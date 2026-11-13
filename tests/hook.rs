@@ -1,8 +1,8 @@
 // Helpers for the Linux-only renamed-process tests are unused elsewhere.
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
-    events::{Action, EventKind},
+    model::events::{Action, EventKind},
     harness::Harness,
     hook::{self, Ancestor},
     process::ProcessKey,
@@ -59,7 +59,7 @@ fn emitter_drains_large_input_and_stays_silent_without_a_daemon() {
     }
 }
 
-fn parsed(payload: serde_json::Value, event: &str) -> Option<switchboard::events::Hook> {
+fn parsed(payload: serde_json::Value, event: &str) -> Option<switchboard::model::events::Hook> {
     match hook::parse(&payload, event, None, 10)?.kind {
         EventKind::Hook(h) => Some(h),
         _ => None,
@@ -130,7 +130,7 @@ fn should_bound_tool_name_when_provider_sends_a_huge_one() {
     assert_eq!(h.tool.unwrap().len(), 64);
 }
 
-fn hooks_of(events: Vec<switchboard::events::Event>) -> Vec<switchboard::events::Hook> {
+fn hooks_of(events: Vec<switchboard::model::events::Event>) -> Vec<switchboard::model::events::Hook> {
     events
         .into_iter()
         .map(|e| match e.kind {
@@ -142,7 +142,7 @@ fn hooks_of(events: Vec<switchboard::events::Event>) -> Vec<switchboard::events:
 
 #[test]
 fn should_clear_a_permission_red_when_the_call_fails() {
-    use switchboard::spans::Spans;
+    use switchboard::model::spans::Spans;
     let payload =
         json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1", "is_interrupt":false});
     let hooks = hooks_of(hook::parse_all(&payload, "PostToolUseFailure", None, 30));
@@ -164,7 +164,7 @@ fn should_clear_a_permission_red_when_the_call_fails() {
 
 #[test]
 fn should_end_the_run_when_a_tool_is_interrupted() {
-    use switchboard::spans::Spans;
+    use switchboard::model::spans::Spans;
     let pre = json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1"});
     let fail =
         json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1", "is_interrupt":true});
@@ -353,7 +353,7 @@ impl Rig {
         child.wait_with_output().unwrap()
     }
 
-    fn receive(&self) -> Option<switchboard::events::Hook> {
+    fn receive(&self) -> Option<switchboard::model::events::Hook> {
         let mut bytes = vec![0; 70000];
         let n = self.socket.recv(&mut bytes).ok()?;
         match switchboard::wire::decode(&bytes[..n]).unwrap().kind {
@@ -456,7 +456,7 @@ fn should_clear_the_child_call_when_auto_mode_denies_it() {
 
 #[test]
 fn should_clear_nothing_when_a_denial_has_no_call_id() {
-    let mut spans = switchboard::spans::Spans::default();
+    let mut spans = switchboard::model::spans::Spans::default();
     let raise = parsed(json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash", "tool_use_id":"call"}), "PermissionRequest").unwrap();
     spans.apply(&raise, 10);
     let denied = parsed(json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash"}), "PermissionDenied").unwrap();

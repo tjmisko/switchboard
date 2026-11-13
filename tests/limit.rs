@@ -1,8 +1,8 @@
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
-    events::{Action, EventKind, Hook},
+    model::events::{Action, EventKind, Hook},
     hook, limit,
-    spans::Spans,
+    model::spans::Spans,
     wire,
 };
 use serde_json::json;

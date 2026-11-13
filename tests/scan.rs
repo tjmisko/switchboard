@@ -1,8 +1,8 @@
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
-    events::{Action, Event, EventKind, Hook},
-    live::LiveView,
+    model::events::{Action, Event, EventKind, Hook},
+    model::live::LiveView,
     scan::Scanner,
 };
 
@@ -613,7 +613,7 @@ fn board_with_run(tag: &str) -> (std::path::PathBuf, Switchboard, switchboard::p
     let key = board.agents().next().unwrap().process().unwrap().process_key();
     board.apply(Event {
         at: 1_000,
-        kind: EventKind::ChildObserved(switchboard::events::ChildObservation {
+        kind: EventKind::ChildObserved(switchboard::model::events::ChildObservation {
             key: key.into(),
             session: "session".into(),
             id: "wf_run".into(),
@@ -625,7 +625,7 @@ fn board_with_run(tag: &str) -> (std::path::PathBuf, Switchboard, switchboard::p
     });
     for id in ["a6385268df932968b", "agent"] {
         board.apply(Event { at: 1_000, kind: EventKind::WorkerObserved {
-            child: switchboard::events::ChildObservation { key: key.into(), session: "session".into(), id: id.into(),
+            child: switchboard::model::events::ChildObservation { key: key.into(), session: "session".into(), id: id.into(),
                 label: "workflow-subagent".into(), start: 1_000, last_activity: 1_000, end: Some(1_000) },
             worker: switchboard::workflows::Worker { session: "session".into(), id: id.into(), workflow: "wf_run".into(),
                 description: "impl:task".into(), phase: "Implement".into() } } });
@@ -685,7 +685,7 @@ fn should_not_revive_run_when_it_has_been_silent_past_the_stall_cap() {
 fn child(key: switchboard::process::ProcessKey, id: &str, last: i64, end: Option<i64>) -> Event {
     Event {
         at: last,
-        kind: EventKind::ChildObserved(switchboard::events::ChildObservation {
+        kind: EventKind::ChildObserved(switchboard::model::events::ChildObservation {
             key: key.into(),
             session: "session".into(),
             id: id.into(),

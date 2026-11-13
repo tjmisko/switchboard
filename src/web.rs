@@ -1,6 +1,6 @@
 use crate::{
-    ingest::Query,
-    live::LiveView,
+    model::ingest::Query,
+    model::live::LiveView,
     view::{self, Window},
 };
 use std::{

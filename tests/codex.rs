@@ -1,10 +1,10 @@
 #![cfg(feature = "history")]
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
     Harness,
     codex::{self, Observation, Observer},
-    events::{Action, Event, EventKind},
-    live::{LiveView, Target},
+    model::events::{Action, Event, EventKind},
+    model::live::{LiveView, Target},
     process::ProcessKey,
 };
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ fn key() -> ProcessKey {
 fn root(harness: Harness, session: Option<&str>) -> Target {
     Target {
         key: key().into(),
-        location: Some(switchboard::location::Location::Tty(1)),
+        location: Some(switchboard::model::location::Location::Tty(1)),
         title: String::new(),
         project: String::new(),
         session: session.map(str::to_owned),
@@ -431,7 +431,7 @@ fn board_with_running_codex() -> switchboard::Switchboard {
 fn run_start(at: i64) -> Event {
     Event {
         at,
-        kind: EventKind::Hook(switchboard::events::Hook {
+        kind: EventKind::Hook(switchboard::model::events::Hook {
             key: Some(key().into()),
             session: THREAD.into(),
             writer: String::new(),
@@ -525,7 +525,7 @@ async fn should_keep_a_partial_line_when_the_poll_tick_fires_mid_line() {
     assert!(matches!(next(&mut rx).await.kind, EventKind::Usage(_)));
 }
 
-fn stored_usage(reports: Vec<(i64, switchboard::events::Usage)>) -> Vec<switchboard::events::Usage> {
+fn stored_usage(reports: Vec<(i64, switchboard::model::events::Usage)>) -> Vec<switchboard::model::events::Usage> {
     let path = std::env::temp_dir()
         .join(format!("switchboard-usage-{}-{}", std::process::id(), reports.len()))
         .join(format!("{:?}.sqlite", std::thread::current().id()));

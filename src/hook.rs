@@ -1,6 +1,6 @@
 use crate::{
-    agents::AgentKey,
-    events::{Action, Event, EventKind, Hook, Usage},
+    model::agents::AgentKey,
+    model::events::{Action, Event, EventKind, Hook, Usage},
     harness::{Custom, Harness},
     process::{self, ProcessKey},
     wire,

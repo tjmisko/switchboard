@@ -1,6 +1,6 @@
 use crate::{
     children::Closed,
-    events::Focus,
+    model::events::Focus,
     settled::{AgentRow, ClosedAttention, RunRow},
 };
 

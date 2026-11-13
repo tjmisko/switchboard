@@ -1,7 +1,7 @@
 use crate::{
-    events::{BlockSighting, Event, EventKind},
+    model::events::{BlockSighting, Event, EventKind},
     harness::Harness,
-    live::Target,
+    model::live::Target,
     nav::PaneSample,
 };
 use std::sync::Arc;
@@ -33,7 +33,7 @@ pub fn title_events(targets: &[Target], sample: &PaneSample) -> Vec<Event> {
 }
 
 pub async fn run(
-    views: watch::Receiver<Arc<crate::live::LiveView>>,
+    views: watch::Receiver<Arc<crate::model::live::LiveView>>,
     mut samples: watch::Receiver<Arc<PaneSample>>,
     events: mpsc::WeakSender<Event>,
 ) {

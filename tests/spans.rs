@@ -1,14 +1,14 @@
 #![cfg(feature = "history")]
-use switchboard::location::Location;
-use switchboard::status::Status;
+use switchboard::model::location::Location;
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
-    agents::Agent,
-    events::{Action, ChildObservation, Event, EventKind, Hook},
+    model::agents::Agent,
+    model::events::{Action, ChildObservation, Event, EventKind, Hook},
     history::{self, Message},
-    live::LiveView,
+    model::live::LiveView,
     process::ProcessKey,
-    spans::Spans,
+    model::spans::Spans,
     settled::RunRow,
     view::{History, Window, envelope_stored, envelope_with},
 };
@@ -87,8 +87,8 @@ fn scenario() -> Vec<Event> {
         root(42, "s2", Action::SessionStart, 10_000),
         root(42, "s2", Action::RunStart, 11_000),
         Event { at: T + 11_000, kind: EventKind::Activity { active: true } },
-        Event { at: T + 20_000, kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: HashMap::from([(Location::Tty(1), Status::Idle)]) }) },
-        Event { at: T + 30_000, kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: HashMap::new() }) },
+        Event { at: T + 20_000, kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: HashMap::from([(Location::Tty(1), Status::Idle)]) }) },
+        Event { at: T + 30_000, kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: HashMap::new() }) },
         root(43, "b1", Action::RunStart, 50_000),
         root(43, "b1", Action::RunEnd, 60_000),
         root(43, "b1", Action::RunStart, 70_000),

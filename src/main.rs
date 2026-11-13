@@ -1,12 +1,12 @@
 use switchboard::{
     backfill, collector, config,
-    events::{Event, EventKind, Focus},
+    model::events::{Event, EventKind, Focus},
     federation, feed,
     history::History,
-    ingest,
-    live::LiveView,
+    model::ingest,
+    model::live::LiveView,
     nav, process, scan,
-    switchboard::Switchboard,
+    model::switchboard::Switchboard,
     utils, wm,
 };
 #[cfg(feature = "dashboard")]

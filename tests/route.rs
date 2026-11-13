@@ -1,5 +1,5 @@
 use switchboard::{
-    location::Location,
+    model::location::Location,
     route::{Marker, WindowHint, join},
     terminal::{Pane, PaneHandle, Terminal},
     wm::Window,

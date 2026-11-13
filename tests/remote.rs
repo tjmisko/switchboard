@@ -1,5 +1,5 @@
 use switchboard::{
-    events::Place,
+    model::events::Place,
     federation::{Hosts, Line},
     remote::{self, Msg},
 };

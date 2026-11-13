@@ -1,6 +1,6 @@
 use crate::{
     config,
-    events::{ChildObservation, Event, EventKind},
+    model::events::{ChildObservation, Event, EventKind},
     process::ProcessKey,
     transcript::{agent_label, agent_transcripts, epoch, lines, safe_id, usage},
     wire,

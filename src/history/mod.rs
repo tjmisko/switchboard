@@ -5,10 +5,10 @@ pub mod sqlite;
 use crate::{
     children::Closed,
     config::Record,
-    events::{Event, Usage},
+    model::events::{Event, Usage},
     journal,
     settled::Settled,
-    switchboard::Switchboard,
+    model::switchboard::Switchboard,
 };
 pub use edges::{Edge, EdgeLog, Edges};
 #[cfg(feature = "history")]

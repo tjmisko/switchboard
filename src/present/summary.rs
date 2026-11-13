@@ -1,5 +1,5 @@
 use super::Feed;
-use crate::status::Status;
+use crate::model::status::Status;
 
 pub fn bar(feed: &Feed) -> String {
     let live = || feed.rows.iter().filter(|row| !row.suspended);

@@ -1,6 +1,6 @@
 use crate::Harness;
 use crate::harness::Custom;
-use crate::events::{Event, EventKind};
+use crate::model::events::{Event, EventKind};
 use crate::sys::{self, ProcState};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -240,7 +240,7 @@ async fn watch_death(key: ProcessKey, pidfd: sys::ExitWatch, deaths: mpsc::Sende
     }
 }
 
-pub fn watchable(targets: &[crate::live::Target]) -> Vec<ProcessKey> {
+pub fn watchable(targets: &[crate::model::live::Target]) -> Vec<ProcessKey> {
     targets.iter().filter_map(|t| t.key.process()).collect()
 }
 
@@ -276,7 +276,7 @@ pub fn suspensions(
 pub async fn poll_processes(
     tx: mpsc::Sender<Event>,
     restored: Vec<(ProcessKey, bool)>,
-    views: tokio::sync::watch::Receiver<std::sync::Arc<crate::live::LiveView>>,
+    views: tokio::sync::watch::Receiver<std::sync::Arc<crate::model::live::LiveView>>,
     customs: &'static [Custom],
 ) {
     let (deaths_tx, mut deaths_rx) = mpsc::channel::<ProcessKey>(64);

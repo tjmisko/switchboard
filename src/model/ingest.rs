@@ -1,10 +1,10 @@
 use crate::{
-    agents::AgentKey,
-    events::{Event, EventKind},
+    model::agents::AgentKey,
+    model::events::{Event, EventKind},
     history::{Edge, History},
-    live::LiveView,
+    model::live::LiveView,
     process, provider,
-    switchboard::Switchboard,
+    model::switchboard::Switchboard,
 };
 use std::{io, sync::Arc};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -211,8 +211,8 @@ fn apply(
         };
         let tick = matches!(event.kind, EventKind::Tick);
         let tick_at = event.at;
-        if matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::Rescan)
-            || matches!(&event.kind, EventKind::Hook(h) if h.action == crate::events::Action::RunEnd
+        if matches!(&event.kind, EventKind::Hook(h) if h.action == crate::model::events::Action::Rescan)
+            || matches!(&event.kind, EventKind::Hook(h) if h.action == crate::model::events::Action::RunEnd
             && h.writer.is_empty()
             && h.key.is_some_and(|key| board.agents().any(|a| {
                 a.key() == key && a.harness.rules().rescans_on_run_end

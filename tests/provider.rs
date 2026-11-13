@@ -1,10 +1,10 @@
 #![cfg(feature = "history")]
 // Helpers for the Linux-only renamed-process tests are unused elsewhere.
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
     Event,
-    events::{Action, EventKind, Provided},
+    model::events::{Action, EventKind, Provided},
     provider, wire,
 };
 use serde_json::{Value, json};
@@ -246,8 +246,8 @@ fn should_reject_a_wire_record_when_it_arrives_as_a_provider_datagram() {
 use switchboard::{
     Harness, Process, Switchboard,
     history::Message,
-    ingest,
-    live::{LiveView, Target},
+    model::ingest,
+    model::live::{LiveView, Target},
     view::Window,
 };
 use std::{sync::Arc, time::Duration};
@@ -712,7 +712,7 @@ fn should_bind_to_a_live_child_when_pid_and_starttime_match() {
     let pid = child.id() as i32;
     let p = process::bind(aider(), pid, starttime(pid), Some("/tmp".into()), &[]).unwrap();
     assert_eq!(p.process_key(), process::key_for_pid(pid).unwrap());
-    assert!(!switchboard::agents::AgentKey::from(p.process_key()).reported());
+    assert!(!switchboard::model::agents::AgentKey::from(p.process_key()).reported());
     assert_eq!((p.tty, p.harness.name()), (0, "aider"));
     assert_eq!(p.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
     let found = process::bind(aider(), pid, starttime(pid), None, &[]).unwrap();
@@ -858,7 +858,7 @@ async fn should_land_a_pidless_datagram_on_the_hook_bound_row_when_the_session_i
     rig.events.send(Event { at: rig.now, kind: EventKind::ProcessDetect(row) }).await.unwrap();
     let hook = |action| Event {
         at: rig.now - 100,
-        kind: EventKind::Hook(switchboard::events::Hook {
+        kind: EventKind::Hook(switchboard::model::events::Hook {
             key: Some(key.into()),
             session: "aider:abc".into(),
             writer: String::new(),

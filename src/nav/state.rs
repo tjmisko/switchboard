@@ -6,13 +6,13 @@ use super::{
     route_for_address, route_for_command, verify,
 };
 use crate::{
-    agents::AgentKey,
+    model::agents::AgentKey,
     federation::{self, RemoteKey, RowId},
-    live::LiveView,
-    location::Location,
+    model::live::LiveView,
+    model::location::Location,
     remote::{Link, Msg},
     route::Route,
-    status::Status,
+    model::status::Status,
     wm::Wm,
 };
 use std::{
@@ -103,13 +103,13 @@ impl Nav {
         self.in_flight
     }
 
-    pub fn focus_target(&self) -> crate::events::Focus {
+    pub fn focus_target(&self) -> crate::model::events::Focus {
         match *self.focused.borrow() {
-            Some(key) => crate::events::Focus::Local(key),
+            Some(key) => crate::model::events::Focus::Local(key),
             None => self
                 .observed_remote
                 .clone()
-                .map_or(crate::events::Focus::None, crate::events::Focus::Remote),
+                .map_or(crate::model::events::Focus::None, crate::model::events::Focus::Remote),
         }
     }
 

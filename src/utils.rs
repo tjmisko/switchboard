@@ -1,4 +1,4 @@
-use crate::live::LiveView;
+use crate::model::live::LiveView;
 use std::fmt::Write as _; // write!/writeln! into a String
 use std::io::{IsTerminal, Write}; // write_all/flush on stdout
 use std::{sync::Arc, time::Duration};

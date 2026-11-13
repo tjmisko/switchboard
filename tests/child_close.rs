@@ -1,6 +1,6 @@
 use switchboard::{
-    events::{Action, ChildObservation, Event, EventKind, Hook},
-    spans::Spans,
+    model::events::{Action, ChildObservation, Event, EventKind, Hook},
+    model::spans::Spans,
     Harness, Process, Switchboard,
 };
 
@@ -88,7 +88,7 @@ fn should_close_an_open_child_span_at_the_parent_close_when_that_comes_before_ex
 fn should_close_the_root_span_at_the_parent_close_when_children_are_present() {
     let mut spans = Spans::default();
     spans.observe(observation("a", 1_000, 5_000, None));
-    spans.activity.push(switchboard::spans::Span {
+    spans.activity.push(switchboard::model::spans::Span {
         start: 2_000,
         end: None,
         writer: "".into(),

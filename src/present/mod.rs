@@ -1,7 +1,7 @@
 use crate::{
     config,
     process::{self, ProcessKey},
-    status::Status,
+    model::status::Status,
 };
 use serde_json::Value;
 use std::{io, os::unix::fs::PermissionsExt, path::Path};

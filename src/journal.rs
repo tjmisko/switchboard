@@ -1,7 +1,7 @@
 use crate::{
-    events::{Event, EventKind},
-    agents::AgentKey,
-    switchboard::Switchboard,
+    model::events::{Event, EventKind},
+    model::agents::AgentKey,
+    model::switchboard::Switchboard,
 };
 #[cfg(feature = "history")]
 use crate::wire;

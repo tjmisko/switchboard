@@ -1,5 +1,5 @@
 use crate::{
-    events::ChildObservation,
+    model::events::ChildObservation,
     transcript::{epoch, safe_id},
 };
 use serde_json::{Value, json};

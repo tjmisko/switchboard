@@ -1,7 +1,7 @@
 use crate::{
     Harness, Switchboard,
-    agents::AgentKey,
-    events::{Action, Event, EventKind, Hook, Provided},
+    model::agents::AgentKey,
+    model::events::{Action, Event, EventKind, Hook, Provided},
     harness::{Custom, Source},
 };
 use serde_json::Value;

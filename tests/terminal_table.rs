@@ -1,8 +1,8 @@
 #[cfg(target_os = "linux")]
 use switchboard::{
-    location::Location,
+    model::location::Location,
     route::{WindowHint, join},
-    status::Status,
+    model::status::Status,
     terminal::{LastGood, PaneHandle},
 };
 use switchboard::{

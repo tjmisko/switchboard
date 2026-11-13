@@ -1,6 +1,6 @@
 #![cfg(feature = "history")]
 use switchboard::{
-    events::{Event, EventKind},
+    model::events::{Event, EventKind},
     history::EdgeLog,
     view::{Window, activity_spans},
     wire,

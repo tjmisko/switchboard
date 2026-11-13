@@ -1,11 +1,11 @@
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
     Harness,
-    events::{Action, Hook},
-    live::Target,
+    model::events::{Action, Hook},
+    model::live::Target,
     nav::attention_target,
     process::ProcessKey,
-    spans::Spans,
+    model::spans::Spans,
 };
 
 fn key(pid: i32) -> ProcessKey {
@@ -18,12 +18,12 @@ fn rows(statuses: &[u8]) -> Vec<Target> {
         .enumerate()
         .map(|(i, status)| Target {
             key: key(i as i32 + 1).into(),
-            location: Some(switchboard::location::Location::Tty(i as i32 + 1)),
+            location: Some(switchboard::model::location::Location::Tty(i as i32 + 1)),
             title: String::new(),
             project: String::new(),
             session: None,
             observed_at: 0,
-            status: switchboard::status::Status::from_u8(*status),
+            status: switchboard::model::status::Status::from_u8(*status),
             suspended: false,
             status_since: 0,
             harness: Harness::Claude,

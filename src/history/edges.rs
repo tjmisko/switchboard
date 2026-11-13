@@ -1,4 +1,4 @@
-use crate::events::Focus;
+use crate::model::events::Focus;
 use std::collections::VecDeque;
 
 const ACTIVITY_EDGES: usize = 100_000;

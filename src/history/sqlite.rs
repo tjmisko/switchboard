@@ -1,8 +1,8 @@
 use crate::{
     children::Closed,
-    events::{Event, Focus, Usage},
+    model::events::{Event, Focus, Usage},
     journal,
-    agents::AgentKey,
+    model::agents::AgentKey,
     settled::{AgentRow, ClosedAttention, RunRow, Settled},
     stored::Stored,
 };

@@ -1,5 +1,5 @@
 use super::Map;
-use crate::location::Location;
+use crate::model::location::Location;
 use std::{collections::HashMap, io};
 
 pub struct PaneTitle {

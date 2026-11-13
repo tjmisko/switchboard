@@ -438,7 +438,7 @@ mod tests {
                     selector: "s".into(),
                     label: "mm".into(),
                     short: "mm".into(),
-                    status: crate::status::Status::Idle,
+                    status: crate::model::status::Status::Idle,
                     focused: false,
                     dim: false,
                     tooltip: String::new(),

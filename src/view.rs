@@ -1,10 +1,10 @@
 use crate::{
-    status::Status,
-    agents::Agent,
+    model::status::Status,
+    model::agents::Agent,
     children::Closed,
-    events::Focus,
-    agents::AgentKey,
-    spans::{Spans, StatusSpan},
+    model::events::Focus,
+    model::agents::AgentKey,
+    model::spans::{Spans, StatusSpan},
     settled::{ClosedAttention, RunRow},
     stored::Stored,
 };
@@ -80,7 +80,7 @@ pub struct History {
     pub version: u64,
     pub generated_at: i64,
     pub agents: Vec<Agent>,
-    pub usage: Vec<crate::events::Usage>,
+    pub usage: Vec<crate::model::events::Usage>,
     pub activity: Vec<(i64, bool)>,
     pub focus: Vec<(i64, Focus)>,
 }
@@ -233,7 +233,7 @@ type Episodes<'a> = Vec<(String, Vec<&'a RunRow>)>;
 fn ghost(row: &crate::settled::AgentRow, episodes: &Episodes) -> Option<Agent> {
     let harness = crate::Harness::from_name(&row.harness).unwrap_or(crate::Harness::Claude);
     let mut agent = match (row.key, harness) {
-        (crate::agents::AgentKey::Process(key), harness) => {
+        (crate::model::agents::AgentKey::Process(key), harness) => {
             let process = crate::Process {
                 pid: key.pid,
                 ppid: 0,
@@ -246,10 +246,10 @@ fn ghost(row: &crate::settled::AgentRow, episodes: &Episodes) -> Option<Agent> {
             };
             Agent::new(process, row.observed_at)
         }
-        (crate::agents::AgentKey::Reported { serial }, crate::Harness::External(source)) => {
+        (crate::model::agents::AgentKey::Reported { serial }, crate::Harness::External(source)) => {
             Agent::reported(source, serial, None, row.observed_at)
         }
-        (crate::agents::AgentKey::Reported { .. }, _) => return None,
+        (crate::model::agents::AgentKey::Reported { .. }, _) => return None,
     };
     agent.title = row.title.clone();
     agent.project = row.project.clone();

@@ -1,11 +1,11 @@
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process,
-    agents::Agent,
-    events::{Action, Hook},
+    model::agents::Agent,
+    model::events::{Action, Hook},
     explain,
-    ingest::Query,
-    spans::Spans,
+    model::ingest::Query,
+    model::spans::Spans,
     view::History,
 };
 

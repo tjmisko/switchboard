@@ -1,10 +1,10 @@
-use switchboard::location::Location;
-use switchboard::status::Status;
+use switchboard::model::location::Location;
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, Switchboard,
-    events::{Action, Event, EventKind, Hook},
+    model::events::{Action, Event, EventKind, Hook},
     process::{Process, ProcessKey},
-    spans::Spans,
+    model::spans::Spans,
 };
 
 fn process(pid: i32, starttime: u64) -> Process {
@@ -122,7 +122,7 @@ fn parallel_calls_and_same_millisecond_close() {
 
 #[test]
 fn inferred_child_expiry_keeps_observed_attention() {
-    use switchboard::events::ChildObservation;
+    use switchboard::model::events::ChildObservation;
     let mut spans = Spans::default();
     spans.observe(ChildObservation {
         key: ProcessKey {
@@ -275,10 +275,10 @@ fn should_idle_after_interrupt_when_codex_turn_is_cancelled() {
     assert_eq!(spans.status(), Status::Idle);
 }
 
-fn on(tty: i32, workspace: i64, x: i64, col: u64) -> (Location, switchboard::events::Place) {
+fn on(tty: i32, workspace: i64, x: i64, col: u64) -> (Location, switchboard::model::events::Place) {
     (
         Location::Tty(tty),
-        switchboard::events::Place {
+        switchboard::model::events::Place {
             workspace,
             x,
             y: 0,
@@ -289,7 +289,7 @@ fn on(tty: i32, workspace: i64, x: i64, col: u64) -> (Location, switchboard::eve
     )
 }
 
-fn order_of(places: Vec<(Location, switchboard::events::Place)>, agents: &[(i32, i32)]) -> Vec<i32> {
+fn order_of(places: Vec<(Location, switchboard::model::events::Place)>, agents: &[(i32, i32)]) -> Vec<i32> {
     let mut board = Switchboard::new();
     for (n, (pid, tty)) in agents.iter().enumerate() {
         let p = Process {
@@ -305,7 +305,7 @@ fn order_of(places: Vec<(Location, switchboard::events::Place)>, agents: &[(i32,
         at: 100,
         kind: EventKind::Placement(places.into_iter().collect()),
     });
-    switchboard::live::LiveView::new(&board, 1, 100)
+    switchboard::model::live::LiveView::new(&board, 1, 100)
         .targets
         .iter()
         .map(|t| t.key.process().unwrap().pid)
@@ -380,7 +380,7 @@ fn should_reorder_when_a_window_moves_workspace() {
         at: 60,
         kind: EventKind::Placement(moved)
     }));
-    let pids: Vec<_> = switchboard::live::LiveView::new(&board, 1, 60)
+    let pids: Vec<_> = switchboard::model::live::LiveView::new(&board, 1, 60)
         .targets
         .iter()
         .map(|t| t.key.process().unwrap().pid)

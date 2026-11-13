@@ -1,13 +1,13 @@
 // Helpers for the Linux-only socket-owner test are unused elsewhere.
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 #[cfg(feature = "history")]
 use switchboard::journal;
 use switchboard::{
     Harness, Process, Switchboard,
     codex::recovery,
-    events::{Action, Event, EventKind, Hook, Snapshot},
-    live::{LiveView, Target},
+    model::events::{Action, Event, EventKind, Hook, Snapshot},
+    model::live::{LiveView, Target},
     process::ProcessKey,
     wire,
 };
@@ -427,7 +427,7 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
         });
         let target = Target {
             key: key.into(),
-            location: Some(switchboard::location::Location::Tty(process.tty)),
+            location: Some(switchboard::model::location::Location::Tty(process.tty)),
             title: String::new(),
             project: String::new(),
             session: (mode == Mode::Observer).then(|| "root".into()),
@@ -451,7 +451,7 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
         );
         let mut reused = target.clone();
         let held = reused.key.process().unwrap();
-        reused.key = switchboard::agents::AgentKey::Process(switchboard::process::ProcessKey { starttime: held.starttime + 1, ..held });
+        reused.key = switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey { starttime: held.starttime + 1, ..held });
         assert!(
             recovery::owner(format!("127.0.0.1:{port}").parse().unwrap(), &[reused])
                 .unwrap()

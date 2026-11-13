@@ -1,10 +1,10 @@
-use crate::status::Status;
+use crate::model::status::Status;
 use super::{JsonRpcTransport, WebSocketTransport, initialize, initialized, request};
 use crate::{
-    events::{Event, EventKind, Snapshot},
+    model::events::{Event, EventKind, Snapshot},
     harness::Harness,
-    live::{LiveView, Target},
-    agents::AgentKey,
+    model::live::{LiveView, Target},
+    model::agents::AgentKey,
     process::{self, ProcessKey},
 };
 use serde_json::{Value, json};

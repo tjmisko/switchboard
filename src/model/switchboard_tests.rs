@@ -1,5 +1,5 @@
 use super::*;
-use crate::events::{BlockSighting, Hook};
+use crate::model::events::{BlockSighting, Hook};
 use crate::process::ProcessKey;
 use crate::{Harness, Process};
 

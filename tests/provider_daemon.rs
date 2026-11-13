@@ -2,7 +2,7 @@
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
 use switchboard::{
     Event,
-    events::EventKind,
+    model::events::EventKind,
     wire,
 };
 mod common;

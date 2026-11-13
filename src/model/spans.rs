@@ -1,5 +1,5 @@
-use crate::events::{Action, ChildObservation, Hook};
-use crate::status::Status;
+use crate::model::events::{Action, ChildObservation, Hook};
+use crate::model::status::Status;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -265,7 +265,7 @@ impl Spans {
         changed
     }
 
-    pub(crate) fn answer(&mut self, answer: &crate::events::AttentionAnswered, at: i64) -> bool {
+    pub(crate) fn answer(&mut self, answer: &crate::model::events::AttentionAnswered, at: i64) -> bool {
         if at < answer.start {
             return false;
         }

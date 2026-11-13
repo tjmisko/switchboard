@@ -1,5 +1,5 @@
 use super::Cell;
-use crate::status::Status;
+use crate::model::status::Status;
 
 pub fn line(cells: &[Cell]) -> String {
     cells

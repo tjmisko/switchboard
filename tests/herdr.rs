@@ -1,10 +1,10 @@
 #![cfg(target_os = "linux")]
-use switchboard::location::Location;
-use switchboard::status::Status;
+use switchboard::model::location::Location;
+use switchboard::model::status::Status;
 use switchboard::{
     route::WindowHint,
     Harness, Switchboard,
-    events::{Action, Event, EventKind, Hook},
+    model::events::{Action, Event, EventKind, Hook},
     herdr::{
         self, HerdrPane, HerdrProc, Scan, Server, authority, build_scan, parse_panes, parse_ss,
         topology, tty_from_info,
@@ -537,7 +537,7 @@ fn detect(board: &mut Switchboard, pid: i32, tty: i32, at: i64) {
 fn herdr_event(at: i64, entries: &[(i32, u8)]) -> Event {
     Event {
         at,
-        kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: 
+        kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: 
             entries
                 .iter()
                 .map(|(tty, status)| (Location::Tty(*tty), Status::from_u8(*status)))

@@ -68,7 +68,7 @@ fn activity(state: &str) -> io::Result<()> {
         "idle" => false,
         _ => return Err(io::Error::other("activity idle|active")),
     };
-    let event = crate::events::Event::now(crate::events::EventKind::Activity { active });
+    let event = crate::model::events::Event::now(crate::model::events::EventKind::Activity { active });
     let bytes = crate::wire::encode(&event)?;
     let socket = std::os::unix::net::UnixDatagram::unbound()?;
     socket.set_nonblocking(true)?;

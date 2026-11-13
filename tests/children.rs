@@ -2,7 +2,7 @@
 use switchboard::{
     children::Closed,
     history, journal,
-    events::{Action, ChildObservation, Event, EventKind, Hook},
+    model::events::{Action, ChildObservation, Event, EventKind, Hook},
     Harness, Process, Switchboard,
 };
 
@@ -154,7 +154,7 @@ async fn should_write_no_children_again_when_the_journal_is_replayed_at_startup(
     let (history, written) = std::sync::mpsc::channel();
     events.send(Event::now(EventKind::Tick)).await.unwrap();
     drop(events);
-    switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), switchboard::history::History::detached(history), Default::default())
+    switchboard::model::ingest::run(board, inbox, views, query_inbox, Default::default(), switchboard::history::History::detached(history), Default::default())
         .await
         .unwrap();
     while let Ok(record) = written.try_recv() {

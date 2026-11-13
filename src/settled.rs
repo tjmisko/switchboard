@@ -1,4 +1,4 @@
-use crate::{agents::AgentKey, events::Focus};
+use crate::{model::agents::AgentKey, model::events::Focus};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentRow {

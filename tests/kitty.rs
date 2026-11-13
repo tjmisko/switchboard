@@ -95,9 +95,9 @@ fn should_route_by_pid_when_one_window_manager_window_belongs_to_the_kitty_proce
     let panes = parse_kitty_panes(&fixture(), 500, Path::new("/s"), &tty_of);
     let routes = join(&panes, &[window("0x1", 500), window("0x2", 600)]);
     assert_eq!(routes.len(), 3);
-    assert_eq!(routes[&switchboard::location::Location::Tty(103)].window.address, "0x1");
-    assert!(routes[&switchboard::location::Location::Tty(103)].focused());
-    assert!(!routes[&switchboard::location::Location::Tty(101)].focused());
+    assert_eq!(routes[&switchboard::model::location::Location::Tty(103)].window.address, "0x1");
+    assert!(routes[&switchboard::model::location::Location::Tty(103)].focused());
+    assert!(!routes[&switchboard::model::location::Location::Tty(101)].focused());
 }
 
 #[test]

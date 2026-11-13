@@ -1,10 +1,10 @@
 use crate::{
-    status::Status,
+    model::status::Status,
     federation::{self, RemoteKey, RemoteRow, RowId},
     remote::{Link, Msg},
-    live::{LiveView, Target},
-    location::Location,
-    agents::AgentKey,
+    model::live::{LiveView, Target},
+    model::location::Location,
+    model::agents::AgentKey,
     route::{Route, join},
     terminal::{PaneHandle, Terminal},
     wm::Wm,
@@ -512,14 +512,14 @@ struct Request {
 
 pub struct Publish {
     pub focused: watch::Sender<Option<AgentKey>>,
-    pub focus_edge: watch::Sender<crate::events::Focus>,
+    pub focus_edge: watch::Sender<crate::model::events::Focus>,
     pub samples: watch::Sender<Arc<PaneSample>>,
 }
 
 async fn accept(
     listener: UnixListener,
     tx: mpsc::Sender<Request>,
-    queries: mpsc::Sender<crate::ingest::Query>,
+    queries: mpsc::Sender<crate::model::ingest::Query>,
 ) {
     loop {
         let Ok((stream, _)) = listener.accept().await else {
@@ -584,8 +584,8 @@ pub async fn serve(
     listener: UnixListener,
     mut views: watch::Receiver<Arc<LiveView>>,
     publish: Publish,
-    events: mpsc::WeakSender<crate::events::Event>,
-    queries: mpsc::Sender<crate::ingest::Query>,
+    events: mpsc::WeakSender<crate::model::events::Event>,
+    queries: mpsc::Sender<crate::model::ingest::Query>,
     link: Link,
 ) {
     let Publish { focused, focus_edge, samples } = publish;
@@ -655,7 +655,7 @@ async fn watch_routes(
     desktop: watch::Receiver<Option<Wm>>,
     changed: Arc<tokio::sync::Notify>,
     samples: watch::Sender<Arc<PaneSample>>,
-    events: mpsc::WeakSender<crate::events::Event>,
+    events: mpsc::WeakSender<crate::model::events::Event>,
     hub: mpsc::Sender<Msg>,
 ) {
     let mut last = None;
@@ -672,7 +672,7 @@ async fn watch_routes(
             .map_or_else(|_| HashMap::new(), |m| m.herdr.clone());
         if last_herdr.as_ref() != Some(&herdr) {
             last_herdr = Some(herdr.clone());
-            let event = crate::events::Event::now(crate::events::EventKind::StatusClaims(crate::events::StatusClaims {
+            let event = crate::model::events::Event::now(crate::model::events::EventKind::StatusClaims(crate::model::events::StatusClaims {
                 source: "herdr",
                 claims: herdr,
             }));
@@ -684,12 +684,12 @@ async fn watch_routes(
             }
         }
         if let Some(map) = publish_refresh(&maps, refreshed, &mut failure) {
-            let places: HashMap<Location, crate::events::Place> = map
+            let places: HashMap<Location, crate::model::events::Place> = map
                 .routes
                 .iter()
                 .filter_map(|(tty, route)| Some((*tty, route.place()?)))
                 .collect();
-            let panes: HashMap<federation::PaneId, Option<crate::events::Place>> = map
+            let panes: HashMap<federation::PaneId, Option<crate::model::events::Place>> = map
                 .routes
                 .values()
                 .filter_map(|route| {
@@ -705,7 +705,7 @@ async fn watch_routes(
             }
             if last.as_ref() != Some(&places) {
                 last = Some(places.clone());
-                let event = crate::events::Event::now(crate::events::EventKind::Placement(places));
+                let event = crate::model::events::Event::now(crate::model::events::EventKind::Placement(places));
                 let Some(events) = events.upgrade() else {
                     return;
                 };

@@ -1,11 +1,11 @@
 #![cfg(feature = "history")]
-use switchboard::location::Location;
-use switchboard::status::Status;
+use switchboard::model::location::Location;
+use switchboard::model::status::Status;
 mod common;
 
 use switchboard::{
     Harness, Process, Switchboard,
-    events::{Action, ChildObservation, Event, EventKind, Hook},
+    model::events::{Action, ChildObservation, Event, EventKind, Hook},
     process::ProcessKey,
     view::{History, Window},
     workflows::{Run, Worker},
@@ -175,7 +175,7 @@ fn idle_pane_status_does_not_hide_a_running_workflow_or_parent_work() {
     let mut board = board();
     board.apply(Event {
         at: 5,
-        kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: [(Location::Tty(5), Status::Idle)].into() }),
+        kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: [(Location::Tty(5), Status::Idle)].into() }),
     });
     board.apply(workflow(10, None));
     assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
@@ -185,7 +185,7 @@ fn idle_pane_status_does_not_hide_a_running_workflow_or_parent_work() {
     assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
     board.apply(Event {
         at: 40,
-        kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: [(Location::Tty(5), Status::Permission)].into() }),
+        kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: [(Location::Tty(5), Status::Permission)].into() }),
     });
     assert_eq!(board.agents().next().unwrap().spans.status(), Status::Permission);
 }

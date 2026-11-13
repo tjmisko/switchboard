@@ -1,6 +1,6 @@
 use switchboard::{
     Harness, Process, Switchboard,
-    events::{Action, Event, EventKind, Hook},
+    model::events::{Action, Event, EventKind, Hook},
     view::{History, Window, envelope},
 };
 

@@ -1,8 +1,8 @@
 use switchboard::{
     backfill::{BackfillRequest, emit, full_needed, pause_after},
-    events::{ChildObservation, Event, EventKind, Usage},
+    model::events::{ChildObservation, Event, EventKind, Usage},
     process::ProcessKey,
-    spans::Spans,
+    model::spans::Spans,
 };
 use std::path::{Path, PathBuf};
 
@@ -301,12 +301,12 @@ fn should_prune_a_child_from_the_working_set_once_its_span_has_been_closed_past_
 fn should_keep_a_child_in_the_working_set_while_it_has_an_open_attention_span() {
     let mut spans = Spans::default();
     spans.observe(observed("asking", 10, 20, Some(20)));
-    let raise = switchboard::events::Hook {
+    let raise = switchboard::model::events::Hook {
         key: Some(KEY.into()),
         session: "session".into(),
         writer: "asking".into(),
         correlation: Some("call".into()),
-        action: switchboard::events::Action::AttentionRaise,
+        action: switchboard::model::events::Action::AttentionRaise,
         user_input: false,
         label: None,
         tool: None,

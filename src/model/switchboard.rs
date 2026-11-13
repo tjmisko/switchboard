@@ -1,8 +1,8 @@
-use crate::agents::Agent;
-use crate::events::{Action, Event, EventKind};
-use crate::location::Location;
-use crate::agents::AgentKey;
-use crate::status::Status;
+use crate::model::agents::Agent;
+use crate::model::events::{Action, Event, EventKind};
+use crate::model::location::Location;
+use crate::model::agents::AgentKey;
+use crate::model::status::Status;
 use crate::settled::{AgentRow, ClosedAttention, RunRow, Settled};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -11,8 +11,8 @@ const MAX_UNBOUND: usize = 4096;
 /// Evidence: where a session binding came from, with what that source must satisfy.
 pub(crate) enum Evidence<'a> {
     Link,
-    Hook(&'a crate::events::Hook),
-    Snapshot { state: &'a crate::events::Snapshot, now: i64 },
+    Hook(&'a crate::model::events::Hook),
+    Snapshot { state: &'a crate::model::events::Snapshot, now: i64 },
 }
 
 pub(crate) enum Bound {
@@ -64,7 +64,7 @@ pub struct Switchboard {
     index: HashMap<AgentKey, usize>,
     sessions: HashMap<String, AgentKey>,
     horizon: i64,
-    places: HashMap<Location, crate::events::Place>,
+    places: HashMap<Location, crate::model::events::Place>,
     claims: HashMap<Location, Status>,
     claim_source: &'static str,
     dirty: HashSet<AgentKey>,
@@ -361,7 +361,7 @@ impl Switchboard {
         self.agents.iter()
     }
 
-    pub fn place(&self, location: Location) -> Option<crate::events::Place> {
+    pub fn place(&self, location: Location) -> Option<crate::model::events::Place> {
         self.places.get(&location).copied()
     }
 
@@ -485,7 +485,7 @@ impl Switchboard {
         true
     }
 
-    fn hook_binds(&self, key: AgentKey, hook: &crate::events::Hook, at: i64) -> Option<bool> {
+    fn hook_binds(&self, key: AgentKey, hook: &crate::model::events::Hook, at: i64) -> Option<bool> {
         let agent = self
             .agents
             .iter()
@@ -518,7 +518,7 @@ impl Switchboard {
         Some(needs_binding)
     }
 
-    fn snapshot_binds(&self, state: &crate::events::Snapshot, at: i64) -> bool {
+    fn snapshot_binds(&self, state: &crate::model::events::Snapshot, at: i64) -> bool {
         let Some(agent) = self.agents.iter().find(|a| {
             a.key() == state.key
                 && a.harness.rules().takes_snapshots
@@ -615,7 +615,7 @@ impl Switchboard {
         true
     }
 
-    fn restore_snapshot(&mut self, state: crate::events::Snapshot, at: i64) -> bool {
+    fn restore_snapshot(&mut self, state: crate::model::events::Snapshot, at: i64) -> bool {
         let mut changed = match self.bind(
             state.key,
             &state.session,
@@ -653,7 +653,7 @@ impl Switchboard {
                 .attention
                 .iter()
                 .filter(|s| s.writer.is_empty() && s.end.is_none() && s.start <= at)
-                .map(|s| crate::events::AttentionAnswered {
+                .map(|s| crate::model::events::AttentionAnswered {
                     key: state.key,
                     session: state.session.clone(),
                     start: s.start,
@@ -684,7 +684,7 @@ impl Switchboard {
         changed
             | self.apply(Event {
                 at,
-                kind: EventKind::Hook(crate::events::Hook {
+                kind: EventKind::Hook(crate::model::events::Hook {
                     key: Some(state.key),
                     session: state.session,
                     writer: String::new(),
@@ -717,7 +717,7 @@ impl Switchboard {
 
     pub(crate) fn sighting_answers(
         &mut self,
-        sighting: &crate::events::BlockSighting,
+        sighting: &crate::model::events::BlockSighting,
         at: i64,
     ) -> Vec<Event> {
         let Some(agent) = self.agents.iter().find(|a| {
@@ -765,7 +765,7 @@ impl Switchboard {
                 .filter(|(start, correlation)| open(*start, correlation))
                 .map(|(start, correlation)| Event {
                     at,
-                    kind: EventKind::AttentionAnswered(crate::events::AttentionAnswered {
+                    kind: EventKind::AttentionAnswered(crate::model::events::AttentionAnswered {
                         key: sighting.key,
                         session: sighting.session.clone(),
                         start,
@@ -832,7 +832,7 @@ fn drain_runs(
     out: &mut Settled,
     key: AgentKey,
     session: &str,
-    spans: &mut crate::spans::Spans,
+    spans: &mut crate::model::spans::Spans,
     finished: bool,
 ) {
     let total = if finished {
@@ -871,7 +871,7 @@ fn drain_runs(
     }
 }
 
-fn drain_attention(out: &mut Vec<ClosedAttention>, session: &str, spans: &mut crate::spans::Spans) {
+fn drain_attention(out: &mut Vec<ClosedAttention>, session: &str, spans: &mut crate::model::spans::Spans) {
     for (id, start, end, user_input, placeholder) in std::mem::take(&mut spans.closed_attention) {
         out.push(ClosedAttention {
             session: session.into(),

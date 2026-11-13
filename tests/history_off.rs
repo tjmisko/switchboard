@@ -1,7 +1,7 @@
 use switchboard::{
     Harness, Process, Switchboard,
     config::Record,
-    events::{Event, EventKind, Focus},
+    model::events::{Event, EventKind, Focus},
     history::{Edge, History},
 };
 use std::{path::PathBuf, time::Duration};

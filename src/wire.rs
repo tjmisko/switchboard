@@ -1,7 +1,7 @@
-use crate::status::Status;
+use crate::model::status::Status;
 use crate::{
-    agents::AgentKey,
-    events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
+    model::agents::AgentKey,
+    model::events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
     harness::Harness,
     process::Process,
 };
@@ -413,7 +413,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
         12 => {
             let key = r.key()?;
             let since = i64::from_le_bytes(r.take()?);
-            let status = crate::status::Status::from_u8(r.byte()?);
+            let status = crate::model::status::Status::from_u8(r.byte()?);
             let user_input = match r.byte()? {
                 0 => false,
                 1 => true,
@@ -433,7 +433,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             {
                 return Err(invalid());
             }
-            EventKind::SessionSnapshot(crate::events::Snapshot {
+            EventKind::SessionSnapshot(crate::model::events::Snapshot {
                 key,
                 session,
                 previous,
@@ -567,7 +567,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             if start < 0 || start > at || correlation.as_ref().is_some_and(|s| s.len() > 256) {
                 return Err(invalid());
             }
-            EventKind::AttentionAnswered(crate::events::AttentionAnswered {
+            EventKind::AttentionAnswered(crate::model::events::AttentionAnswered {
                 key,
                 session,
                 start,

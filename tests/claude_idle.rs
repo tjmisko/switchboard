@@ -1,7 +1,7 @@
-use switchboard::{location::Location, claude::idle::{IdleHints, idle_hint}};
+use switchboard::{model::location::Location, claude::idle::{IdleHints, idle_hint}};
 use std::time::{Duration, Instant};
 
-const WORKING: switchboard::status::Status = switchboard::status::Status::Working;
+const WORKING: switchboard::model::status::Status = switchboard::model::status::Status::Working;
 const SECS: Duration = Duration::from_secs(1);
 
 #[test]
@@ -42,9 +42,9 @@ fn should_not_act_when_the_run_is_younger_than_15_s() {
 fn should_not_act_while_a_permission_is_open() {
     let mut hints = IdleHints::default();
     let t0 = Instant::now();
-    hints.observe(Location::Tty(7), true, switchboard::status::Status::Permission, 0, t0, 100_000);
-    assert!(!hints.observe(Location::Tty(7), true, switchboard::status::Status::Permission, 0, t0 + 30 * SECS, 130_000));
-    assert!(!hints.observe(Location::Tty(7), true, switchboard::status::Status::Delegating, 0, t0 + 31 * SECS, 131_000));
+    hints.observe(Location::Tty(7), true, switchboard::model::status::Status::Permission, 0, t0, 100_000);
+    assert!(!hints.observe(Location::Tty(7), true, switchboard::model::status::Status::Permission, 0, t0 + 30 * SECS, 130_000));
+    assert!(!hints.observe(Location::Tty(7), true, switchboard::model::status::Status::Delegating, 0, t0 + 31 * SECS, 131_000));
 }
 
 #[test]
@@ -80,11 +80,11 @@ mod sample {
     use super::*;
     use switchboard::{
         claude::idle::hint_events,
-        events::{Action, EventKind},
-        live::{LiveView, Target},
+        model::events::{Action, EventKind},
+        model::live::{LiveView, Target},
         nav::{PaneSample, PaneTitle},
         process::ProcessKey,
-        status::Status,
+        model::status::Status,
     };
 
     fn claude(pid: i32) -> Target {

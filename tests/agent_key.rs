@@ -1,9 +1,9 @@
 use switchboard::{
     Harness, Process, Switchboard,
-    agents::AgentKey,
-    events::{Event, EventKind},
+    model::agents::AgentKey,
+    model::events::{Event, EventKind},
     harness::Source,
-    live::LiveView,
+    model::live::LiveView,
     process::{ProcessKey, watchable},
     provider, wire,
 };

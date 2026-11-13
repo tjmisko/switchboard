@@ -1,8 +1,8 @@
 #![cfg(feature = "history")]
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
-    events::{Action, BlockSighting, Event, EventKind, Hook, Snapshot},
+    model::events::{Action, BlockSighting, Event, EventKind, Hook, Snapshot},
     history::Message,
     process::ProcessKey,
 };
@@ -183,7 +183,7 @@ async fn should_drop_a_snapshot_before_journaling_when_its_process_is_no_longer_
     let (views, _live) = tokio::sync::watch::channel(Default::default());
     let (_queries, query_inbox) = tokio::sync::mpsc::channel(1);
     let (history, written) = std::sync::mpsc::channel();
-    let task = tokio::spawn(switchboard::ingest::run(
+    let task = tokio::spawn(switchboard::model::ingest::run(
         board,
         inbox,
         views,

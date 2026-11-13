@@ -1,5 +1,5 @@
 use super::{Cell, fit};
-use crate::{process::ProcessKey, status::Status};
+use crate::{process::ProcessKey, model::status::Status};
 use serde_json::json;
 
 pub fn escape(text: &str) -> String {

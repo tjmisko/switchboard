@@ -12,7 +12,7 @@ fn joined(
     gui: Option<i64>,
     socket: Option<&str>,
     focused_pane: Option<u64>,
-) -> std::collections::HashMap<switchboard::location::Location, Route> {
+) -> std::collections::HashMap<switchboard::model::location::Location, Route> {
     join(
         &parse_wezterm_panes(&panes, gui, socket.map(std::path::Path::new), focused_pane),
         &parse_hyprland_windows(&clients),
@@ -42,8 +42,8 @@ fn duplicate_window_numbers_require_the_gui_identity() {
 fn waybar_selectors_reject_a_different_boot() {
     use switchboard::{
         Harness, Process, Switchboard,
-        events::{Event, EventKind},
-        live::LiveView,
+        model::events::{Event, EventKind},
+        model::live::LiveView,
         nav::choose,
     };
     let mut board = Switchboard::new();
@@ -114,7 +114,7 @@ fn should_leave_place_unknown_when_hyprland_omits_the_workspace() {
 fn two_tabs_in_one_window(
     focused_pane: Option<u64>,
     active_window: bool,
-) -> std::collections::HashMap<switchboard::location::Location, Route> {
+) -> std::collections::HashMap<switchboard::model::location::Location, Route> {
     let panes = json!([
         {"tty_name":"/dev/null", "pane_id":3, "window_id":1, "tab_id":3, "is_active":true},
         {"tty_name":"/dev/zero", "pane_id":4, "window_id":1, "tab_id":4, "is_active":true}
@@ -124,7 +124,7 @@ fn two_tabs_in_one_window(
     joined(panes, clients, Some(100), None, focused_pane)
 }
 
-fn focused_ttys(routes: &std::collections::HashMap<switchboard::location::Location, Route>) -> Vec<switchboard::location::Location> {
+fn focused_ttys(routes: &std::collections::HashMap<switchboard::model::location::Location, Route>) -> Vec<switchboard::model::location::Location> {
     routes
         .iter()
         .filter(|(_, r)| r.focused())
@@ -218,7 +218,7 @@ fn should_find_the_tty_when_pane_state_names_a_routed_pane() {
 fn two_window_routes(
     second_window_address: &str,
     focused_pane: Option<u64>,
-) -> std::collections::HashMap<switchboard::location::Location, Route> {
+) -> std::collections::HashMap<switchboard::model::location::Location, Route> {
     let panes = json!([
         {"tty_name":"/dev/null", "pane_id":3, "window_id":1},
         {"tty_name":"/dev/zero", "pane_id":4, "window_id":2}
@@ -230,7 +230,7 @@ fn two_window_routes(
     joined(panes, clients, Some(100), None, focused_pane)
 }
 
-fn tty_of(routes: &std::collections::HashMap<switchboard::location::Location, Route>, address: &str) -> switchboard::location::Location {
+fn tty_of(routes: &std::collections::HashMap<switchboard::model::location::Location, Route>, address: &str) -> switchboard::model::location::Location {
     *routes
         .iter()
         .find(|(_, r)| r.window.address == address)
@@ -331,7 +331,7 @@ fn should_record_a_verified_sample_immediately_when_the_target_window_is_already
     assert_eq!(c.failures, 0);
 }
 
-fn one_route() -> std::collections::HashMap<switchboard::location::Location, Route> {
+fn one_route() -> std::collections::HashMap<switchboard::model::location::Location, Route> {
     let panes = json!([{"tty_name":"/dev/null", "pane_id":0, "window_id":0}]);
     let clients = json!([{"pid":100, "mapped":true, "title":"terminal [sbw:100:0]", "address":"0x100"}]);
     joined(panes, clients, Some(100), Some("/tmp/gui-sock-100"), None)
@@ -349,7 +349,7 @@ fn should_focus_with_the_last_good_route_when_the_refresh_is_stale() {
     assert!(stale);
     let (_, stale) = route_for_command(&routes, tty, sampled, now).unwrap();
     assert!(!stale);
-    assert!(route_for_command(&routes, switchboard::location::Location::Tty(tty.tty().unwrap() + 1), sampled, later).is_none());
+    assert!(route_for_command(&routes, switchboard::model::location::Location::Tty(tty.tty().unwrap() + 1), sampled, later).is_none());
 }
 
 #[test]
@@ -400,15 +400,15 @@ fn should_remember_an_empty_error_text_when_the_error_has_no_message() {
     assert_eq!(failure.as_deref(), Some(""));
 }
 
-fn target(pid: i32, status: u8) -> switchboard::live::Target {
-    switchboard::live::Target {
+fn target(pid: i32, status: u8) -> switchboard::model::live::Target {
+    switchboard::model::live::Target {
         key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 }.into(),
-        location: Some(switchboard::location::Location::Tty(pid)),
+        location: Some(switchboard::model::location::Location::Tty(pid)),
         title: String::new(),
         project: String::new(),
         session: None,
         observed_at: 0,
-        status: switchboard::status::Status::from_u8(status),
+        status: switchboard::model::status::Status::from_u8(status),
         suspended: false,
         status_since: 0,
         harness: switchboard::Harness::Claude,
@@ -419,17 +419,17 @@ fn target(pid: i32, status: u8) -> switchboard::live::Target {
     }
 }
 
-fn suspended_target(pid: i32, status: u8) -> switchboard::live::Target {
-    switchboard::live::Target { suspended: true, ..target(pid, status) }
+fn suspended_target(pid: i32, status: u8) -> switchboard::model::live::Target {
+    switchboard::model::live::Target { suspended: true, ..target(pid, status) }
 }
 
 #[test]
 fn should_leave_a_suspended_session_out_of_the_attention_ring_when_other_sessions_need_attention() {
-    let view = switchboard::live::LiveView {
+    let view = switchboard::model::live::LiveView {
         targets: vec![suspended_target(1, 3), target(2, 3), target(3, 2)],
         ..Default::default()
     };
-    let key = |pid| switchboard::agents::AgentKey::Process(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
+    let key = |pid| switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
     let mut seen = Vec::new();
     let mut at = Some(key(2));
     for _ in 0..4 {
@@ -443,7 +443,7 @@ fn should_leave_a_suspended_session_out_of_the_attention_ring_when_other_session
 
 #[test]
 fn should_never_pick_a_suspended_permission_row_when_cycling_in_attention_mode() {
-    let view = switchboard::live::LiveView {
+    let view = switchboard::model::live::LiveView {
         targets: vec![suspended_target(1, 3), target(2, 3), target(3, 2)],
         ..Default::default()
     };
@@ -458,8 +458,8 @@ fn should_never_pick_a_suspended_permission_row_when_cycling_in_attention_mode()
     assert_eq!(switchboard::nav::choose_any(&view, &[], Some(&id(3)), "next", false), Some(id(1)));
 }
 
-fn provider_target(pid: i32, status: u8) -> switchboard::live::Target {
-    switchboard::live::Target {
+fn provider_target(pid: i32, status: u8) -> switchboard::model::live::Target {
+    switchboard::model::live::Target {
         harness: switchboard::Harness::from_name("aider").unwrap(),
         session: Some(format!("aider:{pid}")),
         title: "aider".into(),
@@ -470,11 +470,11 @@ fn provider_target(pid: i32, status: u8) -> switchboard::live::Target {
 
 #[test]
 fn should_skip_provider_rows_when_cycling_next_prev_cycle_and_attention() {
-    let view = switchboard::live::LiveView {
+    let view = switchboard::model::live::LiveView {
         targets: vec![target(1, 2), provider_target(2, 3), target(3, 2), provider_target(4, 3)],
         ..Default::default()
     };
-    let key = |pid| switchboard::agents::AgentKey::Process(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
+    let key = |pid| switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
     let id = |pid| switchboard::federation::RowId::Local(key(pid));
     for command in ["next", "prev", "cycle", "attention"] {
         for from in [None, Some(1), Some(2), Some(3), Some(4)] {
@@ -491,7 +491,7 @@ fn should_skip_provider_rows_when_cycling_next_prev_cycle_and_attention() {
 
 #[test]
 fn should_return_none_when_focusing_a_provider_row_by_selector_or_session() {
-    let view = switchboard::live::LiveView {
+    let view = switchboard::model::live::LiveView {
         targets: vec![target(1, 2), provider_target(2, 3)],
         ..Default::default()
     };
@@ -508,7 +508,7 @@ fn should_return_none_when_focusing_a_provider_row_by_selector_or_session() {
 
 #[test]
 fn should_return_none_when_only_provider_rows_are_live() {
-    let view = switchboard::live::LiveView {
+    let view = switchboard::model::live::LiveView {
         targets: vec![provider_target(2, 3)],
         ..Default::default()
     };
@@ -519,7 +519,7 @@ fn should_return_none_when_only_provider_rows_are_live() {
 
 #[test]
 fn should_mark_provider_rows_not_navigable_when_listing_live_json() {
-    let view = switchboard::live::LiveView {
+    let view = switchboard::model::live::LiveView {
         targets: vec![target(1, 2), provider_target(2, 3)],
         ..Default::default()
     };
@@ -529,8 +529,8 @@ fn should_mark_provider_rows_not_navigable_when_listing_live_json() {
     assert_eq!((rows[1]["agent"].as_str(), rows[1]["navigable"].as_bool()), (Some("aider"), Some(false)));
 }
 
-fn custom_target(pid: i32, status: u8) -> switchboard::live::Target {
-    switchboard::live::Target {
+fn custom_target(pid: i32, status: u8) -> switchboard::model::live::Target {
+    switchboard::model::live::Target {
         harness: switchboard::Harness::from_name("aider").unwrap(),
         title: "aider".into(),
         ..target(pid, status)
@@ -539,11 +539,11 @@ fn custom_target(pid: i32, status: u8) -> switchboard::live::Target {
 
 #[test]
 fn should_visit_custom_rows_with_a_tty_and_skip_those_without_when_cycling() {
-    let view = switchboard::live::LiveView {
+    let view = switchboard::model::live::LiveView {
         targets: vec![target(1, 2), custom_target(2, 3), target(3, 2), provider_target(4, 3)],
         ..Default::default()
     };
-    let key = |pid| switchboard::agents::AgentKey::Process(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
+    let key = |pid| switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
     assert_eq!(switchboard::nav::choose(&view, Some(key(1)), "next"), Some(key(2)));
     assert_eq!(switchboard::nav::choose(&view, Some(key(2)), "next"), Some(key(3)));
     assert_eq!(switchboard::nav::choose(&view, Some(key(3)), "next"), Some(key(1)));
@@ -559,7 +559,7 @@ fn should_visit_custom_rows_with_a_tty_and_skip_those_without_when_cycling() {
 
 #[test]
 fn should_list_a_custom_row_with_a_tty_as_navigable_when_listing_live_json() {
-    let view = switchboard::live::LiveView {
+    let view = switchboard::model::live::LiveView {
         targets: vec![custom_target(2, 3)],
         ..Default::default()
     };

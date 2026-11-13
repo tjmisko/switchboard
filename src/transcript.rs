@@ -1,5 +1,5 @@
 use crate::{
-    events::{Event, EventKind, Usage},
+    model::events::{Event, EventKind, Usage},
 };
 use serde_json::Value;
 use std::{
@@ -77,7 +77,7 @@ pub fn lines(path: &Path, from: u64, mut each: impl FnMut(Value)) -> u64 {
     from + consumed
 }
 
-pub fn usage(value: &Value, key: impl Into<crate::agents::AgentKey>, session: &str, prefix: &str, at: i64) -> Option<Event> {
+pub fn usage(value: &Value, key: impl Into<crate::model::agents::AgentKey>, session: &str, prefix: &str, at: i64) -> Option<Event> {
     let message = value.get("message")?;
     let id = message.get("id")?.as_str()?;
     let model = message

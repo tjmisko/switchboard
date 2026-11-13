@@ -1,9 +1,9 @@
 use crate::{
     backfill::{self, BackfillRequest},
-    events::{ChildObservation, Event, EventKind},
+    model::events::{ChildObservation, Event, EventKind},
     harness::Harness,
-    live::{LiveView, Target},
-    agents::AgentKey,
+    model::live::{LiveView, Target},
+    model::agents::AgentKey,
     transcript::{agent_label, agent_transcripts, epoch, lines, safe_id, usage},
 };
 use serde_json::Value;

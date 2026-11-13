@@ -1,7 +1,7 @@
-use crate::location::Location;
-use crate::agents::AgentKey;
-use crate::status::Status;
-use crate::switchboard::Switchboard;
+use crate::model::location::Location;
+use crate::model::agents::AgentKey;
+use crate::model::status::Status;
+use crate::model::switchboard::Switchboard;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -18,7 +18,7 @@ pub struct Target {
     pub cwd: Option<std::path::PathBuf>,
     pub children: usize,
     pub children_seen: u64,
-    pub place: Option<crate::events::Place>,
+    pub place: Option<crate::model::events::Place>,
 }
 
 impl Target {
@@ -107,7 +107,7 @@ impl Target {
     }
 }
 
-type Order = (bool, Option<(bool, crate::events::Place)>, i64, i32);
+type Order = (bool, Option<(bool, crate::model::events::Place)>, i64, i32);
 
 fn order(t: &Target) -> Order {
     let place = t.place.map(|p| (p.workspace < 0, p));

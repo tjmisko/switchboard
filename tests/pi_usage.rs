@@ -1,8 +1,8 @@
 #![cfg(feature = "history")]
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, Switchboard,
-    events::{Event, EventKind},
+    model::events::{Event, EventKind},
     hook,
     process::{Process, ProcessKey},
     wire,
@@ -21,7 +21,7 @@ fn key() -> ProcessKey {
     }
 }
 
-fn usage_of(payload: &Value, key: Option<ProcessKey>, at: i64) -> Option<switchboard::events::Usage> {
+fn usage_of(payload: &Value, key: Option<ProcessKey>, at: i64) -> Option<switchboard::model::events::Usage> {
     match hook::parse(payload, "Usage", key, at)?.kind {
         EventKind::Usage(u) => Some(u),
         _ => None,
@@ -124,7 +124,7 @@ async fn should_forward_usage_when_the_collector_receives_it() {
     assert!(matches!(event.kind, EventKind::Usage(_)));
 }
 
-fn stored_usage(reports: Vec<(i64, switchboard::events::Usage)>) -> Vec<switchboard::events::Usage> {
+fn stored_usage(reports: Vec<(i64, switchboard::model::events::Usage)>) -> Vec<switchboard::model::events::Usage> {
     let path = std::env::temp_dir()
         .join(format!("switchboard-usage-{}-{}", std::process::id(), reports.len()))
         .join(format!("{:?}.sqlite", std::thread::current().id()));

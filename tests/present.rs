@@ -1,13 +1,13 @@
 use switchboard::{
     Harness,
     board,
-    events::Place,
+    model::events::Place,
     feed,
-    live::{LiveView, Target},
-    location::Location,
+    model::live::{LiveView, Target},
+    model::location::Location,
     present::{self, Feed, Projects},
     process::{ProcessKey, key_for_pid},
-    status::Status,
+    model::status::Status,
     waybar,
 };
 use serde_json::{Value, json};

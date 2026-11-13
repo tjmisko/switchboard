@@ -1,6 +1,6 @@
 use switchboard::{
     present::{self, Feed},
-    status::Status,
+    model::status::Status,
 };
 use serde_json::{Value, json};
 

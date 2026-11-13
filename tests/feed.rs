@@ -1,4 +1,4 @@
-use switchboard::{feed, live::LiveView, present};
+use switchboard::{feed, model::live::LiveView, present};
 use std::{sync::Arc, time::Duration};
 
 #[tokio::test]

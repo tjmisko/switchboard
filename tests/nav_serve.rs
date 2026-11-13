@@ -3,7 +3,7 @@
 
 use switchboard::{
     harness::Harness,
-    live::{LiveView, Target},
+    model::live::{LiveView, Target},
     nav,
     process::{ProcessKey, boot_id},
     remote::{self, Link, Msg},
@@ -158,12 +158,12 @@ impl Drop for Session {
 fn target(agent: &Agent) -> Target {
     Target {
         key: agent.key.into(),
-        location: Some(switchboard::location::Location::Tty(agent.tty)),
+        location: Some(switchboard::model::location::Location::Tty(agent.tty)),
         title: String::new(),
         project: String::new(),
         session: None,
         observed_at: 0,
-        status: switchboard::status::Status::Idle,
+        status: switchboard::model::status::Status::Idle,
         suspended: false,
         status_since: 0,
         harness: Harness::Claude,
@@ -280,7 +280,7 @@ fn compositor(rt: &tokio::runtime::Runtime, session: &Session, clients: String) 
 
 struct Daemon {
     socket: PathBuf,
-    focused: watch::Receiver<Option<switchboard::agents::AgentKey>>,
+    focused: watch::Receiver<Option<switchboard::model::agents::AgentKey>>,
     _events: mpsc::Sender<switchboard::Event>,
     _views: watch::Sender<Arc<LiveView>>,
 }
@@ -309,7 +309,7 @@ fn daemon_with_link(rt: &tokio::runtime::Runtime, session: &Session, agents: &[&
     let (focused_tx, focused) = watch::channel(None);
     let (events, _unused) = mpsc::channel(64);
     let (queries, _unused_queries) = mpsc::channel(8);
-    let (focus_edge, _edges) = watch::channel(switchboard::events::Focus::None);
+    let (focus_edge, _edges) = watch::channel(switchboard::model::events::Focus::None);
     let (samples, _samples_rx) = watch::channel(Arc::new(nav::PaneSample::empty()));
     let publish = nav::Publish { focused: focused_tx, focus_edge, samples };
     rt.spawn(nav::serve(listener, views_rx, publish, events.downgrade(), queries, link));

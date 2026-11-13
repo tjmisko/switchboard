@@ -1,10 +1,10 @@
 use crate::{
-    events::{Action, Event, EventKind, Hook},
+    model::events::{Action, Event, EventKind, Hook},
     harness::Harness,
-    live::LiveView,
-    location::Location,
+    model::live::LiveView,
+    model::location::Location,
     nav::PaneSample,
-    status::Status,
+    model::status::Status,
 };
 use std::{
     collections::HashMap,

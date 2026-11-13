@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 use switchboard::{
     route::WindowHint,
-    location::Location,
+    model::location::Location,
     route::join,
     terminal::{PaneHandle, parse_tmux_panes, parse_wezterm_panes},
     wm::parse_hyprland_windows,

@@ -1,8 +1,8 @@
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, codex,
-    events::{Action, EventKind},
-    live::{LiveView, Target},
+    model::events::{Action, EventKind},
+    model::live::{LiveView, Target},
     process::ProcessKey,
 };
 use std::{os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
@@ -39,7 +39,7 @@ async fn should_spawn_the_read_only_proxy_and_forward_turn_evidence() {
             starttime: 7,
             boot: 1,
         }.into(),
-        location: Some(switchboard::location::Location::Tty(1)),
+        location: Some(switchboard::model::location::Location::Tty(1)),
         title: String::new(),
         project: String::new(),
         session: Some("thread-1".into()),
@@ -89,7 +89,7 @@ async fn should_back_off_and_stop_when_the_binary_is_missing_and_the_receiver_cl
             starttime: 7,
             boot: 1,
         }.into(),
-        location: Some(switchboard::location::Location::Tty(1)),
+        location: Some(switchboard::model::location::Location::Tty(1)),
         title: String::new(),
         project: String::new(),
         session: Some("thread-1".into()),

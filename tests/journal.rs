@@ -1,14 +1,14 @@
 #![cfg(feature = "history")]
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
     log,
-    events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
+    model::events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
     history::{self, Message},
     journal,
-    live::LiveView,
+    model::live::LiveView,
     process::ProcessKey,
-    spans::Spans,
+    model::spans::Spans,
     view::Window,
     wire,
 };
@@ -314,7 +314,7 @@ fn should_journal_only_events_the_board_cannot_get_back_when_classifying_kinds()
     assert!(!journal::kept(&usage(0).kind));
     assert!(!journal::kept(&EventKind::Activity { active: true }));
     assert!(!journal::kept(&EventKind::Placement(HashMap::new())));
-    assert!(!journal::kept(&EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: HashMap::new() })));
+    assert!(!journal::kept(&EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: HashMap::new() })));
     assert!(!journal::kept(&EventKind::Named { key: key(1).into(), name: "n".into() }));
 }
 
@@ -441,7 +441,7 @@ fn me_hook(session: &str, action: Action, at: i64) -> Event {
 
 struct Ingest {
     events: tokio::sync::mpsc::Sender<Event>,
-    queries: tokio::sync::mpsc::Sender<switchboard::ingest::Query>,
+    queries: tokio::sync::mpsc::Sender<switchboard::model::ingest::Query>,
     live: tokio::sync::watch::Receiver<std::sync::Arc<LiveView>>,
     written: std::sync::mpsc::Receiver<Message>,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
@@ -452,7 +452,7 @@ fn ingest(board: Switchboard) -> Ingest {
     let (views, live) = tokio::sync::watch::channel(Default::default());
     let (queries, query_inbox) = tokio::sync::mpsc::channel(1);
     let (history, written) = std::sync::mpsc::channel();
-    let task = tokio::spawn(switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), switchboard::history::History::detached(history), Default::default()));
+    let task = tokio::spawn(switchboard::model::ingest::run(board, inbox, views, query_inbox, Default::default(), switchboard::history::History::detached(history), Default::default()));
     Ingest { events, queries, live, written, task }
 }
 
@@ -470,10 +470,10 @@ async fn settle(run: &mut Ingest, pid: i32, at: i64) {
     .unwrap();
 }
 
-async fn ask(queries: &tokio::sync::mpsc::Sender<switchboard::ingest::Query>, start: i64, end: i64) -> switchboard::view::History {
+async fn ask(queries: &tokio::sync::mpsc::Sender<switchboard::model::ingest::Query>, start: i64, end: i64) -> switchboard::view::History {
     let (reply, answer) = tokio::sync::oneshot::channel();
     let window = Window::utc(start, end).unwrap();
-    queries.send(switchboard::ingest::Query { window, reply }).await.unwrap();
+    queries.send(switchboard::model::ingest::Query { window, reply }).await.unwrap();
     answer.await.unwrap()
 }
 

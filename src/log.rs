@@ -1,8 +1,8 @@
 use crate::{
-    events::{Event, EventKind},
+    model::events::{Event, EventKind},
     history::{self, Edge, EdgeLog},
     journal, process,
-    switchboard::Switchboard,
+    model::switchboard::Switchboard,
     wire,
 };
 use rusqlite::Connection;

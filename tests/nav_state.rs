@@ -2,16 +2,16 @@
 
 use switchboard::{
     Harness,
-    agents::AgentKey,
-    live::{LiveView, Target},
-    location::Location,
+    model::agents::AgentKey,
+    model::live::{LiveView, Target},
+    model::location::Location,
     nav::{
         Done, Map, Nav,
         commands::{Command, Verb},
     },
     process::ProcessKey,
     remote,
-    status::Status,
+    model::status::Status,
     wm::Wm,
 };
 use std::{

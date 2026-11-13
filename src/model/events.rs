@@ -1,4 +1,4 @@
-use crate::agents::AgentKey;
+use crate::model::agents::AgentKey;
 use crate::process::{Process, ProcessKey};
 
 #[derive(Debug, Clone)]
@@ -51,7 +51,7 @@ pub enum EventKind {
         worker: crate::workflows::Worker,
     },
     Usage(Usage),
-    Placement(std::collections::HashMap<crate::location::Location, Place>),
+    Placement(std::collections::HashMap<crate::model::location::Location, Place>),
     Named {
         key: AgentKey,
         name: String,
@@ -155,7 +155,7 @@ pub struct BlockSighting {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusClaims {
     pub source: &'static str,
-    pub claims: std::collections::HashMap<crate::location::Location, crate::status::Status>,
+    pub claims: std::collections::HashMap<crate::model::location::Location, crate::model::status::Status>,
 }
 
 /// Session snapshot: the harness's own server says an agent runs a session with a status.
@@ -165,7 +165,7 @@ pub struct Snapshot {
     pub session: String,
     pub previous: Option<String>,
     pub since: i64,
-    pub status: crate::status::Status,
+    pub status: crate::model::status::Status,
     pub user_input: bool,
 }
 

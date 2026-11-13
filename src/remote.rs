@@ -1,7 +1,7 @@
 use crate::federation::{
     self, Bindings, Hosts, Line, PaneId, Read, RemoteView, render,
 };
-use crate::{events::Place, stream::MAX_LINE};
+use crate::{model::events::Place, stream::MAX_LINE};
 use std::{collections::HashMap, io, sync::Arc, time::Duration};
 use tokio::{
     io::BufReader,

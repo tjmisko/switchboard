@@ -1,7 +1,7 @@
 use crate::{
-    location::Location,
+    model::location::Location,
     route::{Marker, WindowHint},
-    status::Status,
+    model::status::Status,
 };
 use serde_json::Value;
 use std::{io, time::Duration};
@@ -159,8 +159,8 @@ pub struct Pane {
 }
 
 impl Pane {
-    pub fn location(&self) -> crate::location::Location {
-        crate::location::Location::Tty(self.tty)
+    pub fn location(&self) -> crate::model::location::Location {
+        crate::model::location::Location::Tty(self.tty)
     }
 }
 

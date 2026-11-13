@@ -1,4 +1,4 @@
-use switchboard::{Harness, Process, agents::Agent};
+use switchboard::{Harness, Process, model::agents::Agent};
 
 fn process(cwd: &str) -> Process {
     Process {

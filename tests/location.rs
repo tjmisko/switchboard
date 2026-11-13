@@ -1,11 +1,11 @@
 use switchboard::{
     Harness, Process, Switchboard,
-    events::{Event, EventKind, Place},
-    live::{LiveView, Target},
-    location::Location,
+    model::events::{Event, EventKind, Place},
+    model::live::{LiveView, Target},
+    model::location::Location,
     nav::{choose, holds_location},
     process::{ProcessKey, key_for_pid},
-    status::Status,
+    model::status::Status,
 };
 
 fn process(pid: i32, tty: i32) -> Process {
@@ -75,7 +75,7 @@ fn should_leave_a_session_out_of_next_prev_and_attention_when_it_has_no_location
         target(2, None),
         target(3, Some(Location::Tty(3))),
     ]);
-    let pid = |key: Option<switchboard::agents::AgentKey>| key.map(|k| k.process().unwrap().pid);
+    let pid = |key: Option<switchboard::model::agents::AgentKey>| key.map(|k| k.process().unwrap().pid);
     for command in ["next", "prev", "attention"] {
         let mut visited = Vec::new();
         let mut selected = None;

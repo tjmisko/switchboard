@@ -1,4 +1,4 @@
-use crate::{agents::AgentKey, events::Place, live::Target};
+use crate::{model::agents::AgentKey, model::events::Place, model::live::Target};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
@@ -426,7 +426,7 @@ pub fn render(
             json["boot"] = key.boot.clone().into();
             json["tty"] = 0.into();
             json["status"] = row.status.into();
-            json["status_name"] = crate::status::Status::from_u8(row.status).name().into();
+            json["status_name"] = crate::model::status::Status::from_u8(row.status).name().into();
             json["workspace"] = place.map(|p| p.workspace).into();
             json["focused"] = false.into();
             json["stale"] = stale.into();

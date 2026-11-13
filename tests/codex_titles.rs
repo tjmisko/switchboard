@@ -1,8 +1,8 @@
-use switchboard::status::Status;
+use switchboard::model::status::Status;
 use switchboard::{
     route::WindowHint,
     Harness, Process, Switchboard, codex,
-    events::{Action, BlockSighting, Event, EventKind, Hook},
+    model::events::{Action, BlockSighting, Event, EventKind, Hook},
     journal,
     process::ProcessKey,
     terminal::{self, Pane, PaneHandle, Terminal},
@@ -219,7 +219,7 @@ fn should_not_transfer_an_answer_edge_across_session_or_process_lifetimes() {
     if let EventKind::BlockSighting(t) = &mut sample.kind {
         t.session = "new".into();
         let held = t.key.process().unwrap();
-        t.key = switchboard::agents::AgentKey::Process(switchboard::process::ProcessKey { starttime: 2, ..held });
+        t.key = switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey { starttime: 2, ..held });
     }
     board.apply(sample);
     assert_eq!(open(&board), 1);
@@ -243,7 +243,7 @@ fn should_preserve_herdr_authority_while_retiring_the_hook_latch() {
     let mut board = board();
     board.apply(Event {
         at: 25,
-        kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: [(switchboard::location::Location::Tty(5), Status::Permission)].into() }),
+        kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: [(switchboard::model::location::Location::Tty(5), Status::Permission)].into() }),
     });
     board.apply(title(Some(true), "pane", 30));
     board.apply(title(Some(false), "pane", 40));
@@ -251,12 +251,12 @@ fn should_preserve_herdr_authority_while_retiring_the_hook_latch() {
     assert_eq!(status(&board), Status::Permission);
     board.apply(Event {
         at: 45,
-        kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: [(switchboard::location::Location::Tty(5), Status::Working)].into() }),
+        kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: [(switchboard::model::location::Location::Tty(5), Status::Working)].into() }),
     });
     assert_eq!(status(&board), Status::Working);
     board.apply(Event {
         at: 50,
-        kind: EventKind::StatusClaims(switchboard::events::StatusClaims { source: "herdr", claims: Default::default() }),
+        kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: Default::default() }),
     });
     assert_eq!(status(&board), Status::Working);
 }
@@ -364,7 +364,7 @@ fn should_disarm_on_suspend_even_if_it_resumes_between_polls() {
 
 #[test]
 fn should_reject_invalid_resolution_records() {
-    use switchboard::events::AttentionAnswered;
+    use switchboard::model::events::AttentionAnswered;
     let answer = Event {
         at: 40,
         kind: EventKind::AttentionAnswered(AttentionAnswered {
