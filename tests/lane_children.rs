@@ -1,7 +1,8 @@
 use switchboard::{
     children::Closed,
     process::ProcessKey,
-    stored::{AgentRow, ClosedAttention, RunRow, Stored},
+    settled::{AgentRow, ClosedAttention, RunRow},
+    stored::Stored,
     view::{History, Window, envelope_stored},
 };
 use serde_json::Value;

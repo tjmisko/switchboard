@@ -3,7 +3,7 @@ use crate::events::{Action, Event, EventKind, Focus};
 use crate::location::Location;
 use crate::agents::AgentKey;
 use crate::status::Status;
-use crate::stored::{AgentRow, ClosedAttention, RunRow, Settled};
+use crate::settled::{AgentRow, ClosedAttention, RunRow, Settled};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 const ACTIVITY_EDGES: usize = 100_000;

@@ -336,7 +336,7 @@ fn upgraded_history_can_replace_a_replayed_running_record_with_its_real_completi
     run.updated_at = 2000;
     switchboard::history::write_settled(
         &mut db,
-        &switchboard::stored::Settled {
+        &switchboard::settled::Settled {
             workflows: vec![run],
             ..Default::default()
         },

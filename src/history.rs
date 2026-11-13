@@ -3,7 +3,8 @@ use crate::{
     events::{Event, Focus, Usage},
     journal,
     agents::AgentKey,
-    stored::{AgentRow, ClosedAttention, RunRow, Settled, Stored},
+    settled::{AgentRow, ClosedAttention, RunRow, Settled},
+    stored::Stored,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{

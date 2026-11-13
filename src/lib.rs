@@ -35,6 +35,7 @@ pub mod route;
 pub mod scan;
 pub mod spans;
 pub mod status;
+pub mod settled;
 pub mod stored;
 pub mod stream;
 pub mod sys;

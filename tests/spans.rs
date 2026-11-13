@@ -8,7 +8,7 @@ use switchboard::{
     live::LiveView,
     process::ProcessKey,
     spans::Spans,
-    stored::RunRow,
+    settled::RunRow,
     view::{History, Window, envelope_stored, envelope_with},
 };
 use std::{

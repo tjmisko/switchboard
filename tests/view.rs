@@ -178,7 +178,7 @@ fn should_count_suspended_time_under_status_5_when_before_is_sent() {
 fn should_label_a_history_ghost_with_its_source_when_the_stored_harness_is_external() {
     let mut stored = switchboard::stored::Stored::default();
     for (pid, harness) in [(1, "aider"), (2, "claude"), (3, "bogus Name")] {
-        stored.agents.push(switchboard::stored::AgentRow {
+        stored.agents.push(switchboard::settled::AgentRow {
             key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 }.into(),
             harness: harness.into(),
             project: "p".into(),
@@ -187,7 +187,7 @@ fn should_label_a_history_ghost_with_its_source_when_the_stored_harness_is_exter
             observed_at: 10,
             ended_at: None,
         });
-        stored.runs.push(switchboard::stored::RunRow {
+        stored.runs.push(switchboard::settled::RunRow {
             key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 }.into(),
             session: "s".into(),
             start: 10,

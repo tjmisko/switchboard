@@ -5,7 +5,8 @@ use crate::{
     events::Focus,
     agents::AgentKey,
     spans::{Spans, StatusSpan},
-    stored::{ClosedAttention, RunRow, Stored},
+    settled::{ClosedAttention, RunRow},
+    stored::Stored,
 };
 use serde_json::{Value, json};
 
@@ -229,7 +230,7 @@ fn merge_runs(spans: &mut Spans, runs: &[&RunRow]) {
 
 type Episodes<'a> = Vec<(String, Vec<&'a RunRow>)>;
 
-fn ghost(row: &crate::stored::AgentRow, episodes: &Episodes) -> Option<Agent> {
+fn ghost(row: &crate::settled::AgentRow, episodes: &Episodes) -> Option<Agent> {
     let harness = crate::Harness::from_name(&row.harness).unwrap_or(crate::Harness::Claude);
     let mut agent = match (row.key, harness) {
         (crate::agents::AgentKey::Process(key), harness) => {
