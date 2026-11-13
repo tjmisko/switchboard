@@ -25,6 +25,7 @@ pub mod keys;
 pub mod limit;
 pub mod live;
 pub mod location;
+#[cfg(feature = "history")]
 pub mod log;
 pub mod names;
 pub mod nav;
@@ -45,6 +46,7 @@ pub mod transcript;
 pub mod utils;
 pub mod view;
 pub mod waybar;
+#[cfg(feature = "dashboard")]
 pub mod web;
 pub mod wire;
 pub mod wm;

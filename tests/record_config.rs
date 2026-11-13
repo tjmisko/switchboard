@@ -1,6 +1,9 @@
 use switchboard::config::{Record, resolve_record, rewrite_record};
-use std::{net::SocketAddr, path::PathBuf, process::Command};
+#[cfg(feature = "dashboard")]
+use std::net::SocketAddr;
+use std::{path::PathBuf, process::Command};
 
+#[cfg(feature = "dashboard")]
 fn default_address() -> SocketAddr {
     "127.0.0.1:8788".parse().unwrap()
 }
@@ -24,6 +27,7 @@ fn switchboard(config: &std::path::Path, args: &[&str]) -> std::process::Output 
         .unwrap()
 }
 
+#[cfg(feature = "dashboard")]
 #[test]
 fn should_record_history_and_serve_the_dashboard_when_no_config_file_exists() {
     assert_eq!(
@@ -32,6 +36,7 @@ fn should_record_history_and_serve_the_dashboard_when_no_config_file_exists() {
     );
 }
 
+#[cfg(feature = "history")]
 #[test]
 fn should_record_history_and_open_no_listener_when_the_config_says_history() {
     let file = "record history\nlisten 127.0.0.1:9000\n";
@@ -43,6 +48,7 @@ fn should_record_nothing_when_the_config_says_nothing() {
     assert_eq!(resolve_record(Some("record nothing\n"), None, None).unwrap(), Record::Nothing);
 }
 
+#[cfg(feature = "dashboard")]
 #[test]
 fn should_serve_the_listen_address_from_the_file_when_the_record_is_dashboard() {
     let file = "record dashboard  # nothing | history | dashboard\nlisten 127.0.0.1:9000\n";
@@ -72,6 +78,7 @@ fn should_reject_a_listen_address_when_it_is_not_loopback() {
     assert!(resolve_record(Some("listen nowhere\n"), None, None).is_err());
 }
 
+#[cfg(feature = "dashboard")]
 #[test]
 fn should_let_an_environment_variable_override_the_config_file() {
     let file = "record nothing\nlisten 127.0.0.1:9000\n";
@@ -83,6 +90,7 @@ fn should_let_an_environment_variable_override_the_config_file() {
     );
 }
 
+#[cfg(feature = "dashboard")]
 #[test]
 fn should_keep_history_without_a_listener_when_listen_is_off_in_the_environment() {
     assert_eq!(resolve_record(None, None, Some("off")).unwrap(), Record::History);
@@ -114,6 +122,7 @@ fn should_not_touch_a_comment_when_it_mentions_record() {
     assert_eq!(rewrite_record("# record dashboard\n", "nothing"), "# record dashboard\nrecord nothing\n");
 }
 
+#[cfg(feature = "history")]
 #[test]
 fn should_write_the_config_file_and_ask_for_a_restart_when_the_command_runs() {
     let dir = temp_dir("command");
@@ -146,4 +155,48 @@ fn should_leave_the_config_file_alone_when_the_command_gets_a_bad_value() {
     assert!(!output.status.success());
     assert_eq!(std::fs::read_to_string(&config).unwrap(), "record history\n");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn should_name_the_feature_when_a_build_lacks_it() {
+    let message = switchboard::config::missing_feature("dashboard").to_string();
+    assert!(message.contains("dashboard feature"), "{message}");
+}
+
+#[cfg(not(feature = "dashboard"))]
+#[test]
+fn should_name_the_missing_feature_when_the_config_asks_for_the_dashboard_in_a_build_without_it() {
+    let error = resolve_record(Some("record dashboard\n"), None, None).unwrap_err();
+    assert!(error.to_string().contains("dashboard feature"), "{error}");
+    let error = resolve_record(Some("record dashboard\n"), None, Some("off")).unwrap_err();
+    assert!(error.to_string().contains("dashboard feature"), "{error}");
+}
+
+#[cfg(not(feature = "history"))]
+#[test]
+fn should_name_the_missing_feature_when_the_config_asks_for_history_in_a_build_without_it() {
+    let error = resolve_record(Some("record history\n"), None, None).unwrap_err();
+    assert!(error.to_string().contains("history feature"), "{error}");
+}
+
+#[cfg(not(feature = "dashboard"))]
+#[test]
+fn should_refuse_to_write_a_record_value_when_the_build_lacks_its_feature() {
+    let dir = temp_dir("lacks");
+    let config = dir.join("config");
+    let output = switchboard(&config, &["config", "record", "dashboard"]);
+    assert!(!output.status.success());
+    assert!(!config.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn should_fall_back_to_the_largest_record_the_build_has_when_no_config_file_exists() {
+    let record = resolve_record(None, None, None).unwrap();
+    #[cfg(feature = "dashboard")]
+    assert_eq!(record, Record::Dashboard(default_address()));
+    #[cfg(all(feature = "history", not(feature = "dashboard")))]
+    assert_eq!(record, Record::History);
+    #[cfg(not(feature = "history"))]
+    assert_eq!(record, Record::Nothing);
 }

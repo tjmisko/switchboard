@@ -261,6 +261,7 @@ fn should_preserve_herdr_authority_while_retiring_the_hook_latch() {
     assert_eq!(status(&board), Status::Working);
 }
 
+#[cfg(feature = "history")]
 #[test]
 fn should_journal_only_resolutions_and_keep_them_closed_on_replay() {
     let mut board = Switchboard::new();

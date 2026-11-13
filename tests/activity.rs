@@ -1,3 +1,4 @@
+#![cfg(feature = "history")]
 use switchboard::{
     events::{Event, EventKind},
     history::EdgeLog,

@@ -2,12 +2,15 @@ use crate::{
     events::{Event, EventKind},
     agents::AgentKey,
     switchboard::Switchboard,
-    wire,
 };
+#[cfg(feature = "history")]
+use crate::wire;
+#[cfg(feature = "history")]
 use rusqlite::{Connection, params};
 
 pub const RETAIN_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 pub const IMPORT_BASE: i64 = i64::MIN / 2;
+#[cfg(feature = "history")]
 const TICK_KIND: u8 = 4;
 
 pub type Entry = (Option<AgentKey>, Event);
@@ -75,10 +78,12 @@ pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) ->
     changed
 }
 
+#[cfg(feature = "history")]
 pub fn key_blob(key: AgentKey) -> Vec<u8> {
     key.to_bytes().to_vec()
 }
 
+#[cfg(feature = "history")]
 pub fn write(conn: &mut Connection, entries: &[Entry]) -> rusqlite::Result<()> {
     if entries.is_empty() {
         return Ok(());
@@ -135,6 +140,7 @@ pub fn write(conn: &mut Connection, entries: &[Entry]) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+#[cfg(feature = "history")]
 pub fn write_imported(conn: &mut Connection, entries: &[(i64, Entry)]) -> rusqlite::Result<()> {
     if entries.is_empty() {
         return Ok(());
@@ -154,6 +160,7 @@ pub fn write_imported(conn: &mut Connection, entries: &[(i64, Entry)]) -> rusqli
     tx.commit()
 }
 
+#[cfg(feature = "history")]
 pub fn read_live(conn: &Connection) -> rusqlite::Result<Vec<Event>> {
     let live: Vec<(Vec<u8>, i64)> = conn
         .prepare_cached(
@@ -223,6 +230,7 @@ pub fn replay(events: Vec<Event>) -> Switchboard {
     board
 }
 
+#[cfg(feature = "history")]
 pub fn retain(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
     conn.execute(
         "DELETE FROM events WHERE at < ?1

@@ -165,13 +165,22 @@ pub fn log_dir() -> PathBuf {
     state_dir().join("log")
 }
 
+#[cfg(feature = "dashboard")]
+const DEFAULT_RECORD: &str = "dashboard";
+#[cfg(all(feature = "history", not(feature = "dashboard")))]
+const DEFAULT_RECORD: &str = "history";
+#[cfg(not(feature = "history"))]
+const DEFAULT_RECORD: &str = "nothing";
 const DEFAULT_LISTEN: &str = "127.0.0.1:8788";
 const RECORD_VALUES: &str = "nothing, history or dashboard";
 
+/// Record: what the daemon keeps beyond the live board.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Record {
     Nothing,
+    #[cfg(feature = "history")]
     History,
+    #[cfg(feature = "dashboard")]
     Dashboard(SocketAddr),
 }
 
@@ -229,7 +238,7 @@ pub fn resolve_record(
     let name = match env_record {
         Some(value) => record_name(value)
             .map_err(|e| io::Error::other(format!("SWITCHBOARD_RECORD: {e}")))?,
-        None => lines.record.as_deref().unwrap_or("dashboard"),
+        None => lines.record.as_deref().unwrap_or(DEFAULT_RECORD),
     };
     let listen = env_listen.or(lines.listen.as_deref()).unwrap_or(DEFAULT_LISTEN);
     let address = match listen {
@@ -245,11 +254,38 @@ pub fn resolve_record(
         }
     };
     match (name, address) {
+        ("dashboard", _) if !cfg!(feature = "dashboard") => Err(missing_feature("dashboard")),
         ("nothing", _) => Ok(Record::Nothing),
-        ("history", _) | ("dashboard", None) => Ok(Record::History),
-        (_, Some(address)) => Ok(Record::Dashboard(address)),
+        ("history", _) | ("dashboard", None) => history_record(),
+        (_, Some(address)) => dashboard_record(address),
         _ => unreachable!("record_name admits three values"),
     }
+}
+
+#[cfg(feature = "history")]
+fn history_record() -> io::Result<Record> {
+    Ok(Record::History)
+}
+
+#[cfg(not(feature = "history"))]
+fn history_record() -> io::Result<Record> {
+    Err(missing_feature("history"))
+}
+
+#[cfg(feature = "dashboard")]
+fn dashboard_record(address: SocketAddr) -> io::Result<Record> {
+    Ok(Record::Dashboard(address))
+}
+
+#[cfg(not(feature = "dashboard"))]
+fn dashboard_record(_: SocketAddr) -> io::Result<Record> {
+    Err(missing_feature("dashboard"))
+}
+
+pub fn missing_feature(feature: &str) -> io::Error {
+    io::Error::other(format!(
+        "this build of switchboard lacks the {feature} feature; rebuild with --features {feature} or choose a smaller record value"
+    ))
 }
 
 pub fn record() -> io::Result<Record> {
@@ -267,8 +303,9 @@ pub fn record() -> io::Result<Record> {
 
 pub fn listen_address() -> io::Result<Option<SocketAddr>> {
     Ok(match record()? {
+        #[cfg(feature = "dashboard")]
         Record::Dashboard(address) => Some(address),
-        Record::Nothing | Record::History => None,
+        _ => None,
     })
 }
 
@@ -312,7 +349,7 @@ pub fn set_record(value: &str) -> io::Result<PathBuf> {
         Err(error) => return Err(error),
     };
     let text = rewrite_record(&text, value);
-    parse_lines(&text)?;
+    resolve_record(Some(&text), None, None)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

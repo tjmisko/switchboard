@@ -1,3 +1,4 @@
+#![cfg(feature = "history")]
 use switchboard::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,

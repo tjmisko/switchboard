@@ -1,3 +1,4 @@
+#![cfg(feature = "history")]
 use switchboard::{
     Harness, Process,
     events::{Action, ChildObservation, Event, EventKind, Hook, Usage},

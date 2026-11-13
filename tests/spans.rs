@@ -1,3 +1,4 @@
+#![cfg(feature = "history")]
 use switchboard::location::Location;
 use switchboard::status::Status;
 use switchboard::{

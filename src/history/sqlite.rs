@@ -6,7 +6,7 @@ use crate::{
     settled::{AgentRow, ClosedAttention, RunRow, Settled},
     stored::Stored,
 };
-use super::edges::EdgeLog;
+use super::edges::{Edge, EdgeLog};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
     collections::HashMap,
@@ -1174,9 +1174,34 @@ impl Writer {
         }
     }
 
-    pub(super) fn trim(&mut self) {
+    pub(super) fn record(&mut self, settled: Settled, closed: Vec<Closed>) -> bool {
         self.log
             .trim_flushed(self.flushed.activity_at(), self.flushed.focus_at());
+        let entries = std::mem::take(&mut self.entries);
+        let mut sent = true;
+        if !entries.is_empty() {
+            sent &= self.sender.send(Message::Journal(entries)).is_ok();
+        }
+        if !closed.is_empty() {
+            sent &= self.sender.send(Message::Closed(closed)).is_ok();
+        }
+        if !settled.is_empty() {
+            sent &= self.sender.send(Message::Settled(settled)).is_ok();
+        }
+        sent
+    }
+
+    pub(super) fn edge(&mut self, at: i64, edge: Edge) -> bool {
+        if !self.log.push(at, edge) {
+            return true;
+        }
+        let new = self.log.take_new();
+        let settled = Settled {
+            activity: new.activity,
+            focus: new.focus,
+            ..Settled::default()
+        };
+        self.sender.send(Message::Settled(settled)).is_ok()
     }
 
     pub(super) fn close(self) {

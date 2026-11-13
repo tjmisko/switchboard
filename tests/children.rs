@@ -1,3 +1,4 @@
+#![cfg(feature = "history")]
 use switchboard::{
     children::Closed,
     history, journal,

@@ -276,6 +276,7 @@ mod tests {
         run(board, batch, history, START + 1);
     }
 
+    #[cfg(feature = "history")]
     fn history_with_dropped_writer() -> History {
         let (sender, receiver) = std::sync::mpsc::channel();
         drop(receiver);
@@ -292,6 +293,7 @@ mod tests {
         assert_eq!(board.agents().count(), 0);
     }
 
+    #[cfg(feature = "history")]
     #[test]
     fn should_remove_an_ended_agent_after_the_grace_period_when_the_history_receiver_is_dropped() {
         let mut history = history_with_dropped_writer();
@@ -302,6 +304,7 @@ mod tests {
         assert_eq!(board.agents().count(), 0);
     }
 
+    #[cfg(feature = "history")]
     #[test]
     fn should_keep_an_ended_agent_during_the_grace_period_when_history_is_working() {
         let (sender, _receiver) = std::sync::mpsc::channel();
@@ -312,6 +315,7 @@ mod tests {
         assert_eq!(board.agents().count(), 1);
     }
 
+    #[cfg(feature = "history")]
     #[test]
     fn should_keep_live_agents_when_the_history_receiver_is_dropped() {
         let mut history = history_with_dropped_writer();
@@ -322,6 +326,7 @@ mod tests {
         assert_eq!(board.agents().count(), 1);
     }
 
+    #[cfg(feature = "history")]
     #[test]
     fn should_turn_itself_off_and_keep_ingesting_when_the_writer_thread_has_exited() {
         let mut history = history_with_dropped_writer();

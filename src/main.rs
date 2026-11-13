@@ -7,14 +7,18 @@ use switchboard::{
     live::LiveView,
     nav, process, scan,
     switchboard::Switchboard,
-    utils, web, wm,
+    utils, wm,
 };
+#[cfg(feature = "dashboard")]
+use switchboard::web;
 use std::{
     fs::File, io, os::unix::fs::PermissionsExt, path::Path, process::ExitCode, sync::Arc,
     time::Duration,
 };
+#[cfg(feature = "dashboard")]
+use tokio::net::TcpListener;
 use tokio::{
-    net::{TcpListener, UnixDatagram, UnixListener},
+    net::{UnixDatagram, UnixListener},
     sync::{Notify, mpsc, watch},
     task::{AbortHandle, JoinHandle},
 };
@@ -238,6 +242,8 @@ async fn spawn_readers(
     samples: watch::Sender<Arc<switchboard::nav::PaneSample>>,
     record: config::Record,
 ) -> io::Result<()> {
+    #[cfg(not(feature = "dashboard"))]
+    let _ = record;
     let (focused, focus) = watch::channel(None);
     let (focus_edge, edges) = watch::channel(Focus::None);
     tokio::spawn(record_focus(edges, events.downgrade()));
@@ -259,6 +265,7 @@ async fn spawn_readers(
         config::feed_path(),
         Some(link.view),
     ));
+    #[cfg(feature = "dashboard")]
     if let config::Record::Dashboard(address) = record {
         let http = TcpListener::bind(address).await?;
         tokio::spawn(web::serve(http, queries, live.clone()));

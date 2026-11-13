@@ -4,15 +4,20 @@ version = "0.1.0"
 edition = "2024"
 default-run = "switchboard"
 
+[features]
+default = ["history", "dashboard"]
+history = ["dep:rusqlite"]
+dashboard = ["history", "dep:flate2"]
+
 [dependencies]
-flate2 = "1"
+flate2 = { version = "1", optional = true }
 serde_json = "1"
 chrono = "0.4.45"
 rustix = { version = "1.1.5", features = ["process", "fs", "thread", "net"] }
 tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util", "process", "signal", "io-std"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
-rusqlite = { version = "0.41.1", features = ["bundled"] }
+rusqlite = { version = "0.41.1", features = ["bundled"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 procfs = "0.18.0"

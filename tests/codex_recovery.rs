@@ -1,11 +1,12 @@
 // Helpers for the Linux-only socket-owner test are unused elsewhere.
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
 use switchboard::status::Status;
+#[cfg(feature = "history")]
+use switchboard::journal;
 use switchboard::{
     Harness, Process, Switchboard,
     codex::recovery,
     events::{Action, Event, EventKind, Hook, Snapshot},
-    journal,
     live::{LiveView, Target},
     process::ProcessKey,
     wire,
@@ -218,6 +219,7 @@ fn waiting_for_user_input_survives_the_wire_and_restart() {
     );
 }
 
+#[cfg(feature = "history")]
 #[test]
 fn restart_replays_unowned_hooks_and_durable_recovery_without_rewriting_raw_events() {
     let mut conn = rusqlite::Connection::open_in_memory().unwrap();

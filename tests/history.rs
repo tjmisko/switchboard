@@ -1,3 +1,4 @@
+#![cfg(feature = "history")]
 use rusqlite::Connection;
 use switchboard::{
     children::Closed,
