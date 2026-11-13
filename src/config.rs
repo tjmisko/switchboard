@@ -165,18 +165,161 @@ pub fn log_dir() -> PathBuf {
     state_dir().join("log")
 }
 
+const DEFAULT_LISTEN: &str = "127.0.0.1:8788";
+const RECORD_VALUES: &str = "nothing, history or dashboard";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Record {
+    Nothing,
+    History,
+    Dashboard(SocketAddr),
+}
+
+pub fn config_path() -> PathBuf {
+    std::env::var_os("SWITCHBOARD_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| config_dir().join("config"))
+}
+
+#[derive(Default)]
+struct Lines {
+    record: Option<String>,
+    listen: Option<String>,
+}
+
+fn parse_lines(text: &str) -> io::Result<Lines> {
+    let mut lines = Lines::default();
+    for (index, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.is_empty() {
+            continue;
+        }
+        let number = index + 1;
+        let (key, value) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let value = value.trim();
+        let slot = match key {
+            "record" => &mut lines.record,
+            "listen" => &mut lines.listen,
+            _ => return Err(io::Error::other(format!("config line {number}: unknown key {key}"))),
+        };
+        if slot.is_some() {
+            return Err(io::Error::other(format!("config line {number}: {key} is set twice")));
+        }
+        if key == "record" {
+            record_name(value).map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
+        }
+        *slot = Some(value.to_owned());
+    }
+    Ok(lines)
+}
+
+fn record_name(value: &str) -> Result<&str, String> {
+    match value {
+        "nothing" | "history" | "dashboard" => Ok(value),
+        _ => Err(format!("record must be {RECORD_VALUES}, not {value:?}")),
+    }
+}
+
+pub fn resolve_record(
+    file: Option<&str>,
+    env_record: Option<&str>,
+    env_listen: Option<&str>,
+) -> io::Result<Record> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    let name = match env_record {
+        Some(value) => record_name(value)
+            .map_err(|e| io::Error::other(format!("SWITCHBOARD_RECORD: {e}")))?,
+        None => lines.record.as_deref().unwrap_or("dashboard"),
+    };
+    let listen = env_listen.or(lines.listen.as_deref()).unwrap_or(DEFAULT_LISTEN);
+    let address = match listen {
+        "off" => None,
+        text => {
+            let address: SocketAddr = text
+                .parse()
+                .map_err(|_| io::Error::other("listen must be a socket address or off"))?;
+            if !address.ip().is_loopback() {
+                return Err(io::Error::other("HTTP listens on loopback only"));
+            }
+            Some(address)
+        }
+    };
+    match (name, address) {
+        ("nothing", _) => Ok(Record::Nothing),
+        ("history", _) | ("dashboard", None) => Ok(Record::History),
+        (_, Some(address)) => Ok(Record::Dashboard(address)),
+        _ => unreachable!("record_name admits three values"),
+    }
+}
+
+pub fn record() -> io::Result<Record> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_record(
+        file.as_deref(),
+        std::env::var("SWITCHBOARD_RECORD").ok().as_deref(),
+        std::env::var("SWITCHBOARD_LISTEN").ok().as_deref(),
+    )
+}
+
 pub fn listen_address() -> io::Result<Option<SocketAddr>> {
-    let address = std::env::var("SWITCHBOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8788".into());
-    if address == "off" {
-        return Ok(None);
+    Ok(match record()? {
+        Record::Dashboard(address) => Some(address),
+        Record::Nothing | Record::History => None,
+    })
+}
+
+pub fn rewrite_record(text: &str, value: &str) -> String {
+    let mut out = String::new();
+    let mut written = false;
+    for line in text.lines() {
+        let (body, comment) = match line.split_once('#') {
+            Some((body, comment)) => (body, Some(comment)),
+            None => (line, None),
+        };
+        if body.split_whitespace().next() != Some("record") {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        if written {
+            continue;
+        }
+        written = true;
+        out.push_str("record ");
+        out.push_str(value);
+        if let Some(comment) = comment {
+            out.push_str(" #");
+            out.push_str(comment);
+        }
+        out.push('\n');
     }
-    let address: SocketAddr = address
-        .parse()
-        .map_err(|_| io::Error::other("SWITCHBOARD_LISTEN must be a socket address or off"))?;
-    if !address.ip().is_loopback() {
-        return Err(io::Error::other("HTTP listens on loopback only"));
+    if !written {
+        out.push_str(&format!("record {value}\n"));
     }
-    Ok(Some(address))
+    out
+}
+
+pub fn set_record(value: &str) -> io::Result<PathBuf> {
+    record_name(value).map_err(io::Error::other)?;
+    let path = config_path();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    let text = rewrite_record(&text, value);
+    parse_lines(&text)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(path)
 }
 
 pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
