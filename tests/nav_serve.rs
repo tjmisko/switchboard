@@ -1,3 +1,6 @@
+// These tests drive a fake Hyprland compositor, and Hyprland exists only on Linux.
+#![cfg(target_os = "linux")]
+
 use switchboard::{
     harness::Harness,
     live::{LiveView, Target},
