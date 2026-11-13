@@ -75,13 +75,19 @@ fn process_tty(pid: i32) -> Option<i32> {
     (tty != 0).then_some(tty)
 }
 
+pub fn kitty_socket_candidate(template: Option<&str>, pid: i32) -> Option<std::path::PathBuf> {
+    let template = template.filter(|template| !template.is_empty())?;
+    Some(std::path::PathBuf::from(template.replace("{pid}", &pid.to_string())))
+}
+
 fn kitty_sockets(pid: i32) -> Vec<std::path::PathBuf> {
     let mut out = crate::sys::linux::listening_unix_paths(pid);
-    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
-        let path = std::path::PathBuf::from(runtime).join(format!("omarchy-kitty-{pid}"));
-        if !out.contains(&path) && path.exists() {
-            out.push(path);
-        }
+    let template = std::env::var("SWITCHBOARD_KITTY_SOCKET").ok();
+    if let Some(path) = kitty_socket_candidate(template.as_deref(), pid)
+        && !out.contains(&path)
+        && path.exists()
+    {
+        out.push(path);
     }
     out
 }

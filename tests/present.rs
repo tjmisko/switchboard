@@ -8,6 +8,7 @@ use switchboard::{
     present::{self, Feed, Projects},
     process::{ProcessKey, key_for_pid},
     status::Status,
+    waybar,
 };
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -146,4 +147,27 @@ fn should_fail_the_read_with_invalid_data_when_the_feed_is_not_json() {
         std::io::ErrorKind::NotFound
     );
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn should_treat_the_bar_as_visible_when_no_hidden_flag_path_is_set() {
+    assert!(waybar::visible(None));
+    let dir = scratch("hidden-flag");
+    let flag = dir.join("waybar-hidden");
+    assert!(waybar::visible(Some(&flag)));
+    std::fs::write(&flag, "").unwrap();
+    assert!(!waybar::visible(Some(&flag)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn should_look_for_no_extra_kitty_socket_when_no_template_is_set() {
+    use switchboard::terminal::kitty_socket_candidate;
+    assert_eq!(kitty_socket_candidate(None, 7), None);
+    assert_eq!(kitty_socket_candidate(Some(""), 7), None);
+    assert_eq!(
+        kitty_socket_candidate(Some("/run/user/1/kitty-{pid}"), 7),
+        Some("/run/user/1/kitty-7".into())
+    );
 }

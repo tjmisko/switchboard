@@ -157,10 +157,10 @@ pub fn listening_unix_paths(pid: i32) -> Vec<PathBuf> {
 /// Inotify watch over directories, reporting only changes to the named files.
 pub struct DirWatch {
     fd: AsyncFd<OwnedFd>,
-    names: &'static [&'static [u8]],
+    names: Vec<Vec<u8>>,
 }
 
-pub fn watch_dirs(dirs: &[&Path], names: &'static [&'static [u8]]) -> io::Result<DirWatch> {
+pub fn watch_dirs(dirs: &[&Path], names: Vec<Vec<u8>>) -> io::Result<DirWatch> {
     use rustix::fs::inotify;
     let notify = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC)?;
     for path in dirs.iter().filter(|path| path.is_dir()) {
@@ -194,7 +194,7 @@ impl DirWatch {
                 Ok(event) => {
                     changed |= event
                         .file_name()
-                        .is_none_or(|name| self.names.contains(&name.to_bytes()));
+                        .is_none_or(|name| self.names.iter().any(|n| n == name.to_bytes()));
                 }
                 Err(rustix::io::Errno::AGAIN) => break,
                 Err(error) => return Err(error.into()),

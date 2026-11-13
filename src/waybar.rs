@@ -5,6 +5,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub fn hidden_flag() -> Option<PathBuf> {
+    std::env::var_os("SWITCHBOARD_WAYBAR_HIDDEN_FLAG")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+pub fn visible(flag: Option<&Path>) -> bool {
+    !flag.is_some_and(Path::exists)
+}
+
+pub fn combined() -> bool {
+    std::env::var("SWITCHBOARD_WAYBAR_COMBINED").is_ok_and(|value| value == "1")
+}
+
 pub fn slot(index: usize) -> io::Result<String> {
     if index >= 10 {
         return Err(io::Error::other("Waybar slot must be 0..9"));
@@ -74,7 +88,6 @@ mod publisher {
         b"live.json",
         b"display-mode",
         b"waybar.ready",
-        b"waybar-hidden",
         b"projects.json",
         b"waybar.refresh",
     ];
@@ -96,15 +109,16 @@ mod publisher {
             .map(Path::to_path_buf)
             .unwrap_or_default();
         let _ = std::fs::create_dir_all(&names_dir);
-        let notify = sys::linux::watch_dirs(
-            &[
-                &dir,
-                &state,
-                &names_dir,
-                Path::new("/tmp/hypr-float-center"),
-            ],
-            WATCHED_FILES,
-        )?;
+        let hidden = hidden_flag();
+        let mut watched_dirs = vec![dir.as_path(), state.as_path(), names_dir.as_path()];
+        let mut watched_files: Vec<Vec<u8>> = WATCHED_FILES.iter().map(|name| name.to_vec()).collect();
+        if let Some(flag) = hidden.as_deref()
+            && let (Some(parent), Some(name)) = (flag.parent(), flag.file_name())
+        {
+            watched_dirs.push(parent);
+            watched_files.push(name.as_encoded_bytes().to_vec());
+        }
+        let notify = sys::linux::watch_dirs(&watched_dirs, watched_files)?;
         let mut files = HashMap::<PathBuf, Vec<u8>>::new();
         let mut dirty = [true; 10];
         let mut previous_ready = None;
@@ -112,9 +126,7 @@ mod publisher {
         let mut daemon: Option<AsyncFd<OwnedFd>> = None;
         let mut daemon_key = None;
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        let combined = config::config_home()
-            .join("waybar/.switchboard-combined-v1")
-            .exists();
+        let combined = combined();
         let no_launch = std::env::var_os("SWITCHBOARD_WAYBAR_NO_LAUNCH").is_some();
         loop {
             let feed = present::read(&config::feed_path()).unwrap_or_default();
@@ -124,7 +136,7 @@ mod publisher {
                 daemon_key = key;
             }
             let mode = present::mode()?;
-            let visible = !Path::new("/tmp/hypr-float-center/waybar-hidden").exists();
+            let visible = visible(hidden.as_deref());
             let connected = key.is_some();
             let cells = if connected {
                 present::cells(&feed, &Projects::load(), chrono::Utc::now().timestamp_millis())
