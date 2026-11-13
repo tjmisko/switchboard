@@ -1,4 +1,6 @@
 #![cfg(feature = "history")]
+mod common;
+
 use switchboard::{
     Harness, Process, Switchboard,
     model::events::{Action, Event, EventKind, Focus, Hook},
@@ -103,7 +105,7 @@ fn window() -> Window {
 }
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-focus-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-focus-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir.join("history.sqlite")

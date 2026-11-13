@@ -1,3 +1,5 @@
+mod common;
+
 use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
@@ -8,7 +10,7 @@ use switchboard::{
 
 #[test]
 fn claude_artifacts_supply_children_and_keyed_usage() {
-    let dir = std::env::temp_dir().join(format!("switchboard-scan-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-scan-{}", std::process::id()));
     let project = dir.join("-tmp-project");
     let children = project.join("session/subagents");
     std::fs::create_dir_all(&children).unwrap();
@@ -99,7 +101,7 @@ fn named_board(tag: &str) -> (std::path::PathBuf, Switchboard) {
 }
 
 fn named_board_for(tag: &str, harness: Harness) -> (std::path::PathBuf, Switchboard) {
-    let dir = std::env::temp_dir().join(format!("switchboard-names-{tag}-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-names-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = Process {
         pid: 42,
@@ -593,7 +595,7 @@ fn should_title_the_session_at_first_sight_when_the_ai_title_is_older_than_a_meg
 fn should_keep_cursors_and_skip_a_second_backfill_when_the_project_dir_is_briefly_missing() {
     let (dir, board) = named_board("transient");
     let project = dir.join("-tmp-project");
-    let away = std::env::temp_dir().join(format!("switchboard-away-{}", std::process::id()));
+    let away = common::scratch(format!("switchboard-away-{}", std::process::id()));
     append(&project.join("session.jsonl"), &row("m1", "2026-11-05T12:00:00Z"));
     let targets = LiveView::new(&board, 1, 2).targets;
     let mut scanner = Scanner::default();
@@ -762,7 +764,7 @@ fn should_count_each_child_once_when_evicted_children_are_observed_again() {
 }
 
 fn detected_board(tag: &str) -> (std::path::PathBuf, Switchboard) {
-    let dir = std::env::temp_dir().join(format!("switchboard-link-{tag}-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-link-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = Process {
         pid: 42,

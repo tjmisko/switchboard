@@ -1,3 +1,5 @@
+mod common;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -5,7 +7,7 @@ use std::{
 };
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-names-path-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-names-path-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

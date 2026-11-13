@@ -16,7 +16,7 @@ use std::{
 };
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-provider-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-provider-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -159,7 +159,7 @@ fn should_create_providers_sock_with_mode_0600_when_the_daemon_starts() {
     let daemon = Daemon::start("mode");
     let mode = std::fs::metadata(daemon.socket()).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
-    assert!(daemon.root.join("run").starts_with(std::env::temp_dir()));
+    assert!(daemon.root.join("run").starts_with(common::scratch_parent()));
 }
 
 #[test]

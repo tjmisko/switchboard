@@ -1,4 +1,6 @@
 #![cfg(feature = "history")]
+mod common;
+
 use switchboard::{
     Harness, Process, Switchboard,
     config::Record,
@@ -14,7 +16,7 @@ use std::{
 };
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-handle-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-handle-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

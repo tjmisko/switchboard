@@ -1,4 +1,6 @@
 #![cfg(feature = "history")]
+mod common;
+
 use switchboard::{
     Harness, Process,
     model::events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
@@ -11,7 +13,7 @@ const NOW: i64 = 1_800_000_000_000;
 const T: i64 = NOW - 60 * 60 * 1000;
 
 fn dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-log-{name}-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-log-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

@@ -1,4 +1,6 @@
 #![cfg(target_os = "linux")]
+mod common;
+
 use switchboard::model::location::Location;
 use switchboard::model::status::Status;
 use switchboard::{
@@ -50,7 +52,7 @@ fn runtime() -> tokio::runtime::Runtime {
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
 fn socket_path() -> PathBuf {
-    std::env::temp_dir().join(format!(
+    common::scratch(format!(
         "sbh-{}-{}.sock",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)

@@ -1,4 +1,6 @@
 #![cfg(feature = "history")]
+mod common;
+
 use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
@@ -24,7 +26,7 @@ const T: i64 = NOW - 60 * 60 * 1000;
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-journal-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-journal-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

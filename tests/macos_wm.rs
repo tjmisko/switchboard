@@ -1,4 +1,6 @@
 #![cfg(target_os = "macos")]
+mod common;
+
 use switchboard::{
     nav::{gui_windows, multi_window, raise_tty},
     route::{Marker, WindowHint, join},
@@ -10,7 +12,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 
 fn socket_dir(name: &str, sockets: &[&str]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-macos-nav-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-macos-nav-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for socket in sockets {
@@ -38,7 +40,7 @@ fn should_list_a_window_per_live_gui_when_sockets_exist() {
 
 #[test]
 fn should_list_no_window_when_the_socket_dir_is_missing() {
-    let dir = std::env::temp_dir().join("switchboard-macos-nav-missing-dir");
+    let dir = common::scratch("switchboard-macos-nav-missing-dir");
     assert!(app_windows(&dir, None, |_| true).is_empty());
 }
 

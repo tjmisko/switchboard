@@ -1,5 +1,7 @@
 // Helpers for the Linux-only socket-owner test are unused elsewhere.
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
+mod common;
+
 use switchboard::model::status::Status;
 #[cfg(feature = "history")]
 use switchboard::journal;
@@ -353,7 +355,7 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
     .enumerate()
     {
         let dir =
-            std::env::temp_dir().join(format!("switchboard-recovery-ws-{}-{case}", std::process::id()));
+            common::scratch(format!("switchboard-rws-{}-{case}", std::process::id()));
         std::fs::create_dir_all(dir.join("app-server-control")).unwrap();
         let socket =
             tokio::net::UnixListener::bind(dir.join("app-server-control/app-server-control.sock"))

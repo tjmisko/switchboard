@@ -1,3 +1,5 @@
+mod common;
+
 use switchboard::{
     board::{self, Board, Mode},
     present, process,
@@ -11,7 +13,7 @@ fn chars(text: &str) -> f64 {
 /// One test, because it sets the process-wide state directory.
 #[test]
 fn should_pick_up_the_mode_file_when_it_changes() {
-    let dir = std::env::temp_dir().join(format!("switchboard-board-mode-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-board-mode-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // SAFETY: the only test in this binary, so nothing else reads the environment.
     unsafe { std::env::set_var("SWITCHBOARD_STATE_DIR", dir.join("state")) };

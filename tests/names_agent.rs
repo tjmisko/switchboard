@@ -1,3 +1,5 @@
+mod common;
+
 use switchboard::{Harness, Process, model::agents::Agent};
 
 fn process(cwd: &str) -> Process {
@@ -15,7 +17,7 @@ fn process(cwd: &str) -> Process {
 
 #[test]
 fn should_use_the_override_short_name_when_discovery_finds_a_listed_cwd() {
-    let file = std::env::temp_dir().join(format!("switchboard-agent-names-{}.json", std::process::id()));
+    let file = common::scratch(format!("switchboard-agent-names-{}.json", std::process::id()));
     std::fs::write(&file, br#"{"/home/user/Projects/switchboard": {"short": "sb"}}"#).unwrap();
     unsafe { std::env::set_var("SWITCHBOARD_PROJECTS", &file) };
     assert_eq!(Agent::new(process("/home/user/Projects/switchboard/src"), 1).project, "sb");

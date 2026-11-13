@@ -1,3 +1,5 @@
+mod common;
+
 use switchboard::{
     Harness,
     board,
@@ -14,7 +16,7 @@ use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
 fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-present-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-present-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

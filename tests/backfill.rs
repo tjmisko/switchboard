@@ -1,3 +1,5 @@
+mod common;
+
 use switchboard::{
     backfill::{BackfillRequest, emit, full_needed, pause_after},
     model::events::{ChildObservation, Event, EventKind, Usage},
@@ -31,7 +33,7 @@ struct Tree {
 impl Tree {
     fn new(tag: &str) -> Self {
         let root =
-            std::env::temp_dir().join(format!("switchboard-backfill-{tag}-{}", std::process::id()));
+            common::scratch(format!("switchboard-backfill-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let session = root.join("-tmp-project/session");
         write(

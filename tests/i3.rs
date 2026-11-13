@@ -1,4 +1,6 @@
 #![cfg(target_os = "linux")]
+mod common;
+
 use switchboard::{
     route::WindowHint,
     route::join,
@@ -40,7 +42,7 @@ struct Env {
 impl Env {
     fn new() -> Env {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!(
+        let dir = common::scratch(format!(
             "switchboard-i3-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)

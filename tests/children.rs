@@ -1,4 +1,6 @@
 #![cfg(feature = "history")]
+mod common;
+
 use switchboard::{
     children::Closed,
     history, journal,
@@ -81,7 +83,7 @@ fn observe(board: &mut Switchboard, id: &str, start: i64, last: i64, end: Option
 }
 
 fn temp(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-children-{name}-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-children-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

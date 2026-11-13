@@ -559,6 +559,10 @@ pub fn run() -> io::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "../../tests/common/scratch.rs"]
+mod scratch_helper;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::process;
@@ -815,7 +819,7 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("switchboard-board-{}-{name}", std::process::id()));
+        let dir = super::scratch_helper::scratch(format!("switchboard-board-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("live.json")
     }

@@ -1,3 +1,5 @@
+mod common;
+
 use switchboard::{announce, process::ProcessKey};
 
 #[test]
@@ -59,7 +61,7 @@ fn should_refuse_a_tty_path_when_the_device_is_not_a_pts() {
 
 #[test]
 fn should_write_the_sequence_when_the_target_is_our_own_file() {
-    let dir = std::env::temp_dir().join(format!("switchboard-announce-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-announce-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("tty");
     std::fs::write(&path, b"").unwrap();

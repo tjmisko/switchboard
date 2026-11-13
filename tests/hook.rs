@@ -42,8 +42,8 @@ fn emitter_drains_large_input_and_stays_silent_without_a_daemon() {
                 "SWITCHBOARD_RUNTIME_DIR",
                 format!("/tmp/switchboard-missing-{}", std::process::id()),
             )
-            .env("HOME", std::env::temp_dir())
-            .env("XDG_CONFIG_HOME", std::env::temp_dir())
+            .env("HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
+            .env("XDG_CONFIG_HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
             .env_remove("SWITCHBOARD_PROJECTS")
             .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
             .stdin(Stdio::piped())

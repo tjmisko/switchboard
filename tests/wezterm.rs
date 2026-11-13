@@ -1,3 +1,5 @@
+mod common;
+
 use std::process::Command;
 
 fn root() -> std::path::PathBuf {
@@ -37,7 +39,7 @@ fn should_print_two_setup_lines_when_installing_the_wezterm_target() {
 
 #[test]
 fn should_not_touch_any_file_when_installing_the_wezterm_target() {
-    let home = std::env::temp_dir().join(format!("switchboard-wez-{}", std::process::id()));
+    let home = common::scratch(format!("switchboard-wez-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
     let output = Command::new("bash")
         .arg(root().join("scripts/install-hooks.sh"))

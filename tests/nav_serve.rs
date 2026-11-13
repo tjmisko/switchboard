@@ -1,6 +1,8 @@
 // These tests drive a fake Hyprland compositor, and Hyprland exists only on Linux.
 #![cfg(target_os = "linux")]
 
+mod common;
+
 use switchboard::{
     harness::Harness,
     model::live::{LiveView, Target},
@@ -73,7 +75,7 @@ struct Agent {
 impl Session {
     fn new(name: &str) -> Session {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("switchboard-navserve-{}-{name}", std::process::id()));
+        let dir = common::scratch(format!("switchboard-navserve-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("hypr/sig")).unwrap();
         let saved = VARS.iter().map(|v| (*v, std::env::var_os(v))).collect();

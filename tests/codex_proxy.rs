@@ -1,3 +1,5 @@
+mod common;
+
 use switchboard::model::status::Status;
 use switchboard::{
     Harness, codex,
@@ -14,7 +16,7 @@ static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[allow(clippy::await_holding_lock)]
 async fn should_spawn_the_read_only_proxy_and_forward_turn_evidence() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = std::env::temp_dir().join(format!("switchboard-codex-proxy-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-codex-proxy-{}", std::process::id()));
     let sock_dir = dir.join("app-server-control");
     std::fs::create_dir_all(&sock_dir).unwrap();
     std::fs::write(sock_dir.join("app-server-control.sock"), b"").unwrap();
@@ -75,7 +77,7 @@ async fn should_spawn_the_read_only_proxy_and_forward_turn_evidence() {
 #[allow(clippy::await_holding_lock)]
 async fn should_back_off_and_stop_when_the_binary_is_missing_and_the_receiver_closes() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = std::env::temp_dir().join(format!("switchboard-codex-missing-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-codex-missing-{}", std::process::id()));
     let sock_dir = dir.join("app-server-control");
     std::fs::create_dir_all(&sock_dir).unwrap();
     std::fs::write(sock_dir.join("app-server-control.sock"), b"").unwrap();

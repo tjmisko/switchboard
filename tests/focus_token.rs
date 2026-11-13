@@ -1,8 +1,10 @@
+mod common;
+
 use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn should_keep_one_token_and_rewrite_the_file_when_it_goes_missing_or_changes() {
-    let dir = std::env::temp_dir().join(format!("switchboard-focus-token-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-focus-token-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     // Safe: this is the only test in the binary.

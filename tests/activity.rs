@@ -1,4 +1,6 @@
 #![cfg(feature = "history")]
+mod common;
+
 use switchboard::{
     model::events::{Event, EventKind},
     history::EdgeLog,
@@ -138,7 +140,7 @@ fn should_return_nothing_when_no_edges_exist() {
 
 #[test]
 fn should_send_a_datagram_when_the_cli_reports_activity() {
-    let dir = std::env::temp_dir().join(format!("switchboard-activity-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-activity-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let socket = std::os::unix::net::UnixDatagram::bind(dir.join("hooks.sock")).unwrap();
     socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
@@ -165,9 +167,9 @@ fn should_send_a_datagram_when_the_cli_reports_activity() {
 fn should_fail_when_the_cli_gets_an_unknown_state() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .args(["activity", "asleep"])
-        .env("SWITCHBOARD_RUNTIME_DIR", std::env::temp_dir())
-        .env("HOME", std::env::temp_dir())
-        .env("XDG_CONFIG_HOME", std::env::temp_dir())
+        .env("SWITCHBOARD_RUNTIME_DIR", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
+        .env("HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
+        .env("XDG_CONFIG_HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
         .env_remove("SWITCHBOARD_PROJECTS")
         .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
         .output()
@@ -180,8 +182,8 @@ fn should_fail_quietly_when_no_daemon_listens() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .args(["activity", "active"])
         .env("SWITCHBOARD_RUNTIME_DIR", format!("/tmp/switchboard-missing-{}", std::process::id()))
-        .env("HOME", std::env::temp_dir())
-        .env("XDG_CONFIG_HOME", std::env::temp_dir())
+        .env("HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
+        .env("XDG_CONFIG_HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
         .env_remove("SWITCHBOARD_PROJECTS")
         .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
         .output()
@@ -191,7 +193,7 @@ fn should_fail_quietly_when_no_daemon_listens() {
 
 #[test]
 fn should_store_edges_in_sqlite_when_an_old_log_is_imported() {
-    let dir = std::env::temp_dir().join(format!("switchboard-activity-log-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-activity-log-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut bytes = Vec::new();
@@ -209,7 +211,7 @@ fn should_store_edges_in_sqlite_when_an_old_log_is_imported() {
 }
 
 fn temp_db(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-activity-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-activity-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir.join("history.sqlite")

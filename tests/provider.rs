@@ -1,6 +1,8 @@
 #![cfg(feature = "history")]
 // Helpers for the Linux-only renamed-process tests are unused elsewhere.
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
+mod common;
+
 use switchboard::model::status::Status;
 use switchboard::{
     Event,
@@ -757,7 +759,7 @@ fn should_not_bind_when_the_process_is_a_zombie() {
 #[cfg(target_os = "linux")]
 #[test]
 fn should_not_bind_when_the_comm_is_a_builtin_harness() {
-    let dir = std::env::temp_dir().join(format!("switchboard-provider-comm-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-provider-comm-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let fake = dir.join("claude");
     std::os::unix::fs::symlink("/bin/sleep", &fake).unwrap();

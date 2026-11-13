@@ -1,5 +1,7 @@
 // The session environment comes from the systemd user manager, so Linux only.
 #![cfg(target_os = "linux")]
+mod common;
+
 
 use switchboard::wm::{Wm, clear_session_environment, parse_session_environment};
 use std::{
@@ -28,7 +30,7 @@ impl Sandbox {
     fn new(case: &str, systemctl: &str) -> Sandbox {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir =
-            std::env::temp_dir().join(format!("switchboard-session-env-{}-{case}", std::process::id()));
+            common::scratch(format!("switchboard-session-env-{}-{case}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("systemctl");

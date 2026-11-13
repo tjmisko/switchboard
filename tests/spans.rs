@@ -1,4 +1,6 @@
 #![cfg(feature = "history")]
+mod common;
+
 use switchboard::model::location::Location;
 use switchboard::model::status::Status;
 use switchboard::{
@@ -21,7 +23,7 @@ use std::{
 const T: i64 = 1_700_000_000_000;
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-spans-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-spans-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

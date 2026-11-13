@@ -1,3 +1,5 @@
+mod common;
+
 use switchboard::model::status::Status;
 use switchboard::{
     model::events::{Action, ChildObservation, Event, EventKind, Hook},
@@ -21,7 +23,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("switchboard-wf-{tag}-{}", std::process::id()));
+        let dir = common::scratch(format!("switchboard-wf-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let session = dir.join("-tmp-project/session");
         std::fs::create_dir_all(&session).unwrap();

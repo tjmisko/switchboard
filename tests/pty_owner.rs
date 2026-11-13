@@ -1,4 +1,6 @@
 #![cfg(target_os = "linux")]
+mod common;
+
 use switchboard::{
     route::WindowHint,
     route::join,
@@ -44,7 +46,7 @@ struct FakeProc(PathBuf);
 
 impl FakeProc {
     fn new() -> FakeProc {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = common::scratch(format!(
             "switchboard-proc-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)

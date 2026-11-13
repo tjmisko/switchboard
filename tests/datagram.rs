@@ -1,3 +1,5 @@
+mod common;
+
 use switchboard::wire::{self, MAX_RECORD, RECEIVE_BUFFER};
 use std::{os::unix::net::UnixDatagram, time::Duration};
 
@@ -9,7 +11,7 @@ fn receiver(dir: &std::path::Path) -> (UnixDatagram, std::path::PathBuf) {
 }
 
 fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-dgram-{name}-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-dgram-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

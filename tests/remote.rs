@@ -1,3 +1,5 @@
+mod common;
+
 use switchboard::{
     model::events::Place,
     federation::{Hosts, Line},
@@ -119,7 +121,7 @@ fn remote_args(host: &str) -> Vec<String> {
 }
 
 fn run_remote_through_sh(case: &str, home_leaf: &str) -> std::process::Output {
-    let root = std::env::temp_dir().join(format!("switchboard-remote-sh-{}-{case}", std::process::id()));
+    let root = common::scratch(format!("switchboard-remote-sh-{}-{case}", std::process::id()));
     let home = root.join(home_leaf);
     let bin = home.join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -222,7 +224,7 @@ async fn should_mark_rows_stale_when_the_hub_hears_the_host_went_down() {
 
 #[tokio::test]
 async fn should_carry_snapshots_end_to_end_when_a_child_runs_switchboard_stream() {
-    let dir = std::env::temp_dir().join(format!("switchboard-loopback-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-loopback-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let me = switchboard::process::key_for_pid(std::process::id() as i32).unwrap();
     let view: Value = json!({"v": 2, "version": 7, "generated_at": 1, "omitted": 0,
@@ -254,7 +256,7 @@ async fn should_carry_snapshots_end_to_end_when_a_child_runs_switchboard_stream(
 
 #[test]
 fn should_exit_with_an_error_when_the_daemon_is_not_running() {
-    let dir = std::env::temp_dir().join(format!("switchboard-nodaemon-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-nodaemon-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .arg("stream")

@@ -1,4 +1,6 @@
 #![cfg(feature = "history")]
+mod common;
+
 use switchboard::model::status::Status;
 use switchboard::{
     Harness,
@@ -526,8 +528,7 @@ async fn should_keep_a_partial_line_when_the_poll_tick_fires_mid_line() {
 }
 
 fn stored_usage(reports: Vec<(i64, switchboard::model::events::Usage)>) -> Vec<switchboard::model::events::Usage> {
-    let path = std::env::temp_dir()
-        .join(format!("switchboard-usage-{}-{}", std::process::id(), reports.len()))
+    let path = common::scratch(format!("switchboard-usage-{}-{}", std::process::id(), reports.len()))
         .join(format!("{:?}.sqlite", std::thread::current().id()));
     let _ = std::fs::remove_file(&path);
     let mut conn = switchboard::history::open(&path).unwrap();

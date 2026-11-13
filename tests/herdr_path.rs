@@ -1,4 +1,6 @@
 #![cfg(target_os = "linux")]
+mod common;
+
 use switchboard::{herdr, terminal::Terminal};
 use std::{
     os::unix::fs::PermissionsExt,
@@ -26,7 +28,7 @@ struct Sandbox {
 impl Sandbox {
     fn new() -> Sandbox {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!(
+        let dir = common::scratch(format!(
             "switchboard-herdr-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
