@@ -1,6 +1,10 @@
+#![cfg(feature = "history")]
+mod common;
+
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, Switchboard,
-    events::{Event, EventKind},
+    model::events::{Event, EventKind},
     hook,
     process::{Process, ProcessKey},
     wire,
@@ -19,7 +23,7 @@ fn key() -> ProcessKey {
     }
 }
 
-fn usage_of(payload: &Value, key: Option<ProcessKey>, at: i64) -> Option<switchboard::events::Usage> {
+fn usage_of(payload: &Value, key: Option<ProcessKey>, at: i64) -> Option<switchboard::model::events::Usage> {
     match hook::parse(payload, "Usage", key, at)?.kind {
         EventKind::Usage(u) => Some(u),
         _ => None,
@@ -96,7 +100,7 @@ fn should_keep_the_agent_unchanged_when_only_usage_arrives() {
         tty: 1,
         harness: Harness::Pi,
         cwd: None,
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
     };
@@ -105,7 +109,7 @@ fn should_keep_the_agent_unchanged_when_only_usage_arrives() {
         kind: EventKind::ProcessDetect(process),
     });
     assert!(!board.apply(hook::parse(&fixture(), "Usage", Some(key()), 100).unwrap()));
-    assert_eq!(board.agents().next().unwrap().spans.status(), 0);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Unknown);
 }
 
 #[tokio::test]
@@ -122,9 +126,8 @@ async fn should_forward_usage_when_the_collector_receives_it() {
     assert!(matches!(event.kind, EventKind::Usage(_)));
 }
 
-fn stored_usage(reports: Vec<(i64, switchboard::events::Usage)>) -> Vec<switchboard::events::Usage> {
-    let path = std::env::temp_dir()
-        .join(format!("switchboard-usage-{}-{}", std::process::id(), reports.len()))
+fn stored_usage(reports: Vec<(i64, switchboard::model::events::Usage)>) -> Vec<switchboard::model::events::Usage> {
+    let path = common::scratch(format!("switchboard-usage-{}-{}", std::process::id(), reports.len()))
         .join(format!("{:?}.sqlite", std::thread::current().id()));
     let _ = std::fs::remove_file(&path);
     let mut conn = switchboard::history::open(&path).unwrap();

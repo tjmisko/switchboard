@@ -1,3 +1,5 @@
+mod common;
+
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -6,7 +8,7 @@ use std::{
 };
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-actions-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-actions-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("run")).unwrap();
     fs::create_dir_all(dir.join("bin")).unwrap();

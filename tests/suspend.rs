@@ -1,4 +1,4 @@
-use procfs::process::ProcState;
+use switchboard::sys::ProcState;
 use rustix::process::{Pid, Signal, kill_process};
 use switchboard::{
     Harness, Process,
@@ -87,7 +87,7 @@ fn should_report_a_resume_on_the_first_scan_when_a_restored_suspended_process_is
 }
 
 fn state_of(pid: i32) -> ProcState {
-    procfs::process::Process::new(pid).unwrap().stat().unwrap().state().unwrap()
+    switchboard::sys::stat(pid).unwrap().unwrap().state
 }
 
 fn wait_for(pid: i32, want: bool) -> bool {

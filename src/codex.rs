@@ -1,8 +1,8 @@
 use crate::{
-    events::{Action, Event, EventKind, Hook, Usage},
+    model::events::{Action, Event, EventKind, Hook, Usage},
     harness::Harness,
     limit,
-    live::{LiveView, Target},
+    model::live::{LiveView, Target},
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -23,6 +23,7 @@ use tokio::{
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
 pub mod recovery;
+pub mod titles;
 
 const MAX_LINE: u64 = 1024 * 1024;
 const MAX_ID: usize = 200;
@@ -492,14 +493,6 @@ pub async fn run(mut views: watch::Receiver<Arc<LiveView>>, tx: mpsc::Sender<Eve
         };
         tokio::time::sleep(backoff).await;
     }
-}
-
-#[derive(Default)]
-pub(crate) struct TitleState {
-    pub session: String,
-    pub pane: String,
-    pub at: i64,
-    pub requests: Vec<(i64, Option<String>)>,
 }
 
 pub fn title_blocked(title: &str) -> Option<bool> {

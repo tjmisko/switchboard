@@ -1,18 +1,24 @@
 use switchboard::{
     backfill, collector, config,
-    events::{Event, EventKind, Focus},
-    federation, feed, ingest,
-    live::LiveView,
+    model::events::{Event, EventKind, Focus},
+    federation, feed,
+    history::History,
+    model::ingest,
+    model::live::LiveView,
     nav, process, scan,
-    switchboard::Switchboard,
-    utils, web, wm,
+    model::switchboard::Switchboard,
+    utils, wm,
 };
+#[cfg(feature = "dashboard")]
+use switchboard::web;
 use std::{
     fs::File, io, os::unix::fs::PermissionsExt, path::Path, process::ExitCode, sync::Arc,
     time::Duration,
 };
+#[cfg(feature = "dashboard")]
+use tokio::net::TcpListener;
 use tokio::{
-    net::{TcpListener, UnixDatagram, UnixListener},
+    net::{UnixDatagram, UnixListener},
     sync::{Notify, mpsc, watch},
     task::{AbortHandle, JoinHandle},
 };
@@ -22,20 +28,22 @@ const QUERY_QUEUE: usize = 8;
 const CLOCK_TICK: Duration = Duration::from_secs(20);
 const RENDER_TICK: Duration = Duration::from_millis(250);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
-const HISTORY_RETRY: Duration = Duration::from_secs(1);
-const HISTORY_DRAIN: Duration = Duration::from_secs(2);
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--version") {
         println!("{} {}", env!("CARGO_BIN_NAME"), switchboard::VERSION);
         return ExitCode::SUCCESS;
     }
     config::adopt_legacy();
-    let result = match args.is_empty() {
-        true => daemon().await,
-        false => switchboard::cli::run(&args).await,
+    // The hotkey and menu-bar run loops need the real main thread, so it starts before the runtime.
+    let result = match args.as_slice() {
+        #[cfg(target_os = "macos")]
+        [keys] if keys == "keys" => switchboard::keys::run(),
+        #[cfg(target_os = "macos")]
+        [ui] if ui == "ui" => switchboard::board::run(),
+        _ => tokio::runtime::Runtime::new()
+            .and_then(|runtime| runtime.block_on(serve(&args))),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -43,6 +51,13 @@ async fn main() -> ExitCode {
             eprintln!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+async fn serve(args: &[String]) -> io::Result<()> {
+    match args.is_empty() {
+        true => daemon().await,
+        false => switchboard::cli::run(args).await,
     }
 }
 
@@ -57,17 +72,8 @@ async fn daemon() -> io::Result<()> {
     let hooks = bind_datagram(&config::hooks_socket())?;
     let providers = bind_datagram(&config::providers_socket())?;
     let commands = bind_listener(&config::commands_socket())?;
-    let flushed = switchboard::history::Flushed::default();
-    let (history, journal, writer) =
-        match switchboard::history::start(config::history_path(), HISTORY_RETRY, flushed.clone()) {
-            Ok((history, journal, writer)) => (history, Some(journal), Some(writer)),
-            Err(error) => {
-                eprintln!("switchboard: child history disabled: {error}");
-                (std::sync::mpsc::channel().0, None, None)
-            }
-        };
-    let board = recover(journal).await?;
-    let _ = history.send(switchboard::history::Record::Import(config::log_dir()));
+    let record = config::record()?;
+    let (history, board) = recover(record).await?;
 
     let (events, inbox) = mpsc::channel::<Event>(EVENT_QUEUE);
     let now = chrono::Utc::now().timestamp_millis();
@@ -76,7 +82,9 @@ async fn daemon() -> io::Result<()> {
     let rescan = Arc::new(Notify::new());
 
     let (link, remotes) = switchboard::remote::start(federation::load_hosts()?);
+    let (samples_tx, samples) = watch::channel(Arc::new(switchboard::nav::PaneSample::empty()));
     let mut sources = spawn_sources(hooks, providers, &board, &events, &live, &rescan, customs);
+    sources.extend(spawn_observers(&live, &samples, &events));
     sources.extend(remotes);
     let mut worker = tokio::spawn(ingest::run(
         board,
@@ -85,10 +93,9 @@ async fn daemon() -> io::Result<()> {
         query_inbox,
         rescan,
         history,
-        flushed,
         customs,
     ));
-    spawn_readers(commands, &live, queries, &events, link).await?;
+    spawn_readers(commands, &live, queries, &events, link, samples_tx, record).await?;
 
     // Receive events or render
     tokio::select! {
@@ -97,24 +104,23 @@ async fn daemon() -> io::Result<()> {
         }
         _ = shutdown_signal() => {}
     }
-    drain(worker, sources, events, writer).await?;
+    drain(worker, sources, events).await?;
     utils::restore_terminal();
     Ok(())
 }
 
-async fn recover(
-    journal: Option<std::sync::mpsc::Receiver<Vec<Event>>>,
-) -> io::Result<Switchboard> {
+async fn recover(record: config::Record) -> io::Result<(History, Switchboard)> {
     tokio::task::spawn_blocking(move || {
         let started = std::time::Instant::now();
-        let events = journal.and_then(|j| j.recv().ok()).unwrap_or_default();
+        let (mut history, events) = History::open(&record);
         let count = events.len();
         let board = switchboard::journal::replay(events);
         eprintln!(
             "switchboard: replayed {count} journal events in {} ms",
             started.elapsed().as_millis()
         );
-        board
+        history.import_logs(config::log_dir());
+        (history, board)
     })
     .await
     .map_err(io::Error::other)
@@ -136,6 +142,8 @@ fn claim(dir: &Path) -> io::Result<File> {
 fn bind_datagram(path: &Path) -> io::Result<UnixDatagram> {
     remove_stale(path)?;
     let socket = UnixDatagram::bind(path)?;
+    // Best effort: the kernel may clamp it, and the default still works for hooks.
+    let _ = rustix::net::sockopt::set_socket_recv_buffer_size(&socket, switchboard::wire::RECEIVE_BUFFER);
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     Ok(socket)
 }
@@ -165,8 +173,8 @@ fn spawn_sources(
 ) -> Vec<AbortHandle> {
     let restored = board
         .agents()
-        .filter(|a| a.ended_at.is_none() && !a.process.process_key().provided())
-        .map(|a| (a.process.process_key(), a.spans.is_suspended()))
+        .filter(|a| a.ended_at.is_none())
+        .filter_map(|a| Some((a.process()?.process_key(), a.spans.is_suspended())))
         .collect();
     let (backfills, requests) = mpsc::unbounded_channel();
     vec![
@@ -195,6 +203,27 @@ fn spawn_sources(
     ]
 }
 
+fn spawn_observers(
+    live: &watch::Receiver<Arc<LiveView>>,
+    samples: &watch::Receiver<Arc<switchboard::nav::PaneSample>>,
+    events: &mpsc::Sender<Event>,
+) -> Vec<AbortHandle> {
+    vec![
+        tokio::spawn(switchboard::codex::titles::run(
+            live.clone(),
+            samples.clone(),
+            events.downgrade(),
+        ))
+        .abort_handle(),
+        tokio::spawn(switchboard::claude::idle::run(
+            live.clone(),
+            samples.clone(),
+            events.downgrade(),
+        ))
+        .abort_handle(),
+    ]
+}
+
 async fn clock(events: mpsc::Sender<Event>) {
     loop {
         tokio::time::sleep(CLOCK_TICK).await;
@@ -210,15 +239,22 @@ async fn spawn_readers(
     queries: mpsc::Sender<ingest::Query>,
     events: &mpsc::Sender<Event>,
     link: switchboard::remote::Link,
+    samples: watch::Sender<Arc<switchboard::nav::PaneSample>>,
+    record: config::Record,
 ) -> io::Result<()> {
+    #[cfg(not(feature = "dashboard"))]
+    let _ = record;
     let (focused, focus) = watch::channel(None);
     let (focus_edge, edges) = watch::channel(Focus::None);
     tokio::spawn(record_focus(edges, events.downgrade()));
     tokio::spawn(nav::serve(
         commands,
         live.clone(),
-        focused,
-        focus_edge,
+        nav::Publish {
+            focused,
+            focus_edge,
+            samples,
+        },
         events.downgrade(),
         queries.clone(),
         link.clone(),
@@ -229,7 +265,8 @@ async fn spawn_readers(
         config::feed_path(),
         Some(link.view),
     ));
-    if let Some(address) = config::listen_address()? {
+    #[cfg(feature = "dashboard")]
+    if let config::Record::Dashboard(address) = record {
         let http = TcpListener::bind(address).await?;
         tokio::spawn(web::serve(http, queries, live.clone()));
     }
@@ -270,24 +307,15 @@ async fn drain(
     worker: JoinHandle<io::Result<()>>,
     sources: Vec<AbortHandle>,
     events: mpsc::Sender<Event>,
-    writer: Option<std::thread::JoinHandle<()>>,
 ) -> io::Result<()> {
     for source in sources {
         source.abort();
     }
     drop(events);
-    let result = match tokio::time::timeout(DRAIN_TIMEOUT, worker).await {
+    match tokio::time::timeout(DRAIN_TIMEOUT, worker).await {
         Ok(Ok(Ok(()))) => Ok(()),
         error => Err(io::Error::other(format!(
             "shutdown drain failed: {error:?}"
         ))),
-    };
-    // The writer gets a bounded wait for its final write, then is left behind.
-    let deadline = tokio::time::Instant::now() + HISTORY_DRAIN;
-    while writer.as_ref().is_some_and(|w| !w.is_finished())
-        && tokio::time::Instant::now() < deadline
-    {
-        tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    result
 }

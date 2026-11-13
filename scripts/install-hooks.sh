@@ -13,7 +13,7 @@ if [ "${1:-}" = wezterm ]; then
   echo "then return switchboard.format_window_title(tab.active_pane.title, tab) from format-window-title"
   exit 0
 fi
-bin=${SWITCHBOARD_HOOK:-$HOME/.local/bin/switchboard-hook}
+bin=${SWITCHBOARD_HOOK:-${SWITCHBOARD_HOOK_BIN:-$HOME/.local/bin/switchboard-hook}}
 [ -x "$bin" ] || { echo "missing $bin; run scripts/install" >&2; exit 1; }
 
 provider=${1:-}

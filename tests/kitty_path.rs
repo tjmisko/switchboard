@@ -1,3 +1,6 @@
+#![cfg(target_os = "linux")]
+mod common;
+
 use switchboard::terminal::{PaneHandle, Terminal};
 use std::{
     os::unix::fs::PermissionsExt,
@@ -18,7 +21,7 @@ struct Sandbox {
 impl Sandbox {
     fn new() -> Sandbox {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("switchboard-kitty-{}", std::process::id()));
+        let dir = common::scratch(format!("switchboard-kitty-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let saved_path = std::env::var_os("PATH");

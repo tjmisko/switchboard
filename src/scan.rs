@@ -1,9 +1,9 @@
 use crate::{
     backfill::{self, BackfillRequest},
-    events::{ChildObservation, Event, EventKind},
+    model::events::{ChildObservation, Event, EventKind},
     harness::Harness,
-    live::{LiveView, Target},
-    process::ProcessKey,
+    model::live::{LiveView, Target},
+    model::agents::AgentKey,
     transcript::{agent_label, agent_transcripts, epoch, lines, safe_id, usage},
 };
 use serde_json::Value;
@@ -19,15 +19,15 @@ use tokio::sync::{Notify, mpsc, watch};
 
 #[derive(Default)]
 pub struct Scanner {
-    cursors: HashMap<(crate::process::ProcessKey, PathBuf), u64>,
-    sessions: HashMap<crate::process::ProcessKey, String>,
+    cursors: HashMap<(AgentKey, PathBuf), u64>,
+    sessions: HashMap<AgentKey, String>,
     markers: Option<PathBuf>,
     backfills: Vec<BackfillRequest>,
-    titles: HashMap<crate::process::ProcessKey, String>,
-    runs: HashMap<(crate::process::ProcessKey, String), Run>,
-    workers: HashMap<(ProcessKey, String, String), (i64, i64, bool)>,
-    dead: HashMap<(crate::process::ProcessKey, String), (Option<SystemTime>, Option<SystemTime>)>,
-    links: HashMap<crate::process::ProcessKey, (String, i64)>,
+    titles: HashMap<AgentKey, String>,
+    runs: HashMap<(AgentKey, String), Run>,
+    workers: HashMap<(AgentKey, String, String), (i64, i64, bool)>,
+    dead: HashMap<(AgentKey, String), (Option<SystemTime>, Option<SystemTime>)>,
+    links: HashMap<AgentKey, (String, i64)>,
 }
 
 const RUN_STALL_MS: i64 = 30 * 60_000;
@@ -155,8 +155,9 @@ fn ai_title(value: &Value, session: &str) -> Option<String> {
 fn session_name(path: &Path, root: &Target) -> Option<String> {
     let bytes = std::fs::read(path).ok().filter(|b| b.len() <= 65536)?;
     let record: Value = serde_json::from_slice(&bytes).ok()?;
-    if record["pid"].as_i64() != Some(root.key.pid as i64)
-        || record["procStart"].as_str() != Some(&root.key.starttime.to_string())
+    let key = root.key.process()?;
+    if record["pid"].as_i64() != Some(key.pid as i64)
+        || record["procStart"].as_str() != Some(&key.starttime.to_string())
     {
         return None;
     }
@@ -175,8 +176,9 @@ fn session_name(path: &Path, root: &Target) -> Option<String> {
 fn session_link(path: &Path, root: &Target) -> Option<(String, Option<i64>)> {
     let bytes = std::fs::read(path).ok().filter(|b| b.len() <= 65536)?;
     let record: Value = serde_json::from_slice(&bytes).ok()?;
-    if record["pid"].as_i64() != Some(root.key.pid as i64)
-        || record["procStart"].as_str() != Some(&root.key.starttime.to_string())
+    let key = root.key.process()?;
+    if record["pid"].as_i64() != Some(key.pid as i64)
+        || record["procStart"].as_str() != Some(&key.starttime.to_string())
     {
         return None;
     }
@@ -197,7 +199,7 @@ impl Scanner {
         std::mem::take(&mut self.backfills)
     }
 
-    fn remember_title(&mut self, key: ProcessKey, title: String) {
+    fn remember_title(&mut self, key: AgentKey, title: String) {
         if self.titles.len() >= 1024 {
             self.titles.clear();
         }
@@ -206,10 +208,10 @@ impl Scanner {
 
     fn read_new(
         &mut self,
-        key: ProcessKey,
+        key: AgentKey,
         path: &Path,
         first: bool,
-        tracked: &mut HashSet<(ProcessKey, PathBuf)>,
+        tracked: &mut HashSet<(AgentKey, PathBuf)>,
     ) -> Vec<Value> {
         let id = (key, path.to_path_buf());
         tracked.insert(id.clone());
@@ -244,7 +246,7 @@ impl Scanner {
     pub fn names(&self, dir: &Path, roots: &[Target], at: i64) -> Vec<Event> {
         let mut out = Vec::new();
         for root in roots.iter().filter(|r| r.harness == Harness::Claude) {
-            let path = dir.join(format!("{}.json", root.key.pid));
+            let path = dir.join(format!("{}.json", root.key.parts().0));
             let Some(name) =
                 session_name(&path, root).or_else(|| self.titles.get(&root.key).cloned())
             else {
@@ -265,7 +267,7 @@ impl Scanner {
         self.links.retain(|key, _| roots.iter().any(|r| r.key == *key));
         let mut out = Vec::new();
         for root in roots.iter().filter(|r| r.harness == Harness::Claude) {
-            let path = dir.join(format!("{}.json", root.key.pid));
+            let path = dir.join(format!("{}.json", root.key.parts().0));
             let Some((session, updated)) = session_link(&path, root) else {
                 continue;
             };
@@ -353,12 +355,14 @@ impl Scanner {
                     let Some(open) = self.runs.remove(&id) else {
                         continue;
                     };
-                    self.backfills.push(BackfillRequest {
-                        key: root.key,
-                        session: session.clone(),
-                        dir: session_dir.clone(),
-                        run: Some(run_dir.clone()),
-                    });
+                    if let Some(key) = root.key.process() {
+                        self.backfills.push(BackfillRequest {
+                            key,
+                            session: session.clone(),
+                            dir: session_dir.clone(),
+                            run: Some(run_dir.clone()),
+                        });
+                    }
                     out.push(Event {
                         at,
                         kind: EventKind::WorkflowObserved { key: root.key, run: crate::workflows::Run {
@@ -552,9 +556,12 @@ impl Scanner {
                     }
                 }
             }
-            if first && self.wants_full_backfill(session, &transcript, &session_dir) {
+            if first
+                && let Some(key) = root.key.process()
+                && self.wants_full_backfill(session, &transcript, &session_dir)
+            {
                 self.backfills.push(BackfillRequest {
-                    key: root.key,
+                    key,
                     session: session.clone(),
                     dir: session_dir,
                     run: None,

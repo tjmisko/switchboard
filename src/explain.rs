@@ -1,8 +1,8 @@
 use crate::{
-    agents::Agent,
-    ingest::Query,
-    live::status_name,
-    spans::Evidence,
+    model::agents::Agent,
+    model::ingest::Query,
+    model::status::Status,
+    model::spans::Evidence,
     view::{History, Window},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -29,7 +29,7 @@ fn line(e: &Evidence, now: i64) -> String {
     format!(
         "{} writer={writer}{call} votes {} opened {} ago",
         e.kind,
-        status_name(e.status),
+        e.status.name(),
         age(now, e.start)
     )
 }
@@ -37,10 +37,13 @@ fn line(e: &Evidence, now: i64) -> String {
 pub fn report(agent: &Agent, now: i64) -> String {
     let explained = agent.spans.explain();
     let printable = |text: &str| text.replace(|c: char| c.is_control(), " ");
+    let who = match agent.key() {
+        crate::model::agents::AgentKey::Process(key) => format!("pid {}", key.pid),
+        crate::model::agents::AgentKey::Reported { serial } => format!("reported {serial}"),
+    };
     let mut out = format!(
-        "pid {} {} {} {}\n",
-        agent.process.pid,
-        agent.process.harness.name(),
+        "{who} {} {} {}\n",
+        agent.harness.name(),
         printable(&agent.project),
         printable(&agent.title)
     );
@@ -51,7 +54,7 @@ pub fn report(agent: &Agent, now: i64) -> String {
         "session: {}\n",
         agent.session.as_deref().map_or("none".into(), printable)
     );
-    out += &format!("status: {}", status_name(explained.status));
+    out += &format!("status: {}", explained.status.name());
     let Some(deciding) = &explained.deciding else {
         out += "\ndecided by: no open evidence\n";
         return out;
@@ -72,7 +75,7 @@ pub fn report(agent: &Agent, now: i64) -> String {
             out += &format!("  {}\n", line(e, now));
         }
     }
-    if explained.status == 2 && agent.spans.idle_hint {
+    if explained.status == Status::Idle && agent.spans.idle_hint {
         out += "pane title idle hint\n";
     }
     out
@@ -82,7 +85,7 @@ pub fn pick(history: &History, pid: i32) -> Option<&Agent> {
     history
         .agents
         .iter()
-        .filter(|a| a.process.pid == pid)
+        .filter(|a| a.process().is_some_and(|p| p.pid == pid))
         .max_by_key(|a| (a.ended_at.is_none(), a.observed_at))
 }
 

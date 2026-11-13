@@ -1,3 +1,6 @@
+#![cfg(target_os = "linux")]
+mod common;
+
 use switchboard::wm::{Wm, hyprland_instance};
 use std::{
     path::{Path, PathBuf},
@@ -32,7 +35,7 @@ struct Env {
 impl Env {
     fn new() -> Env {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!(
+        let dir = common::scratch(format!(
             "switchboard-hypr-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
@@ -235,7 +238,7 @@ fn should_pick_the_instance_whose_lock_names_a_live_pid_when_the_environment_is_
     std::fs::write(dead.join(".socket.sock"), b"").unwrap();
     std::fs::write(live.join(".socket.sock"), b"").unwrap();
     assert_eq!(hyprland_instance().as_deref(), Some(live.as_path()));
-    assert_eq!(Wm::detect(), Wm::Hyprland);
+    assert_eq!(Wm::detect(), Some(Wm::Hyprland));
 }
 
 #[test]
@@ -244,7 +247,7 @@ fn should_find_no_instance_when_every_lock_names_a_dead_pid() {
     let dead = env.instance("old", DEAD_PID);
     std::fs::write(dead.join(".socket.sock"), b"").unwrap();
     assert_eq!(hyprland_instance(), None);
-    assert_eq!(Wm::detect(), Wm::None);
+    assert_ne!(Wm::detect(), Some(Wm::Hyprland));
 }
 
 #[test]

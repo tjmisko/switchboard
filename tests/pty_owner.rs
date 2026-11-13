@@ -1,9 +1,10 @@
+#![cfg(target_os = "linux")]
+mod common;
+
 use switchboard::{
-    nav::join,
-    terminal::{
-        PaneHandle, PtyScan, Terminal, WindowHint, parse_toplevel_tag, parse_tty_index, pts_number,
-        pty_owner_panes, scan_pty_owner, tty_number,
-    },
+    route::WindowHint,
+    route::join,
+    terminal::{PaneHandle, PtyScan, Terminal, parse_toplevel_tag, parse_tty_index, pts_number, pty_owner_panes, scan_pty_owner, tty_number},
     wm::Window,
 };
 use std::{
@@ -45,7 +46,7 @@ struct FakeProc(PathBuf);
 
 impl FakeProc {
     fn new() -> FakeProc {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = common::scratch(format!(
             "switchboard-proc-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
@@ -159,8 +160,8 @@ fn should_route_by_pid_when_foot_has_no_tag() {
     assert_eq!(panes[0].handle, PaneHandle::Window);
     assert_eq!(panes[0].window, WindowHint::Pid(100));
     let routes = join(&panes, &windows);
-    assert_eq!(routes[&pts_number(3)].window.pid, 100);
-    assert!(routes[&pts_number(3)].focused());
+    assert_eq!(routes[&switchboard::model::location::Location::Tty(pts_number(3))].window.pid, 100);
+    assert!(routes[&switchboard::model::location::Location::Tty(pts_number(3))].focused());
 }
 
 #[test]

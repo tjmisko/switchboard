@@ -1,12 +1,7 @@
+use super::{Tiled, Window, desktop_changed, parse_hyprland_windows, parse_i3_windows};
+use crate::nav::focus::FocusStrategy;
 use serde_json::Value;
 use std::io;
-
-/// Placeholder for the window-manager event source. For now it parks forever
-/// so the spawned task neither panics nor busy-loops while the real
-/// implementation is built out.
-pub async fn poll_window_manager(_tx: tokio::sync::mpsc::Sender<crate::events::Event>) {
-    std::future::pending::<()>().await;
-}
 
 const SESSION_VARS: [&str; 4] = ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "I3SOCK", "DISPLAY"];
 const SESSION_POLL: std::time::Duration = std::time::Duration::from_secs(5);
@@ -23,6 +18,11 @@ pub fn session_var(name: &str) -> Option<std::ffi::OsString> {
         .iter()
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.clone())
+}
+
+#[doc(hidden)]
+pub fn clear_session_environment() {
+    SESSION.write().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 pub fn parse_session_environment(text: &str) -> Vec<(String, String)> {
@@ -55,18 +55,36 @@ async fn import_session_environment() {
 pub async fn watch_layout(
     changed: std::sync::Arc<tokio::sync::Notify>,
     active: tokio::sync::watch::Sender<Option<String>>,
+    desktop: tokio::sync::watch::Sender<Option<Wm>>,
 ) {
-    while Wm::detect() == Wm::None {
+    let wm = loop {
+        if let Some(wm) = Wm::detect() {
+            break wm;
+        }
         import_session_environment().await;
-        if Wm::detect() != Wm::None {
-            break;
+        if let Some(wm) = Wm::detect() {
+            break wm;
         }
         tokio::time::sleep(SESSION_POLL).await;
-    }
-    match Wm::detect() {
-        Wm::I3 => watch_i3(changed).await,
-        Wm::X11 => crate::x11::watch_layout(changed, active).await,
-        Wm::Hyprland | Wm::None => watch_hyprland(changed, active).await,
+    };
+    desktop.send_replace(Some(wm));
+    let watching = async {
+        match wm {
+            Wm::I3 => watch_i3(changed).await,
+            Wm::X11 => crate::x11::watch_layout(changed, active).await,
+            Wm::Hyprland => watch_hyprland(changed, active).await,
+        }
+    };
+    let redetect = || async {
+        import_session_environment().await;
+        Wm::detect()
+    };
+    tokio::select! {
+        _ = watching => {}
+        message = desktop_changed(wm, redetect, SESSION_POLL) => {
+            eprintln!("switchboard: {message}");
+            std::process::exit(1);
+        }
     }
 }
 
@@ -131,7 +149,7 @@ pub fn hyprland_instance() -> Option<std::path::PathBuf> {
             let dir = entry.path();
             let lock = std::fs::read_to_string(dir.join("hyprland.lock")).ok()?;
             let pid: i32 = lock.lines().next()?.trim().parse().ok()?;
-            let alive = std::path::Path::new("/proc").join(pid.to_string()).exists();
+            let alive = crate::sys::stat(pid).is_ok_and(|stat| stat.is_some());
             if !alive || !dir.join(".socket.sock").exists() {
                 return None;
             }
@@ -161,53 +179,51 @@ pub async fn hyprland_request(request: &str) -> io::Result<Vec<u8>> {
     tokio::time::timeout(std::time::Duration::from_millis(750), exchange).await?
 }
 
+/// Desktop: the program that owns windows and keyboard focus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wm {
     Hyprland,
     X11,
     I3,
-    None,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Window {
-    pub address: String,
-    pub pid: i32,
-    pub class: String,
-    pub title: String,
-    pub tag: Option<String>,
-    pub workspace: i64,
-    pub at: (i64, i64),
-    pub focused: bool,
 }
 
 impl Wm {
-    pub fn detect() -> Wm {
+    pub fn detect() -> Option<Wm> {
         if session_var("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-            return Wm::Hyprland;
+            return Some(Wm::Hyprland);
         }
         if i3_socket().is_some() {
-            return Wm::I3;
+            return Some(Wm::I3);
         }
         if hyprland_instance().is_some() {
-            return Wm::Hyprland;
+            return Some(Wm::Hyprland);
         }
         if session_var("DISPLAY").is_some() {
-            return Wm::X11;
+            return Some(Wm::X11);
         }
-        Wm::None
+        None
     }
 
-    pub fn reports_focus(self) -> bool {
-        self == Wm::Hyprland
+    pub fn focus_strategy(self) -> FocusStrategy {
+        match self {
+            Wm::Hyprland => FocusStrategy::ExactWindow,
+            Wm::I3 | Wm::X11 => FocusStrategy::ExactWindowUnreported,
+        }
     }
+
+    pub fn expect_focus_change(self) {}
+
+    pub fn frontmost_pid(self) -> Option<i32> {
+        None
+    }
+
+    pub fn request_accessibility(self) {}
 
     pub fn available(self) -> bool {
         match self {
             Wm::Hyprland => event_socket().is_some_and(|path| path.exists()),
             Wm::X11 => crate::x11::available(),
             Wm::I3 => i3_socket().is_some_and(|path| path.exists()),
-            Wm::None => true,
         }
     }
 
@@ -225,7 +241,6 @@ impl Wm {
             }
             Wm::X11 => crate::x11::windows().await,
             Wm::I3 => Ok(parse_i3_windows(&i3_tree().await?)),
-            Wm::None => Ok(Vec::new()),
         }
     }
 
@@ -242,7 +257,6 @@ impl Wm {
                 .into_iter()
                 .find(|w| w.focused)
                 .map(|w| w.address)),
-            Wm::None => Ok(None),
         }
     }
 
@@ -251,74 +265,12 @@ impl Wm {
             Wm::Hyprland => focus_hyprland(address).await,
             Wm::X11 => crate::x11::focus(address).await,
             Wm::I3 => focus_i3(address).await,
-            Wm::None => Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported")),
         }
     }
 }
 
 static TILED: std::sync::LazyLock<std::sync::Mutex<Tiled>> =
     std::sync::LazyLock::new(Default::default);
-
-#[derive(Default)]
-pub struct Tiled {
-    at: std::collections::HashMap<String, (i64, i64)>,
-}
-
-impl Tiled {
-    pub fn freeze(&mut self, clients: &Value, windows: &mut [Window]) {
-        let fullscreen: std::collections::HashSet<&str> = clients
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|c| c["fullscreen"].as_i64().is_some_and(|f| f != 0))
-            .filter_map(|c| c["address"].as_str())
-            .collect();
-        self.at
-            .retain(|address, _| windows.iter().any(|w| w.address == *address));
-        for window in windows {
-            if !fullscreen.contains(window.address.as_str()) {
-                self.at.insert(window.address.clone(), window.at);
-                continue;
-            }
-            if let Some(at) = self.at.get(&window.address) {
-                window.at = *at;
-            }
-        }
-    }
-}
-
-pub fn parse_hyprland_windows(clients: &Value) -> Vec<Window> {
-    let mut out = Vec::new();
-    for client in clients.as_array().into_iter().flatten() {
-        let (Some(address), Some(pid)) = (
-            client["address"].as_str(),
-            client["pid"].as_i64().and_then(|p| i32::try_from(p).ok()),
-        ) else {
-            continue;
-        };
-        if client["mapped"] != true {
-            continue;
-        }
-        let workspace = match (client["workspace"]["id"].as_i64(), client["at"][0].as_i64()) {
-            (Some(workspace), Some(_)) if client["at"][1].as_i64().is_some() => workspace,
-            _ => 0,
-        };
-        out.push(Window {
-            address: address.into(),
-            pid,
-            class: client["class"].as_str().unwrap_or("").into(),
-            title: client["title"].as_str().unwrap_or("").into(),
-            tag: client["xdgTag"].as_str().map(String::from),
-            workspace,
-            at: (
-                client["at"][0].as_i64().unwrap_or(0),
-                client["at"][1].as_i64().unwrap_or(0),
-            ),
-            focused: client["focusHistoryID"] == 0,
-        });
-    }
-    out
-}
 
 async fn focus_hyprland(address: &str) -> std::io::Result<()> {
     let valid = address.strip_prefix("0x").is_some_and(|s| {
@@ -346,7 +298,6 @@ const I3_RUN_COMMAND: u32 = 0;
 const I3_SUBSCRIBE: u32 = 2;
 const I3_GET_TREE: u32 = 4;
 const I3_MAX_REPLY: usize = 16 << 20;
-const I3_SCRATCHPAD_WORKSPACE: i64 = -99;
 
 fn i3_socket() -> Option<std::path::PathBuf> {
     ["SWAYSOCK", "I3SOCK"]
@@ -440,54 +391,4 @@ async fn watch_i3(changed: std::sync::Arc<tokio::sync::Notify>) {
         }
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
-}
-
-pub fn parse_i3_windows(tree: &Value) -> Vec<Window> {
-    let mut out = Vec::new();
-    collect_i3_windows(tree, 0, &mut out);
-    out
-}
-
-fn collect_i3_windows(node: &Value, workspace: i64, out: &mut Vec<Window>) {
-    let workspace = match node["type"].as_str() {
-        Some("workspace") if node["name"] == "__i3_scratch" => I3_SCRATCHPAD_WORKSPACE,
-        Some("workspace") => node["num"].as_i64().filter(|n| *n > 0).unwrap_or(0),
-        _ => workspace,
-    };
-    let children: Vec<&Value> = ["nodes", "floating_nodes"]
-        .into_iter()
-        .flat_map(|key| node[key].as_array().into_iter().flatten())
-        .collect();
-    for child in &children {
-        collect_i3_windows(child, workspace, out);
-    }
-    if !children.is_empty() || !matches!(node["type"].as_str(), Some("con" | "floating_con")) {
-        return;
-    }
-    let (Some(id), true) = (
-        node["id"].as_i64(),
-        node["window"].is_number() || node["app_id"].is_string() || node["pid"].is_number(),
-    ) else {
-        return;
-    };
-    out.push(Window {
-        address: id.to_string(),
-        pid: node["pid"]
-            .as_i64()
-            .and_then(|p| i32::try_from(p).ok())
-            .unwrap_or(0),
-        class: node["app_id"]
-            .as_str()
-            .or_else(|| node["window_properties"]["class"].as_str())
-            .unwrap_or("")
-            .into(),
-        title: node["name"].as_str().unwrap_or("").into(),
-        tag: None,
-        workspace,
-        at: (
-            node["rect"]["x"].as_i64().unwrap_or(0),
-            node["rect"]["y"].as_i64().unwrap_or(0),
-        ),
-        focused: node["focused"] == true,
-    });
 }

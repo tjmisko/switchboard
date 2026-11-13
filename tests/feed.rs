@@ -1,9 +1,11 @@
-use switchboard::{feed, live::LiveView};
+mod common;
+
+use switchboard::{feed, model::live::LiveView, present};
 use std::{sync::Arc, time::Duration};
 
 #[tokio::test]
 async fn losing_focus_updates_does_not_stop_live_publication() {
-    let dir = std::env::temp_dir().join(format!("switchboard-feed-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-feed-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("live.json");
     let (views, receiver) = tokio::sync::watch::channel(Arc::new(LiveView::default()));
@@ -38,6 +40,7 @@ async fn losing_focus_updates_does_not_stop_live_publication() {
 fn should_render_a_grey_dot_when_a_polybar_row_has_status_5() {
     let view = serde_json::json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
         "title":"task", "project":"pro", "agent":"claude", "cwd":"/tmp", "status":5, "tty":1, "observed_at":0}]});
-    let out = feed::polybar(&view, &serde_json::json!({}));
+    let feed = present::Feed::from_json(&view);
+    let out = present::polybar::line(&present::cells(&feed, &present::Projects::default(), 0));
     assert!(out.contains("%{F#9399b2}\u{25cf}%{F-}"), "{out}");
 }

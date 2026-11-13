@@ -1,5 +1,6 @@
+#![cfg(target_os = "linux")]
 use switchboard::{
-    nav::join,
+    route::join,
     terminal::parse_wezterm_panes,
     wm::Wm,
     x11::{active_window_message, parse_window_id, parse_windows},
@@ -153,7 +154,7 @@ fn should_build_an_active_window_request_when_focusing() {
 fn should_be_unavailable_when_display_is_unset() {
     let _display = Display::set(None);
     assert!(!Wm::X11.available());
-    assert_ne!(Wm::detect(), Wm::X11);
+    assert_ne!(Wm::detect(), Some(Wm::X11));
 }
 
 #[test]

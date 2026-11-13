@@ -1,9 +1,15 @@
+// Helpers for the Linux-only socket-owner test are unused elsewhere.
+#![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
+mod common;
+
+use switchboard::model::status::Status;
+#[cfg(feature = "history")]
+use switchboard::journal;
 use switchboard::{
     Harness, Process, Switchboard,
-    codex::recovery::{self, State},
-    events::{Action, Event, EventKind, Hook},
-    journal,
-    live::{LiveView, Target},
+    codex::recovery,
+    model::events::{Action, Event, EventKind, Hook, Snapshot},
+    model::live::{LiveView, Target},
     process::ProcessKey,
     wire,
 };
@@ -26,7 +32,7 @@ fn detect(pid: i32) -> Event {
             tty: pid,
             harness: Harness::Codex,
             cwd: Some("/tmp/shared-project".into()),
-            state: procfs::process::ProcState::Sleeping,
+            state: switchboard::sys::ProcState::Sleeping,
             starttime: 7,
             boot: 1,
         }),
@@ -37,7 +43,7 @@ fn hook(pid: Option<i32>, session: &str, action: Action, at: i64) -> Event {
     Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: pid.map(key),
+            key: pid.map(key).map(Into::into),
             session: session.into(),
             writer: String::new(),
             correlation: None,
@@ -60,12 +66,12 @@ fn recovered(
 ) -> Event {
     Event {
         at,
-        kind: EventKind::CodexState(State {
-            key: key(pid),
+        kind: EventKind::SessionSnapshot(Snapshot {
+            key: key(pid).into(),
             session: session.into(),
             previous: previous.map(str::to_owned),
             since,
-            status,
+            status: Status::from_u8(status),
             user_input: false,
         }),
     }
@@ -79,8 +85,8 @@ fn board() -> Switchboard {
 }
 
 fn state(board: &Switchboard, pid: i32) -> (Option<&str>, u8) {
-    let agent = board.agents().find(|a| a.process.pid == pid).unwrap();
-    (agent.session.as_deref(), agent.spans.status_underlying())
+    let agent = board.agents().find(|a| a.process().is_some_and(|p| p.pid == pid)).unwrap();
+    (agent.session.as_deref(), agent.spans.status_underlying() as u8)
 }
 
 #[test]
@@ -92,7 +98,7 @@ fn recovers_the_proven_terminal_when_two_clients_share_a_directory() {
     assert!(b.apply(recovered(42, "a", None, 10, 20, 2)));
     assert_eq!(state(&b, 42), (Some("a"), 2));
     assert_eq!(state(&b, 43), (None, 0));
-    let a = b.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = b.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert!(a.spans.activity.is_empty());
     assert_eq!(a.session_started_at, 1);
 }
@@ -104,7 +110,7 @@ fn replays_buffered_hooks_only_inside_the_observed_interval_with_original_times(
     b.apply(hook(None, "a", Action::RunStart, 12));
     b.apply(hook(None, "a", Action::RunEnd, 18));
     b.apply(recovered(42, "a", None, 10, 20, 2));
-    let a = b.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = b.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert_eq!(a.spans.activity.len(), 1);
     assert_eq!(
         (a.spans.activity[0].start, a.spans.activity[0].end),
@@ -169,7 +175,7 @@ fn dead_and_reused_processes_reject_an_old_resolution() {
     assert!(!b.apply(recovered(42, "a", None, 10, 20, 2)));
     assert!(
         b.agents()
-            .find(|a| a.process.starttime == 8)
+            .find(|a| a.process().is_some_and(|p| p.starttime == 8))
             .unwrap()
             .session
             .is_none()
@@ -201,12 +207,12 @@ fn snapshot_clears_old_approval_and_preserves_usage_limit() {
 fn waiting_for_user_input_survives_the_wire_and_restart() {
     let mut b = board();
     let mut event = recovered(42, "a", None, 10, 20, 3);
-    if let EventKind::CodexState(s) = &mut event.kind {
+    if let EventKind::SessionSnapshot(s) = &mut event.kind {
         s.user_input = true;
     }
     b.apply(wire::decode(&wire::encode(&event).unwrap()).unwrap());
-    let a = b.agents().find(|a| a.process.pid == 42).unwrap();
-    assert_eq!(a.spans.status_underlying(), 3);
+    let a = b.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
+    assert_eq!(a.spans.status_underlying(), Status::Permission);
     assert!(
         a.spans
             .attention
@@ -215,6 +221,7 @@ fn waiting_for_user_input_survives_the_wire_and_restart() {
     );
 }
 
+#[cfg(feature = "history")]
 #[test]
 fn restart_replays_unowned_hooks_and_durable_recovery_without_rewriting_raw_events() {
     let mut conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -251,9 +258,9 @@ fn restart_replays_unowned_hooks_and_durable_recovery_without_rewriting_raw_even
 
 #[test]
 fn rejects_listener_aliases_and_only_accepts_loopback_connected_endpoints() {
-    assert!(recovery::unique(&[("a".into(), key(42)), ("b".into(), key(42))]).is_empty());
+    assert!(recovery::unique(&[("a".into(), key(42).into()), ("b".into(), key(42).into())]).is_empty());
     assert_eq!(
-        recovery::unique(&[("a".into(), key(42)), ("b".into(), key(43))]).len(),
+        recovery::unique(&[("a".into(), key(42).into()), ("b".into(), key(43).into())]).len(),
         2
     );
     for origin in [
@@ -305,6 +312,8 @@ enum Mode {
     Observer,
 }
 
+// Socket owners are resolved through /proc/net/tcp and /proc/PID/fd, so Linux only.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_and_reconnects() {
     use futures_util::{SinkExt, StreamExt};
@@ -346,7 +355,7 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
     .enumerate()
     {
         let dir =
-            std::env::temp_dir().join(format!("switchboard-recovery-ws-{}-{case}", std::process::id()));
+            common::scratch(format!("switchboard-rws-{}-{case}", std::process::id()));
         std::fs::create_dir_all(dir.join("app-server-control")).unwrap();
         let socket =
             tokio::net::UnixListener::bind(dir.join("app-server-control/app-server-control.sock"))
@@ -419,13 +428,13 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
             }
         });
         let target = Target {
-            key,
-            tty: process.tty,
+            key: key.into(),
+            location: Some(switchboard::model::location::Location::Tty(process.tty)),
             title: String::new(),
             project: String::new(),
             session: (mode == Mode::Observer).then(|| "root".into()),
             observed_at: chrono::Utc::now().timestamp_millis() - 10000,
-            status: 0,
+            status: Status::Unknown,
             suspended: false,
             status_since: 0,
             harness: Harness::Codex,
@@ -440,10 +449,11 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
                 std::slice::from_ref(&target)
             )
             .unwrap(),
-            Some(key)
+            Some(key.into())
         );
         let mut reused = target.clone();
-        reused.key.starttime += 1;
+        let held = reused.key.process().unwrap();
+        reused.key = switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey { starttime: held.starttime + 1, ..held });
         assert!(
             recovery::owner(format!("127.0.0.1:{port}").parse().unwrap(), &[reused])
                 .unwrap()
@@ -478,17 +488,17 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
                 let EventKind::Hook(h) = event.kind else {
                     panic!()
                 };
-                assert_eq!((h.key, h.action), (Some(key), Action::RunEnd));
+                assert_eq!((h.key, h.action), (Some(key.into()), Action::RunEnd));
             } else {
-                let EventKind::CodexState(s) = event.kind else {
+                let EventKind::SessionSnapshot(s) = event.kind else {
                     panic!()
                 };
-                assert_eq!(s.key, key);
+                assert_eq!(s.key, key.into());
                 assert_eq!(
                     s.session,
                     if mode == Mode::Switch { "next" } else { "root" }
                 );
-                assert_eq!(s.status, 2);
+                assert_eq!(s.status, Status::Idle);
             }
         }
         task.abort();

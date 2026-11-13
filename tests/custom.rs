@@ -1,3 +1,5 @@
+// Helpers for the Linux-only renamed-process tests are unused elsewhere.
+#![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
 use switchboard::{
     Harness,
     harness::{Custom, Source, parse_customs, read_customs},
@@ -9,7 +11,7 @@ fn parse(text: &str) -> (Vec<Custom>, Vec<usize>) {
 }
 
 fn temp(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-custom-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-custom-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -179,6 +181,8 @@ fn found(customs: &[Custom], pid: i32) -> Option<switchboard::Process> {
         .find(|p| p.pid == pid)
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_adopt_a_custom_process_with_its_name_and_tty_when_it_runs_on_a_pty() {
     let tool = Tool::sleep();
@@ -189,6 +193,8 @@ fn should_adopt_a_custom_process_with_its_name_and_tty_when_it_runs_on_a_pty() {
     assert_ne!(process.tty, 0);
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_not_adopt_a_custom_process_when_it_has_no_controlling_tty() {
     let tool = Tool::sleep();
@@ -203,6 +209,8 @@ fn should_not_adopt_a_custom_process_when_it_has_no_controlling_tty() {
     assert!(snap.is_none());
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_not_adopt_a_custom_process_when_its_argv_holds_a_listed_word() {
     let tool = Tool::sh();
@@ -213,6 +221,8 @@ fn should_not_adopt_a_custom_process_when_its_argv_holds_a_listed_word() {
     assert!(found(&plain, pty.pid).is_some());
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_not_adopt_anything_new_when_customs_are_empty() {
     let tool = Tool::sleep();
@@ -220,6 +230,8 @@ fn should_not_adopt_anything_new_when_customs_are_empty() {
     assert!(found(&[], pty.pid).is_none());
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_snapshot_a_custom_key_on_a_pty_and_refuse_it_without_customs() {
     let tool = Tool::sleep();
@@ -233,13 +245,15 @@ fn should_snapshot_a_custom_key_on_a_pty_and_refuse_it_without_customs() {
 }
 
 fn tty_nr(pid: i32) -> i32 {
-    procfs::process::Process::new(pid).unwrap().stat().unwrap().tty_nr
+    switchboard::sys::stat(pid).unwrap().unwrap().tty
 }
 
 fn pbtool() -> Source {
     Source::parse("pbtool").unwrap()
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_bind_with_the_real_tty_when_the_datagram_source_is_the_configured_name() {
     let tool = Tool::sleep();
@@ -253,6 +267,8 @@ fn should_bind_with_the_real_tty_when_the_datagram_source_is_the_configured_name
     assert_eq!(bound.process_key(), key);
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_refuse_to_bind_when_the_comm_is_configured_under_another_name() {
     let tool = Tool::sleep();
@@ -262,6 +278,8 @@ fn should_refuse_to_bind_when_the_comm_is_configured_under_another_name() {
     assert!(switchboard::process::bind(pbtool(), pty.pid, key.starttime, None, &customs).is_none());
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_bind_with_tty_zero_when_the_comm_is_not_configured() {
     let tool = Tool::sleep();
@@ -273,6 +291,8 @@ fn should_bind_with_tty_zero_when_the_comm_is_not_configured() {
     }
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_bind_with_tty_zero_when_the_configured_process_has_no_controlling_tty() {
     let tool = Tool::sleep();
@@ -303,9 +323,8 @@ fn should_return_no_providers_when_the_path_is_a_fifo() {
     let result = rx
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("read_customs blocked on a fifo");
-    match result {
-        Ok((customs, _)) => assert!(customs.is_empty()),
-        Err(_) => {}
+    if let Ok((customs, _)) = result {
+        assert!(customs.is_empty());
     }
     let _ = std::fs::remove_dir_all(dir);
 }

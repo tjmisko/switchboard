@@ -1,3 +1,5 @@
+mod common;
+
 use std::{
     io::Write,
     process::{Command, Stdio},
@@ -5,7 +7,7 @@ use std::{
 };
 
 fn empty_runtime(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-version-{name}-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-version-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -76,6 +78,7 @@ fn should_exit_without_waiting_on_stdin_when_switchboard_hook_gets_version() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let _ = child.kill();
+    let _ = child.wait();
     panic!("switchboard-hook --version waited on stdin");
 }
 

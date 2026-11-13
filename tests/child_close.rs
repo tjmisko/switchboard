@@ -1,6 +1,6 @@
 use switchboard::{
-    events::{Action, ChildObservation, Event, EventKind, Hook},
-    spans::Spans,
+    model::events::{Action, ChildObservation, Event, EventKind, Hook},
+    model::spans::Spans,
     Harness, Process, Switchboard,
 };
 
@@ -9,7 +9,7 @@ const EXPIRY: i64 = 120_000;
 fn observation(id: &str, start: i64, last_activity: i64, end: Option<i64>) -> ChildObservation {
     let p = process();
     ChildObservation {
-        key: p.process_key(),
+        key: p.process_key().into(),
         session: "session".into(),
         id: id.into(),
         label: "workflow-subagent".into(),
@@ -35,7 +35,7 @@ fn process() -> Process {
         tty: 1,
         harness: Harness::Claude,
         cwd: Some("/tmp/project".into()),
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
     }
@@ -45,7 +45,7 @@ fn hook(session: &str, action: Action, at: i64) -> Event {
     Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: Some(process().process_key()),
+            key: Some(process().process_key().into()),
             session: session.into(),
             writer: "".into(),
             correlation: None,
@@ -88,7 +88,7 @@ fn should_close_an_open_child_span_at_the_parent_close_when_that_comes_before_ex
 fn should_close_the_root_span_at_the_parent_close_when_children_are_present() {
     let mut spans = Spans::default();
     spans.observe(observation("a", 1_000, 5_000, None));
-    spans.activity.push(switchboard::spans::Span {
+    spans.activity.push(switchboard::model::spans::Span {
         start: 2_000,
         end: None,
         writer: "".into(),
@@ -172,7 +172,7 @@ fn should_close_open_children_at_their_expiry_when_the_session_ends() {
 
 fn child_tool_start(id: &str) -> Hook {
     Hook {
-        key: Some(process().process_key()),
+        key: Some(process().process_key().into()),
         session: "session".into(),
         writer: id.into(),
         correlation: Some("call".into()),

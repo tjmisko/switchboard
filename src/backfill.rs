@@ -1,13 +1,12 @@
 use crate::{
     config,
-    events::{ChildObservation, Event, EventKind},
+    model::events::{ChildObservation, Event, EventKind},
     process::ProcessKey,
     transcript::{agent_label, agent_transcripts, epoch, lines, safe_id, usage},
     wire,
 };
 use std::{
     io,
-    os::unix::net::UnixDatagram,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -167,7 +166,7 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
         };
         bounds = Some(bounds.map_or((start, last_activity), |(a,b)| (a.min(start), b.max(last_activity))));
         let child = ChildObservation {
-            key: request.key, session: request.session.clone(), label: agent_label(dir, &id), id: id.clone(),
+            key: request.key.into(), session: request.session.clone(), label: agent_label(dir, &id), id: id.clone(),
             start, last_activity, end: Some(last_activity),
         };
         if let Some(run) = run_id {
@@ -199,7 +198,7 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
             label: snapshot.as_ref().and_then(|v| v["workflowName"].as_str()).unwrap_or("workflow").chars().take(128).collect(),
             start, last_activity: end.unwrap_or(last).max(last), end,
             status: snapshot.as_ref().and_then(|v| v["status"].as_str()).unwrap_or(if end.is_none() { "running" } else { "unknown" }).into() };
-        send(Event { at: now(), kind: EventKind::WorkflowObserved { key: request.key, run } });
+        send(Event { at: now(), kind: EventKind::WorkflowObserved { key: request.key.into(), run } });
     }
 }
 
@@ -217,7 +216,7 @@ pub fn emit(request: &BackfillRequest, send: &mut impl FnMut(Event)) {
 
 pub fn run(args: &[String]) -> io::Result<()> {
     let request = BackfillRequest::parse(args)?;
-    let socket = UnixDatagram::unbound()?;
+    let socket = wire::record_sender()?;
     let target = config::hooks_socket();
     let mut sent = 0;
     let mut failed = None;
@@ -228,7 +227,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
         let Ok(bytes) = wire::encode(&event) else {
             return;
         };
-        if let Err(error) = socket.send_to(&bytes, &target) {
+        if let Err(error) = wire::send_record(&socket, &bytes, &target, Duration::from_secs(5)) {
             failed = Some(error);
             return;
         }

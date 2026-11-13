@@ -1,13 +1,19 @@
+#![cfg(target_os = "linux")]
+mod common;
+
+use switchboard::model::location::Location;
+use switchboard::model::status::Status;
 use switchboard::{
+    route::WindowHint,
     Harness, Switchboard,
-    events::{Action, Event, EventKind, Hook},
+    model::events::{Action, Event, EventKind, Hook},
     herdr::{
         self, HerdrPane, HerdrProc, Scan, Server, authority, build_scan, parse_panes, parse_ss,
         topology, tty_from_info,
     },
-    nav::{Route, join},
+    route::{Route, join},
     process::Process,
-    terminal::{Pane, PaneHandle, Terminal, WindowHint, parse_wezterm_panes},
+    terminal::{Pane, PaneHandle, Terminal, parse_wezterm_panes},
     wire,
     wm::parse_hyprland_windows,
 };
@@ -46,7 +52,7 @@ fn runtime() -> tokio::runtime::Runtime {
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
 fn socket_path() -> PathBuf {
-    std::env::temp_dir().join(format!(
+    common::scratch(format!(
         "sbh-{}-{}.sock",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
@@ -335,7 +341,7 @@ fn should_route_through_the_host_pane_when_herdr_runs_in_wezterm() {
     let (host, host_tty) = wezterm_host(2448536);
     let inner = pane(900, WindowHint::HostTty(host_tty));
     let routes = join(&[host, inner], &windows());
-    let route = &routes[&900];
+    let route = &routes[&Location::Tty(900)];
     assert_eq!(route.chain.len(), 2);
     assert_eq!(route.chain[0].terminal, Terminal::WezTerm);
     assert_eq!(route.pane().terminal, Terminal::Herdr);
@@ -348,7 +354,7 @@ fn should_give_no_route_when_the_host_tty_is_unknown() {
     let (host, _) = wezterm_host(2448536);
     let inner = pane(900, WindowHint::HostTty(123456));
     let routes = join(&[host, inner], &windows());
-    assert!(!routes.contains_key(&900));
+    assert!(!routes.contains_key(&Location::Tty(900)));
 }
 
 #[test]
@@ -356,7 +362,7 @@ fn should_give_no_route_when_two_host_panes_share_the_tty() {
     let (host, host_tty) = wezterm_host(2448536);
     let inner = pane(900, WindowHint::HostTty(host_tty));
     let routes = join(&[host.clone(), host, inner], &windows());
-    assert!(!routes.contains_key(&900));
+    assert!(!routes.contains_key(&Location::Tty(900)));
 }
 
 #[test]
@@ -374,8 +380,8 @@ fn should_route_a_three_pane_chain_but_not_a_four_pane_chain() {
     let inner = pane(11, WindowHint::HostTty(10));
     let deepest = pane(12, WindowHint::HostTty(11));
     let routes = join(&[host, middle, inner, deepest], &windows());
-    assert_eq!(routes[&11].chain.len(), 3);
-    assert!(!routes.contains_key(&12));
+    assert_eq!(routes[&Location::Tty(11)].chain.len(), 3);
+    assert!(!routes.contains_key(&Location::Tty(12)));
 }
 
 #[test]
@@ -394,7 +400,7 @@ fn should_report_focused_only_when_every_pane_in_the_chain_is_focused() {
         let mut inner = inner.clone();
         host.focused = host_focused;
         inner.focused = inner_focused;
-        let mut route: Route = join(&[host, inner], &windows()).remove(&900).unwrap();
+        let mut route: Route = join(&[host, inner], &windows()).remove(&Location::Tty(900)).unwrap();
         route.window.focused = true;
         route.focused()
     };
@@ -517,7 +523,7 @@ fn process(pid: i32, tty: i32) -> Process {
         tty,
         harness: Harness::Claude,
         cwd: None,
-        state: procfs::process::ProcState::Running,
+        state: switchboard::sys::ProcState::Running,
         starttime: 1,
         boot: 1,
     }
@@ -533,7 +539,12 @@ fn detect(board: &mut Switchboard, pid: i32, tty: i32, at: i64) {
 fn herdr_event(at: i64, entries: &[(i32, u8)]) -> Event {
     Event {
         at,
-        kind: EventKind::HerdrStatus(entries.iter().copied().collect()),
+        kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: 
+            entries
+                .iter()
+                .map(|(tty, status)| (Location::Tty(*tty), Status::from_u8(*status)))
+                .collect(),
+         }),
     }
 }
 
@@ -541,7 +552,7 @@ fn working_hook(at: i64, session: &str) -> Event {
     Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: Some(process(1, 5).process_key()),
+            key: Some(process(1, 5).process_key().into()),
             session: session.into(),
             writer: String::new(),
             correlation: None,
@@ -554,7 +565,7 @@ fn working_hook(at: i64, session: &str) -> Event {
     }
 }
 
-fn status(board: &Switchboard) -> u8 {
+fn status(board: &Switchboard) -> Status {
     board.agents().next().unwrap().spans.status()
 }
 
@@ -563,11 +574,11 @@ fn should_report_herdr_status_when_hooks_disagree() {
     let mut board = Switchboard::new();
     detect(&mut board, 1, 5, 10);
     assert!(board.apply(working_hook(20, "s")));
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
     assert!(board.apply(herdr_event(30, &[(5, herdr::IDLE)])));
-    assert_eq!(status(&board), 2);
+    assert_eq!(status(&board), Status::Idle);
     assert!(board.apply(herdr_event(40, &[(5, herdr::BLOCKED)])));
-    assert_eq!(status(&board), 3);
+    assert_eq!(status(&board), Status::Permission);
 }
 
 #[test]
@@ -577,7 +588,7 @@ fn should_fall_back_to_hooks_when_herdr_releases_the_pane() {
     board.apply(working_hook(20, "s"));
     board.apply(herdr_event(30, &[(5, herdr::IDLE)]));
     assert!(board.apply(herdr_event(40, &[])));
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
 }
 
 #[test]
@@ -585,7 +596,7 @@ fn should_ignore_herdr_status_when_it_names_another_tty() {
     let mut board = Switchboard::new();
     detect(&mut board, 1, 5, 10);
     assert!(!board.apply(herdr_event(30, &[(6, herdr::BLOCKED)])));
-    assert_eq!(status(&board), 0);
+    assert_eq!(status(&board), Status::Unknown);
 }
 
 #[test]
@@ -601,7 +612,7 @@ fn should_apply_herdr_status_when_the_process_is_detected_after_the_snapshot() {
     let mut board = Switchboard::new();
     board.apply(herdr_event(5, &[(5, herdr::BLOCKED)]));
     detect(&mut board, 1, 5, 10);
-    assert_eq!(status(&board), 3);
+    assert_eq!(status(&board), Status::Permission);
 }
 
 #[test]
@@ -615,8 +626,8 @@ fn should_close_the_herdr_span_when_the_process_dies() {
         kind: EventKind::ProcessDeath(key)
     }));
     let spans = &board.agents().next().unwrap().spans;
-    assert_eq!(spans.status(), 0);
-    assert_eq!(spans.herdr[0].end, Some(50));
+    assert_eq!(spans.status(), Status::Unknown);
+    assert_eq!(spans.claimed[0].end, Some(50));
     assert!(!board.apply(herdr_event(60, &[(5, herdr::IDLE)])));
 }
 
@@ -632,7 +643,7 @@ fn should_project_herdr_status_over_hook_status_when_building_history() {
         .settled
         .iter()
         .chain(&spans.hot)
-        .map(|r| (r.start, r.status))
+        .map(|r| (r.start, r.status as u8))
         .collect();
     assert_eq!(runs, [(10, 0), (20, 1), (30, 2), (40, 1)]);
 }

@@ -1,6 +1,6 @@
 use switchboard::{
     Harness,
-    events::{Action, Event, EventKind, Hook},
+    model::events::{Action, Event, EventKind, Hook},
     process::{Process, ProcessKey},
     wire,
 };
@@ -19,17 +19,17 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             tty: 34816,
             harness: Harness::Claude,
             cwd: Some("/tmp/α".into()),
-            state: procfs::process::ProcState::Sleeping,
+            state: switchboard::sys::ProcState::Sleeping,
             starttime: 100,
             boot: 1,
         }),
         EventKind::ProcessDeath(key),
         EventKind::SessionStart {
-            key,
+            key: key.into(),
             session: "test".into(),
         },
         EventKind::Hook(Hook {
-            key: Some(key),
+            key: Some(key.into()),
             session: "test".into(),
             writer: "ap0a-scan-freshness-6899fae2bd311b32".into(),
             correlation: Some("call".into()),
@@ -108,6 +108,33 @@ fn should_roundtrip_the_hint_flag_when_it_is_set() {
     assert!(h.hint);
 }
 
+#[test]
+fn should_round_trip_every_process_state_when_encoding_a_detect() {
+    use switchboard::sys::ProcState;
+    for letter in "RSDZTtXKWPI".chars() {
+        let state = ProcState::from_char(letter).unwrap();
+        let event = Event {
+            at: 1,
+            kind: EventKind::ProcessDetect(Process {
+                pid: 42,
+                ppid: 1,
+                tty: 7,
+                harness: Harness::Codex,
+                cwd: None,
+                state,
+                starttime: 100,
+                boot: 1,
+            }),
+        };
+        let bytes = wire::encode(&event).unwrap();
+        let EventKind::ProcessDetect(back) = wire::decode(&bytes).unwrap().kind else {
+            panic!("not a detect");
+        };
+        assert_eq!(back.state, state);
+        assert_eq!(bytes[bytes.len() - 1] as char, letter);
+    }
+}
+
 fn suspend_event(suspended: bool) -> Event {
     Event {
         at: 7,
@@ -151,7 +178,7 @@ fn external_detect(source: &str) -> Event {
             tty: 0,
             harness: Harness::from_name(source).unwrap(),
             cwd: None,
-            state: procfs::process::ProcState::Sleeping,
+            state: switchboard::sys::ProcState::Sleeping,
             starttime: 100,
             boot: 1,
         }),
@@ -209,7 +236,7 @@ fn should_decode_old_rows_when_harness_is_a_builtin_without_a_source_tag() {
             tty: 5,
             harness: Harness::Pi,
             cwd: None,
-            state: procfs::process::ProcState::Sleeping,
+            state: switchboard::sys::ProcState::Sleeping,
             starttime: 100,
             boot: 1,
         }),

@@ -1,6 +1,10 @@
+#![cfg(target_os = "linux")]
+mod common;
+
 use switchboard::{
-    nav::join,
-    terminal::{WindowHint, parse_wezterm_panes},
+    route::WindowHint,
+    route::join,
+    terminal::{parse_wezterm_panes},
     wm::{Wm, parse_i3_windows},
 };
 use serde_json::{Value, json};
@@ -38,7 +42,7 @@ struct Env {
 impl Env {
     fn new() -> Env {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!(
+        let dir = common::scratch(format!(
             "switchboard-i3-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
@@ -240,7 +244,7 @@ fn should_route_by_title_marker_when_an_i3_window_has_no_pid() {
         None,
         None,
     );
-    panes[0].window = WindowHint::Tag("[sbw:2448536:0]".into());
+    panes[0].window = WindowHint::Marker(switchboard::route::Marker { gui: Some(2448536), window: Some(0) });
     let routes = join(&panes, &windows);
     assert_eq!(routes.values().next().unwrap().window.address, "10");
 }
@@ -248,9 +252,9 @@ fn should_route_by_title_marker_when_an_i3_window_has_no_pid() {
 #[test]
 fn should_detect_i3_when_only_a_socket_variable_is_set() {
     let env = Env::new();
-    assert_eq!(Wm::detect(), Wm::None);
+    assert_ne!(Wm::detect(), Some(Wm::I3));
     env.set("I3SOCK", &env.socket());
-    assert_eq!(Wm::detect(), Wm::I3);
+    assert_eq!(Wm::detect(), Some(Wm::I3));
 }
 
 #[test]
@@ -258,7 +262,7 @@ fn should_prefer_hyprland_when_both_signatures_are_set() {
     let env = Env::new();
     env.set("SWAYSOCK", &env.socket());
     env.set("HYPRLAND_INSTANCE_SIGNATURE", Path::new("sig"));
-    assert_eq!(Wm::detect(), Wm::Hyprland);
+    assert_eq!(Wm::detect(), Some(Wm::Hyprland));
 }
 
 #[test]

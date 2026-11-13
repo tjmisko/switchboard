@@ -1,27 +1,29 @@
-use crate::process::ProcessKey;
-use crate::switchboard::Switchboard;
+use crate::model::location::Location;
+use crate::model::agents::AgentKey;
+use crate::model::status::Status;
+use crate::model::switchboard::Switchboard;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
-    pub key: ProcessKey,
-    pub tty: i32,
+    pub key: AgentKey,
+    pub location: Option<Location>,
     pub title: String,
     pub project: String,
     pub session: Option<String>,
     pub observed_at: i64,
-    pub status: u8,
+    pub status: Status,
     pub suspended: bool,
     pub status_since: i64,
     pub harness: crate::harness::Harness,
     pub cwd: Option<std::path::PathBuf>,
     pub children: usize,
     pub children_seen: u64,
-    pub place: Option<crate::events::Place>,
+    pub place: Option<crate::model::events::Place>,
 }
 
 impl Target {
     pub fn navigable(&self) -> bool {
-        self.tty != 0
+        self.location.is_some()
     }
 }
 
@@ -39,8 +41,8 @@ impl LiveView {
             .agents()
             .filter(|a| a.ended_at.is_none())
             .map(|a| Target {
-                key: a.process.process_key(),
-                tty: a.process.tty,
+                key: a.key(),
+                location: a.location,
                 title: a.title.chars().take(256).collect(),
                 project: a.project.chars().take(256).collect(),
                 session: a.session.clone(),
@@ -53,11 +55,11 @@ impl LiveView {
                     .last()
                     .or_else(|| a.spans.settled.last())
                     .map_or(a.observed_at, |s| s.start),
-                harness: a.process.harness,
-                cwd: a.process.cwd.clone(),
+                harness: a.harness,
+                cwd: a.cwd.clone(),
                 children: a.spans.live_children(),
                 children_seen: a.spans.children_seen(),
-                place: board.place(a.process.tty),
+                place: a.location.and_then(|l| board.place(l)),
             })
             .collect();
         targets.sort_by_key(order);
@@ -73,37 +75,41 @@ impl LiveView {
 
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({"v": 2, "version": self.version, "generated_at": self.generated_at, "omitted": self.omitted,
-            "targets": self.targets.iter().map(|t| serde_json::json!({
-                "pid": t.key.pid, "starttime": t.key.starttime, "tty": t.tty,
-                "boot": format!("{:032x}", t.key.boot),
-                "title": t.title, "project": t.project, "session": t.session,
-                "observed_at": t.observed_at,
-                "status": t.status,
-                "status_name": status_name(t.status),
-                "suspended": t.suspended,
-                "status_since": t.status_since,
-                "agent": t.harness.name(), "navigable": t.navigable(), "children": t.children, "children_seen": t.children_seen,
-                "cwd": t.cwd,
-                "workspace": t.place.map(|p| p.workspace),
-            })).collect::<Vec<_>>()})
+            "targets": self.targets.iter().map(Target::json).collect::<Vec<_>>()})
     }
 }
 
-pub fn status_name(status: u8) -> &'static str {
-    match status {
-        1 => "working",
-        2 => "idle",
-        3 => "permission",
-        4 => "delegating",
-        5 => "suspended",
-        6 => "limited",
-        _ => "unknown",
+impl Target {
+    fn json(&self) -> serde_json::Value {
+        let mut row = serde_json::json!({
+            "tty": self.location.and_then(Location::tty).unwrap_or(0),
+            "title": self.title, "project": self.project, "session": self.session,
+            "observed_at": self.observed_at,
+            "status": self.status as u8,
+            "status_name": self.status.name(),
+            "suspended": self.suspended,
+            "status_since": self.status_since,
+            "agent": self.harness.name(), "navigable": self.navigable(), "children": self.children, "children_seen": self.children_seen,
+            "cwd": self.cwd,
+            "workspace": self.place.map(|p| p.workspace),
+        });
+        match self.key {
+            AgentKey::Process(key) => {
+                row["pid"] = key.pid.into();
+                row["starttime"] = key.starttime.into();
+                row["boot"] = format!("{:032x}", key.boot).into();
+            }
+            AgentKey::Reported { serial } => {
+                row["serial"] = serial.into();
+            }
+        }
+        row
     }
 }
 
-type Order = (bool, Option<(bool, crate::events::Place)>, i64, i32);
+type Order = (bool, Option<(bool, crate::model::events::Place)>, i64, i32);
 
 fn order(t: &Target) -> Order {
     let place = t.place.map(|p| (p.workspace < 0, p));
-    (place.is_none(), place, t.observed_at, t.key.pid)
+    (place.is_none(), place, t.observed_at, t.key.parts().0)
 }

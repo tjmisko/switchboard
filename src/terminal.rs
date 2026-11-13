@@ -1,5 +1,15 @@
+use crate::{
+    model::location::Location,
+    route::{Marker, WindowHint},
+    model::status::Status,
+};
 use serde_json::Value;
 use std::{io, time::Duration};
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::*;
 
 pub async fn command(program: &str, args: &[&str]) -> io::Result<Vec<u8>> {
     let mut cmd = tokio::process::Command::new(program);
@@ -40,14 +50,23 @@ pub fn tty_number(path: &str) -> Option<i32> {
     Some(dev as i32)
 }
 
+/// Terminal: a program that owns panes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Terminal {
     WezTerm,
+    #[cfg(target_os = "linux")]
     Kitty,
+    #[cfg(target_os = "linux")]
     Foot,
+    #[cfg(target_os = "linux")]
     Alacritty,
+    #[cfg(target_os = "linux")]
     Tmux,
+    #[cfg(target_os = "linux")]
     Herdr,
+    /// macOS Terminal.app, driven over AppleScript.
+    #[cfg(target_os = "macos")]
+    AppleTerminal,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,27 +77,29 @@ pub enum PaneHandle {
         window: u64,
         pane: u64,
     },
+    #[cfg(target_os = "linux")]
     Kitty {
         socket: std::path::PathBuf,
         window: u64,
     },
     Window,
+    #[cfg(target_os = "linux")]
     Tmux {
         socket: std::path::PathBuf,
         pane: String,
         client: String,
     },
+    #[cfg(target_os = "linux")]
     Herdr {
         socket: std::path::PathBuf,
         pane: String,
     },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum WindowHint {
-    Tag(String),
-    Pid(i32),
-    HostTty(i32),
+    /// The tab whose tty is `tty` in the Terminal.app window whose id is `window`.
+    #[cfg(target_os = "macos")]
+    AppleTerminal {
+        window: u64,
+        tty: String,
+    },
 }
 
 pub struct LastGood<T> {
@@ -123,6 +144,7 @@ pub fn last_good_panes(key: &str, result: io::Result<Vec<Pane>>) -> Option<Vec<P
     Some(panes)
 }
 
+/// Pane: the smallest thing a terminal can bring forward by itself.
 #[derive(Clone, Debug)]
 pub struct Pane {
     pub tty: i32,
@@ -136,30 +158,269 @@ pub struct Pane {
     pub title: String,
 }
 
-impl Terminal {
-    pub fn available(self) -> bool {
-        match self {
-            Terminal::WezTerm => on_path("wezterm"),
-            Terminal::Kitty => on_path("kitty"),
-            Terminal::Foot => on_path("foot"),
-            Terminal::Alacritty => on_path("alacritty"),
-            Terminal::Tmux => on_path("tmux"),
-            Terminal::Herdr => on_path("herdr") && crate::herdr::running(),
+impl Pane {
+    pub fn location(&self) -> crate::model::location::Location {
+        crate::model::location::Location::Tty(self.tty)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnFailure {
+    FailRefresh,
+    Skip,
+    KeepLastGood,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Found {
+    pub panes: Vec<Pane>,
+    pub status: std::collections::HashMap<Location, Status>,
+}
+
+pub struct Installed {
+    held: std::collections::HashMap<String, (std::time::Instant, bool)>,
+    ttl: Duration,
+}
+
+impl Installed {
+    pub fn new(ttl: Duration) -> Self {
+        Self {
+            held: std::collections::HashMap::new(),
+            ttl,
         }
+    }
+
+    pub fn check(
+        &mut self,
+        program: &str,
+        now: std::time::Instant,
+        probe: impl FnOnce() -> bool,
+    ) -> bool {
+        if let Some((at, found)) = self.held.get(program)
+            && now.duration_since(*at) < self.ttl
+        {
+            return *found;
+        }
+        let found = probe();
+        self.held.insert(program.into(), (now, found));
+        found
+    }
+}
+
+static INSTALLED: std::sync::LazyLock<std::sync::Mutex<Installed>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(Installed::new(Duration::from_secs(30))));
+
+static LAST_FOUND: std::sync::LazyLock<std::sync::Mutex<LastGood<Found>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(LastGood::new(Duration::from_secs(10))));
+
+pub fn last_good_found(key: &str, result: io::Result<Found>) -> Option<Found> {
+    let fresh = result.is_ok();
+    let mut found = LAST_FOUND
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take(key, result, std::time::Instant::now())?;
+    if !fresh {
+        for pane in &mut found.panes {
+            pane.title.clear();
+        }
+    }
+    Some(found)
+}
+
+pub async fn gather<Fut>(
+    terminals: &[Terminal],
+    windows: &[crate::wm::Window],
+    installed: impl Fn(Terminal) -> bool,
+    scan: impl Fn(Terminal) -> Fut,
+    mut hold: impl FnMut(&str, io::Result<Found>) -> Option<Found>,
+) -> io::Result<Found>
+where
+    Fut: std::future::Future<Output = io::Result<Found>>,
+{
+    let mut all = Found::default();
+    for terminal in terminals.iter().copied() {
+        if !terminal.asked(windows, &installed) {
+            continue;
+        }
+        let found = match (scan(terminal).await, terminal.on_failure()) {
+            (Ok(found), OnFailure::FailRefresh | OnFailure::Skip) => found,
+            (Err(error), OnFailure::FailRefresh) => return Err(error),
+            (Err(_), OnFailure::Skip) => continue,
+            (result, OnFailure::KeepLastGood) => match hold(terminal.name(), result) {
+                Some(found) => found,
+                None => continue,
+            },
+        };
+        all.panes.extend(found.panes);
+        all.status.extend(found.status);
+    }
+    Ok(all)
+}
+
+impl Terminal {
+    pub const ALL: &[Terminal] = &[
+        Terminal::WezTerm,
+        #[cfg(target_os = "linux")]
+        Terminal::Kitty,
+        #[cfg(target_os = "linux")]
+        Terminal::Foot,
+        #[cfg(target_os = "linux")]
+        Terminal::Alacritty,
+        #[cfg(target_os = "linux")]
+        Terminal::Tmux,
+        #[cfg(target_os = "linux")]
+        Terminal::Herdr,
+        #[cfg(target_os = "macos")]
+        Terminal::AppleTerminal,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Terminal::WezTerm => "wezterm",
+            #[cfg(target_os = "linux")]
+            Terminal::Kitty => "kitty",
+            #[cfg(target_os = "linux")]
+            Terminal::Foot => "foot",
+            #[cfg(target_os = "linux")]
+            Terminal::Alacritty => "alacritty",
+            #[cfg(target_os = "linux")]
+            Terminal::Tmux => "tmux",
+            #[cfg(target_os = "linux")]
+            Terminal::Herdr => "herdr",
+            #[cfg(target_os = "macos")]
+            Terminal::AppleTerminal => "appleterminal",
+        }
+    }
+
+    pub fn window_classes(self) -> &'static [&'static str] {
+        match self {
+            Terminal::WezTerm => &["wezterm"],
+            #[cfg(target_os = "linux")]
+            Terminal::Kitty => &["kitty"],
+            #[cfg(target_os = "linux")]
+            Terminal::Foot => &["foot", "footclient"],
+            #[cfg(target_os = "linux")]
+            Terminal::Alacritty => &["alacritty"],
+            #[cfg(target_os = "linux")]
+            Terminal::Tmux | Terminal::Herdr => &[],
+            #[cfg(target_os = "macos")]
+            Terminal::AppleTerminal => &["terminal"],
+        }
+    }
+
+    pub fn owns_window(self, class: &str) -> bool {
+        let class = class.to_lowercase();
+        let classes = self.window_classes();
+        match self {
+            Terminal::WezTerm => classes.iter().any(|c| class.contains(c)),
+            #[cfg(target_os = "linux")]
+            Terminal::Kitty => classes.iter().any(|c| class.contains(c)),
+            _ => classes.contains(&class.as_str()),
+        }
+    }
+
+    pub fn on_failure(self) -> OnFailure {
+        match self {
+            Terminal::WezTerm => OnFailure::FailRefresh,
+            #[cfg(target_os = "linux")]
+            Terminal::Kitty => OnFailure::Skip,
+            #[cfg(target_os = "linux")]
+            Terminal::Foot | Terminal::Alacritty => OnFailure::FailRefresh,
+            #[cfg(target_os = "linux")]
+            Terminal::Tmux | Terminal::Herdr => OnFailure::KeepLastGood,
+            #[cfg(target_os = "macos")]
+            Terminal::AppleTerminal => OnFailure::KeepLastGood,
+        }
+    }
+
+    pub fn asked(
+        self,
+        windows: &[crate::wm::Window],
+        installed: impl Fn(Terminal) -> bool,
+    ) -> bool {
+        if self.window_classes().is_empty() {
+            return installed(self);
+        }
+        windows.iter().any(|window| self.owns_window(&window.class))
+    }
+
+    fn lookup(self, found: impl Fn(&str) -> bool) -> bool {
+        match self {
+            Terminal::WezTerm => found("wezterm"),
+            #[cfg(target_os = "linux")]
+            Terminal::Kitty => found("kitty"),
+            #[cfg(target_os = "linux")]
+            Terminal::Foot => found("foot"),
+            #[cfg(target_os = "linux")]
+            Terminal::Alacritty => found("alacritty"),
+            #[cfg(target_os = "linux")]
+            Terminal::Tmux => found("tmux"),
+            #[cfg(target_os = "linux")]
+            Terminal::Herdr => found("herdr") && crate::herdr::running(),
+            #[cfg(target_os = "macos")]
+            Terminal::AppleTerminal => crate::apple_terminal::running().is_some(),
+        }
+    }
+
+    pub fn available(self) -> bool {
+        self.lookup(on_path)
+    }
+
+    pub fn installed(self) -> bool {
+        self.lookup(|program| {
+            INSTALLED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .check(program, std::time::Instant::now(), || on_path(program))
+        })
+    }
+
+    pub async fn scan(self, windows: &[crate::wm::Window]) -> io::Result<Found> {
+        #[cfg(target_os = "linux")]
+        if self == Terminal::Herdr {
+            let scan = crate::herdr::scan().await?;
+            return Ok(Found {
+                panes: scan.panes,
+                status: scan
+                    .status
+                    .into_iter()
+                    .map(|(tty, status)| (Location::Tty(tty), Status::from_u8(status)))
+                    .collect(),
+            });
+        }
+        Ok(Found {
+            panes: self.panes(windows).await?,
+            status: Default::default(),
+        })
+    }
+
+    /// Whether activating a pane also raises its window and activates the app.
+    pub fn raises_own_window(self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self == Terminal::AppleTerminal {
+            return true;
+        }
+        false
     }
 
     pub async fn panes(self, windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
         match self {
             Terminal::WezTerm => wezterm_panes(windows).await,
+            #[cfg(target_os = "linux")]
             Terminal::Kitty => kitty_panes(windows).await,
+            #[cfg(target_os = "linux")]
             Terminal::Foot | Terminal::Alacritty => {
                 let windows = windows.to_vec();
                 tokio::task::spawn_blocking(move || pty_owner_panes(self, &windows, cached_scan))
                     .await
                     .map_err(io::Error::other)
             }
+            #[cfg(target_os = "linux")]
             Terminal::Tmux => tmux_panes().await,
+            #[cfg(target_os = "linux")]
             Terminal::Herdr => Ok(crate::herdr::scan().await?.panes),
+            #[cfg(target_os = "macos")]
+            Terminal::AppleTerminal => crate::apple_terminal::panes().await,
         }
     }
 
@@ -178,11 +439,13 @@ impl Terminal {
                 .await?;
                 Ok(())
             }
+            #[cfg(target_os = "linux")]
             (Terminal::Kitty, PaneHandle::Kitty { socket, window }) => {
                 kitty(socket, &["focus-window", "--match", &format!("id:{window}")]).await?;
                 Ok(())
             }
             (_, PaneHandle::Window) => Ok(()),
+            #[cfg(target_os = "linux")]
             (
                 Terminal::Tmux,
                 PaneHandle::Tmux {
@@ -212,8 +475,13 @@ impl Terminal {
                 .await?;
                 Ok(())
             }
+            #[cfg(target_os = "linux")]
             (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
                 crate::herdr::focus(socket, pane).await
+            }
+            #[cfg(target_os = "macos")]
+            (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tty, .. }) => {
+                crate::apple_terminal::focus(*window, tty).await
             }
             _ => Err(io::Error::other("pane handle does not match terminal")),
         }
@@ -221,6 +489,15 @@ impl Terminal {
 
     pub async fn is_active(self, handle: &PaneHandle) -> io::Result<bool> {
         match (self, handle) {
+            (
+                Terminal::WezTerm,
+                PaneHandle::WezTerm {
+                    socket,
+                    gui: Some(gui),
+                    pane: id,
+                    ..
+                },
+            ) => Ok(gui_focused_pane(socket.as_deref(), *gui).await? == Some(*id)),
             (
                 Terminal::WezTerm,
                 PaneHandle::WezTerm {
@@ -237,11 +514,13 @@ impl Terminal {
                     })
                 }))
             }
+            #[cfg(target_os = "linux")]
             (Terminal::Kitty, PaneHandle::Kitty { socket, window }) => {
                 let ls = kitty_ls(socket).await?;
                 Ok(kitty_windows(&ls).any(|w| w["id"] == *window && w["is_focused"] == true))
             }
             (_, PaneHandle::Window) => Ok(true),
+            #[cfg(target_os = "linux")]
             (
                 Terminal::Tmux,
                 PaneHandle::Tmux {
@@ -265,8 +544,13 @@ impl Terminal {
                 .await?;
                 Ok(out.trim_ascii() == b"111")
             }
+            #[cfg(target_os = "linux")]
             (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
                 crate::herdr::is_focused(socket, pane).await
+            }
+            #[cfg(target_os = "macos")]
+            (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tty, .. }) => {
+                crate::apple_terminal::is_selected(*window, tty).await
             }
             _ => Err(io::Error::other("pane handle does not match terminal")),
         }
@@ -301,9 +585,9 @@ pub fn parse_wezterm_panes(
         let Some(tty) = tty_number(tty) else {
             continue;
         };
-        let tag = match gui {
-            Some(gui) => format!("[sbw:{gui}:{window}]"),
-            None => format!("[sbw:*:{window}]"),
+        let marker = Marker {
+            gui,
+            window: Some(window),
         };
         out.push(Pane {
             tty,
@@ -314,7 +598,7 @@ pub fn parse_wezterm_panes(
                 window,
                 pane: id,
             },
-            window: WindowHint::Tag(tag),
+            window: WindowHint::Marker(marker),
             focused: match focused_pane {
                 Some(focused) => id == focused,
                 None => pane["is_active"] == true,
@@ -328,16 +612,30 @@ pub fn parse_wezterm_panes(
     out
 }
 
-async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
+/// The pane that has the keyboard in GUI `gui`, as its client reports it. Unlike a
+/// pane's `is_active`, which each mux window has one of, this names one pane per GUI.
+pub async fn gui_focused_pane(socket: Option<&std::path::Path>, gui: i64) -> io::Result<Option<u64>> {
+    let clients = wezterm(socket, &["list-clients", "--format", "json"]).await?;
+    let clients: Value = serde_json::from_slice(&clients).map_err(io::Error::other)?;
+    Ok(clients
+        .as_array()
+        .and_then(|cs| cs.iter().find(|c| c["pid"].as_i64() == Some(gui))?["focused_pane_id"].as_u64()))
+}
+
+pub fn wezterm_socket_dir() -> Option<std::path::PathBuf> {
     use std::path::{Path, PathBuf};
-    let base = std::env::var_os("WEZTERM_UNIX_SOCKET")
+    std::env::var_os("WEZTERM_UNIX_SOCKET")
         .map(PathBuf::from)
         .and_then(|p| p.parent().map(Path::to_path_buf))
-        .or_else(|| std::env::var_os("XDG_RUNTIME_DIR").map(|p| PathBuf::from(p).join("wezterm")));
+        .or_else(crate::sys::wezterm_socket_dir)
+}
+
+async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
+    let base = wezterm_socket_dir();
     let mut tasks = tokio::task::JoinSet::new();
     let mut pids = std::collections::HashSet::new();
     for window in windows {
-        if !window.class.to_lowercase().contains("wezterm") {
+        if !Terminal::WezTerm.owns_window(&window.class) {
             continue;
         }
         let pid = i64::from(window.pid);
@@ -348,19 +646,9 @@ async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
             .as_ref()
             .map(|base| base.join(format!("gui-sock-{pid}")));
         tasks.spawn(async move {
-            let (list, clients) = tokio::join!(
-                panes_for(socket.as_deref()),
-                wezterm(socket.as_deref(), &["list-clients", "--format", "json"])
-            );
-            let focused_pane = clients
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .and_then(|cs| {
-                    cs.as_array()?
-                        .iter()
-                        .find(|c| c["pid"].as_i64() == Some(pid))?["focused_pane_id"]
-                        .as_u64()
-                });
+            let (list, focused_pane) =
+                tokio::join!(panes_for(socket.as_deref()), gui_focused_pane(socket.as_deref(), pid));
+            let focused_pane = focused_pane.ok().flatten();
             let panes =
                 list.map(|list| parse_wezterm_panes(&list, Some(pid), socket.as_deref(), focused_pane));
             last_good_panes(&format!("wezterm:{pid}"), panes)
@@ -380,478 +668,55 @@ async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
     Ok(out)
 }
 
-pub async fn kitty(socket: &std::path::Path, args: &[&str]) -> io::Result<Vec<u8>> {
-    let mut cmd = tokio::process::Command::new("kitty");
-    let mut to = std::ffi::OsString::from("unix:");
-    to.push(socket);
-    cmd.arg("@").arg("--to").arg(to).args(args);
-    output(cmd).await
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerminalApp {
+    pub pid: i32,
+    pub class: &'static str,
+    pub windows: AppWindows,
 }
 
-async fn kitty_ls(socket: &std::path::Path) -> io::Result<Value> {
-    serde_json::from_slice(&kitty(socket, &["ls"]).await?).map_err(io::Error::other)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppWindows {
+    Marked,
+    Scripted,
 }
 
-fn kitty_windows(ls: &Value) -> impl Iterator<Item = &Value> {
-    ls.as_array()
+/// Executable-name prefixes of the terminals whose windows are listed and raised through
+/// Accessibility. The seam for another terminal: add its name here and have its pane
+/// parser put the stable title marker in each pane's `WindowHint::Marker`.
+#[cfg(target_os = "macos")]
+const AX_TERMINALS: &[&str] = &["wezterm-gui"];
+
+#[cfg(target_os = "macos")]
+pub fn marks_windows(pid: i32) -> bool {
+    crate::sys::stat(pid)
+        .is_ok_and(|stat| stat.is_some_and(|stat| AX_TERMINALS.iter().any(|name| stat.comm.starts_with(name))))
+}
+
+#[cfg(target_os = "macos")]
+pub fn marked_apps(dir: &std::path::Path, alive: impl Fn(i32) -> bool) -> Vec<TerminalApp> {
+    let mut pids: Vec<i32> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
-        .flat_map(|os| os["tabs"].as_array().into_iter().flatten())
-        .flat_map(|tab| tab["windows"].as_array().into_iter().flatten())
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.strip_prefix("gui-sock-")?.parse().ok())
+        .filter(|pid| *pid > 0 && alive(*pid))
+        .collect();
+    pids.sort_unstable();
+    pids.into_iter()
+        .map(|pid| TerminalApp { pid, class: "wezterm", windows: AppWindows::Marked })
+        .collect()
 }
 
-pub fn parse_kitty_panes(
-    ls: &Value,
-    kitty_pid: i32,
-    socket: &std::path::Path,
-    tty_of: &dyn Fn(i32) -> Option<i32>,
-) -> Vec<Pane> {
-    let mut out = Vec::new();
-    for os in ls.as_array().into_iter().flatten() {
-        for tab in os["tabs"].as_array().into_iter().flatten() {
-            let tab_id = tab["id"].as_u64().unwrap_or(0);
-            for (index, win) in tab["windows"].as_array().into_iter().flatten().enumerate() {
-                let Some(id) = win["id"].as_u64() else {
-                    continue;
-                };
-                let pids = win["pid"].as_i64().into_iter().chain(
-                    win["foreground_processes"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|p| p["pid"].as_i64()),
-                );
-                let Some(tty) = pids
-                    .filter_map(|p| i32::try_from(p).ok())
-                    .find_map(tty_of)
-                else {
-                    continue;
-                };
-                out.push(Pane {
-                    tty,
-                    terminal: Terminal::Kitty,
-                    handle: PaneHandle::Kitty {
-                        socket: socket.to_path_buf(),
-                        window: id,
-                    },
-                    window: WindowHint::Pid(kitty_pid),
-                    focused: win["is_focused"] == true,
-                    tab: tab_id,
-                    col: index as u64,
-                    row: 0,
-                    title: win["title"].as_str().unwrap_or("").into(),
-                });
-            }
-        }
-    }
-    out
-}
-
-fn process_tty(pid: i32) -> Option<i32> {
-    let tty = procfs::process::Process::new(pid).ok()?.stat().ok()?.tty_nr;
-    (tty != 0).then_some(tty)
-}
-
-fn kitty_sockets(pid: i32) -> Vec<std::path::PathBuf> {
-    use procfs::process::FDTarget;
-    let mut out = Vec::new();
-    if let Ok(process) = procfs::process::Process::new(pid)
-        && let Ok(fds) = process.fd()
-    {
-        let inodes: std::collections::HashSet<u64> = fds
-            .flatten()
-            .filter_map(|fd| match fd.target {
-                FDTarget::Socket(inode) => Some(inode),
-                _ => None,
-            })
-            .collect();
-        for entry in procfs::net::unix().into_iter().flatten() {
-            if entry.state == procfs::net::UnixState::UNCONNECTED
-                && entry.socket_type == 1
-                && inodes.contains(&entry.inode)
-                && let Some(path) = entry.path
-            {
-                out.push(path);
-            }
-            if out.len() >= 4 {
-                break;
-            }
-        }
-    }
-    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
-        let path = std::path::PathBuf::from(runtime).join(format!("omarchy-kitty-{pid}"));
-        if !out.contains(&path) && path.exists() {
-            out.push(path);
-        }
-    }
-    out
-}
-
-async fn kitty_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
-    let mut tasks = tokio::task::JoinSet::new();
-    let mut pids = std::collections::HashSet::new();
-    for window in windows {
-        if !window.class.to_lowercase().contains("kitty") {
-            continue;
-        }
-        let pid = window.pid;
-        if !pids.insert(pid) || pids.len() > 16 {
-            continue;
-        }
-        tasks.spawn(async move {
-            let sockets = tokio::task::spawn_blocking(move || kitty_sockets(pid))
-                .await
-                .map_err(io::Error::other)?;
-            let mut last = None;
-            for socket in sockets {
-                match kitty_ls(&socket).await {
-                    Ok(ls) => {
-                        let socket = socket.clone();
-                        return tokio::task::spawn_blocking(move || {
-                            parse_kitty_panes(&ls, pid, &socket, &process_tty)
-                        })
-                        .await
-                        .map_err(io::Error::other);
-                    }
-                    Err(e) => last = Some(e),
-                }
-            }
-            last.map_or(Ok(Vec::new()), Err)
-        });
-    }
-    let mut out = Vec::new();
-    let mut error = None;
-    let mut any = false;
-    while let Some(result) = tasks.join_next().await {
-        match result {
-            Ok(Ok(panes)) => {
-                any = true;
-                out.extend(panes);
-            }
-            Ok(Err(e)) => error = Some(e),
-            Err(_) => {}
-        }
-    }
-    match error {
-        Some(e) if !any => Err(e),
-        _ => Ok(out),
-    }
-}
-
-const TMUX_PANE_FORMAT: &str = "#{pane_id}\t#{pane_tty}\t#{session_id}\t#{window_index}\t#{pane_active}\t#{window_active}\t#{pane_left}\t#{pane_top}\t#{pane_title}";
-const TMUX_CLIENT_FORMAT: &str = "#{client_tty}\t#{session_id}\t#{client_flags}";
-const TMUX_MAX_SOCKETS: usize = 8;
-
-pub async fn tmux(socket: &std::path::Path, args: &[&str]) -> io::Result<Vec<u8>> {
-    let mut cmd = tokio::process::Command::new("tmux");
-    cmd.arg("-S").arg(socket).args(args);
-    output(cmd).await
-}
-
-pub async fn tmux_panes_for(socket: &std::path::Path) -> io::Result<Vec<Pane>> {
-    let (panes, clients) = tokio::join!(
-        tmux(socket, &["list-panes", "-a", "-F", TMUX_PANE_FORMAT]),
-        tmux(socket, &["list-clients", "-F", TMUX_CLIENT_FORMAT])
-    );
-    let panes = String::from_utf8(panes?).map_err(io::Error::other)?;
-    let clients = String::from_utf8(clients?).map_err(io::Error::other)?;
-    parse_tmux_panes(&panes, &clients, socket)
-}
-
-async fn tmux_panes() -> io::Result<Vec<Pane>> {
-    let sockets = tokio::task::spawn_blocking(tmux_sockets)
-        .await
-        .map_err(io::Error::other)?;
-    let mut tasks = tokio::task::JoinSet::new();
-    for socket in sockets {
-        tasks.spawn(async move { tmux_panes_for(&socket).await });
-    }
-    let mut out = Vec::new();
-    let mut failure = None;
-    let mut any = false;
-    while let Some(result) = tasks.join_next().await {
-        match result {
-            Ok(Ok(panes)) => {
-                any = true;
-                out.extend(panes);
-            }
-            Ok(Err(e)) => failure = Some(e),
-            Err(e) => failure = Some(io::Error::other(e)),
-        }
-    }
-    match failure {
-        Some(e) if !any => Err(e),
-        _ => Ok(out),
-    }
-}
-
-const PTMX: &str = "/dev/ptmx";
-const SCAN_TTL: Duration = Duration::from_millis(250);
-const MAX_FDS: usize = 4096;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PtyScan {
-    pub ptys: Vec<u32>,
-    pub tag: Option<String>,
-}
-
-pub fn parse_tty_index(fdinfo: &str) -> Option<u32> {
-    fdinfo
-        .lines()
-        .find_map(|line| line.strip_prefix("tty-index:"))?
-        .trim()
-        .parse()
-        .ok()
-}
-
-pub fn pts_number(index: u32) -> i32 {
-    let major = 136 + index / 256;
-    let minor = index % 256;
-    ((major << 8) | minor) as i32
-}
-
-pub fn parse_toplevel_tag(cmdline: &[u8]) -> Option<String> {
-    let mut args = cmdline.split(|b| *b == 0).map(String::from_utf8_lossy);
-    let mut tag = None;
-    while let Some(arg) = args.next() {
-        if let Some(value) = arg.strip_prefix("--toplevel-tag=") {
-            tag = Some(value.to_string());
-        } else if arg == "--toplevel-tag" {
-            tag = args.next().map(|value| value.into_owned());
-        }
-    }
-    tag.filter(|tag| !tag.is_empty())
-}
-
-pub fn scan_pty_owner(proc_root: &std::path::Path, pid: i32) -> PtyScan {
-    let base = proc_root.join(pid.to_string());
-    let mut ptys = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(base.join("fd")) {
-        for entry in entries.flatten().take(MAX_FDS) {
-            let is_master = std::fs::read_link(entry.path())
-                .is_ok_and(|target| target == std::path::Path::new(PTMX));
-            if !is_master {
-                continue;
-            }
-            let info = std::fs::read_to_string(base.join("fdinfo").join(entry.file_name()));
-            if let Some(index) = info.ok().as_deref().and_then(parse_tty_index) {
-                ptys.push(index);
-            }
-        }
-    }
-    ptys.sort_unstable();
-    ptys.dedup();
-    let tag = std::fs::read(base.join("cmdline"))
-        .ok()
-        .and_then(|bytes| parse_toplevel_tag(&bytes));
-    PtyScan { ptys, tag }
-}
-
-fn cached_scan(pid: i32) -> PtyScan {
-    use std::{
-        collections::HashMap,
-        sync::{Mutex, OnceLock},
-        time::Instant,
-    };
-    static CACHE: OnceLock<Mutex<HashMap<i32, (Instant, PtyScan)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, scan)) = cache.get(&pid)
-        && at.elapsed() < SCAN_TTL
-    {
-        return scan.clone();
-    }
-    let scan = scan_pty_owner(std::path::Path::new("/proc"), pid);
-    cache.retain(|_, (at, _)| at.elapsed() < SCAN_TTL);
-    cache.insert(pid, (Instant::now(), scan.clone()));
-    scan
-}
-
-fn owns_window(terminal: Terminal, class: &str) -> bool {
-    let class = class.to_lowercase();
-    match terminal {
-        Terminal::Foot => class == "foot" || class == "footclient",
-        Terminal::Alacritty => class == "alacritty",
-        Terminal::WezTerm | Terminal::Kitty | Terminal::Tmux | Terminal::Herdr => false,
-    }
-}
-
-pub fn pty_owner_panes(
-    terminal: Terminal,
-    windows: &[crate::wm::Window],
-    scan: impl Fn(i32) -> PtyScan,
-) -> Vec<Pane> {
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for window in windows {
-        if !owns_window(terminal, &window.class) || !seen.insert(window.pid) {
-            continue;
-        }
-        let mine: Vec<_> = windows.iter().filter(|w| w.pid == window.pid).collect();
-        let [only] = mine.as_slice() else {
-            continue;
-        };
-        let PtyScan { ptys, tag } = scan(window.pid);
-        let [index] = ptys.as_slice() else {
-            continue;
-        };
-        let hint = match tag {
-            Some(tag) if terminal == Terminal::Foot && only.tag.as_deref() == Some(&tag) => {
-                WindowHint::Tag(tag)
-            }
-            _ => WindowHint::Pid(window.pid),
-        };
-        out.push(Pane {
-            tty: pts_number(*index),
-            terminal,
-            handle: PaneHandle::Window,
-            window: hint,
-            focused: true,
-            tab: 0,
-            col: 0,
-            row: 0,
-            title: only.title.clone(),
-        });
-    }
-    out
-}
-pub fn parse_unix_listeners(table: &str) -> std::collections::HashMap<u64, std::path::PathBuf> {
-    const LISTENING: u32 = 0x10000;
-    let mut out = std::collections::HashMap::new();
-    for line in table.lines().skip(1) {
-        let mut fields = line.splitn(8, ' ');
-        let (Some(flags), Some(inode), Some(path)) = (
-            fields.nth(3).and_then(|f| u32::from_str_radix(f, 16).ok()),
-            fields.nth(2).and_then(|f| f.parse::<u64>().ok()),
-            fields.next(),
-        ) else {
-            continue;
-        };
-        if flags & LISTENING == 0 || !path.starts_with('/') {
-            continue;
-        }
-        out.insert(inode, std::path::PathBuf::from(path));
-    }
-    out
-}
-
-fn tmux_sockets() -> Vec<std::path::PathBuf> {
-    let Ok(table) = std::fs::read_to_string("/proc/net/unix") else {
-        return Vec::new();
-    };
-    let listeners = parse_unix_listeners(&table);
-    let mut out = Vec::new();
-    let Ok(all) = procfs::process::all_processes() else {
-        return out;
-    };
-    for process in all.flatten() {
-        if !process.stat().is_ok_and(|s| s.comm.starts_with("tmux")) {
-            continue;
-        }
-        let Ok(fds) = process.fd() else {
-            continue;
-        };
-        for fd in fds.flatten() {
-            let procfs::process::FDTarget::Socket(inode) = fd.target else {
-                continue;
-            };
-            let Some(path) = listeners.get(&inode) else {
-                continue;
-            };
-            if !out.contains(path) {
-                out.push(path.clone());
-            }
-        }
-        if out.len() >= TMUX_MAX_SOCKETS {
-            break;
-        }
-    }
-    out.truncate(TMUX_MAX_SOCKETS);
-    out
-}
-
-pub fn parse_tmux_panes(
-    panes: &str,
-    clients: &str,
-    socket: &std::path::Path,
-) -> io::Result<Vec<Pane>> {
-    let malformed = || io::Error::other("malformed tmux output");
-    let mut hosts: std::collections::HashMap<&str, Vec<(&str, bool)>> =
-        std::collections::HashMap::new();
-    for line in clients.lines().filter(|l| !l.is_empty()) {
-        let mut fields = line.splitn(3, '\t');
-        let (Some(tty), Some(session), Some(flags)) = (fields.next(), fields.next(), fields.next())
-        else {
-            return Err(malformed());
-        };
-        hosts
-            .entry(session)
-            .or_default()
-            .push((tty, flags.split(',').any(|f| f == "focused")));
-    }
-    let mut out = Vec::new();
-    for line in panes.lines().filter(|l| !l.is_empty()) {
-        let mut fields = line.splitn(9, '\t');
-        let (
-            Some(id),
-            Some(tty),
-            Some(session),
-            Some(window),
-            Some(pane_active),
-            Some(window_active),
-            Some(left),
-            Some(top),
-            Some(title),
-        ) = (
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-        )
-        else {
-            return Err(malformed());
-        };
-        let (Ok(window), Ok(left), Ok(top)) = (window.parse(), left.parse(), top.parse()) else {
-            return Err(malformed());
-        };
-        if !id.starts_with('%') {
-            return Err(malformed());
-        }
-        let Some(tty) = tty_number(tty) else {
-            continue;
-        };
-        let Some(session_clients) = hosts.get(session) else {
-            continue;
-        };
-        let focused: Vec<_> = session_clients.iter().filter(|c| c.1).collect();
-        let client = match (session_clients.as_slice(), focused.as_slice()) {
-            ([only], _) => only.0,
-            (_, [only]) => only.0,
-            _ => continue,
-        };
-        let Some(host) = tty_number(client) else {
-            continue;
-        };
-        out.push(Pane {
-            tty,
-            terminal: Terminal::Tmux,
-            handle: PaneHandle::Tmux {
-                socket: socket.to_path_buf(),
-                pane: id.into(),
-                client: client.into(),
-            },
-            window: WindowHint::HostTty(host),
-            focused: pane_active == "1" && window_active == "1",
-            tab: window,
-            col: left,
-            row: top,
-            title: title.into(),
-        });
-    }
-    Ok(out)
+#[cfg(target_os = "macos")]
+pub fn running_apps() -> Vec<TerminalApp> {
+    let mut apps = wezterm_socket_dir()
+        .map(|dir| marked_apps(&dir, marks_windows))
+        .unwrap_or_default();
+    apps.extend(crate::apple_terminal::running().map(|pid| TerminalApp {
+        pid,
+        class: "terminal",
+        windows: AppWindows::Scripted,
+    }));
+    apps
 }

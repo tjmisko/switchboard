@@ -1,0 +1,10 @@
+#!/bin/sh
+# Type-check every supported feature set, then run the record setting tests on the smaller ones.
+set -eu
+
+cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+cargo check --all-targets --no-default-features
+cargo check --all-targets --no-default-features --features history
+cargo check --all-targets
+cargo test --no-default-features --test record_config --test history_off
+cargo test --no-default-features --features history --test record_config

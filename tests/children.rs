@@ -1,7 +1,10 @@
+#![cfg(feature = "history")]
+mod common;
+
 use switchboard::{
     children::Closed,
     history, journal,
-    events::{Action, ChildObservation, Event, EventKind, Hook},
+    model::events::{Action, ChildObservation, Event, EventKind, Hook},
     Harness, Process, Switchboard,
 };
 
@@ -10,7 +13,7 @@ const EXPIRY: i64 = 120_000;
 fn observation(id: &str, start: i64, last_activity: i64, end: Option<i64>) -> ChildObservation {
     let p = process();
     ChildObservation {
-        key: p.process_key(),
+        key: p.process_key().into(),
         session: "session".into(),
         id: id.into(),
         label: "workflow-subagent".into(),
@@ -27,7 +30,7 @@ fn process() -> Process {
         tty: 1,
         harness: Harness::Claude,
         cwd: Some("/tmp/project".into()),
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
     }
@@ -37,7 +40,7 @@ fn hook(session: &str, action: Action, at: i64) -> Event {
     Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: Some(process().process_key()),
+            key: Some(process().process_key().into()),
             session: session.into(),
             writer: "".into(),
             correlation: None,
@@ -80,7 +83,7 @@ fn observe(board: &mut Switchboard, id: &str, start: i64, last: i64, end: Option
 }
 
 fn temp(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-children-{name}-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-children-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -153,11 +156,11 @@ async fn should_write_no_children_again_when_the_journal_is_replayed_at_startup(
     let (history, written) = std::sync::mpsc::channel();
     events.send(Event::now(EventKind::Tick)).await.unwrap();
     drop(events);
-    switchboard::ingest::run(board, inbox, views, query_inbox, Default::default(), history, Default::default(), Default::default())
+    switchboard::model::ingest::run(board, inbox, views, query_inbox, Default::default(), switchboard::history::History::detached(history), Default::default())
         .await
         .unwrap();
     while let Ok(record) = written.try_recv() {
-        assert!(!matches!(record, history::Record::Closed(_)));
+        assert!(!matches!(record, history::Message::Closed(_)));
     }
 }
 

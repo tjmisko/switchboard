@@ -1,6 +1,6 @@
 # switchboard
 
-Linux agent discovery, keyboard navigation, and a local timeline.
+Linux and macOS agent discovery, keyboard navigation, and a local timeline.
 
 ## Run
 
@@ -34,6 +34,126 @@ compositor event confirms focus within 500 ms.
 
 Current Hyprland uses Lua dispatch; older builds use the legacy fallback. See
 the [Hyprland CLI documentation](https://wiki.hypr.land/configuring/core/advanced-configuration/using-hyprctl/).
+
+## macOS
+
+WezTerm and Terminal.app; no window manager is needed. The runtime directory defaults to
+`~/Library/Caches/switchboard` unless `SWITCHBOARD_RUNTIME_DIR` or
+`XDG_RUNTIME_DIR` is set.
+
+Install with `cargo install --path .`, then run the daemon and the menu-bar
+board under launchd. `scripts/install-launchd.sh` writes both LaunchAgents from
+`examples/` with the installed binary's path and loads them; `--uninstall`
+removes them. Both run through `switchboard-launch` (see Accessibility below), which
+the script builds into `~/Library/Application Support/switchboard/` from
+`scripts/switchboard-launch.c` when that source changes. The daemon's plist sets `PATH` so it finds Homebrew's `wezterm`,
+and both load only in the Aqua session, which raising and hotkeys need:
+
+```sh
+cargo install --path .
+scripts/install-launchd.sh
+```
+
+Install hooks with
+`SWITCHBOARD_HOOK_BIN=~/.cargo/bin/switchboard-hook scripts/install-hooks.sh claude`;
+without the variable the hooks point at `target/release`. For WezTerm, run
+`scripts/install-hooks.sh wezterm` and add the Lua it prints to `wezterm.lua`.
+Open `http://127.0.0.1:8788` for the dashboard. `switchboard watch` is the terminal
+UI.
+
+Navigation raises the exact window when the daemon has the Accessibility
+grant. WezTerm's window titles end in a marker `[sbw:GUI:WINDOW]` (see
+`integrations/wezterm/switchboard.lua`); switchboard reads each GUI's windows through the
+Accessibility API, joins panes to them by that marker, and focus runs
+`wezterm cli activate-pane`, activates the app, and raises and mains the
+window (restoring it if minimized). Accessibility lists only the current
+Space's windows, so windows on other Spaces (desktops) are read from the app's
+Window menu, and focus reaches them by activating the app and pressing that
+menu entry, which switches to the window's Space. The front-most window is read
+back every 100 ms for a second after a focus and every 500 ms otherwise. A GUI
+without a socket in `~/.local/share/wezterm` is not navigable.
+
+A focus counts as verified only when the target app is front-most and every
+pane on the route has the keyboard in its terminal (WezTerm's
+`list-clients` `focused_pane_id`, Terminal.app's selected tab of its front
+window), checked for 1.5 s after the dispatch; otherwise `metrics` counts a
+failure.
+
+Terminal.app has no CLI, so switchboard drives it over AppleScript, keyed by each
+tab's tty: one listing per route refresh, and a focus that selects the tab,
+activates Terminal and brings the tab's window to the front, switching Spaces.
+The first listing asks for the Automation grant ("switchboard-launch wants to
+control Terminal"); a denial makes switchboard leave Terminal alone and ask again a
+minute later. switchboard never launches Terminal.
+
+Grant it in System Settings > Privacy & Security > Accessibility (named Device
+Control and Data Access on macOS 27). The daemon asks once at start and logs
+which binary to add:
+
+- Started by launchd, the grant belongs to
+  `~/Library/Application Support/switchboard/switchboard-launch`. macOS grants privacy
+  permissions to a job's responsible process, which children inherit, and the
+  launcher starts switchboard as a child. switchboard itself is rebuilt by every
+  `cargo install`, which changes its ad-hoc signature and voids a grant, and
+  tccd on macOS 27 rejects a self-signed certificate requirement even when the
+  certificate is trusted. The launcher is rebuilt only when its source changes.
+- Started from a terminal that holds the grant (WezTerm does), the daemon
+  inherits it and needs no entry of its own.
+
+Without the grant navigation is weaker: each WezTerm GUI is one app-level
+window (`pid:PID`), focus raises the app, and confirmation only proves the
+app is in front, not which of its windows. Windows with no marker, or that
+Accessibility does not list (another Space), are handled the same way.
+`activate-pane` cannot make another mux window of the same GUI key. For those
+app-level routes, when a GUI has several windows, focus also writes an
+`SWITCHBOARD_FOCUS` user variable to the pane's tty. Load `integrations/wezterm/switchboard.lua`
+(see `install-hooks.sh wezterm`) and it calls `window:focus()` (WezTerm
+20230712 or later) for panes whose value carries the secret in `focus-token`
+(mode 0600, in the runtime directory); other output cannot steal focus. It is a
+fallback and is skipped when the window was raised through Accessibility.
+Pane focus inside a GUI comes from `wezterm cli list-clients`.
+
+`switchboard.setup` takes `focus_token_file` to override where the secret is read;
+the default follows `SWITCHBOARD_RUNTIME_DIR`, then `XDG_RUNTIME_DIR/switchboard`, then
+`~/Library/Caches/switchboard`. A WezTerm launched from the Dock does not see a
+`SWITCHBOARD_RUNTIME_DIR` you set in a shell or launchd plist for the daemon, so set
+`focus_token_file` there too. A missing file is logged as a warning.
+
+### Hotkeys
+
+macOS has no compositor to bind keys, so `switchboard keys` registers them itself
+and sends each press to the daemon, as `switchboard next` would. It needs no
+Accessibility or Input Monitoring permission. `scripts/install-launchd.sh`
+runs `switchboard ui` as `com.switchboard.ui` beside the daemon; it registers the same
+hotkeys and shows the board, and replaces the old `com.switchboard.keys` agent, which the
+installer removes. `switchboard keys` still runs the hotkeys alone, by hand.
+
+Bindings come from `$SWITCHBOARD_KEYS`, else `$XDG_CONFIG_HOME/switchboard/keys`, else
+`~/.config/switchboard/keys`. One per line, `MODS+KEY COMMAND...`; `#` starts a
+comment. Without the file the defaults apply:
+
+```
+ctrl+alt+right next
+ctrl+alt+left  prev
+ctrl+alt+a     attention
+```
+
+Modifiers are `cmd`, `ctrl`, `alt` (or `opt`, `option`), and `shift`, and at
+least one is required. Keys are `a`-`z`, `0`-`9`, `left right up down`,
+`f1`-`f20`, `space`, `return` (or `enter`), `tab`, `escape`, and
+``- = [ ] ; ' , . / \ ` `` on an ANSI layout. Names ignore case. A bad line or a
+repeated combination stops startup with an error naming the line. A combination
+another app already owns is logged and skipped; `switchboard keys` exits nonzero only
+when none register. A command goes straight to the daemon's command socket, so
+only daemon commands work (`next`, `prev`, `attention`, `focus`, `mode`);
+CLI-only ones such as `bar` fail at press time and are logged. If the daemon
+runs with `SWITCHBOARD_RUNTIME_DIR`, set the same value in the ui plist. Presses
+made while the daemon is busy are dropped rather than replayed later.
+
+The defaults avoid `cmd`, which is what a compositor's `SUPER` maps to: Cmd+A
+is Select All and browsers use Cmd+Alt+Arrow to switch tabs. Hotkeys do not
+fire while Secure Keyboard Entry is active, such as in a password field or a
+terminal with secure input enabled.
 
 ## Hooks and consumers
 
@@ -76,8 +196,30 @@ after resume. Unreported cost stays null.
 | `SWITCHBOARD_RUNTIME_DIR` | `$XDG_RUNTIME_DIR/switchboard` |
 | `SWITCHBOARD_STATE_DIR` | `$XDG_STATE_HOME/switchboard`, or `~/.local/state/switchboard` |
 | `SWITCHBOARD_LISTEN` | `127.0.0.1:8788`; `off` disables HTTP |
+| `SWITCHBOARD_RECORD` | `dashboard`; `history` or `nothing` keep less |
+| `SWITCHBOARD_CONFIG` | `$XDG_CONFIG_HOME/switchboard/config`, or `~/.config/switchboard/config` |
+| `SWITCHBOARD_WAYBAR_HIDDEN_FLAG` | unset; a file whose presence hides the bar |
+| `SWITCHBOARD_WAYBAR_COMBINED` | unset; `1` selects the combined Waybar profile |
+| `SWITCHBOARD_KITTY_SOCKET` | unset; a kitty socket path with `{pid}` |
 | `SWITCHBOARD_CLAUDE_PROJECTS` | `~/.claude/projects` |
 | `SWITCHBOARD_PROJECTS` | `$XDG_CONFIG_HOME/switchboard/projects.json`, or `~/.config/switchboard/projects.json` |
+
+The `config` file holds two settings, one per line, `#` starts a comment:
+
+```
+record dashboard    # nothing | history | dashboard
+listen 127.0.0.1:8788
+```
+
+`record` is what the daemon keeps beyond the live board. `nothing` keeps no
+history and starts from an empty board; `history` keeps the SQLite history;
+`dashboard` also serves it over HTTP on the `listen` address. With no file the
+value is `dashboard`. `SWITCHBOARD_RECORD` and `SWITCHBOARD_LISTEN` win over the file.
+`switchboard config record history` rewrites the line; restart the daemon after.
+
+Cargo features `history` and `dashboard` (both on by default) leave the SQLite
+code and the HTTP server out of the build. `scripts/check-features` checks each
+combination.
 
 `projects.json` maps an absolute directory to a short and a full project name.
 The longest matching directory wins, and either name may be left out:
@@ -107,6 +249,27 @@ the store. Navigation and publication receive independent latest values.
 Times are millisecond offsets from `t0`; null durations remain open. Responses
 support gzip and ETags. `/api/live` returns the compact live view.
 
+## Layout
+
+One daemon, CLI and dashboard run on both OSes; the platform work sits at the
+edges, and the layers depend downward only.
+
+- `src/sys/` is the OS boundary: processes, exits and runtime paths on both,
+  and on macOS the desktop (front-most app, activation, Accessibility, hotkeys).
+  Each OS answers the whole API, so no other module carries a `#[cfg]` for a
+  process or desktop fact.
+- `wm.rs` models windows: Hyprland, i3 and Sway, and X11 on Linux; on macOS the
+  WezTerm GUIs and Terminal.app as `Wm::MacOS`. `terminal.rs` models panes, with
+  one adapter per terminal (`apple_terminal.rs`, `herdr.rs`). `nav.rs` joins
+  windows and panes into routes and dispatches focus.
+- The bars are the platform front ends. `waybar.rs` holds the shared
+  presentation and, on Linux, the publisher; `board/` renders the macOS menu-bar
+  board from the same rows and `board/macos.rs` puts it on screen. `keys.rs`
+  parses hotkey bindings and `sys` registers them.
+- Everything else is the shared core: events in (`collector.rs`, `hook.rs`,
+  `provider.rs`), state and history (`model/`, `history/`), and the live view
+  and timeline out (`view.rs`, `feed.rs`, `web.rs`).
+
 ## Validation
 
 ```sh
@@ -115,6 +278,11 @@ cargo clippy --all-targets -- -D warnings
 python3 scripts/smoke.py
 python3 scripts/verify-focus.py
 ```
+
+`scripts/check-linux` and `scripts/check-macos` type-check and lint for the other
+OS from any host; `scripts/check-features` checks each Cargo feature set.
+`scripts/release-check` runs all of it and the smoke tests; run it on a Linux
+machine and on a Mac before any tag.
 
 Build debug binaries before `smoke.py`, and release binaries before
 `verify-focus.py`. The smoke test uses a temporary pseudo-terminal, runtime,

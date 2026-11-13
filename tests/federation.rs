@@ -1,8 +1,8 @@
 use switchboard::{
     Harness,
-    events::Place,
+    model::events::Place,
     federation::*,
-    live::Target,
+    model::live::Target,
     process::ProcessKey,
 };
 use serde_json::{Value, json};
@@ -235,7 +235,7 @@ fn should_reject_a_selector_when_it_is_malformed() {
 fn should_never_equal_a_local_row_when_a_remote_key_has_the_same_numbers() {
     let local = ProcessKey { pid: 42, starttime: 100, boot: 1 };
     let remote = RemoteKey { host: "alpha".into(), boot: BOOT.into(), pid: 42, starttime: 100 };
-    assert_ne!(RowId::Local(local), RowId::Remote(remote));
+    assert_ne!(RowId::Local(local.into()), RowId::Remote(remote));
 }
 
 #[test]
@@ -336,13 +336,13 @@ fn place(workspace: i64, x: i64) -> Place {
 
 fn target(pid: i32, place: Option<Place>) -> Target {
     Target {
-        key: ProcessKey { pid, starttime: 1, boot: 1 },
-        tty: 1,
+        key: ProcessKey { pid, starttime: 1, boot: 1 }.into(),
+        location: Some(switchboard::model::location::Location::Tty(1)),
         title: String::new(),
         project: String::new(),
         session: None,
         observed_at: pid.into(),
-        status: 2,
+        status: switchboard::model::status::Status::Idle,
         suspended: false,
         status_since: 0,
         harness: Harness::Claude,
@@ -367,7 +367,7 @@ fn names(merged: &[Merged]) -> Vec<String> {
     merged
         .iter()
         .map(|m| match m {
-            Merged::Local(_, t) => format!("local{}", t.key.pid),
+            Merged::Local(_, t) => format!("local{}", t.key.process().unwrap().pid),
             Merged::Remote(r) => format!("{}{}", r.key.host, r.key.pid),
         })
         .collect()
@@ -429,8 +429,8 @@ fn should_pass_remote_status_and_children_through_unchanged() {
     assert_eq!(rows[0].json["status"], 4);
 }
 
-fn view_of(targets: Vec<Target>) -> switchboard::live::LiveView {
-    switchboard::live::LiveView { version: 10, generated_at: 1, targets, omitted: 0 }
+fn view_of(targets: Vec<Target>) -> switchboard::model::live::LiveView {
+    switchboard::model::live::LiveView { version: 10, generated_at: 1, targets, omitted: 0 }
 }
 
 fn remote_rows(hosts: &Hosts, bound: &[(i64, PaneId, Option<Place>)]) -> Vec<RemoteRow> {
@@ -438,7 +438,7 @@ fn remote_rows(hosts: &Hosts, bound: &[(i64, PaneId, Option<Place>)]) -> Vec<Rem
 }
 
 fn local_id(pid: i32) -> RowId {
-    RowId::Local(ProcessKey { pid, starttime: 1, boot: 1 })
+    RowId::Local(ProcessKey { pid, starttime: 1, boot: 1 }.into())
 }
 
 fn remote_id(pid: i64) -> RowId {
@@ -544,13 +544,13 @@ fn should_leave_published_rows_alone_when_no_host_is_configured() {
 fn should_use_the_host_selector_when_a_waybar_row_is_remote() {
     let hosts = hosts_with(vec![row(42, 100, 1)]);
     let rows = remote_rows(&hosts, &[]);
-    let selector = switchboard::waybar::selector(&rows[0].json);
+    let selector = switchboard::present::Row::from_json(&rows[0].json).selector;
     assert_eq!(selector, format!("host:alpha:boot:{BOOT}:pid:42:start:100"));
 }
 
 #[test]
 fn should_not_trust_a_selector_field_when_the_row_is_not_remote() {
-    let selector = switchboard::waybar::selector(&json!({"selector": "host:evil:x", "boot": BOOT, "pid": 1, "starttime": 2}));
+    let selector = switchboard::present::Row::from_json(&json!({"selector": "host:evil:x", "boot": BOOT, "pid": 1, "starttime": 2})).selector;
     assert_eq!(selector, format!("boot:{BOOT}:pid:1:start:2"));
 }
 

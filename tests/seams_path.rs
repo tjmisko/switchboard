@@ -1,6 +1,8 @@
+mod common;
+
 use switchboard::{
     terminal::{PaneHandle, Terminal},
-    wm::{Window, Wm},
+    wm::Window,
 };
 use std::{
     os::unix::fs::PermissionsExt,
@@ -28,7 +30,7 @@ struct Sandbox {
 impl Sandbox {
     fn new() -> Sandbox {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!(
+        let dir = common::scratch(format!(
             "switchboard-seams-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
@@ -145,8 +147,8 @@ fn should_build_the_expected_commands_when_activating_and_focusing_with_fakes() 
 fn should_report_unavailable_when_the_binary_is_missing() {
     let _sb = Sandbox::new();
     assert!(!Terminal::WezTerm.available());
-    assert!(!Wm::Hyprland.available());
-    assert!(Wm::None.available());
+    #[cfg(target_os = "linux")]
+    assert!(!switchboard::wm::Wm::Hyprland.available());
 }
 
 #[test]
@@ -198,6 +200,7 @@ fn should_return_no_panes_without_error_when_the_tty_name_does_not_resolve() {
     assert!(panes.is_empty());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_report_unavailable_when_the_foot_or_alacritty_binary_is_missing() {
     let sb = Sandbox::new();
@@ -209,6 +212,7 @@ fn should_report_unavailable_when_the_foot_or_alacritty_binary_is_missing() {
     assert!(Terminal::Alacritty.available());
 }
 
+#[cfg(target_os = "linux")]
 fn tmux_handle() -> PaneHandle {
     PaneHandle::Tmux {
         socket: "/tmp/scrubbed/t.sock".into(),
@@ -217,6 +221,7 @@ fn tmux_handle() -> PaneHandle {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn tmux_fixture(name: &str) -> String {
     std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -226,6 +231,7 @@ fn tmux_fixture(name: &str) -> String {
     .unwrap()
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_build_one_chained_command_when_activating_a_tmux_pane_with_a_fake() {
     let sb = Sandbox::new();
@@ -241,6 +247,7 @@ fn should_build_one_chained_command_when_activating_a_tmux_pane_with_a_fake() {
     assert!(Terminal::Tmux.available());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_report_active_only_when_tmux_answers_all_three_true() {
     let sb = Sandbox::new();
@@ -261,12 +268,14 @@ fn should_report_active_only_when_tmux_answers_all_three_true() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_report_unavailable_when_the_tmux_binary_is_missing() {
     let _sb = Sandbox::new();
     assert!(!Terminal::Tmux.available());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_refuse_to_activate_when_the_handle_belongs_to_another_terminal() {
     let sb = Sandbox::new();
@@ -282,6 +291,7 @@ fn should_refuse_to_activate_when_the_handle_belongs_to_another_terminal() {
     assert!(!sb.log().exists());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_list_panes_from_both_tmux_queries_when_a_fake_replays_fixtures() {
     let sb = Sandbox::new();
@@ -309,6 +319,7 @@ fn should_list_panes_from_both_tmux_queries_when_a_fake_replays_fixtures() {
     assert!(log.contains("tmux -S /tmp/s.sock list-clients -F "));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_return_an_error_when_tmux_output_is_malformed_or_the_command_fails() {
     let sb = Sandbox::new();
@@ -326,6 +337,7 @@ fn should_return_an_error_when_tmux_output_is_malformed_or_the_command_fails() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_return_an_error_when_a_tmux_command_exceeds_the_timeout() {
     let sb = Sandbox::new();

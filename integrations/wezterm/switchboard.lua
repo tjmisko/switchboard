@@ -25,6 +25,37 @@ function M.format_window_title(base_title, tab)
   return title .. ' ' .. marker
 end
 
+local function default_token_file()
+  local dir = os.getenv('SWITCHBOARD_RUNTIME_DIR')
+  if not dir or dir == '' then
+    local xdg = os.getenv('XDG_RUNTIME_DIR')
+    dir = (xdg and xdg ~= '') and (xdg .. '/switchboard') or ((os.getenv('HOME') or '') .. '/Library/Caches/switchboard')
+  end
+  return dir .. '/focus-token'
+end
+
+-- Raise the window of a pane when the value carries the daemon's secret, which
+-- only a process that can read the 0600 token file knows. `window:focus()` needs
+-- WezTerm 20230712 or later, so a failure is logged and ignored.
+function M.raise(window, pane, value, token_file)
+  local file = io.open(token_file, 'r')
+  if not file then
+    wezterm.log_warn('switchboard cannot read ' .. tostring(token_file) .. '; window raising is off')
+    return false
+  end
+  local token = file:read('*l')
+  file:close()
+  value = tostring(value or '')
+  if not token or token == '' or value:sub(1, #token + 1) ~= token .. ':' then
+    return false
+  end
+  local focused = pcall(function() window:focus() end)
+  if not focused then
+    wezterm.log_error('switchboard window:focus failed')
+  end
+  return focused
+end
+
 function M.setup(opts)
   if installed then
     return
@@ -32,6 +63,7 @@ function M.setup(opts)
   opts = opts or {}
   local bin = opts.bin or 'switchboard'
   assert(type(bin) == 'string' and bin ~= '', 'bin must be a non-empty string')
+  local token_file = opts.focus_token_file or default_token_file()
   installed = true
 
   local last = {}
@@ -65,7 +97,14 @@ function M.setup(opts)
   wezterm.on('update-status', report)
 
   wezterm.on('user-var-changed', function(window, pane, name, value)
-    if name ~= 'SWITCHBOARD_SESSION' or not window or not pane then
+    if not window or not pane then
+      return
+    end
+    if name == 'SWITCHBOARD_FOCUS' then
+      M.raise(window, pane, value, token_file)
+      return
+    end
+    if name ~= 'SWITCHBOARD_SESSION' then
       return
     end
     value = tostring(value or '')

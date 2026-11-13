@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.switchboard.ui</string>
+  <key>ProgramArguments</key>
+  <array>
+    <!-- holds the Accessibility and Automation grants; see scripts/switchboard-launch.c -->
+    <string>/Users/YOU/Library/Application Support/switchboard/switchboard-launch</string>
+    <string>/Users/YOU/Projects/switchboard/target/release/switchboard</string>
+    <string>ui</string>
+  </array>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOU/Library/Logs/switchboard-ui.log</string>
+</dict>
+</plist>

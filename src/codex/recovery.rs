@@ -1,13 +1,15 @@
+use crate::model::status::Status;
 use super::{JsonRpcTransport, WebSocketTransport, initialize, initialized, request};
 use crate::{
-    events::{Event, EventKind},
+    model::events::{Event, EventKind, Snapshot},
     harness::Harness,
-    live::{LiveView, Target},
+    model::live::{LiveView, Target},
+    model::agents::AgentKey,
     process::{self, ProcessKey},
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     io,
     net::SocketAddr,
     path::Path,
@@ -17,45 +19,7 @@ use std::{
 use tokio::sync::{mpsc, watch};
 
 const MAX_THREADS: usize = 128;
-const MAX_BUFFER: usize = 4096;
 const TIMEOUT: Duration = Duration::from_secs(5);
-
-#[derive(Debug, Clone)]
-pub struct State {
-    pub key: ProcessKey,
-    pub session: String,
-    pub previous: Option<String>,
-    pub since: i64,
-    pub status: u8,
-    pub user_input: bool,
-}
-
-#[derive(Default)]
-pub struct Pending(VecDeque<Event>);
-
-impl Pending {
-    pub fn push(&mut self, event: Event) {
-        if self.0.len() == MAX_BUFFER {
-            self.0.pop_front();
-        }
-        self.0.push_back(event);
-    }
-
-    pub fn take(&mut self, session: &str, since: i64) -> Vec<Event> {
-        let mut out = Vec::new();
-        self.0.retain(|event| {
-            if matches!(&event.kind, EventKind::Hook(h) if h.session == session) {
-                if event.at >= since {
-                    out.push(event.clone());
-                }
-                false
-            } else {
-                true
-            }
-        });
-        out
-    }
-}
 
 pub fn endpoint(status: &Value) -> Option<SocketAddr> {
     if status["name"] != "codex_tui" || status["runtimeStatus"] != "connected" {
@@ -66,9 +30,9 @@ pub fn endpoint(status: &Value) -> Option<SocketAddr> {
     (address.ip().is_loopback() && address.port() != 0).then_some(address)
 }
 
-pub fn status(thread: &Value) -> Option<u8> {
+pub fn status(thread: &Value) -> Option<Status> {
     match thread["status"]["type"].as_str()? {
-        "idle" => Some(2),
+        "idle" => Some(Status::Idle),
         "active" => {
             let flags = thread["status"]["activeFlags"].as_array()?;
             if flags
@@ -77,14 +41,14 @@ pub fn status(thread: &Value) -> Option<u8> {
             {
                 return None;
             }
-            Some(if flags.is_empty() { 1 } else { 3 })
+            Some(if flags.is_empty() { Status::Working } else { Status::Permission })
         }
         _ => None,
     }
 }
 
-pub fn unique(attachments: &[(String, ProcessKey)]) -> Vec<(String, ProcessKey)> {
-    let mut owners: HashMap<ProcessKey, HashSet<&str>> = HashMap::new();
+pub fn unique(attachments: &[(String, AgentKey)]) -> Vec<(String, AgentKey)> {
+    let mut owners: HashMap<AgentKey, HashSet<&str>> = HashMap::new();
     for (thread, key) in attachments {
         owners.entry(*key).or_default().insert(thread);
     }
@@ -130,7 +94,7 @@ fn listening(path: &Path, address: SocketAddr) -> io::Result<HashSet<u64>> {
     Ok(out)
 }
 
-pub fn owner(address: SocketAddr, targets: &[Target]) -> io::Result<Option<ProcessKey>> {
+pub fn owner(address: SocketAddr, targets: &[Target]) -> io::Result<Option<AgentKey>> {
     let path = if address.is_ipv4() {
         "/proc/net/tcp"
     } else {
@@ -139,10 +103,13 @@ pub fn owner(address: SocketAddr, targets: &[Target]) -> io::Result<Option<Proce
     let inodes = listening(Path::new(path), address)?;
     let mut found = HashSet::new();
     for target in targets.iter().filter(|t| t.harness == Harness::Codex) {
-        if !live(target.key) {
+        let Some(key) = target.key.process() else {
+            continue;
+        };
+        if !live(key) {
             continue;
         }
-        let Ok(fds) = std::fs::read_dir(format!("/proc/{}/fd", target.key.pid)) else {
+        let Ok(fds) = std::fs::read_dir(format!("/proc/{}/fd", key.pid)) else {
             continue;
         };
         for fd in fds.flatten() {
@@ -165,11 +132,8 @@ pub fn owner(address: SocketAddr, targets: &[Target]) -> io::Result<Option<Proce
 
 pub fn live(key: ProcessKey) -> bool {
     process::snapshot(key, &[]).is_some_and(|p| p.harness == Harness::Codex)
-        && procfs::process::Process::new(key.pid).is_ok_and(|p| {
-            p.uid().ok() == Some(rustix::process::getuid().as_raw())
-                && p.cmdline()
-                    .is_ok_and(|args| process::interactive(Harness::Codex, &args))
-        })
+        && crate::sys::uid(key.pid) == Some(rustix::process::getuid().as_raw())
+        && crate::sys::cmdline(key.pid).is_some_and(|args| process::interactive(Harness::Codex, &args))
 }
 
 struct Client<T> {
@@ -309,7 +273,7 @@ impl<T: JsonRpcTransport> Client<T> {
                 continue;
             };
             if root.session.as_ref() == Some(&session)
-                && (root.status == status || (root.status == 6 && status == 2))
+                && (root.status == status || (root.status == Status::Limited && status == Status::Idle))
             {
                 continue;
             }
@@ -317,7 +281,7 @@ impl<T: JsonRpcTransport> Client<T> {
                 addresses[&session],
                 Event {
                     at,
-                    kind: EventKind::CodexState(State {
+                    kind: EventKind::SessionSnapshot(Snapshot {
                         key,
                         session,
                         previous: root.session.clone(),
@@ -336,7 +300,7 @@ impl<T: JsonRpcTransport> Client<T> {
             return Ok(());
         }
         for (address, event) in updates {
-            let EventKind::CodexState(state) = &event.kind else {
+            let EventKind::SessionSnapshot(state) = &event.kind else {
                 unreachable!()
             };
             if self.attachment(&state.session).await? != Some(address) {
@@ -354,7 +318,7 @@ impl<T: JsonRpcTransport> Client<T> {
             if state.previous.as_ref() != Some(&state.session) {
                 eprintln!(
                     "switchboard: Codex recovery: thread {} belongs to PID {}",
-                    state.session, state.key.pid
+                    state.session, state.key.parts().0
                 );
             }
             tx.send(event).await.map_err(io::Error::other)?;

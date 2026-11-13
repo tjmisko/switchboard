@@ -1,5 +1,8 @@
+// Helpers for the Linux-only renamed-process tests are unused elsewhere.
+#![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
+use switchboard::model::status::Status;
 use switchboard::{
-    events::{Action, EventKind},
+    model::events::{Action, EventKind},
     harness::Harness,
     hook::{self, Ancestor},
     process::ProcessKey,
@@ -39,8 +42,8 @@ fn emitter_drains_large_input_and_stays_silent_without_a_daemon() {
                 "SWITCHBOARD_RUNTIME_DIR",
                 format!("/tmp/switchboard-missing-{}", std::process::id()),
             )
-            .env("HOME", std::env::temp_dir())
-            .env("XDG_CONFIG_HOME", std::env::temp_dir())
+            .env("HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
+            .env("XDG_CONFIG_HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
             .env_remove("SWITCHBOARD_PROJECTS")
             .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
             .stdin(Stdio::piped())
@@ -56,7 +59,7 @@ fn emitter_drains_large_input_and_stays_silent_without_a_daemon() {
     }
 }
 
-fn parsed(payload: serde_json::Value, event: &str) -> Option<switchboard::events::Hook> {
+fn parsed(payload: serde_json::Value, event: &str) -> Option<switchboard::model::events::Hook> {
     match hook::parse(&payload, event, None, 10)?.kind {
         EventKind::Hook(h) => Some(h),
         _ => None,
@@ -127,7 +130,7 @@ fn should_bound_tool_name_when_provider_sends_a_huge_one() {
     assert_eq!(h.tool.unwrap().len(), 64);
 }
 
-fn hooks_of(events: Vec<switchboard::events::Event>) -> Vec<switchboard::events::Hook> {
+fn hooks_of(events: Vec<switchboard::model::events::Event>) -> Vec<switchboard::model::events::Hook> {
     events
         .into_iter()
         .map(|e| match e.kind {
@@ -139,7 +142,7 @@ fn hooks_of(events: Vec<switchboard::events::Event>) -> Vec<switchboard::events:
 
 #[test]
 fn should_clear_a_permission_red_when_the_call_fails() {
-    use switchboard::spans::Spans;
+    use switchboard::model::spans::Spans;
     let payload =
         json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1", "is_interrupt":false});
     let hooks = hooks_of(hook::parse_all(&payload, "PostToolUseFailure", None, 30));
@@ -161,7 +164,7 @@ fn should_clear_a_permission_red_when_the_call_fails() {
 
 #[test]
 fn should_end_the_run_when_a_tool_is_interrupted() {
-    use switchboard::spans::Spans;
+    use switchboard::model::spans::Spans;
     let pre = json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1"});
     let fail =
         json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1", "is_interrupt":true});
@@ -182,7 +185,7 @@ fn should_end_the_run_when_a_tool_is_interrupted() {
     feed("PermissionRequest", &pre, 20);
     feed("PostToolUseFailure", &fail, 30);
     assert!(spans.attention.iter().all(|s| s.end.is_some()));
-    assert_eq!(spans.status(), 2);
+    assert_eq!(spans.status(), Status::Idle);
     let sub = json!({"session_id":"s", "agent_id":"a1", "tool_use_id":"c2", "is_interrupt":true});
     let hooks = hooks_of(hook::parse_all(&sub, "PostToolUseFailure", None, 40));
     assert_eq!(hooks[1].action, Action::RunEnd);
@@ -198,6 +201,7 @@ fn ancestor(pid: i32, comm: &str, tty_nr: i32, app_server: bool) -> Ancestor {
             boot: 1,
         },
         comm: comm.to_owned(),
+        args: Vec::new(),
         tty_nr,
         app_server,
     }
@@ -349,7 +353,7 @@ impl Rig {
         child.wait_with_output().unwrap()
     }
 
-    fn receive(&self) -> Option<switchboard::events::Hook> {
+    fn receive(&self) -> Option<switchboard::model::events::Hook> {
         let mut bytes = vec![0; 70000];
         let n = self.socket.recv(&mut bytes).ok()?;
         match switchboard::wire::decode(&bytes[..n]).unwrap().kind {
@@ -416,6 +420,8 @@ fn should_send_nothing_when_the_payload_is_hostile_for_a_custom_name() {
     }
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_send_a_hook_with_the_custom_root_key_when_run_under_the_custom_comm_on_a_pty() {
     let tool = Tool::sh();
@@ -431,5 +437,29 @@ fn should_send_a_hook_with_the_custom_root_key_when_run_under_the_custom_comm_on
     let hook = rig.receive().expect("hook datagram");
     let key = switchboard::process::key_for_pid(pty.pid).unwrap();
     assert_eq!(hook.session, "pbtool:abc");
-    assert_eq!(hook.key, Some(key));
+    assert_eq!(hook.key, Some(key.into()));
+}
+
+#[test]
+fn should_clear_the_child_call_when_auto_mode_denies_it() {
+    let h = parsed(
+        json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash", "tool_use_id":"call",
+            "tool_input":{"command":"PRIVATE"}, "reason":"PRIVATE REASON"}),
+        "PermissionDenied",
+    )
+    .unwrap();
+    assert_eq!(h.action, Action::AttentionClear);
+    assert_eq!(h.writer, "child");
+    assert_eq!(h.correlation.as_deref(), Some("call"));
+    assert_eq!(h.tool.as_deref(), Some("Bash"));
+}
+
+#[test]
+fn should_clear_nothing_when_a_denial_has_no_call_id() {
+    let mut spans = switchboard::model::spans::Spans::default();
+    let raise = parsed(json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash", "tool_use_id":"call"}), "PermissionRequest").unwrap();
+    spans.apply(&raise, 10);
+    let denied = parsed(json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash"}), "PermissionDenied").unwrap();
+    spans.apply(&denied, 20);
+    assert_eq!(spans.status(), Status::Permission);
 }

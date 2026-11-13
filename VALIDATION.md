@@ -49,3 +49,17 @@ artifact parsing, window-ID collisions, and silent emitter failure.
 child/usage ingestion, the file feed, command client, HTTP timeline, gzip, ETag
 reuse, restart recovery, process death, and exclusive daemon ownership. It uses
 temporary runtime, state, artifact, and pseudo-terminal fixtures.
+
+## macOS (2026-11-11)
+
+WezTerm 20240203, macOS 27.2, arm64. `scripts/verify-focus-macos.py`, Finder in
+front before each focus, three panes over two mux windows in one GUI:
+
+| | min | max |
+|---|---|---|
+| dispatch | 62 ms | 95 ms |
+| WezTerm frontmost | 53 ms | 71 ms |
+| verified (metrics) | 123 ms | 158 ms |
+
+6/6 focuses passed with 0 failures, including the pane in the second window
+(`SWITCHBOARD_FOCUS` raise).

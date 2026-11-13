@@ -1,4 +1,4 @@
-use crate::{events::Place, live::Target, process::ProcessKey};
+use crate::{model::agents::AgentKey, model::events::Place, model::live::Target};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
@@ -114,7 +114,7 @@ fn valid_boot(boot: &str) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowId {
-    Local(ProcessKey),
+    Local(AgentKey),
     Remote(RemoteKey),
 }
 
@@ -426,7 +426,7 @@ pub fn render(
             json["boot"] = key.boot.clone().into();
             json["tty"] = 0.into();
             json["status"] = row.status.into();
-            json["status_name"] = crate::live::status_name(row.status).into();
+            json["status_name"] = crate::model::status::Status::from_u8(row.status).name().into();
             json["workspace"] = place.map(|p| p.workspace).into();
             json["focused"] = false.into();
             json["stale"] = stale.into();
@@ -457,7 +457,7 @@ fn order<'a>(row: &Merged<'a>) -> Order<'a> {
     match row {
         Merged::Local(_, t) => {
             let place = t.place.map(|p| (p.workspace < 0, p));
-            (place.is_none(), place, 0, "", t.observed_at, t.key.pid.into())
+            (place.is_none(), place, 0, "", t.observed_at, t.key.parts().0.into())
         }
         Merged::Remote(r) => {
             let place = r.place.map(|p| (p.workspace < 0, p));

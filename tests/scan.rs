@@ -1,13 +1,16 @@
+mod common;
+
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
-    events::{Action, Event, EventKind, Hook},
-    live::LiveView,
+    model::events::{Action, Event, EventKind, Hook},
+    model::live::LiveView,
     scan::Scanner,
 };
 
 #[test]
 fn claude_artifacts_supply_children_and_keyed_usage() {
-    let dir = std::env::temp_dir().join(format!("switchboard-scan-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-scan-{}", std::process::id()));
     let project = dir.join("-tmp-project");
     let children = project.join("session/subagents");
     std::fs::create_dir_all(&children).unwrap();
@@ -17,7 +20,7 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
         tty: 1,
         harness: Harness::Claude,
         cwd: Some("/tmp/project".into()),
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
     };
@@ -30,7 +33,7 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
     board.apply(Event {
         at: 2,
         kind: EventKind::Hook(Hook {
-            key: Some(key),
+            key: Some(key.into()),
             session: "session".into(),
             writer: "".into(),
             correlation: None,
@@ -73,14 +76,14 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
     }
     assert_eq!(reports.len(), 2);
     assert_eq!(reports.iter().map(|(_, u)| u.tokens[0]).sum::<u64>(), 20);
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
     assert!(scanner.scan(&dir, &view.targets, 200).is_empty());
     let last = board.agents().next().unwrap().spans.children["child"].last_activity;
     board.apply(Event {
         at: last + 120_000,
         kind: EventKind::Tick,
     });
-    assert_eq!(board.agents().next().unwrap().spans.status(), 2);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Idle);
     for path in [
         project.join("session.jsonl"),
         children.join("agent-child.meta.json"),
@@ -98,7 +101,7 @@ fn named_board(tag: &str) -> (std::path::PathBuf, Switchboard) {
 }
 
 fn named_board_for(tag: &str, harness: Harness) -> (std::path::PathBuf, Switchboard) {
-    let dir = std::env::temp_dir().join(format!("switchboard-names-{tag}-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-names-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = Process {
         pid: 42,
@@ -106,7 +109,7 @@ fn named_board_for(tag: &str, harness: Harness) -> (std::path::PathBuf, Switchbo
         tty: 1,
         harness,
         cwd: Some("/tmp/project".into()),
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
     };
@@ -119,13 +122,13 @@ fn named_board_for(tag: &str, harness: Harness) -> (std::path::PathBuf, Switchbo
     if harness == Harness::Codex {
         board.apply(Event {
             at: 2,
-            kind: EventKind::SessionStart { key, session: "session".into() },
+            kind: EventKind::SessionStart { key: key.into(), session: "session".into() },
         });
     }
     board.apply(Event {
         at: 2,
         kind: EventKind::Hook(Hook {
-            key: Some(key),
+            key: Some(key.into()),
             session: "session".into(),
             writer: "".into(),
             correlation: None,
@@ -233,7 +236,7 @@ fn should_not_log_name_events() {
                 boot: 1,
                 pid: 42,
                 starttime: 7,
-            },
+            }.into(),
             name: "n".into(),
         },
     };
@@ -298,7 +301,7 @@ fn should_keep_default_codex_title_when_index_is_missing_unmatched_or_blank() {
 #[test]
 fn should_title_pi_session_when_hook_carries_session_name() {
     let (dir, mut board) = named_board_for("pi", Harness::Pi);
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     for (name, expected) in [("fix tests", "fix tests"), ("renamed", "renamed")] {
         let payload = serde_json::json!({"session_id": "session", "session_name": name});
         let event = switchboard::hook::parse(&payload, "SessionStart", Some(key), 10).unwrap();
@@ -551,7 +554,7 @@ fn should_produce_the_same_usage_as_backfill_when_both_read_the_same_transcripts
         })
         .collect();
     let request = switchboard::backfill::BackfillRequest {
-        key: targets[0].key,
+        key: targets[0].key.process().unwrap(),
         session: "session".into(),
         dir: session,
         run: None,
@@ -592,7 +595,7 @@ fn should_title_the_session_at_first_sight_when_the_ai_title_is_older_than_a_meg
 fn should_keep_cursors_and_skip_a_second_backfill_when_the_project_dir_is_briefly_missing() {
     let (dir, board) = named_board("transient");
     let project = dir.join("-tmp-project");
-    let away = std::env::temp_dir().join(format!("switchboard-away-{}", std::process::id()));
+    let away = common::scratch(format!("switchboard-away-{}", std::process::id()));
     append(&project.join("session.jsonl"), &row("m1", "2026-11-05T12:00:00Z"));
     let targets = LiveView::new(&board, 1, 2).targets;
     let mut scanner = Scanner::default();
@@ -609,11 +612,11 @@ fn should_keep_cursors_and_skip_a_second_backfill_when_the_project_dir_is_briefl
 
 fn board_with_run(tag: &str) -> (std::path::PathBuf, Switchboard, switchboard::process::ProcessKey) {
     let (dir, mut board) = named_board(tag);
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     board.apply(Event {
         at: 1_000,
-        kind: EventKind::ChildObserved(switchboard::events::ChildObservation {
-            key,
+        kind: EventKind::ChildObserved(switchboard::model::events::ChildObservation {
+            key: key.into(),
             session: "session".into(),
             id: "wf_run".into(),
             label: "workflow".into(),
@@ -624,7 +627,7 @@ fn board_with_run(tag: &str) -> (std::path::PathBuf, Switchboard, switchboard::p
     });
     for id in ["a6385268df932968b", "agent"] {
         board.apply(Event { at: 1_000, kind: EventKind::WorkerObserved {
-            child: switchboard::events::ChildObservation { key, session: "session".into(), id: id.into(),
+            child: switchboard::model::events::ChildObservation { key: key.into(), session: "session".into(), id: id.into(),
                 label: "workflow-subagent".into(), start: 1_000, last_activity: 1_000, end: Some(1_000) },
             worker: switchboard::workflows::Worker { session: "session".into(), id: id.into(), workflow: "wf_run".into(),
                 description: "impl:task".into(), phase: "Implement".into() } } });
@@ -643,7 +646,7 @@ fn should_keep_run_delegating_when_its_agents_send_tool_hooks() {
     board.apply(tool_hook(key, "a6385268df932968b", 100_000));
     board.apply(Event { at: 200_000, kind: EventKind::Tick });
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
 
 #[test]
@@ -651,7 +654,7 @@ fn should_let_run_expire_when_no_heartbeat_arrives() {
     let (dir, mut board, _) = board_with_run("hb-quiet");
     board.apply(Event { at: 200_000, kind: EventKind::Tick });
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_ne!(board.agents().next().unwrap().spans.status(), 4);
+    assert_ne!(board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
 
 #[test]
@@ -660,7 +663,7 @@ fn should_revive_expired_run_when_a_tool_hook_arrives_within_the_stall_cap() {
     board.apply(Event { at: 200_000, kind: EventKind::Tick });
     board.apply(tool_hook(key, "agent", 300_000));
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
 
 #[test]
@@ -669,7 +672,7 @@ fn should_not_revive_run_when_tool_hook_comes_from_main_thread() {
     board.apply(Event { at: 200_000, kind: EventKind::Tick });
     board.apply(tool_hook(key, "", 300_000));
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_ne!(board.agents().next().unwrap().spans.status(), 4);
+    assert_ne!(board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
 
 #[test]
@@ -678,14 +681,14 @@ fn should_not_revive_run_when_it_has_been_silent_past_the_stall_cap() {
     board.apply(tool_hook(key, "agent", 1_000 + 30 * 60_000 + 1));
     board.apply(Event { at: 1_000 + 31 * 60_000, kind: EventKind::Tick });
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_ne!(board.agents().next().unwrap().spans.status(), 4);
+    assert_ne!(board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
 
 fn child(key: switchboard::process::ProcessKey, id: &str, last: i64, end: Option<i64>) -> Event {
     Event {
         at: last,
-        kind: EventKind::ChildObserved(switchboard::events::ChildObservation {
-            key,
+        kind: EventKind::ChildObserved(switchboard::model::events::ChildObservation {
+            key: key.into(),
             session: "session".into(),
             id: id.into(),
             label: "agent".into(),
@@ -704,7 +707,7 @@ fn counts(board: &Switchboard) -> (usize, u64) {
 #[test]
 fn should_count_only_running_children_when_some_have_finished() {
     let (dir, mut board) = named_board("count-live");
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     board.apply(child(key, "a", 1_000, None));
     board.apply(child(key, "b", 1_000, Some(2_000)));
     board.apply(child(key, "c", 1_000, None));
@@ -715,7 +718,7 @@ fn should_count_only_running_children_when_some_have_finished() {
 #[test]
 fn should_not_count_seen_twice_when_child_is_observed_again() {
     let (dir, mut board) = named_board("count-again");
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     board.apply(child(key, "a", 1_000, None));
     board.apply(child(key, "a", 5_000, None));
     board.apply(child(key, "a", 6_000, Some(6_000)));
@@ -726,7 +729,7 @@ fn should_not_count_seen_twice_when_child_is_observed_again() {
 #[test]
 fn should_keep_counting_past_the_child_cap_when_many_children_roll_through() {
     let (dir, mut board) = named_board("count-many");
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     for i in 0..300i64 {
         let at = 1_000 + i * 200_000;
         board.apply(child(key, &format!("agent-{i}"), at, Some(at + 1)));
@@ -739,7 +742,7 @@ fn should_keep_counting_past_the_child_cap_when_many_children_roll_through() {
 #[test]
 fn should_stop_counting_child_as_running_when_it_goes_quiet() {
     let (dir, mut board) = named_board("count-quiet");
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     board.apply(child(key, "a", 1_000, None));
     board.apply(Event { at: 200_000, kind: EventKind::Tick });
     std::fs::remove_dir_all(&dir).unwrap();
@@ -749,7 +752,7 @@ fn should_stop_counting_child_as_running_when_it_goes_quiet() {
 #[test]
 fn should_count_each_child_once_when_evicted_children_are_observed_again() {
     let (dir, mut board) = named_board("count-evicted");
-    let key = board.agents().next().unwrap().process.process_key();
+    let key = board.agents().next().unwrap().process().unwrap().process_key();
     for round in 0..3i64 {
         for i in 0..200i64 {
             let at = 1_000 + (round * 200 + i) * 200_000;
@@ -761,7 +764,7 @@ fn should_count_each_child_once_when_evicted_children_are_observed_again() {
 }
 
 fn detected_board(tag: &str) -> (std::path::PathBuf, Switchboard) {
-    let dir = std::env::temp_dir().join(format!("switchboard-link-{tag}-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-link-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = Process {
         pid: 42,
@@ -769,7 +772,7 @@ fn detected_board(tag: &str) -> (std::path::PathBuf, Switchboard) {
         tty: 1,
         harness: Harness::Claude,
         cwd: Some("/tmp/project".into()),
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
     };

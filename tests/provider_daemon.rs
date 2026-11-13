@@ -1,6 +1,8 @@
+// Helpers for the Linux-only renamed-process tests are unused elsewhere.
+#![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
 use switchboard::{
     Event,
-    events::EventKind,
+    model::events::EventKind,
     wire,
 };
 mod common;
@@ -14,7 +16,7 @@ use std::{
 };
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-provider-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-provider-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -111,6 +113,14 @@ impl Daemon {
             .cloned()
     }
 
+    fn reported_row(&self, agent: &str) -> Option<Value> {
+        self.command("list")?["targets"]
+            .as_array()?
+            .iter()
+            .find(|t| t["pid"].is_null() && t["agent"] == agent)
+            .cloned()
+    }
+
     fn stderr(&self) -> String {
         std::fs::read_to_string(self.root.join("stderr")).unwrap_or_default()
     }
@@ -120,10 +130,10 @@ impl Daemon {
     }
 
     fn send(&self, bytes: &[u8]) {
-        UnixDatagram::unbound()
-            .unwrap()
-            .send_to(bytes, self.socket())
-            .unwrap();
+        let socket = UnixDatagram::unbound().unwrap();
+        // macOS caps a datagram at the send buffer (2 KiB by default).
+        rustix::net::sockopt::set_socket_send_buffer_size(&socket, bytes.len() + 1024).unwrap();
+        socket.send_to(bytes, self.socket()).unwrap();
     }
 
     fn send_json(&self, value: Value) {
@@ -149,7 +159,7 @@ fn should_create_providers_sock_with_mode_0600_when_the_daemon_starts() {
     let daemon = Daemon::start("mode");
     let mode = std::fs::metadata(daemon.socket()).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
-    assert!(daemon.root.join("run").starts_with(std::env::temp_dir()));
+    assert!(daemon.root.join("run").starts_with(common::scratch_parent()));
 }
 
 #[test]
@@ -204,7 +214,7 @@ fn should_never_publish_a_process_event_when_a_datagram_is_crafted_as_a_wire_pro
             tty: 5,
             harness: switchboard::Harness::Claude,
             cwd: None,
-            state: procfs::process::ProcState::Sleeping,
+            state: switchboard::sys::ProcState::Sleeping,
             starttime: own.starttime,
             boot: own.boot,
         }),
@@ -251,7 +261,8 @@ fn should_fall_back_to_a_keyless_row_when_the_claimed_pid_is_foreign() {
     start["starttime"] = json!(switchboard::process::key_for_pid(1).unwrap().starttime);
     daemon.send_json(start);
     daemon.wait_for(|| !daemon.targets().is_empty());
-    assert_eq!(daemon.targets()[0]["pid"], i32::MAX);
+    assert!(daemon.targets()[0]["pid"].is_null());
+    assert!(daemon.targets()[0]["serial"].is_u64());
 }
 
 #[test]
@@ -299,6 +310,8 @@ fn providers_for(tool: &Tool) -> String {
     format!("pbtool {}\n", tool.comm)
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_show_a_custom_provider_row_when_a_configured_comm_runs_on_a_pty() {
     let tool = Tool::sleep();
@@ -311,6 +324,8 @@ fn should_show_a_custom_provider_row_when_a_configured_comm_runs_on_a_pty() {
     assert_ne!(row["tty"], 0);
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_end_the_custom_row_when_the_custom_process_is_killed() {
     let tool = Tool::sleep();
@@ -321,6 +336,8 @@ fn should_end_the_custom_row_when_the_custom_process_is_killed() {
     within(THREE, || daemon.row(pty.pid).is_none());
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_mark_the_custom_row_suspended_when_stopped_and_clear_it_when_continued() {
     let tool = Tool::sleep();
@@ -333,6 +350,8 @@ fn should_mark_the_custom_row_suspended_when_stopped_and_clear_it_when_continued
     within(THREE, || daemon.row(pty.pid).is_some_and(|r| r["suspended"] == false));
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_start_and_log_each_skipped_line_when_the_providers_file_has_bad_lines() {
     let tool = Tool::sleep();
@@ -368,6 +387,8 @@ fn datagram(source: &str, id: &str, pid: i32) -> Value {
         "pid": pid, "starttime": switchboard::process::key_for_pid(pid).unwrap().starttime})
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_join_the_discovered_row_when_a_datagram_names_the_configured_source_and_pid() {
     let tool = Tool::sleep();
@@ -383,6 +404,8 @@ fn should_join_the_discovered_row_when_a_datagram_names_the_configured_source_an
     assert_eq!(count, 1);
 }
 
+// Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
+#[cfg(target_os = "linux")]
 #[test]
 fn should_not_let_another_source_claim_a_configured_process() {
     let tool = Tool::sleep();
@@ -390,8 +413,7 @@ fn should_not_let_another_source_claim_a_configured_process() {
     let pty = Pty::spawn(&tool, &["300"], &[]);
     within(THREE, || daemon.row(pty.pid).is_some());
     daemon.send_json(datagram("other", "abc", pty.pid));
-    within(THREE, || daemon.row(i32::MAX).is_some());
-    assert_eq!(daemon.row(i32::MAX).unwrap()["agent"], "other");
+    within(THREE, || daemon.reported_row("other").is_some());
     assert_eq!(daemon.row(pty.pid).unwrap()["agent"], "pbtool");
     assert_ne!(daemon.row(pty.pid).unwrap()["session"], "other:abc");
 }

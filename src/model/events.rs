@@ -1,3 +1,4 @@
+use crate::model::agents::AgentKey;
 use crate::process::{Process, ProcessKey};
 
 #[derive(Debug, Clone)]
@@ -18,23 +19,31 @@ impl Event {
 #[derive(Debug, Clone)]
 pub enum EventKind {
     ProcessDetect(Process),
+    ReportedDetect {
+        source: crate::harness::Source,
+        serial: u64,
+        cwd: Option<std::path::PathBuf>,
+    },
     ProcessDeath(ProcessKey),
+    ReportedEnd {
+        serial: u64,
+    },
     ProcessSuspend {
         key: ProcessKey,
         suspended: bool,
     },
     SessionStart {
-        key: ProcessKey,
+        key: AgentKey,
         session: String,
     },
     Hook(Hook),
     Tick,
-    CodexTitle(CodexTitle),
-    CodexState(crate::codex::recovery::State),
+    BlockSighting(BlockSighting),
+    SessionSnapshot(Snapshot),
     AttentionAnswered(AttentionAnswered),
     ChildObserved(ChildObservation),
     WorkflowObserved {
-        key: ProcessKey,
+        key: AgentKey,
         run: crate::workflows::Run,
     },
     WorkerObserved {
@@ -42,12 +51,12 @@ pub enum EventKind {
         worker: crate::workflows::Worker,
     },
     Usage(Usage),
-    Placement(std::collections::HashMap<i32, Place>),
+    Placement(std::collections::HashMap<crate::model::location::Location, Place>),
     Named {
-        key: ProcessKey,
+        key: AgentKey,
         name: String,
     },
-    HerdrStatus(std::collections::HashMap<i32, u8>),
+    StatusClaims(StatusClaims),
     Activity {
         active: bool,
     },
@@ -70,7 +79,7 @@ pub struct Provided {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Focus {
     None,
-    Local(ProcessKey),
+    Local(AgentKey),
     Remote(crate::federation::RemoteKey),
 }
 
@@ -86,7 +95,7 @@ pub struct Place {
 
 #[derive(Debug, Clone)]
 pub struct ChildObservation {
-    pub key: ProcessKey,
+    pub key: AgentKey,
     pub session: String,
     pub id: String,
     pub label: String,
@@ -98,7 +107,7 @@ pub struct ChildObservation {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Usage {
     pub at: i64,
-    pub key: ProcessKey,
+    pub key: AgentKey,
     pub session: String,
     pub message: String,
     pub model: String,
@@ -122,7 +131,7 @@ pub enum Action {
 
 #[derive(Debug, Clone)]
 pub struct Hook {
-    pub key: Option<ProcessKey>,
+    pub key: Option<AgentKey>,
     pub session: String,
     pub writer: String,
     pub correlation: Option<String>,
@@ -133,17 +142,36 @@ pub struct Hook {
     pub hint: bool,
 }
 
+/// Block sighting: an outside observer saw a session blocked or not blocked.
 #[derive(Debug, Clone)]
-pub struct CodexTitle {
-    pub key: ProcessKey,
+pub struct BlockSighting {
+    pub key: AgentKey,
     pub session: String,
     pub pane: String,
     pub blocked: Option<bool>,
 }
 
+/// Status claims: what one outside source says each location's status is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusClaims {
+    pub source: &'static str,
+    pub claims: std::collections::HashMap<crate::model::location::Location, crate::model::status::Status>,
+}
+
+/// Session snapshot: the harness's own server says an agent runs a session with a status.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub key: AgentKey,
+    pub session: String,
+    pub previous: Option<String>,
+    pub since: i64,
+    pub status: crate::model::status::Status,
+    pub user_input: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct AttentionAnswered {
-    pub key: ProcessKey,
+    pub key: AgentKey,
     pub session: String,
     pub start: i64,
     pub correlation: Option<String>,

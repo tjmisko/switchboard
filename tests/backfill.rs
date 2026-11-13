@@ -1,8 +1,10 @@
+mod common;
+
 use switchboard::{
     backfill::{BackfillRequest, emit, full_needed, pause_after},
-    events::{ChildObservation, Event, EventKind, Usage},
+    model::events::{ChildObservation, Event, EventKind, Usage},
     process::ProcessKey,
-    spans::Spans,
+    model::spans::Spans,
 };
 use std::path::{Path, PathBuf};
 
@@ -31,7 +33,7 @@ struct Tree {
 impl Tree {
     fn new(tag: &str) -> Self {
         let root =
-            std::env::temp_dir().join(format!("switchboard-backfill-{tag}-{}", std::process::id()));
+            common::scratch(format!("switchboard-backfill-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let session = root.join("-tmp-project/session");
         write(
@@ -115,7 +117,7 @@ fn should_emit_keyed_usage_for_root_flat_and_workflow_agents_when_backfilling_a_
     assert_eq!(messages(&events), ["a:a1", "a:a2", "b:b1", "c:c1", "r1"]);
     for event in &events {
         if let EventKind::Usage(u) = &event.kind {
-            assert_eq!(u.key, KEY);
+            assert_eq!(u.key, KEY.into());
             assert_eq!(u.session, "session");
         }
     }
@@ -137,7 +139,7 @@ fn should_emit_every_child_closed_at_its_last_activity_when_backfilling() {
     assert_eq!(ids, ["a", "b", "c"]);
     for child in &found {
         assert_eq!(child.end, Some(child.last_activity));
-        assert_eq!(child.key, KEY);
+        assert_eq!(child.key, KEY.into());
     }
     assert_eq!(found[0].label, "Explore");
     assert_eq!(found[1].label, "worker");
@@ -236,7 +238,7 @@ async fn should_accept_a_child_observed_datagram_and_reject_other_kinds_in_the_c
     let tick = Event::now(EventKind::Tick);
     let death = Event::now(EventKind::ProcessDeath(KEY));
     let child = Event::now(EventKind::ChildObserved(ChildObservation {
-        key: KEY,
+        key: KEY.into(),
         session: "session".into(),
         id: "a".into(),
         label: "x".into(),
@@ -273,7 +275,7 @@ fn should_need_a_full_backfill_unless_the_marker_is_at_or_after_both_mtimes() {
 
 fn observed(id: &str, start: i64, last: i64, end: Option<i64>) -> ChildObservation {
     ChildObservation {
-        key: KEY,
+        key: KEY.into(),
         session: "session".into(),
         id: id.into(),
         label: "x".into(),
@@ -301,12 +303,12 @@ fn should_prune_a_child_from_the_working_set_once_its_span_has_been_closed_past_
 fn should_keep_a_child_in_the_working_set_while_it_has_an_open_attention_span() {
     let mut spans = Spans::default();
     spans.observe(observed("asking", 10, 20, Some(20)));
-    let raise = switchboard::events::Hook {
-        key: Some(KEY),
+    let raise = switchboard::model::events::Hook {
+        key: Some(KEY.into()),
         session: "session".into(),
         writer: "asking".into(),
         correlation: Some("call".into()),
-        action: switchboard::events::Action::AttentionRaise,
+        action: switchboard::model::events::Action::AttentionRaise,
         user_input: false,
         label: None,
         tool: None,

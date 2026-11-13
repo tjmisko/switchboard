@@ -1,6 +1,6 @@
 use switchboard::{
     Harness, Process, Switchboard,
-    events::{Action, Event, EventKind, Hook},
+    model::events::{Action, Event, EventKind, Hook},
     view::{History, Window, envelope},
 };
 
@@ -13,7 +13,7 @@ fn maintained_projection_clips_midnight_and_preserves_open_tails() {
         tty: 1,
         harness: Harness::Claude,
         cwd: None,
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
     };
@@ -25,7 +25,7 @@ fn maintained_projection_clips_midnight_and_preserves_open_tails() {
     let event = |at, action| Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: Some(key),
+            key: Some(key.into()),
             session: "s".into(),
             writer: "".into(),
             correlation: None,
@@ -93,7 +93,7 @@ fn suspended_lane(window: Window, early_suspend: bool) -> serde_json::Value {
         tty: 1,
         harness: Harness::Claude,
         cwd: None,
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
     };
@@ -105,7 +105,7 @@ fn suspended_lane(window: Window, early_suspend: bool) -> serde_json::Value {
     let hook = |at, action| Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: Some(key),
+            key: Some(key.into()),
             session: "s".into(),
             writer: "".into(),
             correlation: None,
@@ -178,8 +178,8 @@ fn should_count_suspended_time_under_status_5_when_before_is_sent() {
 fn should_label_a_history_ghost_with_its_source_when_the_stored_harness_is_external() {
     let mut stored = switchboard::stored::Stored::default();
     for (pid, harness) in [(1, "aider"), (2, "claude"), (3, "bogus Name")] {
-        stored.agents.push(switchboard::stored::AgentRow {
-            key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 },
+        stored.agents.push(switchboard::settled::AgentRow {
+            key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 }.into(),
             harness: harness.into(),
             project: "p".into(),
             title: "t".into(),
@@ -187,8 +187,8 @@ fn should_label_a_history_ghost_with_its_source_when_the_stored_harness_is_exter
             observed_at: 10,
             ended_at: None,
         });
-        stored.runs.push(switchboard::stored::RunRow {
-            key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 },
+        stored.runs.push(switchboard::settled::RunRow {
+            key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 }.into(),
             session: "s".into(),
             start: 10,
             end: 20,

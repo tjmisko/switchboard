@@ -10,14 +10,25 @@ pub const NAME: &str = "switchboard";
 const LEGACY: &str = "switchboard";
 
 pub fn runtime_dir() -> PathBuf {
-    std::env::var_os("SWITCHBOARD_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("XDG_RUNTIME_DIR")
-                .map(PathBuf::from)
-                .expect("XDG_RUNTIME_DIR or SWITCHBOARD_RUNTIME_DIR must be set")
-                .join(NAME)
-        })
+    resolve_runtime_dir(
+        std::env::var_os("SWITCHBOARD_RUNTIME_DIR"),
+        std::env::var_os("XDG_RUNTIME_DIR"),
+        crate::sys::runtime_base,
+    )
+    .expect("SWITCHBOARD_RUNTIME_DIR, XDG_RUNTIME_DIR, or a system runtime directory must be available")
+}
+
+/// `SWITCHBOARD_RUNTIME_DIR`, else `XDG_RUNTIME_DIR/switchboard`, else the system base `/switchboard`.
+pub fn resolve_runtime_dir(
+    explicit: Option<OsString>,
+    xdg: Option<OsString>,
+    system_base: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(dir) = explicit {
+        return Some(PathBuf::from(dir));
+    }
+    let base = xdg.map(PathBuf::from).or_else(system_base)?;
+    Some(base.join(NAME))
 }
 
 pub fn state_dir() -> PathBuf {
@@ -44,6 +55,12 @@ pub fn hooks_socket() -> PathBuf {
 
 pub fn providers_socket() -> PathBuf {
     runtime_dir().join("providers.sock")
+}
+
+pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension("next");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(tmp, path)
 }
 
 pub fn feed_path() -> PathBuf {
@@ -123,6 +140,29 @@ pub fn providers_path() -> PathBuf {
         .unwrap_or_else(|| config_dir().join("providers"))
 }
 
+pub fn keys_path() -> PathBuf {
+    resolve_keys_path(
+        std::env::var_os("SWITCHBOARD_KEYS"),
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    )
+}
+
+/// `SWITCHBOARD_KEYS`, else `XDG_CONFIG_HOME/switchboard/keys`, else `~/.config/switchboard/keys`.
+pub fn resolve_keys_path(
+    explicit: Option<OsString>,
+    xdg_config: Option<OsString>,
+    home: Option<OsString>,
+) -> PathBuf {
+    if let Some(path) = explicit {
+        return PathBuf::from(path);
+    }
+    xdg_config
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(home.unwrap_or_default()).join(".config"))
+        .join("switchboard/keys")
+}
+
 pub fn history_path() -> PathBuf {
     state_dir().join("history.sqlite")
 }
@@ -131,18 +171,198 @@ pub fn log_dir() -> PathBuf {
     state_dir().join("log")
 }
 
+#[cfg(feature = "dashboard")]
+const DEFAULT_RECORD: &str = "dashboard";
+#[cfg(all(feature = "history", not(feature = "dashboard")))]
+const DEFAULT_RECORD: &str = "history";
+#[cfg(not(feature = "history"))]
+const DEFAULT_RECORD: &str = "nothing";
+const DEFAULT_LISTEN: &str = "127.0.0.1:8788";
+const RECORD_VALUES: &str = "nothing, history or dashboard";
+
+/// Record: what the daemon keeps beyond the live board.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Record {
+    Nothing,
+    #[cfg(feature = "history")]
+    History,
+    #[cfg(feature = "dashboard")]
+    Dashboard(SocketAddr),
+}
+
+pub fn config_path() -> PathBuf {
+    std::env::var_os("SWITCHBOARD_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| config_dir().join("config"))
+}
+
+#[derive(Default)]
+struct Lines {
+    record: Option<String>,
+    listen: Option<String>,
+}
+
+fn parse_lines(text: &str) -> io::Result<Lines> {
+    let mut lines = Lines::default();
+    for (index, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.is_empty() {
+            continue;
+        }
+        let number = index + 1;
+        let (key, value) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let value = value.trim();
+        let slot = match key {
+            "record" => &mut lines.record,
+            "listen" => &mut lines.listen,
+            _ => return Err(io::Error::other(format!("config line {number}: unknown key {key}"))),
+        };
+        if slot.is_some() {
+            return Err(io::Error::other(format!("config line {number}: {key} is set twice")));
+        }
+        if key == "record" {
+            record_name(value).map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
+        }
+        *slot = Some(value.to_owned());
+    }
+    Ok(lines)
+}
+
+fn record_name(value: &str) -> Result<&str, String> {
+    match value {
+        "nothing" | "history" | "dashboard" => Ok(value),
+        _ => Err(format!("record must be {RECORD_VALUES}, not {value:?}")),
+    }
+}
+
+pub fn resolve_record(
+    file: Option<&str>,
+    env_record: Option<&str>,
+    env_listen: Option<&str>,
+) -> io::Result<Record> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    let name = match env_record {
+        Some(value) => record_name(value)
+            .map_err(|e| io::Error::other(format!("SWITCHBOARD_RECORD: {e}")))?,
+        None => lines.record.as_deref().unwrap_or(DEFAULT_RECORD),
+    };
+    let listen = env_listen.or(lines.listen.as_deref()).unwrap_or(DEFAULT_LISTEN);
+    let address = match listen {
+        "off" => None,
+        text => {
+            let address: SocketAddr = text
+                .parse()
+                .map_err(|_| io::Error::other("listen must be a socket address or off"))?;
+            if !address.ip().is_loopback() {
+                return Err(io::Error::other("HTTP listens on loopback only"));
+            }
+            Some(address)
+        }
+    };
+    match (name, address) {
+        ("dashboard", _) if !cfg!(feature = "dashboard") => Err(missing_feature("dashboard")),
+        ("nothing", _) => Ok(Record::Nothing),
+        ("history", _) | ("dashboard", None) => history_record(),
+        (_, Some(address)) => dashboard_record(address),
+        _ => unreachable!("record_name admits three values"),
+    }
+}
+
+#[cfg(feature = "history")]
+fn history_record() -> io::Result<Record> {
+    Ok(Record::History)
+}
+
+#[cfg(not(feature = "history"))]
+fn history_record() -> io::Result<Record> {
+    Err(missing_feature("history"))
+}
+
+#[cfg(feature = "dashboard")]
+fn dashboard_record(address: SocketAddr) -> io::Result<Record> {
+    Ok(Record::Dashboard(address))
+}
+
+#[cfg(not(feature = "dashboard"))]
+fn dashboard_record(_: SocketAddr) -> io::Result<Record> {
+    Err(missing_feature("dashboard"))
+}
+
+pub fn missing_feature(feature: &str) -> io::Error {
+    io::Error::other(format!(
+        "this build of switchboard lacks the {feature} feature; rebuild with --features {feature} or choose a smaller record value"
+    ))
+}
+
+pub fn record() -> io::Result<Record> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_record(
+        file.as_deref(),
+        std::env::var("SWITCHBOARD_RECORD").ok().as_deref(),
+        std::env::var("SWITCHBOARD_LISTEN").ok().as_deref(),
+    )
+}
+
 pub fn listen_address() -> io::Result<Option<SocketAddr>> {
-    let address = std::env::var("SWITCHBOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8788".into());
-    if address == "off" {
-        return Ok(None);
+    Ok(match record()? {
+        #[cfg(feature = "dashboard")]
+        Record::Dashboard(address) => Some(address),
+        _ => None,
+    })
+}
+
+pub fn rewrite_record(text: &str, value: &str) -> String {
+    let mut out = String::new();
+    let mut written = false;
+    for line in text.lines() {
+        let (body, comment) = match line.split_once('#') {
+            Some((body, comment)) => (body, Some(comment)),
+            None => (line, None),
+        };
+        if body.split_whitespace().next() != Some("record") {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        if written {
+            continue;
+        }
+        written = true;
+        out.push_str("record ");
+        out.push_str(value);
+        if let Some(comment) = comment {
+            out.push_str(" #");
+            out.push_str(comment);
+        }
+        out.push('\n');
     }
-    let address: SocketAddr = address
-        .parse()
-        .map_err(|_| io::Error::other("SWITCHBOARD_LISTEN must be a socket address or off"))?;
-    if !address.ip().is_loopback() {
-        return Err(io::Error::other("HTTP listens on loopback only"));
+    if !written {
+        out.push_str(&format!("record {value}\n"));
     }
-    Ok(Some(address))
+    out
+}
+
+pub fn set_record(value: &str) -> io::Result<PathBuf> {
+    record_name(value).map_err(io::Error::other)?;
+    let path = config_path();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    let text = rewrite_record(&text, value);
+    resolve_record(Some(&text), None, None)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(path)
 }
 
 pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
@@ -177,4 +397,28 @@ pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
         Err(error) => return Err(error),
     }
     Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(explicit: Option<&str>, xdg: Option<&str>, home: Option<&str>) -> PathBuf {
+        resolve_keys_path(explicit.map(Into::into), xdg.map(Into::into), home.map(Into::into))
+    }
+
+    #[test]
+    fn should_prefer_switchboard_keys_when_all_variables_are_set() {
+        assert_eq!(path(Some("/k"), Some("/x"), Some("/h")), PathBuf::from("/k"));
+    }
+
+    #[test]
+    fn should_use_xdg_config_home_when_switchboard_keys_is_unset() {
+        assert_eq!(path(None, Some("/x"), Some("/h")), PathBuf::from("/x/switchboard/keys"));
+    }
+
+    #[test]
+    fn should_use_home_config_when_no_override_is_set() {
+        assert_eq!(path(None, None, Some("/h")), PathBuf::from("/h/.config/switchboard/keys"));
+    }
 }

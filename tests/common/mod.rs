@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
 use std::{
     io::{BufRead, BufReader},
@@ -7,6 +7,9 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
+
+mod scratch;
+pub use scratch::{scratch, scratch_dir, scratch_parent};
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
@@ -23,7 +26,7 @@ impl Tool {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let comm = format!("sbp{}x{n}", std::process::id() % 1_000_000);
         assert!(comm.len() <= 15);
-        let dir = std::env::temp_dir().join(format!("switchboard-tool-{comm}"));
+        let dir = scratch(format!("switchboard-tool-{comm}"));
         std::fs::create_dir_all(&dir).unwrap();
         let bin = dir.join(&comm);
         std::os::unix::fs::symlink(std::fs::canonicalize(source).unwrap(), &bin).unwrap();
@@ -122,7 +125,7 @@ impl Drop for Pty {
 }
 
 pub fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-{}-{name}", std::process::id()));
+    let dir = scratch(format!("switchboard-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

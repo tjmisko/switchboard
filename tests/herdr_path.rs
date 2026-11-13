@@ -1,3 +1,6 @@
+#![cfg(target_os = "linux")]
+mod common;
+
 use switchboard::{herdr, terminal::Terminal};
 use std::{
     os::unix::fs::PermissionsExt,
@@ -7,7 +10,7 @@ use std::{
         Mutex, MutexGuard,
         atomic::{AtomicU32, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 // Every test here replaces PATH, so they run one at a time. Nothing else
@@ -25,7 +28,7 @@ struct Sandbox {
 impl Sandbox {
     fn new() -> Sandbox {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!(
+        let dir = common::scratch(format!(
             "switchboard-herdr-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
@@ -49,7 +52,7 @@ impl Sandbox {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
     }
 
-    // A script's comm is its file name, so this process reads as herdr.
+    // A script's comm is its file name on Linux, so this process reads as herdr.
     fn run_fake_herdr(&mut self) {
         self.script("herdr", "read line", 0o755);
         let child = Command::new(self.dir.join("herdr"))
@@ -108,6 +111,7 @@ fn should_report_unavailable_when_no_herdr_process_is_running() {
     assert!(!Terminal::Herdr.available());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_report_available_when_a_herdr_process_is_running() {
     let mut sb = Sandbox::new();
@@ -128,6 +132,7 @@ fn should_return_no_panes_without_error_when_no_herdr_process_is_running() {
     assert!(rt.block_on(Terminal::Herdr.panes(&[])).unwrap().is_empty());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_return_an_error_when_the_socket_table_command_is_missing() {
     let mut sb = Sandbox::new();
@@ -136,13 +141,14 @@ fn should_return_an_error_when_the_socket_table_command_is_missing() {
     assert!(rt.block_on(herdr::scan()).is_err());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_return_an_error_when_the_socket_table_command_exceeds_the_timeout() {
     let mut sb = Sandbox::new();
     sb.script("ss", "exec sleep 5", 0o755);
     sb.run_fake_herdr();
     let rt = runtime();
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     assert!(rt.block_on(herdr::scan()).is_err());
     assert!(start.elapsed() < Duration::from_secs(4));
 }

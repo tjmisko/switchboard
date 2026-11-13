@@ -1,7 +1,8 @@
 use crate::{
-    events::{Event, EventKind},
-    history, journal, process,
-    switchboard::Switchboard,
+    model::events::{Event, EventKind},
+    history::{self, Edge, EdgeLog},
+    journal, process,
+    model::switchboard::Switchboard,
     wire,
 };
 use rusqlite::Connection;
@@ -94,6 +95,7 @@ pub fn import(
     }
     let mut board = Switchboard::new();
     board.defer_projection(true);
+    let mut edges = EdgeLog::new();
     let mut raw = Vec::new();
     let mut seq = journal::IMPORT_BASE;
     let mut since_chunk = 0;
@@ -121,6 +123,15 @@ pub fn import(
                         {
                             raw.push((seq, (board.owner(&event), event.clone())));
                         }
+                        match &event.kind {
+                            EventKind::Activity { active } => {
+                                edges.push(event.at, Edge::Activity(*active));
+                            }
+                            EventKind::Focus(target) => {
+                                edges.push(event.at, Edge::Focus(target.clone()));
+                            }
+                            _ => {}
+                        }
                         board.apply(event);
                         out.events += 1;
                     }
@@ -131,7 +142,7 @@ pub fn import(
                 continue;
             }
             since_chunk = 0;
-            commit(conn, &mut board, &mut raw)?;
+            commit(conn, &mut board, &mut edges, &mut raw)?;
             if !between(conn) {
                 return Ok(out);
             }
@@ -141,7 +152,7 @@ pub fn import(
     let open: Vec<_> = board
         .agents()
         .filter(|a| a.ended_at.is_none())
-        .map(|a| a.process.process_key())
+        .filter_map(|a| a.process().map(|p| p.process_key()))
         .filter(|key| process::definitely_dead(*key))
         .collect();
     for key in open {
@@ -154,7 +165,7 @@ pub fn import(
         at: now,
         kind: EventKind::Tick,
     });
-    commit(conn, &mut board, &mut raw)?;
+    commit(conn, &mut board, &mut edges, &mut raw)?;
     let archive = dir.join("archive");
     std::fs::create_dir_all(&archive)?;
     for path in &paths {
@@ -170,6 +181,7 @@ pub fn import(
 fn commit(
     conn: &mut Connection,
     board: &mut Switchboard,
+    edges: &mut EdgeLog,
     raw: &mut Vec<(i64, journal::Entry)>,
 ) -> io::Result<()> {
     journal::write_imported(conn, raw).map_err(io::Error::other)?;
@@ -177,7 +189,11 @@ fn commit(
     board.defer_projection(false);
     board.defer_projection(true);
     history::write(conn, &board.take_closed()).map_err(io::Error::other)?;
-    history::write_settled(conn, &board.take_settled()).map_err(io::Error::other)?;
+    let mut settled = board.take_settled();
+    let new = edges.take_new();
+    settled.activity = new.activity;
+    settled.focus = new.focus;
+    history::write_settled(conn, &settled).map_err(io::Error::other)?;
     board.prune(i64::MAX);
     Ok(())
 }

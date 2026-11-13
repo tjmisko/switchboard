@@ -1,8 +1,12 @@
+#![cfg(feature = "history")]
+mod common;
+
+use switchboard::model::status::Status;
 use switchboard::{
     Harness,
     codex::{self, Observation, Observer},
-    events::{Action, Event, EventKind},
-    live::{LiveView, Target},
+    model::events::{Action, Event, EventKind},
+    model::live::{LiveView, Target},
     process::ProcessKey,
 };
 use serde_json::{Value, json};
@@ -45,13 +49,13 @@ fn key() -> ProcessKey {
 
 fn root(harness: Harness, session: Option<&str>) -> Target {
     Target {
-        key: key(),
-        tty: 1,
+        key: key().into(),
+        location: Some(switchboard::model::location::Location::Tty(1)),
         title: String::new(),
         project: String::new(),
         session: session.map(str::to_owned),
         observed_at: 0,
-        status: 1,
+        status: Status::Working,
         suspended: false,
         status_since: 0,
         harness,
@@ -193,7 +197,7 @@ fn should_map_observations_to_hooks_when_the_thread_is_a_codex_root() {
         assert_eq!(events.len(), 1);
         assert_eq!(hook_action(&events[0]), action);
         let EventKind::Hook(h) = &events[0].kind else { panic!() };
-        assert_eq!((h.key, h.session.as_str(), h.writer.as_str()), (Some(key()), THREAD, ""));
+        assert_eq!((h.key, h.session.as_str(), h.writer.as_str()), (Some(key().into()), THREAD, ""));
     }
 }
 
@@ -221,7 +225,7 @@ fn should_key_usage_by_turn_and_running_total_when_tokens_update() {
     let first = observer.events(codex::notification(&tokens(), NOW), &codex_root());
     let EventKind::Usage(u) = &first[0].kind else { panic!() };
     assert_eq!(u.message, "01890f00-0000-7000-8000-000000000010:1200");
-    assert_eq!((u.key, u.session.as_str(), u.tokens, u.cost_micros), (key(), THREAD, [30, 20, 60, 10], None));
+    assert_eq!((u.key, u.session.as_str(), u.tokens, u.cost_micros), (key().into(), THREAD, [30, 20, 60, 10], None));
     let mut later = tokens();
     later["params"]["tokenUsage"]["total"]["totalTokens"] = json!(1500);
     let second = observer.events(codex::notification(&later, NOW), &codex_root());
@@ -314,6 +318,9 @@ async fn next(rx: &mut mpsc::Receiver<Event>) -> Event {
 async fn should_handshake_then_stream_notifications_when_the_server_speaks() {
     let (mut fake, mut rx, task) = start(codex_root(), Duration::from_secs(3600));
     fake.handshake().await;
+    // A bound root makes the interval's first tick poll at once; take that write before
+    // hanging up, or the session may meet the closed pipe on a write (BrokenPipe) instead of a read.
+    assert_eq!(fake.request().await["method"], "thread/turns/list");
     fake.say(&limited().to_string()).await;
     fake.say(&tokens().to_string()).await;
     assert_eq!(hook_action(&next(&mut rx).await), Action::RunLimited);
@@ -405,7 +412,7 @@ fn board_with_running_codex() -> switchboard::Switchboard {
         tty: 1,
         harness: Harness::Codex,
         cwd: None,
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
     };
@@ -416,7 +423,7 @@ fn board_with_running_codex() -> switchboard::Switchboard {
     board.apply(Event {
         at: 2,
         kind: EventKind::SessionStart {
-            key: key(),
+            key: key().into(),
             session: THREAD.into(),
         },
     });
@@ -426,8 +433,8 @@ fn board_with_running_codex() -> switchboard::Switchboard {
 fn run_start(at: i64) -> Event {
     Event {
         at,
-        kind: EventKind::Hook(switchboard::events::Hook {
-            key: Some(key()),
+        kind: EventKind::Hook(switchboard::model::events::Hook {
+            key: Some(key().into()),
             session: THREAD.into(),
             writer: String::new(),
             correlation: None,
@@ -440,7 +447,7 @@ fn run_start(at: i64) -> Event {
     }
 }
 
-fn status(board: &switchboard::Switchboard) -> u8 {
+fn status(board: &switchboard::Switchboard) -> Status {
     board.agents().next().unwrap().spans.status()
 }
 
@@ -448,14 +455,14 @@ fn status(board: &switchboard::Switchboard) -> u8 {
 fn should_show_limited_when_the_observer_sees_the_cap_after_a_run_started() {
     let mut board = board_with_running_codex();
     board.apply(run_start(1_699_999_000_000));
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
     let mut observer = Observer::default();
     for event in observer.events(codex::notification(&limited(), NOW), &codex_root()) {
         board.apply(event);
     }
-    assert_eq!(status(&board), 6);
+    assert_eq!(status(&board), Status::Limited);
     board.apply(run_start(NOW + 1000));
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
 }
 
 #[test]
@@ -466,7 +473,7 @@ fn should_go_idle_when_the_observer_sees_an_interrupted_turn() {
     for event in observer.events(codex::notification(&interrupted(), NOW), &codex_root()) {
         board.apply(event);
     }
-    assert_eq!(status(&board), 2);
+    assert_eq!(status(&board), Status::Idle);
 }
 
 #[test]
@@ -477,7 +484,7 @@ fn should_keep_working_when_an_old_turn_end_arrives_after_a_newer_run_started() 
     for event in observer.events(codex::notification(&completed(), NOW + 5000), &codex_root()) {
         board.apply(event);
     }
-    assert_eq!(status(&board), 1);
+    assert_eq!(status(&board), Status::Working);
 }
 
 #[test]
@@ -520,9 +527,8 @@ async fn should_keep_a_partial_line_when_the_poll_tick_fires_mid_line() {
     assert!(matches!(next(&mut rx).await.kind, EventKind::Usage(_)));
 }
 
-fn stored_usage(reports: Vec<(i64, switchboard::events::Usage)>) -> Vec<switchboard::events::Usage> {
-    let path = std::env::temp_dir()
-        .join(format!("switchboard-usage-{}-{}", std::process::id(), reports.len()))
+fn stored_usage(reports: Vec<(i64, switchboard::model::events::Usage)>) -> Vec<switchboard::model::events::Usage> {
+    let path = common::scratch(format!("switchboard-usage-{}-{}", std::process::id(), reports.len()))
         .join(format!("{:?}.sqlite", std::thread::current().id()));
     let _ = std::fs::remove_file(&path);
     let mut conn = switchboard::history::open(&path).unwrap();

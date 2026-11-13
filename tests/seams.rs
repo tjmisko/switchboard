@@ -1,7 +1,7 @@
 use switchboard::{
-    nav::join,
+    route::join,
     terminal::{PaneHandle, parse_wezterm_panes},
-    wm::{Wm, parse_hyprland_windows},
+    wm::parse_hyprland_windows,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -13,6 +13,7 @@ fn fixture(path: &str) -> Value {
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }
 
+#[cfg(target_os = "linux")]
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -95,24 +96,16 @@ fn should_route_by_pid_when_the_hint_is_a_pid_and_unique() {
         None,
         None,
     );
-    panes[0].window = switchboard::terminal::WindowHint::Pid(2448536);
+    panes[0].window = switchboard::route::WindowHint::Pid(2448536);
     assert_eq!(join(&panes, &windows).len(), 1);
-    panes[0].window = switchboard::terminal::WindowHint::Pid(2450648);
+    panes[0].window = switchboard::route::WindowHint::Pid(2450648);
     assert!(join(&panes, &windows).is_empty());
 }
 
-#[test]
-fn should_report_unsupported_when_there_is_no_window_manager() {
-    let rt = runtime();
-    assert!(rt.block_on(Wm::None.windows()).unwrap().is_empty());
-    assert_eq!(rt.block_on(Wm::None.active_address()).unwrap(), None);
-    let err = rt.block_on(Wm::None.focus("0x1")).unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
-    assert_eq!(err.to_string(), "unsupported");
-}
-
+#[cfg(target_os = "linux")]
 #[test]
 fn should_reject_a_window_address_when_it_is_not_hex() {
+    use switchboard::wm::Wm;
     let rt = runtime();
     for bad in ["", "0x", "1234", "0xzz", "0x1; rm"] {
         assert!(rt.block_on(Wm::Hyprland.focus(bad)).is_err(), "{bad}");

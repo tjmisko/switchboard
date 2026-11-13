@@ -537,6 +537,7 @@ dependencies = [
  "chrono",
  "flate2",
  "futures-util",
+ "libc",
  "procfs",
  "rusqlite",
  "rustix",

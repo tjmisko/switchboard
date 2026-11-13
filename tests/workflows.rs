@@ -1,6 +1,9 @@
+mod common;
+
+use switchboard::model::status::Status;
 use switchboard::{
-    events::{Action, ChildObservation, Event, EventKind, Hook},
-    live::{LiveView, Target},
+    model::events::{Action, ChildObservation, Event, EventKind, Hook},
+    model::live::{LiveView, Target},
     scan::Scanner,
     Harness, Process, Switchboard,
 };
@@ -20,7 +23,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("switchboard-wf-{tag}-{}", std::process::id()));
+        let dir = common::scratch(format!("switchboard-wf-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let session = dir.join("-tmp-project/session");
         std::fs::create_dir_all(&session).unwrap();
@@ -30,7 +33,7 @@ impl Fixture {
             tty: 1,
             harness: Harness::Claude,
             cwd: Some("/tmp/project".into()),
-            state: procfs::process::ProcState::Sleeping,
+            state: switchboard::sys::ProcState::Sleeping,
             starttime: 1,
             boot: 1,
         };
@@ -43,7 +46,7 @@ impl Fixture {
         board.apply(Event {
             at: 2,
             kind: EventKind::Hook(Hook {
-                key: Some(key),
+                key: Some(key.into()),
                 session: "session".into(),
                 writer: "".into(),
                 correlation: None,
@@ -166,7 +169,7 @@ fn should_track_live_worker_and_journal_completion_without_another_transcript_wr
     assert_eq!(child.end, Some(ms(25)));
     for event in events { f.board.apply(event); }
     let spans = &f.board.agents().next().unwrap().spans;
-    assert_eq!(spans.status(), 4);
+    assert_eq!(spans.status(), Status::Delegating);
     assert_eq!(spans.children.len(), 1);
     assert!(!spans.children.contains_key(RUN));
 }
@@ -274,17 +277,17 @@ fn should_set_root_status_to_4_after_the_observation_is_applied_and_to_2_after_a
     for event in events {
         f.board.apply(event);
     }
-    assert_eq!(f.board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(f.board.agents().next().unwrap().spans.status(), Status::Delegating);
     f.board.apply(Event {
         at: ms(20) + 119_999,
         kind: EventKind::Tick,
     });
-    assert_eq!(f.board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(f.board.agents().next().unwrap().spans.status(), Status::Delegating);
     f.board.apply(Event {
         at: ms(20) + 120_000,
         kind: EventKind::Tick,
     });
-    assert_eq!(f.board.agents().next().unwrap().spans.status(), 2);
+    assert_eq!(f.board.agents().next().unwrap().spans.status(), Status::Idle);
 }
 
 impl Fixture {
@@ -435,7 +438,7 @@ fn should_admit_the_live_run_when_the_children_map_is_full_of_stale_children() {
         at: ms(411),
         kind: EventKind::Tick,
     });
-    assert_eq!(f.board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(f.board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
 
 #[test]

@@ -43,6 +43,15 @@ impl Source {
     }
 }
 
+/// Harness rules: the per-harness differences the core reads.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct HarnessRules {
+    pub binds_on_closing_hook: bool,
+    pub takes_snapshots: bool,
+    pub rescans_on_run_end: bool,
+}
+
+/// Harness: the program that runs an agent.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Harness {
     Claude,
@@ -54,6 +63,33 @@ pub enum Harness {
 impl Harness {
     const ALL: [Harness; 3] = [Self::Claude, Self::Codex, Self::Pi];
 
+    pub fn rules(self) -> HarnessRules {
+        match self {
+            Harness::Codex => HarnessRules {
+                binds_on_closing_hook: false,
+                takes_snapshots: true,
+                rescans_on_run_end: false,
+            },
+            Harness::Claude => HarnessRules {
+                binds_on_closing_hook: true,
+                takes_snapshots: false,
+                rescans_on_run_end: true,
+            },
+            Harness::Pi | Harness::External(_) => HarnessRules {
+                binds_on_closing_hook: true,
+                takes_snapshots: false,
+                rescans_on_run_end: false,
+            },
+        }
+    }
+
+    pub fn still_live(self, key: crate::process::ProcessKey) -> bool {
+        match self {
+            Harness::Codex => crate::codex::recovery::live(key),
+            other => crate::process::snapshot(key, &[]).is_some_and(|p| p.harness == other),
+        }
+    }
+
     pub fn process_name(self) -> &'static str {
         match self {
             Harness::Claude => "claude",
@@ -61,6 +97,13 @@ impl Harness {
             Harness::Pi => "pi",
             Harness::External(_) => "external",
         }
+    }
+
+    /// Match the basename of `argv[0]`, for binaries whose comm is not their name
+    /// (a native install is named by its version).
+    pub fn from_argv0(args: &[String]) -> Option<Self> {
+        let name = args.first()?.rsplit('/').next()?;
+        name.parse().ok()
     }
 
     pub fn name(&self) -> &str {
@@ -199,7 +242,8 @@ fn read_capped(path: &std::path::Path) -> std::io::Result<Option<String>> {
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(0o4000)
+        // Non-blocking, so a FIFO at the path cannot stall startup; the value differs by OS.
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
         .open(path)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));

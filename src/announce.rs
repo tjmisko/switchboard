@@ -1,4 +1,4 @@
-use crate::{live::LiveView, process::ProcessKey};
+use crate::{model::agents::AgentKey, model::live::LiveView, process::ProcessKey};
 use std::{
     collections::HashSet,
     io::Write,
@@ -71,11 +71,42 @@ pub fn user_var(value: &str) -> Option<Vec<u8>> {
     Some(format!("\x1b]1337;SetUserVar=SWITCHBOARD_SESSION={}\x07", base64(value.as_bytes())).into_bytes())
 }
 
-pub fn tty_path(tty_nr: i32) -> Option<PathBuf> {
-    let major = (tty_nr >> 8) & 0xfff;
-    let minor = (tty_nr & 0xff) | ((tty_nr >> 12) & 0xfff00);
-    (136..=143).contains(&major).then(|| PathBuf::from(format!("/dev/pts/{}", minor + (major - 136) * 256)))
+/// Secret the WezTerm Lua integration reads from `runtime_dir/focus-token` (mode 0600), so
+/// only a process that can read it, not any program printing to a pane, can request a raise.
+/// One token lives for the daemon; the file is rewritten, by rename so a reader never sees
+/// half of it, whenever it has gone missing.
+pub fn focus_token() -> std::io::Result<String> {
+    use std::{io::Read, sync::Mutex};
+    static TOKEN: Mutex<Option<String>> = Mutex::new(None);
+    let mut held = TOKEN.lock().unwrap_or_else(|e| e.into_inner());
+    let path = crate::config::runtime_dir().join("focus-token");
+    let token = match held.take() {
+        Some(token) => token,
+        None => {
+            let mut bytes = [0u8; 16];
+            std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+            bytes.iter().map(|b| format!("{b:02x}")).collect()
+        }
+    };
+    let token = held.insert(token);
+    if std::fs::read_to_string(&path).is_ok_and(|on_disk| on_disk == *token) {
+        return Ok(token.clone());
+    }
+    let temp = path.with_extension(format!("tmp{}", std::process::id()));
+    let _ = std::fs::remove_file(&temp);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
+    file.write_all(token.as_bytes())?;
+    std::fs::rename(&temp, &path)?;
+    Ok(token.clone())
 }
+
+/// Asks the WezTerm Lua integration to raise the window holding this pane. The nonce makes
+/// each request a changed value.
+pub fn focus_var(token: &str, nonce: &str) -> Vec<u8> {
+    format!("\x1b]1337;SetUserVar=SWITCHBOARD_FOCUS={}\x07", base64(format!("{token}:{nonce}").as_bytes())).into_bytes()
+}
+
+pub use crate::sys::tty_path;
 
 pub fn write_to(path: &PathBuf, bytes: &[u8]) -> std::io::Result<()> {
     let mut tty = std::fs::OpenOptions::new()
@@ -92,7 +123,7 @@ fn announce_one(key: ProcessKey, tty: i32, hostname: &str) {
     if crate::process::key_for_pid(key.pid) != Some(key) {
         return;
     }
-    let Ok(environ) = std::fs::read(format!("/proc/{}/environ", key.pid)) else {
+    let Some(environ) = crate::sys::environ(key.pid) else {
         return;
     };
     let (Some(path), Some(bytes)) = (tty_path(tty), announcement(&environ, &session_value(hostname, key))) else {
@@ -106,13 +137,16 @@ pub async fn run(mut live: watch::Receiver<Arc<LiveView>>) {
     if hostname.is_empty() {
         return;
     }
-    let mut seen: HashSet<ProcessKey> = HashSet::new();
+    let mut seen: HashSet<AgentKey> = HashSet::new();
     loop {
         let view = live.borrow_and_update().clone();
         seen.retain(|key| view.targets.iter().any(|t| t.key == *key));
         for target in &view.targets {
-            if seen.insert(target.key) {
-                let (key, tty, hostname) = (target.key, target.tty, hostname.clone());
+            if seen.insert(target.key)
+                && let Some(key) = target.key.process()
+                && let Some(tty) = target.location.and_then(crate::model::location::Location::tty)
+            {
+                let hostname = hostname.clone();
                 tokio::task::spawn_blocking(move || announce_one(key, tty, &hostname));
             }
         }

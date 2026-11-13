@@ -1,7 +1,11 @@
+#![cfg(feature = "history")]
+mod common;
+
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
-    events::{Action, Event, EventKind, Hook, Usage},
-    history::{self, Record},
+    model::events::{Action, Event, EventKind, Hook, Usage},
+    history::{self, Message},
     process::ProcessKey,
     view::{History, Window},
 };
@@ -11,7 +15,7 @@ use std::{
 };
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-usage-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-usage-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -24,7 +28,7 @@ fn process() -> Process {
         tty: 1,
         harness: Harness::Claude,
         cwd: Some("/tmp/project".into()),
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
     }
@@ -37,7 +41,7 @@ fn report(session: &str, message: &str, at: i64, output: u64) -> Usage {
             pid: 42,
             starttime: 1,
             boot: 1,
-        },
+        }.into(),
         session: session.into(),
         message: message.into(),
         model: "test".into(),
@@ -65,7 +69,8 @@ fn should_keep_the_latest_revision_of_a_message_s_usage_when_it_is_reported_seve
     let mut first = report("s", "m", 10, 2);
     history::write_usage(&mut conn, &[(20, first.clone())]).unwrap();
     history::write_usage(&mut conn, &[(21, first.clone())]).unwrap();
-    first.key.pid = 43;
+    let held = first.key.process().unwrap();
+    first.key = switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey { pid: 43, ..held });
     first.tokens[1] = 5;
     history::write_usage(&mut conn, &[(22, first.clone())]).unwrap();
     first.tokens[1] = 3;
@@ -73,14 +78,14 @@ fn should_keep_the_latest_revision_of_a_message_s_usage_when_it_is_reported_seve
     let rows = history::read_usage(&conn, 0, 1000).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].tokens, [10, 5, 0, 0]);
-    assert_eq!(rows[0].key.pid, 43);
+    assert_eq!(rows[0].key.process().unwrap().pid, 43);
 }
 
 #[test]
 fn should_keep_the_latest_revision_when_the_writer_receives_reports_out_of_order() {
     let (path, _conn) = store("writer-order");
     let (sender, writer) = history::spawn(path.clone(), Duration::from_millis(10)).unwrap();
-    let send = |at, usage| sender.send(Record::Usage { at, usage }).unwrap();
+    let send = |at, usage| sender.send(Message::Usage { at, usage }).unwrap();
     send(22, report("s", "m", 10, 5));
     send(19, report("s", "m", 10, 3));
     send(20, report("s", "other", 10, 1));
@@ -95,8 +100,12 @@ fn should_keep_the_latest_revision_when_the_writer_receives_reports_out_of_order
 fn should_keep_cost_and_large_counts_when_usage_round_trips_through_sqlite() {
     let (_, mut conn) = store("roundtrip");
     let mut full = report("s", "m", 10, 2);
-    full.key.boot = u128::MAX;
-    full.key.starttime = u64::from(u32::MAX) * 4;
+    let held = full.key.process().unwrap();
+    full.key = switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey {
+        boot: u128::MAX - 1,
+        starttime: u64::from(u32::MAX) * 4,
+        ..held
+    });
     full.cost_micros = Some(1_234_567);
     history::write_usage(&mut conn, &[(10, full.clone())]).unwrap();
     assert_eq!(history::read_usage(&conn, 0, 1000).unwrap(), vec![full]);
@@ -128,14 +137,13 @@ async fn should_not_grow_the_log_or_the_board_when_usage_events_arrive() {
     let (views, _live) = tokio::sync::watch::channel(Default::default());
     let (queries, query_inbox) = tokio::sync::mpsc::channel(1);
     let (history, written) = std::sync::mpsc::channel();
-    let task = tokio::spawn(switchboard::ingest::run(
+    let task = tokio::spawn(switchboard::model::ingest::run(
         board,
         inbox,
         views,
         query_inbox,
         Default::default(),
-        history,
-        Default::default(),
+        switchboard::history::History::detached(history),
         Default::default(),
     ));
     for i in 0..3 {
@@ -146,13 +154,13 @@ async fn should_not_grow_the_log_or_the_board_when_usage_events_arrive() {
     }
     let (reply, answer) = tokio::sync::oneshot::channel();
     let window = Window::utc(0, 1000).unwrap();
-    queries.send(switchboard::ingest::Query { window, reply }).await.unwrap();
+    queries.send(switchboard::model::ingest::Query { window, reply }).await.unwrap();
     assert!(answer.await.unwrap().usage.is_empty());
     drop(events);
     task.await.unwrap().unwrap();
     let records: Vec<_> = written.try_iter().collect();
     assert_eq!(records.len(), 3);
-    assert!(records.iter().all(|r| matches!(r, Record::Usage { .. })));
+    assert!(records.iter().all(|r| matches!(r, Message::Usage { .. })));
 }
 
 #[test]
@@ -163,7 +171,7 @@ fn should_hold_no_usage_in_the_board_and_leave_the_agent_unchanged_when_usage_is
         kind: EventKind::ProcessDetect(process()),
     });
     assert!(!board.apply(usage_event(5, report("s", "m", 5, 1))));
-    assert_eq!(board.agents().next().unwrap().spans.status(), 0);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Unknown);
 }
 
 fn lane_board(session: &str, at: i64) -> Switchboard {
@@ -175,7 +183,7 @@ fn lane_board(session: &str, at: i64) -> Switchboard {
     board.apply(Event {
         at: at + 1,
         kind: EventKind::Hook(Hook {
-            key: Some(process().process_key()),
+            key: Some(process().process_key().into()),
             session: session.into(),
             writer: "".into(),
             correlation: None,
@@ -236,7 +244,7 @@ fn should_not_drop_the_writer_s_records_when_usage_and_children_arrive_together(
     let (path, _conn) = store("mixed");
     let (sender, writer) = history::spawn(path.clone(), Duration::from_millis(10)).unwrap();
     sender
-        .send(Record::Closed(vec![switchboard::children::Closed {
+        .send(Message::Closed(vec![switchboard::children::Closed {
             session: "s".into(),
             id: "c".into(),
             label: "a".into(),
@@ -246,7 +254,7 @@ fn should_not_drop_the_writer_s_records_when_usage_and_children_arrive_together(
         }]))
         .unwrap();
     sender
-        .send(Record::Usage {
+        .send(Message::Usage {
             at: 3,
             usage: report("s", "m", 3, 1),
         })
@@ -256,4 +264,13 @@ fn should_not_drop_the_writer_s_records_when_usage_and_children_arrive_together(
     let conn = history::open(&path).unwrap();
     assert_eq!(history::read(&conn, 0, 100).unwrap().len(), 1);
     assert_eq!(history::read_usage(&conn, 0, 100).unwrap().len(), 1);
+}
+
+#[test]
+fn should_read_back_a_reported_agent_s_key_when_its_usage_round_trips_through_sqlite() {
+    let (_, mut conn) = store("reported-key");
+    let mut reported = report("s", "m", 10, 2);
+    reported.key = switchboard::model::agents::AgentKey::Reported { serial: 1_800_000_000_000 };
+    history::write_usage(&mut conn, &[(10, reported.clone())]).unwrap();
+    assert_eq!(history::read_usage(&conn, 0, 1000).unwrap(), vec![reported]);
 }

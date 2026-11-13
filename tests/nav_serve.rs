@@ -1,6 +1,11 @@
+// These tests drive a fake Hyprland compositor, and Hyprland exists only on Linux.
+#![cfg(target_os = "linux")]
+
+mod common;
+
 use switchboard::{
     harness::Harness,
-    live::{LiveView, Target},
+    model::live::{LiveView, Target},
     nav,
     process::{ProcessKey, boot_id},
     remote::{self, Link, Msg},
@@ -10,7 +15,10 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::{
@@ -21,6 +29,11 @@ use tokio::{
 
 // Every test here replaces PATH and the runtime directory, so they run one at a time.
 static LOCK: Mutex<()> = Mutex::new(());
+
+// The daemon keeps the last good wezterm pane list per GUI pid for 10 s in a process-wide
+// table. One GUI pid per test keeps a refresh that fails under load from serving the
+// previous test's panes.
+static NEXT_GUI: AtomicU32 = AtomicU32::new(4242);
 
 const VARS: [&str; 6] = [
     "PATH",
@@ -45,6 +58,7 @@ time.sleep(120)
 ";
 
 struct Session {
+    gui: u32,
     dir: PathBuf,
     saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
     children: Vec<Child>,
@@ -52,6 +66,7 @@ struct Session {
 }
 
 struct Agent {
+    gui: u32,
     key: ProcessKey,
     tty: i32,
     tty_name: String,
@@ -60,7 +75,7 @@ struct Agent {
 impl Session {
     fn new(name: &str) -> Session {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("switchboard-navserve-{}-{name}", std::process::id()));
+        let dir = common::scratch(format!("switchboard-navserve-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("hypr/sig")).unwrap();
         let saved = VARS.iter().map(|v| (*v, std::env::var_os(v))).collect();
@@ -74,6 +89,7 @@ impl Session {
             std::env::set_var("HYPRLAND_INSTANCE_SIGNATURE", "sig");
         }
         Session {
+            gui: NEXT_GUI.fetch_add(1, Ordering::Relaxed),
             dir,
             saved,
             children: Vec::new(),
@@ -94,14 +110,15 @@ impl Session {
         self.children.push(child);
         let (pid, tty_name) = line.trim().split_once(' ').unwrap();
         let pid: i32 = pid.parse().unwrap();
-        let stat = procfs::process::Process::new(pid).unwrap().stat().unwrap();
+        let stat = switchboard::sys::stat(pid).unwrap().unwrap();
         Agent {
+            gui: self.gui,
             key: ProcessKey {
                 pid,
                 starttime: stat.starttime,
                 boot: boot_id(),
             },
-            tty: stat.tty_nr,
+            tty: stat.tty,
             tty_name: tty_name.into(),
         }
     }
@@ -142,13 +159,13 @@ impl Drop for Session {
 
 fn target(agent: &Agent) -> Target {
     Target {
-        key: agent.key,
-        tty: agent.tty,
+        key: agent.key.into(),
+        location: Some(switchboard::model::location::Location::Tty(agent.tty)),
         title: String::new(),
         project: String::new(),
         session: None,
         observed_at: 0,
-        status: 2,
+        status: switchboard::model::status::Status::Idle,
         suspended: false,
         status_since: 0,
         harness: Harness::Claude,
@@ -159,7 +176,7 @@ fn target(agent: &Agent) -> Target {
     }
 }
 
-// One wezterm GUI (pid 4242) with one single-pane window per agent. Pane ids start at 10.
+// One wezterm GUI (pid `Session::gui`) with one single-pane window per agent. Pane ids start at 10.
 fn desktop(session: &Session, agents: &[&Agent], activate_seconds: &str) {
     let panes: Vec<_> = agents
         .iter()
@@ -187,8 +204,8 @@ fn clients_focusing(agents: &[&Agent], focused: Option<usize>) -> String {
     let clients: Vec<_> = (0..agents.len())
         .map(|i| {
             serde_json::json!({
-                "address": format!("0x{}", i + 1), "pid": 4242, "mapped": true,
-                "class": "org.wezfurlong.wezterm", "title": format!("t [sbw:4242:{i}]"),
+                "address": format!("0x{}", i + 1), "pid": agents[i].gui, "mapped": true,
+                "class": "org.wezfurlong.wezterm", "title": format!("t [sbw:{}:{i}]", agents[i].gui),
                 "workspace": {"id": 1}, "at": [0, 0], "focusHistoryID": if focused == Some(i) { 0 } else { 5 },
             })
         })
@@ -265,7 +282,7 @@ fn compositor(rt: &tokio::runtime::Runtime, session: &Session, clients: String) 
 
 struct Daemon {
     socket: PathBuf,
-    focused: watch::Receiver<Option<ProcessKey>>,
+    focused: watch::Receiver<Option<switchboard::model::agents::AgentKey>>,
     _events: mpsc::Sender<switchboard::Event>,
     _views: watch::Sender<Arc<LiveView>>,
 }
@@ -294,8 +311,10 @@ fn daemon_with_link(rt: &tokio::runtime::Runtime, session: &Session, agents: &[&
     let (focused_tx, focused) = watch::channel(None);
     let (events, _unused) = mpsc::channel(64);
     let (queries, _unused_queries) = mpsc::channel(8);
-    let (focus_edge, _edges) = watch::channel(switchboard::events::Focus::None);
-    rt.spawn(nav::serve(listener, views_rx, focused_tx, focus_edge, events.downgrade(), queries, link));
+    let (focus_edge, _edges) = watch::channel(switchboard::model::events::Focus::None);
+    let (samples, _samples_rx) = watch::channel(Arc::new(nav::PaneSample::empty()));
+    let publish = nav::Publish { focused: focused_tx, focus_edge, samples };
+    rt.spawn(nav::serve(listener, views_rx, publish, events.downgrade(), queries, link));
     Daemon {
         socket,
         focused,
@@ -331,6 +350,33 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 #[test]
+fn should_answer_unknown_command_when_a_raw_client_sends_bar() {
+    let session = Session::new("bar");
+    let rt = runtime();
+    let daemon = daemon(&rt, &session, &[]);
+    rt.block_on(async {
+        let reply = nav::client(&daemon.socket, "bar").await.unwrap();
+        assert_eq!(reply, "error: target unavailable or unknown command\n");
+    });
+    rt.shutdown_background();
+}
+
+#[test]
+fn should_answer_no_desktop_session_when_a_focus_arrives_before_a_desktop_is_found() {
+    let mut session = Session::new("nodesktop");
+    let first = session.agent();
+    // Safe: LOCK serializes every test in this binary.
+    unsafe { std::env::remove_var("HYPRLAND_INSTANCE_SIGNATURE") };
+    let rt = runtime();
+    let daemon = daemon(&rt, &session, &[&first]);
+    rt.block_on(async {
+        let reply = nav::client(&daemon.socket, &focus_command(&first)).await.unwrap();
+        assert_eq!(reply, "error: no desktop session yet\n");
+    });
+    rt.shutdown_background();
+}
+
+#[test]
 fn should_confirm_focus_from_the_compositor_event_when_pane_activation_is_still_running() {
     let mut session = Session::new("event");
     let first = session.agent();
@@ -347,7 +393,7 @@ fn should_confirm_focus_from_the_compositor_event_when_pane_activation_is_still_
         compositor.activate(0);
         let confirmed = tokio::time::timeout(Duration::from_millis(300), daemon.focused.changed()).await;
         assert!(confirmed.is_ok(), "the event arm stayed blocked behind dispatch");
-        assert_eq!(*daemon.focused.borrow(), Some(first.key));
+        assert_eq!(*daemon.focused.borrow(), Some(first.key.into()));
         assert!(!reply.is_finished(), "dispatch should still be running");
         assert_eq!(reply.await.unwrap().unwrap(), "ok\n");
         let metrics = nav::client(&daemon.socket, "metrics").await.unwrap();
@@ -388,7 +434,7 @@ fn should_keep_the_final_focus_on_the_last_command_when_commands_arrive_during_a
         for reply in replies {
             assert_eq!(reply.await.unwrap().unwrap(), "ok\n");
         }
-        assert_eq!(*daemon.focused.borrow(), Some(first.key));
+        assert_eq!(*daemon.focused.borrow(), Some(first.key.into()));
         let metrics = nav::client(&daemon.socket, "metrics").await.unwrap();
         let metrics: serde_json::Value = serde_json::from_str(&metrics).unwrap();
         let pids: Vec<_> = metrics["samples"]
@@ -428,7 +474,7 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_compositor_events_land_
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(*daemon.focused.borrow(), Some(first.key));
+        assert_eq!(*daemon.focused.borrow(), Some(first.key.into()));
         let mut replies = Vec::new();
         for _ in 0..3 {
             let socket = daemon.socket.clone();
@@ -473,7 +519,7 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_pane_state_lands_mid_bu
             replies.push(tokio::spawn(async move { nav::client(&socket, "next").await }));
             tokio::time::sleep(Duration::from_millis(60)).await;
         }
-        assert_eq!(nav::client(&daemon.socket, "pane-state 4242 1 11 true").await.unwrap(), "ok\n");
+        assert_eq!(nav::client(&daemon.socket, &format!("pane-state {} 1 11 true", first.gui)).await.unwrap(), "ok\n");
         for reply in replies {
             assert_eq!(reply.await.unwrap().unwrap(), "ok\n");
         }
@@ -506,7 +552,7 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_a_map_refresh_lands_mid
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(*daemon.focused.borrow(), Some(first.key));
+        assert_eq!(*daemon.focused.borrow(), Some(first.key.into()));
         let mut replies = Vec::new();
         for _ in 0..6 {
             let socket = daemon.socket.clone();
@@ -536,7 +582,7 @@ fn should_reply_in_command_order_when_an_instant_error_follows_a_slow_success() 
     let first = session.agent();
     let second = session.agent();
     let unrouted = session.agent();
-    desktop(&session, &[&first, &second], "$(case \"$*\" in *' 10') echo 0.5;; *) echo 0;; esac)");
+    desktop(&session, &[&first, &second], "$(case \"$*\" in (*' 10') echo 0.5;; (*) echo 0;; esac)");
     let rt = runtime();
     let compositor = compositor(&rt, &session, clients(&[&first, &second]));
     let daemon = daemon(&rt, &session, &[&first, &second, &unrouted]);
@@ -599,7 +645,8 @@ fn should_answer_other_commands_when_a_pane_bind_is_waiting_on_the_hub() {
     rt.block_on(async {
         wait_for_routes(&daemon.socket, 1).await;
         let socket = daemon.socket.clone();
-        let bind = tokio::spawn(async move { nav::client(&socket, "pane-bind box:x 4242 0 10").await });
+        let command = format!("pane-bind box:x {} 0 10", first.gui);
+        let bind = tokio::spawn(async move { nav::client(&socket, &command).await });
         tokio::time::sleep(Duration::from_millis(100)).await;
         let started = Instant::now();
         let metrics = nav::client(&daemon.socket, "metrics").await.unwrap();

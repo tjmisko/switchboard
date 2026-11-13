@@ -1,7 +1,9 @@
+use crate::model::status::Status;
 use crate::{
-    events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
+    model::agents::AgentKey,
+    model::events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
     harness::Harness,
-    process::{Process, ProcessKey},
+    process::Process,
 };
 use std::{
     io,
@@ -10,15 +12,46 @@ use std::{
 };
 
 pub const MAX_RECORD: usize = 65536;
+/// Receive buffer for the hooks socket, so a backfill burst queues instead of failing.
+pub const RECEIVE_BUFFER: usize = 4 << 20;
+
+/// An unbound datagram socket that can send any record. macOS limits a
+/// datagram to the sender's send buffer, 2 KiB by default.
+pub fn record_sender() -> io::Result<std::os::unix::net::UnixDatagram> {
+    let socket = std::os::unix::net::UnixDatagram::unbound()?;
+    rustix::net::sockopt::set_socket_send_buffer_size(&socket, MAX_RECORD + 1024)?;
+    Ok(socket)
+}
+
+/// Send one record, retrying for up to `patience` while the receiver's queue is
+/// full. Linux blocks a full blocking send; macOS fails it with ENOBUFS.
+pub fn send_record(
+    socket: &std::os::unix::net::UnixDatagram,
+    bytes: &[u8],
+    target: &std::path::Path,
+    patience: std::time::Duration,
+) -> io::Result<()> {
+    let deadline = std::time::Instant::now() + patience;
+    loop {
+        let error = match socket.send_to(bytes, target) {
+            Ok(_) => return Ok(()),
+            Err(error) => error,
+        };
+        let full = error.kind() == io::ErrorKind::WouldBlock
+            || error.raw_os_error() == Some(rustix::io::Errno::NOBUFS.raw_os_error());
+        if !full || std::time::Instant::now() >= deadline {
+            return Err(error);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
 
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid switchboard record")
 }
 
-fn key(out: &mut Vec<u8>, key: ProcessKey) {
-    out.extend(key.pid.to_le_bytes());
-    out.extend(key.starttime.to_le_bytes());
-    out.extend(key.boot.to_le_bytes());
+fn key(out: &mut Vec<u8>, key: AgentKey) {
+    out.extend(key.to_bytes());
 }
 
 fn field(out: &mut Vec<u8>, tag: u8, bytes: &[u8]) -> io::Result<()> {
@@ -33,8 +66,8 @@ pub const USAGE_KIND: u8 = 6;
 
 pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
     let kind = match event.kind {
-        EventKind::ProcessDetect(_) => 0,
-        EventKind::ProcessDeath(_) => 1,
+        EventKind::ProcessDetect(_) | EventKind::ReportedDetect { .. } => 0,
+        EventKind::ProcessDeath(_) | EventKind::ReportedEnd { .. } => 1,
         EventKind::SessionStart { .. } => 2,
         EventKind::Hook(_) => 3,
         EventKind::Tick => 4,
@@ -45,11 +78,11 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::AttentionAnswered(_) => 9,
         EventKind::WorkflowObserved { .. } => 10,
         EventKind::WorkerObserved { .. } => 11,
-        EventKind::CodexState(_) => 12,
-        EventKind::CodexTitle(_) => return Err(invalid()),
+        EventKind::SessionSnapshot(_) => 12,
+        EventKind::BlockSighting(_) => return Err(invalid()),
         EventKind::Placement(_)
         | EventKind::Named { .. }
-        | EventKind::HerdrStatus(_)
+        | EventKind::StatusClaims(_)
         | EventKind::Focus(_)
         | EventKind::Provided(_) => {
             return Err(invalid());
@@ -58,8 +91,19 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
     let mut out = vec![1, kind];
     out.extend(event.at.to_le_bytes());
     match &event.kind {
+        EventKind::ReportedDetect { source, serial, cwd } => {
+            key(&mut out, AgentKey::Reported { serial: *serial });
+            out.extend(0i32.to_le_bytes());
+            out.extend(0i32.to_le_bytes());
+            out.push(3);
+            out.push(crate::sys::ProcState::Sleeping.to_char() as u8);
+            if let Some(cwd) = cwd {
+                field(&mut out, 1, cwd.as_os_str().as_bytes())?;
+            }
+            field(&mut out, 2, source.as_str().as_bytes())?;
+        }
         EventKind::ProcessDetect(p) => {
-            key(&mut out, p.process_key());
+            key(&mut out, AgentKey::Process(p.process_key()));
             out.extend(p.ppid.to_le_bytes());
             out.extend(p.tty.to_le_bytes());
             out.push(match p.harness {
@@ -68,20 +112,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 Harness::Pi => 2,
                 Harness::External(_) => 3,
             });
-            use procfs::process::ProcState::*;
-            out.push(match p.state {
-                Running => b'R',
-                Sleeping => b'S',
-                Waiting => b'D',
-                Zombie => b'Z',
-                Stopped => b'T',
-                Tracing => b't',
-                Dead => b'X',
-                Wakekill => b'K',
-                Waking => b'W',
-                Parked => b'P',
-                Idle => b'I',
-            });
+            out.push(p.state.to_char() as u8);
             if let Some(cwd) = &p.cwd {
                 field(&mut out, 1, cwd.as_os_str().as_bytes())?;
             }
@@ -89,7 +120,8 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 field(&mut out, 2, source.as_str().as_bytes())?;
             }
         }
-        EventKind::ProcessDeath(k) => key(&mut out, *k),
+        EventKind::ProcessDeath(k) => key(&mut out, AgentKey::Process(*k)),
+        EventKind::ReportedEnd { serial } => key(&mut out, AgentKey::Reported { serial: *serial }),
         EventKind::SessionStart { key: k, session } => {
             key(&mut out, *k);
             field(&mut out, 2, session.as_bytes())?;
@@ -130,12 +162,12 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::Tick
         | EventKind::Placement(_)
         | EventKind::Named { .. }
-        | EventKind::HerdrStatus(_)
+        | EventKind::StatusClaims(_)
         | EventKind::Focus(_)
         | EventKind::Provided(_) => {}
         EventKind::Activity { active } => out.push(u8::from(*active)),
         EventKind::ProcessSuspend { key: k, suspended } => {
-            key(&mut out, *k);
+            key(&mut out, AgentKey::Process(*k));
             out.push(u8::from(*suspended));
         }
         EventKind::ChildObserved(c) => {
@@ -162,7 +194,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             field(&mut out, 1, &child)?;
             field(&mut out, 2, worker.json().to_string().as_bytes())?;
         }
-        EventKind::CodexTitle(_) => return Err(invalid()),
+        EventKind::BlockSighting(_) => return Err(invalid()),
         EventKind::AttentionAnswered(a) => {
             key(&mut out, a.key);
             out.extend(a.start.to_le_bytes());
@@ -171,10 +203,10 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 field(&mut out, 4, correlation.as_bytes())?;
             }
         }
-        EventKind::CodexState(s) => {
+        EventKind::SessionSnapshot(s) => {
             key(&mut out, s.key);
             out.extend(s.since.to_le_bytes());
-            out.push(s.status);
+            out.push(s.status as u8);
             out.push(u8::from(s.user_input));
             field(&mut out, 2, s.session.as_bytes())?;
             if let Some(previous) = &s.previous {
@@ -212,13 +244,10 @@ impl<'a> Reader<'a> {
     fn byte(&mut self) -> io::Result<u8> {
         Ok(self.take::<1>()?[0])
     }
-    fn key(&mut self) -> io::Result<ProcessKey> {
-        let key = ProcessKey {
-            pid: i32::from_le_bytes(self.take()?),
-            starttime: u64::from_le_bytes(self.take()?),
-            boot: u128::from_le_bytes(self.take()?),
-        };
-        if key.pid <= 0 || key.boot == 0 {
+    fn key(&mut self) -> io::Result<AgentKey> {
+        let key = AgentKey::from_bytes(self.take()?);
+        let (pid, _, boot) = key.parts();
+        if pid <= 0 || boot == 0 {
             return Err(invalid());
         }
         Ok(key)
@@ -269,7 +298,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let tty = i32::from_le_bytes(r.take()?);
             let harness = r.byte()?;
             let state =
-                procfs::process::ProcState::from_char(r.byte()? as char).ok_or_else(invalid)?;
+                crate::sys::ProcState::from_char(r.byte()? as char).ok_or_else(invalid)?;
             let fields = r.fields()?;
             let harness = match harness {
                 0 => Harness::Claude,
@@ -284,21 +313,32 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let cwd = fields
                 .get(&1)
                 .map(|b| PathBuf::from(std::ffi::OsString::from_vec(b.to_vec())));
-            EventKind::ProcessDetect(Process {
-                pid: k.pid,
-                starttime: k.starttime,
-                boot: k.boot,
-                ppid,
-                tty,
-                harness,
-                state,
-                cwd,
-            })
+            match k {
+                AgentKey::Process(k) => EventKind::ProcessDetect(Process {
+                    pid: k.pid,
+                    starttime: k.starttime,
+                    boot: k.boot,
+                    ppid,
+                    tty,
+                    harness,
+                    state,
+                    cwd,
+                }),
+                AgentKey::Reported { serial } => {
+                    let Harness::External(source) = harness else {
+                        return Err(invalid());
+                    };
+                    EventKind::ReportedDetect { source, serial, cwd }
+                }
+            }
         }
         1 => {
             let k = r.key()?;
             r.fields()?;
-            EventKind::ProcessDeath(k)
+            match k {
+                AgentKey::Process(k) => EventKind::ProcessDeath(k),
+                AgentKey::Reported { serial } => EventKind::ReportedEnd { serial },
+            }
         }
         2 => {
             let key = r.key()?;
@@ -373,7 +413,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
         12 => {
             let key = r.key()?;
             let since = i64::from_le_bytes(r.take()?);
-            let status = r.byte()?;
+            let status = crate::model::status::Status::from_u8(r.byte()?);
             let user_input = match r.byte()? {
                 0 => false,
                 1 => true,
@@ -384,7 +424,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let previous = text(&fields, 3)?;
             if since < 0
                 || since > at
-                || !(1..=3).contains(&status)
+                || !matches!(status, Status::Working | Status::Idle | Status::Permission)
                 || session.is_empty()
                 || session.len() > 200
                 || previous
@@ -393,7 +433,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             {
                 return Err(invalid());
             }
-            EventKind::CodexState(crate::codex::recovery::State {
+            EventKind::SessionSnapshot(crate::model::events::Snapshot {
                 key,
                 session,
                 previous,
@@ -505,7 +545,9 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             EventKind::Activity { active }
         }
         8 => {
-            let key = r.key()?;
+            let AgentKey::Process(key) = r.key()? else {
+                return Err(invalid());
+            };
             let suspended = match r.byte()? {
                 0 => false,
                 1 => true,
@@ -525,7 +567,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             if start < 0 || start > at || correlation.as_ref().is_some_and(|s| s.len() > 256) {
                 return Err(invalid());
             }
-            EventKind::AttentionAnswered(crate::events::AttentionAnswered {
+            EventKind::AttentionAnswered(crate::model::events::AttentionAnswered {
                 key,
                 session,
                 start,

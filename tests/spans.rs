@@ -1,12 +1,17 @@
+#![cfg(feature = "history")]
+mod common;
+
+use switchboard::model::location::Location;
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
-    agents::Agent,
-    events::{Action, ChildObservation, Event, EventKind, Hook},
-    history::{self, Record},
-    live::LiveView,
+    model::agents::Agent,
+    model::events::{Action, ChildObservation, Event, EventKind, Hook},
+    history::{self, Message},
+    model::live::LiveView,
     process::ProcessKey,
-    spans::Spans,
-    stored::RunRow,
+    model::spans::Spans,
+    settled::RunRow,
     view::{History, Window, envelope_stored, envelope_with},
 };
 use std::{
@@ -18,7 +23,7 @@ use std::{
 const T: i64 = 1_700_000_000_000;
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-spans-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-spans-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -31,7 +36,7 @@ fn process(pid: i32, tty: i32) -> Process {
         tty,
         harness: Harness::Claude,
         cwd: Some("/tmp/project".into()),
-        state: procfs::process::ProcState::Sleeping,
+        state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
     }
@@ -52,7 +57,7 @@ fn hook(pid: i32, session: &str, writer: &str, action: Action, correlation: Opti
     Event {
         at: T + at,
         kind: EventKind::Hook(Hook {
-            key: Some(key(pid)),
+            key: Some(key(pid).into()),
             session: session.into(),
             writer: writer.into(),
             correlation: correlation.map(Into::into),
@@ -84,15 +89,15 @@ fn scenario() -> Vec<Event> {
         root(42, "s2", Action::SessionStart, 10_000),
         root(42, "s2", Action::RunStart, 11_000),
         Event { at: T + 11_000, kind: EventKind::Activity { active: true } },
-        Event { at: T + 20_000, kind: EventKind::HerdrStatus(HashMap::from([(1, 2)])) },
-        Event { at: T + 30_000, kind: EventKind::HerdrStatus(HashMap::new()) },
+        Event { at: T + 20_000, kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: HashMap::from([(Location::Tty(1), Status::Idle)]) }) },
+        Event { at: T + 30_000, kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: HashMap::new() }) },
         root(43, "b1", Action::RunStart, 50_000),
         root(43, "b1", Action::RunEnd, 60_000),
         root(43, "b1", Action::RunStart, 70_000),
         Event {
             at: T + 120_000,
             kind: EventKind::ChildObserved(ChildObservation {
-                key: key(43),
+                key: key(43).into(),
                 session: "b1".into(),
                 id: "kid".into(),
                 label: "worker".into(),
@@ -106,6 +111,16 @@ fn scenario() -> Vec<Event> {
         Event { at: T + 130_000, kind: EventKind::ProcessDeath(key(42)) },
         Event { at: T + 200_000, kind: EventKind::Tick },
     ]
+}
+
+fn scenario_edges() -> history::EdgeLog {
+    let mut log = history::EdgeLog::new();
+    for event in scenario() {
+        if let EventKind::Activity { active } = event.kind {
+            log.push(event.at, history::Edge::Activity(active));
+        }
+    }
+    log
 }
 
 fn board_of(events: Vec<Event>) -> Switchboard {
@@ -122,9 +137,17 @@ fn store(name: &str) -> (PathBuf, rusqlite::Connection) {
     (path, conn)
 }
 
+fn take_settled(board: &mut Switchboard) -> switchboard::settled::Settled {
+    let mut settled = board.take_settled();
+    let new = scenario_edges().take_new();
+    settled.activity = new.activity;
+    settled.focus = new.focus;
+    settled
+}
+
 fn persist(board: &mut Switchboard, conn: &mut rusqlite::Connection) {
     history::write(conn, &board.take_closed()).unwrap();
-    history::write_settled(conn, &board.take_settled()).unwrap();
+    history::write_settled(conn, &take_settled(board)).unwrap();
 }
 
 fn pruned(board: &Switchboard) -> Vec<Agent> {
@@ -158,7 +181,7 @@ fn history_of(agents: Vec<Agent>, activity: Vec<(i64, bool)>, generated_at: i64)
 
 fn full_envelope(board: &Switchboard, window: &Window, now: i64) -> serde_json::Value {
     let agents = board.agents().cloned().collect();
-    envelope_with(history_of(agents, board.activity().iter().copied().collect(), now), window, &[])
+    envelope_with(history_of(agents, scenario_edges().activity().iter().copied().collect(), now), window, &[])
 }
 
 fn stored_envelope(
@@ -167,7 +190,7 @@ fn stored_envelope(
     window: &Window,
     now: i64,
 ) -> serde_json::Value {
-    let last: Vec<_> = board.activity().back().copied().into_iter().collect();
+    let last: Vec<_> = scenario_edges().activity().back().copied().into_iter().collect();
     let stored = history::read_stored(conn, window.start, window.end).unwrap();
     envelope_stored(history_of(pruned(board), last, now), window, &stored)
 }
@@ -220,7 +243,7 @@ fn should_draw_a_span_once_when_it_is_both_open_in_memory_and_closed_in_sqlite()
     let stored = history::read_stored(&conn, window.start, window.end).unwrap();
     let agents = board.agents().cloned().collect();
     let both = envelope_stored(
-        history_of(agents, board.activity().iter().copied().collect(), T + 2 * hour),
+        history_of(agents, scenario_edges().activity().iter().copied().collect(), T + 2 * hour),
         &window,
         &stored,
     );
@@ -264,7 +287,7 @@ fn should_record_lane_metadata_changes_when_title_session_or_end_change() {
     assert_eq!(row(&conn), ("claude".into(), Some("s1".into()), None));
     board.apply(Event {
         at: T + 20,
-        kind: EventKind::Named { key: key(42), name: "plan".into() },
+        kind: EventKind::Named { key: key(42).into(), name: "plan".into() },
     });
     persist(&mut board, &mut conn);
     assert_eq!(row(&conn).0, "plan");
@@ -284,7 +307,7 @@ fn should_send_each_run_once_when_settled_runs_are_taken_after_every_event() {
         taken.extend(board.take_settled().runs);
     }
     let mut once = board_of(scenario()).take_settled().runs;
-    let order = |a: &RunRow, b: &RunRow| (a.key.pid, a.start).cmp(&(b.key.pid, b.start));
+    let order = |a: &RunRow, b: &RunRow| (a.key.process().unwrap().pid, a.start).cmp(&(b.key.process().unwrap().pid, b.start));
     taken.sort_by(order);
     once.sort_by(order);
     assert_eq!(taken, once);
@@ -319,7 +342,7 @@ fn should_draw_an_agent_that_ended_without_a_session_from_sqlite() {
 fn should_write_nothing_new_when_the_same_settled_rows_are_written_again() {
     let mut board = board_of(scenario());
     let (_, mut conn) = store("again");
-    let settled = board.take_settled();
+    let settled = take_settled(&mut board);
     history::write_settled(&mut conn, &settled).unwrap();
     let count = |conn: &rusqlite::Connection| -> Vec<i64> {
         ["agents", "runs", "child_attention", "activity_edges"]
@@ -359,7 +382,7 @@ fn should_write_settled_rows_through_the_history_thread() {
     let path = temp("thread").join("history.sqlite");
     let (sender, thread) = history::spawn(path.clone(), Duration::from_millis(10)).unwrap();
     let mut board = board_of(scenario());
-    sender.send(Record::Settled(board.take_settled())).unwrap();
+    sender.send(Message::Settled(take_settled(&mut board))).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let stored = history::read_stored_file(&path, T, T + 3_600_000);
@@ -390,7 +413,7 @@ fn backdated() -> Vec<Event> {
         Event {
             at: T + 200_500,
             kind: EventKind::ChildObserved(ChildObservation {
-                key: key(42),
+                key: key(42).into(),
                 session: "s1".into(),
                 id: "late".into(),
                 label: "worker".into(),
@@ -451,7 +474,7 @@ fn should_replace_sent_runs_when_revisions_are_merged_in_the_history_thread() {
     let mut board = Switchboard::new();
     for event in backdated() {
         board.apply(event);
-        sender.send(Record::Settled(board.take_settled())).unwrap();
+        sender.send(Message::Settled(board.take_settled())).unwrap();
     }
     drop(sender);
     thread.join().unwrap();
@@ -482,7 +505,7 @@ fn statuses(spans: &mut Spans, end: Option<i64>) -> Vec<(i64, Option<i64>, u8)> 
         .settled
         .iter()
         .chain(&spans.hot)
-        .map(|r| (r.start, r.end, r.status))
+        .map(|r| (r.start, r.end, r.status as u8))
         .collect()
 }
 
@@ -496,7 +519,7 @@ fn running() -> Spans {
 fn should_report_suspended_when_the_process_is_stopped_mid_turn() {
     let mut spans = running();
     assert!(spans.set_suspended(true, 2000));
-    assert_eq!(spans.status(), 5);
+    assert_eq!(spans.status(), Status::Suspended);
     assert!(spans.is_suspended());
 }
 
@@ -505,7 +528,7 @@ fn should_return_to_working_when_a_suspended_mid_turn_process_resumes() {
     let mut spans = running();
     spans.set_suspended(true, 2000);
     assert!(spans.set_suspended(false, 3000));
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
     assert_eq!(
         statuses(&mut spans, Some(4000)),
         vec![(0, Some(1000), 0), (1000, Some(2000), 1), (2000, Some(3000), 5), (3000, Some(4000), 1)]
@@ -535,25 +558,25 @@ fn should_return_to_idle_when_a_process_suspended_while_idle_resumes() {
 #[test]
 fn should_outrank_herdr_when_a_herdr_pane_reports_working_while_the_process_is_stopped() {
     let mut spans = Spans::default();
-    spans.set_herdr(Some(1), 1000);
+    spans.set_claim("herdr", Some(Status::Working), 1000);
     spans.set_suspended(true, 2000);
-    assert_eq!(spans.status(), 5);
+    assert_eq!(spans.status(), Status::Suspended);
     spans.set_suspended(false, 3000);
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
 }
 
 #[test]
 fn should_outrank_usage_limit_and_attention_when_stopped() {
     let mut spans = running();
     spans.apply(&plain(Action::RunLimited, "", None), 2000);
-    assert_eq!(spans.status(), 6);
+    assert_eq!(spans.status(), Status::Limited);
     spans.set_suspended(true, 3000);
-    assert_eq!(spans.status(), 5);
+    assert_eq!(spans.status(), Status::Suspended);
     let mut spans = Spans::default();
     spans.apply(&plain(Action::AttentionRaise, "", Some("c")), 1000);
-    assert_eq!(spans.status(), 3);
+    assert_eq!(spans.status(), Status::Permission);
     spans.set_suspended(true, 2000);
-    assert_eq!(spans.status(), 5);
+    assert_eq!(spans.status(), Status::Suspended);
 }
 
 #[test]
@@ -570,7 +593,7 @@ fn should_ignore_a_resume_when_not_suspended() {
     let mut spans = running();
     assert!(!spans.set_suspended(false, 2000));
     assert!(spans.suspended.is_empty());
-    assert_eq!(spans.status(), 1);
+    assert_eq!(spans.status(), Status::Working);
 }
 
 #[test]
@@ -591,7 +614,7 @@ fn should_close_the_suspended_span_at_death_when_the_process_dies_while_stopped(
     spans.close(5000);
     assert_eq!(spans.suspended[0].end, Some(5000));
     assert!(!spans.is_suspended());
-    assert_eq!(spans.status(), 0);
+    assert_eq!(spans.status(), Status::Unknown);
 }
 
 #[test]
@@ -633,7 +656,7 @@ fn should_agree_between_status_and_the_last_projected_run_when_suspended_over_ea
         setup(&mut spans);
         spans.set_suspended(true, 2000);
         let last = statuses(&mut spans, None).last().copied().unwrap();
-        assert_eq!(last.2, spans.status());
+        assert_eq!(last.2, spans.status() as u8);
         assert_eq!(last.2, 5);
     }
 }
@@ -643,9 +666,9 @@ fn should_list_suspended_as_the_deciding_evidence_when_explaining_a_stopped_proc
     let mut spans = running();
     spans.set_suspended(true, 2000);
     let e = spans.explain();
-    assert_eq!(e.status, 5);
+    assert_eq!(e.status, Status::Suspended);
     let deciding = e.deciding.unwrap();
-    assert_eq!((deciding.kind, deciding.status, deciding.start), ("suspended", 5, 2000));
+    assert_eq!((deciding.kind, deciding.status, deciding.start), ("suspended", Status::Suspended, 2000));
     assert_eq!(e.rest[0].kind, "activity");
 }
 
@@ -655,7 +678,7 @@ fn suspend(pid: i32, suspended: bool, at: i64) -> Event {
 
 fn live_status(board: &Switchboard) -> (u8, i64) {
     let t = &LiveView::new(board, 1, T + 1_000_000).targets[0];
-    (t.status, t.status_since)
+    (t.status as u8, t.status_since)
 }
 
 fn live_target(board: &Switchboard) -> serde_json::Value {
@@ -686,7 +709,7 @@ fn should_ignore_process_suspend_when_the_key_is_unknown_or_the_agent_has_ended(
 }
 
 fn assert_rotated_suspension(board: &Switchboard, pid: i32) {
-    let a = board.agents().find(|a| a.process.pid == pid).unwrap();
+    let a = board.agents().find(|a| a.process().is_some_and(|p| p.pid == pid)).unwrap();
     let mut archived = a.previous.last().unwrap().1.clone();
     let runs = statuses(&mut archived, Some(T + 3_000));
     assert_eq!(runs.last(), Some(&(T + 2_000, Some(T + 3_000), 5)), "{runs:?}");
@@ -713,7 +736,7 @@ fn should_keep_the_session_suspended_when_a_session_start_rotation_lands_after_t
         suspend(42, true, 2_000),
         root(43, "s1", Action::SessionStart, 3_000),
     ]);
-    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = board.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert!(a.spans.is_suspended());
     assert_rotated_suspension(&board, 42);
 }
@@ -740,7 +763,7 @@ fn should_stay_suspended_when_a_session_end_hook_arrives_while_the_process_is_st
         suspend(42, true, 2_000),
         root(42, "s1", Action::SessionEnd, 3_000),
     ]);
-    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = board.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert!(a.spans.is_suspended());
     assert_eq!(live_target(&board)["suspended"], true);
     assert_ne!(live_status(&board).0, 1);
@@ -760,7 +783,7 @@ fn should_not_start_a_suspension_when_a_session_end_hook_arrives_for_a_running_p
         root(42, "s1", Action::RunStart, 1_000),
         root(42, "s1", Action::SessionEnd, 3_000),
     ]);
-    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = board.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert!(a.spans.suspended.is_empty());
     assert!(!a.spans.is_suspended());
 }
@@ -774,7 +797,7 @@ fn should_end_the_carried_suspension_at_death_when_the_process_dies_after_a_sess
         root(42, "s1", Action::SessionEnd, 3_000),
         Event { at: T + 5_000, kind: EventKind::ProcessDeath(key(42)) },
     ]);
-    let a = board.agents().find(|a| a.process.pid == 42).unwrap();
+    let a = board.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
     assert!(a.spans.suspended.iter().all(|s| s.end.is_some()));
     assert_eq!(a.spans.suspended.last().unwrap().end, Some(T + 5_000));
     board.apply(Event { at: T + 500_000, kind: EventKind::Tick });
@@ -821,7 +844,8 @@ fn should_carry_nothing_when_rotating_a_span_list_that_is_not_suspended() {
 
 #[test]
 fn should_report_the_underlying_status_when_suspended_over_each_status() {
-    let build: Vec<(fn(&mut Spans), u8)> = vec![
+    type Build = (fn(&mut Spans), u8);
+    let build: Vec<Build> = vec![
         (|s| { s.apply(&plain(Action::RunStart, "", None), 1000); }, 1),
         (
             |s| {
@@ -842,9 +866,9 @@ fn should_report_the_underlying_status_when_suspended_over_each_status() {
     for (setup, underlying) in build {
         let mut spans = Spans::default();
         setup(&mut spans);
-        assert_eq!(spans.status(), underlying);
+        assert_eq!(spans.status(), Status::from_u8(underlying));
         spans.set_suspended(true, 2000);
-        assert_eq!(spans.status(), 5);
-        assert_eq!(spans.status_underlying(), underlying);
+        assert_eq!(spans.status(), Status::Suspended);
+        assert_eq!(spans.status_underlying(), Status::from_u8(underlying));
     }
 }

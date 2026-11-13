@@ -1,8 +1,9 @@
+#![cfg(target_os = "linux")]
 use switchboard::{
-    nav::join,
-    terminal::{
-        PaneHandle, WindowHint, parse_tmux_panes, parse_unix_listeners, parse_wezterm_panes,
-    },
+    route::WindowHint,
+    model::location::Location,
+    route::join,
+    terminal::{PaneHandle, parse_tmux_panes, parse_wezterm_panes},
     wm::parse_hyprland_windows,
 };
 use serde_json::{Value, json};
@@ -132,22 +133,6 @@ fn should_return_no_pane_when_the_tmux_tty_does_not_resolve() {
     );
 }
 
-#[test]
-fn should_find_only_listening_filesystem_sockets_when_parsing_the_unix_table() {
-    let listeners = parse_unix_listeners(&fixture_text("tmux/unix.txt"));
-    assert_eq!(listeners.len(), 3);
-    assert_eq!(listeners[&33036928], Path::new("/tmp/scrubbed/t.sock"));
-    assert_eq!(listeners[&33037001], Path::new("/tmp/with space/s.sock"));
-    assert!(!listeners.contains_key(&33036999));
-    assert!(!listeners.contains_key(&33037000));
-}
-
-#[test]
-fn should_return_no_listeners_when_the_unix_table_is_malformed() {
-    assert!(parse_unix_listeners("").is_empty());
-    assert!(parse_unix_listeners("header\nnot a table row\n\n\u{0}\n").is_empty());
-}
-
 fn wezterm_outer(window_id: u64, gui: i64) -> Vec<switchboard::terminal::Pane> {
     let list =
         json!([{"tty_name":"/dev/null", "pane_id":9, "window_id":window_id, "is_active":true}]);
@@ -224,7 +209,7 @@ fn should_resolve_two_host_hops_when_tmux_nests_inside_tmux_inside_wezterm() {
     panes.extend(mid);
     panes.extend(inner);
     let routes = join(&panes, &windows);
-    assert_eq!(routes[&1234].chain.len(), 3);
+    assert_eq!(routes[&Location::Tty(1234)].chain.len(), 3);
 }
 
 #[test]
@@ -241,8 +226,8 @@ fn should_give_no_route_when_nesting_exceeds_two_host_hops() {
         panes.push(pane);
     }
     let routes = join(&panes, &windows);
-    assert_eq!(routes[&1002].chain.len(), 3);
-    assert!(!routes.contains_key(&1003));
+    assert_eq!(routes[&Location::Tty(1002)].chain.len(), 3);
+    assert!(!routes.contains_key(&Location::Tty(1003)));
 }
 
 #[test]

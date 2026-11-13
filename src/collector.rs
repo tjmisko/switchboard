@@ -1,5 +1,5 @@
 use crate::{
-    events::{Event, EventKind},
+    model::events::{Event, EventKind},
     wire,
 };
 use std::sync::atomic::{AtomicU64, Ordering};

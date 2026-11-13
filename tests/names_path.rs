@@ -1,3 +1,5 @@
+mod common;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -5,7 +7,7 @@ use std::{
 };
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-names-path-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-names-path-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -150,11 +152,12 @@ fn should_create_nothing_when_the_library_resolves_names_with_a_legacy_file_pres
 }
 
 #[test]
-fn should_default_to_chips_when_only_a_switchboard_display_mode_exists() {
+fn should_use_the_platform_default_when_only_a_switchboard_display_mode_exists() {
     let tmp = temp("display");
     let old = tmp.join("xdg-state/switchboard");
     fs::create_dir_all(&old).unwrap();
-    fs::write(old.join("display-mode"), "circles\n").unwrap();
+    let (default, other) = if cfg!(target_os = "macos") { ("circles", "chips") } else { ("chips", "circles") };
+    fs::write(old.join("display-mode"), format!("{other}\n")).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .arg("display")
         .env("HOME", &tmp)
@@ -163,5 +166,5 @@ fn should_default_to_chips_when_only_a_switchboard_display_mode_exists() {
         .output()
         .unwrap();
     assert!(out.status.success());
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "chips");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), default);
 }

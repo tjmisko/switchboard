@@ -1,15 +1,12 @@
 use crate::{
-    events::{Action, Event, EventKind, Hook, Usage},
+    model::agents::AgentKey,
+    model::events::{Action, Event, EventKind, Hook, Usage},
     harness::{Custom, Harness},
     process::{self, ProcessKey},
     wire,
 };
 use serde_json::Value;
-use std::{
-    io::{self, Read},
-    os::unix::net::UnixDatagram,
-    str::FromStr,
-};
+use std::io::{self, Read};
 
 pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> Option<Event> {
     let session = payload.get("session_id")?.as_str()?.to_owned();
@@ -41,7 +38,8 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         "PermissionRequest" | "AttentionRaise" => Action::AttentionRaise,
         "PreToolUse" if user_input => Action::AttentionRaise,
         "PreToolUse" | "ToolStart" => Action::ToolStart,
-        "PostToolUse" | "PostToolUseFailure" | "AttentionClear" | "PermissionResolved" => {
+        "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" | "AttentionClear"
+        | "PermissionResolved" => {
             Action::AttentionClear
         }
         "ChildActivity" => Action::RunStart,
@@ -64,7 +62,7 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
     Some(Event {
         at,
         kind: EventKind::Hook(Hook {
-            key,
+            key: key.map(AgentKey::Process),
             session,
             writer,
             correlation,
@@ -115,7 +113,7 @@ fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
         at,
         kind: EventKind::Usage(Usage {
             at,
-            key: key?,
+            key: AgentKey::Process(key?),
             session,
             message: message.to_owned(),
             model,
@@ -133,6 +131,7 @@ fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
 pub struct Ancestor {
     pub key: ProcessKey,
     pub comm: String,
+    pub args: Vec<String>,
     pub tty_nr: i32,
     pub app_server: bool,
 }
@@ -146,7 +145,9 @@ pub fn pick_root(
         if ancestor.app_server {
             return None;
         }
-        let Some((found, _)) = Harness::from_comm(&ancestor.comm, customs) else {
+        let Some((found, _)) = Harness::from_comm(&ancestor.comm, customs)
+            .or_else(|| Some((Harness::from_argv0(&ancestor.args)?, None)))
+        else {
             continue;
         };
         return (found == harness).then_some(ancestor.key);
@@ -162,12 +163,10 @@ fn ancestors() -> impl Iterator<Item = Ancestor> {
             return None;
         }
         steps += 1;
-        let process = procfs::process::Process::new(pid).ok()?;
-        let stat = process.stat().ok()?;
-        let app_server = Harness::from_str(&stat.comm).is_ok()
-            && process
-                .cmdline()
-                .is_ok_and(|args| args.iter().any(|arg| arg == "app-server"));
+        let stat = crate::sys::stat(pid).ok()??;
+        let args = crate::sys::cmdline(pid).unwrap_or_default();
+        let built_in = Harness::from_comm(&stat.comm, &[]).is_some() || Harness::from_argv0(&args).is_some();
+        let app_server = built_in && args.iter().any(|arg| arg == "app-server");
         let ancestor = Ancestor {
             key: ProcessKey {
                 pid,
@@ -175,7 +174,8 @@ fn ancestors() -> impl Iterator<Item = Ancestor> {
                 boot: process::boot_id(),
             },
             comm: stat.comm,
-            tty_nr: stat.tty_nr,
+            args,
+            tty_nr: stat.tty,
             app_server,
         };
         pid = if stat.ppid == pid { 0 } else { stat.ppid };
@@ -229,7 +229,7 @@ pub fn main() {
         let cwd = payload.get("cwd")?.as_str()?;
         root_by_cwd(harness, std::path::Path::new(cwd), &customs)
     });
-    let Ok(socket) = UnixDatagram::unbound() else {
+    let Ok(socket) = crate::wire::record_sender() else {
         return;
     };
     let _ = socket.set_nonblocking(true);
@@ -243,6 +243,11 @@ pub fn main() {
         let Ok(bytes) = wire::encode(&record) else {
             continue;
         };
-        let _ = socket.send_to(&bytes, crate::config::hooks_socket());
+        let _ = crate::wire::send_record(
+            &socket,
+            &bytes,
+            &crate::config::hooks_socket(),
+            std::time::Duration::from_millis(50),
+        );
     }
 }

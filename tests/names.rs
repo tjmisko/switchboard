@@ -1,3 +1,5 @@
+mod common;
+
 use switchboard::names::{self, Name, Names};
 use std::{fs::File, path::Path, time::{Duration, SystemTime}};
 
@@ -73,7 +75,7 @@ fn should_tolerate_a_trailing_slash_when_a_key_ends_with_one() {
 
 #[test]
 fn should_reload_when_the_file_changes_and_resolve_nothing_when_it_is_missing() {
-    let file = std::env::temp_dir().join(format!("switchboard-names-{}.json", std::process::id()));
+    let file = common::scratch(format!("switchboard-names-{}.json", std::process::id()));
     let cwd = Path::new("/z/project");
     assert_eq!(names::lookup_in(&file, cwd), None);
     std::fs::write(&file, br#"{"/z": {"short": "one"}}"#).unwrap();

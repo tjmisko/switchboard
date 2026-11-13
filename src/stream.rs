@@ -1,4 +1,4 @@
-use crate::{config, waybar};
+use crate::{config, present};
 use serde_json::{Value, json};
 use std::{io, time::Duration};
 use tokio::{
@@ -13,15 +13,11 @@ const POLL: Duration = Duration::from_millis(250);
 pub fn read_live_view() -> Option<Value> {
     let bytes = std::fs::read(config::feed_path()).ok()?;
     let view: Value = serde_json::from_slice(&bytes).ok()?;
-    waybar::live_owner(&view)?;
+    present::live_owner(&present::Feed::from_json(&view))?;
     Some(view)
 }
 
-pub fn hostname() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|name| name.trim().to_owned())
-        .unwrap_or_default()
-}
+pub use crate::sys::hostname;
 
 pub fn snapshot_line(view: &Value, hostname: &str) -> String {
     let mut view = view.clone();

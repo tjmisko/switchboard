@@ -1,0 +1,31 @@
+#!/bin/sh
+# Run before any tag, on a Linux machine and on a Mac. A release is cut only from a commit where both passed.
+set -eu
+
+cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+
+os=$(uname -s)
+
+# The tests leave scratch directories in TMPDIR; keep them on disk. The path stays short for unix socket limits.
+TMPDIR=${TMPDIR:-$HOME/.cache/sbt}
+mkdir -p "$TMPDIR"
+export TMPDIR
+
+cargo clippy --all-targets -- -D warnings
+cargo test
+
+case "$os" in
+    Linux) scripts/check-macos ;;
+    Darwin) scripts/check-linux ;;
+    *) echo "release-check: unsupported system $os" >&2; exit 1 ;;
+esac
+
+scripts/check-features
+
+cargo build --bins
+python3 scripts/smoke.py
+
+if [ "$os" = Darwin ]; then
+    cargo build --release --bins --examples
+    python3 scripts/verify-focus-macos.py
+fi

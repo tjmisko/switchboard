@@ -1,0 +1,880 @@
+//! The macOS menu-bar board: one circle or chip per session. Everything here is
+//! portable (model, layout, hit-testing, rasterizing, menu) and draws its rows from
+//! `present::cells`, so both bars agree on labels and statuses; `macos.rs`
+//! turns a `Frame` into a status item image and a menu.
+
+use crate::{
+    present::{self, Cell, Feed, Projects},
+    model::status::Status,
+};
+#[cfg(target_os = "macos")]
+use crate::{config, keys, sys};
+#[cfg(target_os = "macos")]
+use std::io;
+use std::{os::unix::fs::MetadataExt, path::PathBuf, time::SystemTime};
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::{show, text_width};
+
+/// Asked for a frame on every refresh tick; `None` keeps what the bar shows.
+pub type Poll = Box<dyn FnMut() -> Option<Frame>>;
+/// Receives clicks on the bar and choices from its menu.
+pub type Act = Box<dyn Fn(Action)>;
+
+/// Sessions drawn on the bar, as in Waybar; the menu lists all of them.
+pub const MAX_SEGMENTS: usize = 10;
+/// Pixel scale of the rasterized image; the menu bar is a Retina surface.
+pub const SCALE: f64 = 2.;
+/// Menu bar space for chip labels, as `SWITCHBOARD_WAYBAR_WIDTH` is for Waybar.
+const BOARD_WIDTH: f64 = 720.;
+
+// Sizes are in points.
+const HEIGHT: f64 = 18.;
+const GAP: f64 = 4.;
+const CIRCLE: f64 = 15.;
+const CIRCLE_BORDER: f64 = 2.5;
+const CHIP_PAD: f64 = 7.;
+const CHIP_BORDER: f64 = 1.5;
+const CHIP_RADIUS: f64 = 5.;
+pub const CHIP_FONT: f64 = 11.;
+const CHIP_TEXT: [u8; 3] = [0xdc, 0xde, 0xea];
+const DIM: f64 = 0.4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Circles,
+    Chips,
+}
+
+impl Mode {
+    pub fn parse(text: &str) -> Option<Mode> {
+        match text {
+            "circles" => Some(Mode::Circles),
+            "chips" => Some(Mode::Chips),
+            _ => None,
+        }
+    }
+}
+
+/// The display mode file, or the platform default when it is missing or bad.
+pub fn current_mode() -> Mode {
+    present::mode()
+        .ok()
+        .and_then(|mode| Mode::parse(&mode))
+        .unwrap_or(Mode::Circles)
+}
+
+/// Fill and border colors, from `waybar/circles/style.css`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Style {
+    pub fill: [u8; 3],
+    pub border: [u8; 3],
+}
+
+pub fn style(status: Status, focused: bool) -> Style {
+    let (fill, border, focus) = match status {
+        Status::Working | Status::Delegating => ([0x24, 0x30, 0x24], [0x3d, 0x5c, 0x42], [0x6f, 0xae, 0x6f]),
+        Status::Idle => ([0x4e, 0x36, 0x1a], [0x7a, 0x55, 0x26], [0xe0, 0xa3, 0x5c]),
+        Status::Permission => ([0x5a, 0x1e, 0x1e], [0x8a, 0x3a, 0x3a], [0xec, 0x80, 0x80]),
+        Status::Unknown | Status::Suspended | Status::Limited => ([0x24, 0x24, 0x28], [0x3f, 0x3f, 0x4a], [0x8b, 0x8b, 0xa8]),
+    };
+    Style {
+        fill,
+        border: if focused { focus } else { border },
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub selector: String,
+    /// The whole label, for the menu.
+    pub label: String,
+    /// The label fitted to the bar, for chips.
+    pub short: String,
+    pub status: Status,
+    pub focused: bool,
+    /// Suspended or stale rows are drawn at 40% opacity.
+    pub dim: bool,
+    pub tooltip: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Model {
+    /// False when the daemon is not publishing.
+    pub up: bool,
+    pub sessions: Vec<Session>,
+}
+
+pub fn model(cells: &[Cell], up: bool) -> Model {
+    if !up {
+        return Model { up, sessions: Vec::new() };
+    }
+    let labels: Vec<String> = cells.iter().take(MAX_SEGMENTS).map(|cell| cell.label.clone()).collect();
+    let width = std::env::var("SWITCHBOARD_BOARD_WIDTH")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|n| n.is_finite() && *n > 0.)
+        .unwrap_or(BOARD_WIDTH);
+    let mut fitted = present::fit(&labels, width).into_iter();
+    let sessions = cells
+        .iter()
+        .map(|cell| Session {
+            selector: cell.selector.clone(),
+            short: fitted.next().unwrap_or_else(|| cell.label.clone()),
+            label: cell.label.clone(),
+            status: cell.status,
+            focused: cell.focused,
+            dim: cell.dim,
+            tooltip: cell.tooltip.clone(),
+        })
+        .collect();
+    Model { up, sessions }
+}
+
+/// A horizontal span of the image, in points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Segment {
+    pub x: f64,
+    pub width: f64,
+}
+
+/// Lay segments of the given widths in a row; returns them and the row's width.
+pub fn layout(widths: &[f64], gap: f64) -> (Vec<Segment>, f64) {
+    let mut x = 0.;
+    let segments = widths
+        .iter()
+        .map(|&width| {
+            let segment = Segment { x, width };
+            x += width + gap;
+            segment
+        })
+        .collect();
+    (segments, (x - gap).max(0.))
+}
+
+/// The segment under `x`; a click in a gap goes to the nearer neighbour, so
+/// only clicks outside the row miss.
+pub fn hit(segments: &[Segment], x: f64) -> Option<usize> {
+    let last = segments.last()?;
+    if !(x >= segments[0].x && x < last.x + last.width) {
+        return None;
+    }
+    let distance = |s: &Segment| (s.x - x).max(x - (s.x + s.width)).max(0.);
+    (0..segments.len()).min_by(|&a, &b| distance(&segments[a]).total_cmp(&distance(&segments[b])))
+}
+
+/// Premultiplied RGBA, row 0 at the top.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Image {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
+
+/// A rounded rectangle with a border, in pixels; a square with `radius` of half
+/// its side is a circle.
+pub struct Shape {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub radius: f64,
+    pub border: f64,
+    pub style: Style,
+    pub opacity: f64,
+}
+
+impl Image {
+    pub fn new(width: usize, height: usize) -> Image {
+        Image {
+            width,
+            height,
+            rgba: vec![0; width * height * 4],
+        }
+    }
+
+    pub fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
+        let at = (y * self.width + x) * 4;
+        [self.rgba[at], self.rgba[at + 1], self.rgba[at + 2], self.rgba[at + 3]]
+    }
+
+    /// Anti-aliased by the distance from each pixel center to the shape's edge.
+    pub fn draw(&mut self, shape: &Shape) {
+        let (half_w, half_h) = (shape.width / 2., shape.height / 2.);
+        let (cx, cy) = (shape.x + half_w, shape.y + half_h);
+        let x0 = ((shape.x - 1.).floor().max(0.)) as usize;
+        let y0 = ((shape.y - 1.).floor().max(0.)) as usize;
+        let x1 = (((shape.x + shape.width + 1.).ceil()) as usize).min(self.width);
+        let y1 = (((shape.y + shape.height + 1.).ceil()) as usize).min(self.height);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let qx = (x as f64 + 0.5 - cx).abs() - (half_w - shape.radius);
+                let qy = (y as f64 + 0.5 - cy).abs() - (half_h - shape.radius);
+                let outside = qx.max(0.).hypot(qy.max(0.));
+                let distance = outside + qx.max(qy).min(0.) - shape.radius;
+                let outer = (0.5 - distance).clamp(0., 1.);
+                let inner = (0.5 - distance - shape.border).clamp(0., 1.);
+                if outer == 0. {
+                    continue;
+                }
+                let at = (y * self.width + x) * 4;
+                let alpha = outer * shape.opacity;
+                for channel in 0..3 {
+                    let color = f64::from(shape.style.border[channel]) * (outer - inner)
+                        + f64::from(shape.style.fill[channel]) * inner;
+                    let below = f64::from(self.rgba[at + channel]) * (1. - alpha);
+                    self.rgba[at + channel] = (color * shape.opacity + below).round() as u8;
+                }
+                let below = f64::from(self.rgba[at + 3]) * (1. - alpha);
+                self.rgba[at + 3] = (alpha * 255. + below).round() as u8;
+            }
+        }
+    }
+}
+
+/// A small status dot for the menu, `scale` pixels per point.
+pub fn dot(style: Style, scale: f64) -> Image {
+    const SIDE: f64 = 10.;
+    let side = (SIDE * scale).ceil();
+    let mut image = Image::new(side as usize, side as usize);
+    image.draw(&Shape {
+        x: 0.,
+        y: 0.,
+        width: side,
+        height: side,
+        radius: side / 2.,
+        border: scale,
+        style,
+        opacity: 1.,
+    });
+    image
+}
+
+/// Text for the platform to draw over the image, in points.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Label {
+    pub x: f64,
+    pub text: String,
+    pub color: [u8; 4],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub image: Image,
+    /// Points per image pixel is `1 / scale`.
+    pub scale: f64,
+    pub segments: Vec<Segment>,
+    /// The selector each segment focuses.
+    pub targets: Vec<String>,
+    pub labels: Vec<Label>,
+    pub tooltip: String,
+    pub menu: Vec<Entry>,
+}
+
+impl Frame {
+    pub fn width_points(&self) -> f64 {
+        self.image.width as f64 / self.scale
+    }
+
+    pub fn height_points(&self) -> f64 {
+        self.image.height as f64 / self.scale
+    }
+}
+
+/// Draw the board. `measure` gives the width in points of chip text.
+pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f64) -> Frame {
+    struct Cell {
+        text: String,
+        style: Style,
+        opacity: f64,
+    }
+    let placeholder = (!model.up).then_some("switchboard down").or(model.sessions.is_empty().then_some("no sessions"));
+    let cells: Vec<Cell> = match placeholder {
+        Some(text) => vec![Cell {
+            text: text.into(),
+            style: style(Status::Unknown, false),
+            opacity: DIM,
+        }],
+        None => model
+            .sessions
+            .iter()
+            .take(MAX_SEGMENTS)
+            .map(|s| Cell {
+                text: s.short.clone(),
+                style: style(s.status, s.focused),
+                opacity: if s.dim { DIM } else { 1. },
+            })
+            .collect(),
+    };
+    let widths: Vec<f64> = cells
+        .iter()
+        .map(|cell| match mode {
+            Mode::Circles => CIRCLE,
+            Mode::Chips => measure(&cell.text) + 2. * CHIP_PAD,
+        })
+        .collect();
+    let (segments, total) = layout(&widths, GAP);
+    let mut image = Image::new((total * scale).ceil() as usize, (HEIGHT * scale).round() as usize);
+    let mut labels = Vec::new();
+    for (cell, segment) in cells.iter().zip(&segments) {
+        let (side, border, radius) = match mode {
+            Mode::Circles => (CIRCLE, CIRCLE_BORDER, CIRCLE / 2.),
+            Mode::Chips => (HEIGHT, CHIP_BORDER, CHIP_RADIUS),
+        };
+        image.draw(&Shape {
+            x: segment.x * scale,
+            y: (HEIGHT - side) / 2. * scale,
+            width: segment.width * scale,
+            height: side * scale,
+            radius: radius * scale,
+            border: border * scale,
+            style: cell.style,
+            opacity: cell.opacity,
+        });
+        if mode == Mode::Chips {
+            let [r, g, b] = CHIP_TEXT;
+            labels.push(Label {
+                x: segment.x + CHIP_PAD,
+                text: cell.text.clone(),
+                color: [r, g, b, (cell.opacity * 255.).round() as u8],
+            });
+        }
+    }
+    let (segments, targets) = match placeholder {
+        Some(_) => (Vec::new(), Vec::new()),
+        None => (segments, model.sessions.iter().take(MAX_SEGMENTS).map(|s| s.selector.clone()).collect()),
+    };
+    Frame {
+        image,
+        scale,
+        segments,
+        targets,
+        labels,
+        tooltip: tooltip(model),
+        menu: Vec::new(),
+    }
+}
+
+fn tooltip(model: &Model) -> String {
+    if !model.up {
+        return "switchboard is not running".into();
+    }
+    match model.sessions.iter().find(|s| s.focused) {
+        Some(focused) => focused.tooltip.clone(),
+        None if model.sessions.is_empty() => "no sessions".into(),
+        None => model
+            .sessions
+            .iter()
+            .map(|s| s.tooltip.replace('\n', " · "))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    Focus(String),
+    Attention,
+    ToggleMode,
+    Dashboard,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub title: String,
+    /// None for a disabled line.
+    pub action: Option<Action>,
+    pub checked: bool,
+    /// The status dot shown beside a session.
+    pub dot: Option<Style>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Entry {
+    Separator,
+    Item(Item),
+}
+
+/// `attention` is the hotkey to show beside Attention; `dashboard` adds the
+/// Open dashboard item.
+pub fn menu(model: &Model, mode: Mode, attention: Option<&str>, dashboard: bool) -> Vec<Entry> {
+    let item = |title: &str, action: Option<Action>| {
+        Entry::Item(Item {
+            title: title.into(),
+            action,
+            checked: false,
+            dot: None,
+        })
+    };
+    let mut entries: Vec<Entry> = model
+        .sessions
+        .iter()
+        .map(|s| {
+            Entry::Item(Item {
+                title: format!("{}  ·  {}", s.label, s.status.name()),
+                action: Some(Action::Focus(s.selector.clone())),
+                checked: s.focused,
+                dot: Some(style(s.status, s.focused)),
+            })
+        })
+        .collect();
+    if entries.is_empty() {
+        entries.push(item(if model.up { "No sessions" } else { "switchboard down" }, None));
+    }
+    entries.push(Entry::Separator);
+    entries.push(item(
+        &match attention {
+            Some(combo) => format!("Attention  ({combo})"),
+            None => "Attention".into(),
+        },
+        Some(Action::Attention),
+    ));
+    entries.push(item(
+        match mode {
+            Mode::Circles => "Show chips",
+            Mode::Chips => "Show circles",
+        },
+        Some(Action::ToggleMode),
+    ));
+    if dashboard {
+        entries.push(item("Open dashboard", Some(Action::Dashboard)));
+    }
+    entries
+}
+
+/// What a drawn frame depends on: feed version, display mode, publisher identity, and
+/// when the project names last changed, so a rename redraws.
+type Shown = (Option<u64>, Mode, Option<(i32, u64)>, Option<SystemTime>);
+
+/// Re-reads `live.json` when it changes and renders when what is drawn changes.
+pub struct Board {
+    feed: PathBuf,
+    attention: Option<String>,
+    dashboard: bool,
+    measure: Box<dyn Fn(&str) -> f64>,
+    stamp: Option<(SystemTime, u64, u64)>,
+    latest: Feed,
+    shown: Option<Shown>,
+}
+
+impl Board {
+    pub fn new(
+        feed: PathBuf,
+        attention: Option<String>,
+        dashboard: bool,
+        measure: Box<dyn Fn(&str) -> f64>,
+    ) -> Board {
+        Board {
+            feed,
+            attention,
+            dashboard,
+            measure,
+            stamp: None,
+            latest: Feed::default(),
+            shown: None,
+        }
+    }
+
+    fn refresh_view(&mut self) {
+        let stamp = std::fs::metadata(&self.feed)
+            .ok()
+            .and_then(|m| Some((m.modified().ok()?, m.len(), m.ino())));
+        if stamp == self.stamp && stamp.is_some() {
+            return;
+        }
+        self.stamp = stamp;
+        self.latest = stamp
+            .and_then(|_| present::read(&self.feed).ok())
+            .unwrap_or_default();
+    }
+
+    /// A new frame when the version, the mode, or the publisher's liveness changed.
+    pub fn poll(&mut self, mode: Mode) -> Option<Frame> {
+        self.refresh_view();
+        let owner = present::live_owner(&self.latest);
+        let key = (
+            Some(self.latest.version),
+            mode,
+            owner.map(|o| (o.pid, o.starttime)),
+            std::fs::metadata(crate::names::path()).and_then(|m| m.modified()).ok(),
+        );
+        if self.shown == Some(key) {
+            return None;
+        }
+        self.shown = Some(key);
+        let now = chrono::Utc::now().timestamp_millis();
+        let cells = present::cells(&self.latest, &Projects::load(), now);
+        let model = model(&cells, owner.is_some());
+        let mut frame = render(&model, mode, SCALE, &*self.measure);
+        frame.menu = menu(&model, mode, self.attention.as_deref(), self.dashboard);
+        Some(frame)
+    }
+}
+
+/// Run the hotkeys and the menu-bar board in this process, on the main thread.
+#[cfg(target_os = "macos")]
+pub fn run() -> io::Result<()> {
+    let bindings = keys::load().unwrap_or_else(|error| {
+        eprintln!("switchboard ui: hotkeys disabled: {error}");
+        Vec::new()
+    });
+    let commands = keys::spawn_dispatch("switchboard ui")?;
+    let attention = bindings
+        .iter()
+        .find(|b| b.command == "attention")
+        .map(keys::Binding::combo);
+    let dashboard = config::listen_address()?;
+    let mut board = Board::new(config::feed_path(), attention, dashboard.is_some(), Box::new(text_width));
+    let (press, act) = (commands.clone(), commands);
+    let hotkeys: Vec<(u32, u32)> = bindings.iter().map(|b| (b.modifiers, b.keycode)).collect();
+    let on_press = move |index: usize| {
+        if let Some(binding) = bindings.get(index) {
+            let _ = press.try_send(binding.command.clone());
+        }
+    };
+    let poll = move || board.poll(current_mode());
+    let act = move |action| match action {
+        Action::Focus(selector) => {
+            let _ = act.try_send(format!("focus {selector}"));
+        }
+        Action::Attention => {
+            let _ = act.try_send("attention".into());
+        }
+        Action::ToggleMode => {
+            if let Err(error) = present::set_mode("toggle") {
+                eprintln!("switchboard ui: display mode: {error}");
+            }
+        }
+        Action::Dashboard => {
+            if let Some(address) = dashboard
+                && let Err(error) = sys::macos::open_url(&format!("http://{address}"))
+            {
+                eprintln!("switchboard ui: open dashboard: {error}");
+            }
+        }
+    };
+    show(&hotkeys, on_press, Box::new(poll), Box::new(act))
+}
+
+#[cfg(test)]
+#[path = "../../tests/common/scratch.rs"]
+mod scratch_helper;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process;
+    use serde_json::json;
+
+    fn session(label: &str, status: &str, focused: bool) -> Session {
+        Session {
+            selector: format!("sel-{label}"),
+            label: label.into(),
+            short: label.into(),
+            status: Status::from_name(status),
+            focused,
+            dim: status == "suspended",
+            tooltip: format!("{label}\n{status}"),
+        }
+    }
+
+    fn up(sessions: Vec<Session>) -> Model {
+        Model { up: true, sessions }
+    }
+
+    fn chars(text: &str) -> f64 {
+        text.chars().count() as f64 * 6.
+    }
+
+    #[test]
+    fn should_place_segments_left_to_right_when_laying_out() {
+        let (segments, total) = layout(&[10., 20., 10.], 4.);
+        assert_eq!(segments[0], Segment { x: 0., width: 10. });
+        assert_eq!(segments[1], Segment { x: 14., width: 20. });
+        assert_eq!(segments[2], Segment { x: 38., width: 10. });
+        assert_eq!(total, 48.);
+        assert_eq!(layout(&[], 4.), (vec![], 0.));
+    }
+
+    #[test]
+    fn should_find_the_segment_when_x_is_inside_one() {
+        let (segments, _) = layout(&[10., 20., 10.], 4.);
+        assert_eq!(hit(&segments, 0.), Some(0));
+        assert_eq!(hit(&segments, 9.9), Some(0));
+        assert_eq!(hit(&segments, 20.), Some(1));
+        assert_eq!(hit(&segments, 47.9), Some(2));
+    }
+
+    #[test]
+    fn should_pick_the_nearer_segment_when_x_is_in_a_gap() {
+        let (segments, _) = layout(&[10., 20., 10.], 4.);
+        assert_eq!(hit(&segments, 11.), Some(0));
+        assert_eq!(hit(&segments, 13.), Some(1));
+        assert_eq!(hit(&segments, 35.), Some(1));
+        assert_eq!(hit(&segments, 37.5), Some(2));
+    }
+
+    #[test]
+    fn should_find_no_segment_when_x_is_outside_the_row() {
+        let (segments, _) = layout(&[10., 20., 10.], 4.);
+        for x in [48., 100., -0.1, f64::NAN] {
+            assert_eq!(hit(&segments, x), None, "{x}");
+        }
+        assert_eq!(hit(&[], 1.), None);
+    }
+
+    fn circle(style: Style, opacity: f64) -> Image {
+        let mut image = Image::new(36, 36);
+        image.draw(&Shape {
+            x: 0.,
+            y: 0.,
+            width: 36.,
+            height: 36.,
+            radius: 18.,
+            border: 6.,
+            style,
+            opacity,
+        });
+        image
+    }
+
+    #[test]
+    fn should_fill_the_center_with_the_status_fill_when_drawing_a_circle() {
+        let image = circle(style(Status::Working, false), 1.);
+        assert_eq!(image.pixel(18, 18), [0x24, 0x30, 0x24, 255]);
+        assert_eq!(circle(style(Status::Idle, false), 1.).pixel(18, 18), [0x4e, 0x36, 0x1a, 255]);
+        assert_eq!(circle(style(Status::Permission, false), 1.).pixel(18, 18), [0x5a, 0x1e, 0x1e, 255]);
+        assert_eq!(circle(style(Status::Limited, false), 1.).pixel(18, 18), [0x24, 0x24, 0x28, 255]);
+    }
+
+    #[test]
+    fn should_draw_the_border_when_the_pixel_is_inside_the_ring() {
+        let image = circle(style(Status::Working, false), 1.);
+        assert_eq!(image.pixel(18, 2), [0x3d, 0x5c, 0x42, 255]);
+        assert_eq!(image.pixel(2, 18), [0x3d, 0x5c, 0x42, 255]);
+    }
+
+    #[test]
+    fn should_use_the_focused_border_when_the_session_is_focused() {
+        assert_eq!(circle(style(Status::Working, true), 1.).pixel(18, 2)[..3], [0x6f, 0xae, 0x6f]);
+        assert_eq!(circle(style(Status::Idle, true), 1.).pixel(18, 2)[..3], [0xe0, 0xa3, 0x5c]);
+        assert_eq!(circle(style(Status::Permission, true), 1.).pixel(18, 2)[..3], [0xec, 0x80, 0x80]);
+        assert_eq!(circle(style(Status::Unknown, true), 1.).pixel(18, 2)[..3], [0x8b, 0x8b, 0xa8]);
+        assert_eq!(circle(style(Status::Working, true), 1.).pixel(18, 18)[..3], [0x24, 0x30, 0x24]);
+    }
+
+    #[test]
+    fn should_treat_delegating_like_working_when_choosing_colors() {
+        assert_eq!(style(Status::Delegating, false), style(Status::Working, false));
+    }
+
+    #[test]
+    fn should_leave_the_corners_transparent_when_drawing_a_circle() {
+        let image = circle(style(Status::Working, false), 1.);
+        for (x, y) in [(0, 0), (35, 0), (0, 35), (35, 35)] {
+            assert_eq!(image.pixel(x, y), [0, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn should_blend_the_edge_when_the_circle_is_anti_aliased() {
+        let image = circle(style(Status::Working, false), 1.);
+        let alpha = image.pixel(4, 6)[3];
+        assert!(alpha > 0 && alpha < 255, "{alpha}");
+    }
+
+    #[test]
+    fn should_draw_at_forty_percent_when_the_opacity_is_dim() {
+        let image = circle(style(Status::Working, false), DIM);
+        // 0.4 of the fill, premultiplied, at 0.4 alpha
+        assert_eq!(image.pixel(18, 18), [14, 19, 14, 102]);
+        assert_eq!(image.pixel(0, 0), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn should_draw_a_dim_circle_when_the_session_is_suspended_or_stale() {
+        let model = up(vec![session("a", "working", false), session("b", "suspended", false)]);
+        let frame = render(&model, Mode::Circles, 2., &chars);
+        let second = frame.segments[1];
+        let at = (second.x + second.width / 2.) * 2.;
+        assert_eq!(frame.image.pixel(at as usize, 18)[3], 102);
+        assert_eq!(frame.image.pixel(18, 18)[3], 255);
+    }
+
+    #[test]
+    fn should_make_one_segment_per_session_when_rendering_circles() {
+        let model = up(vec![session("a", "idle", true), session("b", "working", false)]);
+        let frame = render(&model, Mode::Circles, 2., &chars);
+        assert_eq!(frame.segments.len(), 2);
+        assert_eq!(frame.targets, ["sel-a", "sel-b"]);
+        assert_eq!(frame.image.height, 36);
+        assert_eq!(frame.image.width as f64, (2. * CIRCLE + GAP) * 2.);
+        assert!(frame.labels.is_empty());
+        assert_eq!(frame.image.pixel(15, 18)[..3], [0x4e, 0x36, 0x1a]);
+    }
+
+    #[test]
+    fn should_size_chips_by_their_text_when_rendering_chips() {
+        let model = up(vec![session("ab", "idle", false), session("abcdef", "idle", false)]);
+        let frame = render(&model, Mode::Chips, 2., &chars);
+        assert_eq!(frame.segments[0].width, 12. + 2. * CHIP_PAD);
+        assert_eq!(frame.segments[1].width, 36. + 2. * CHIP_PAD);
+        assert_eq!(frame.labels.len(), 2);
+        assert_eq!(frame.labels[0].x, CHIP_PAD);
+        assert_eq!(frame.labels[0].text, "ab");
+        assert_eq!(frame.labels[0].color[3], 255);
+    }
+
+    #[test]
+    fn should_fade_the_chip_text_when_the_session_is_dim() {
+        let model = up(vec![session("a", "suspended", false)]);
+        assert_eq!(render(&model, Mode::Chips, 2., &chars).labels[0].color[3], 102);
+    }
+
+    #[test]
+    fn should_show_a_dim_placeholder_without_targets_when_the_daemon_is_down() {
+        let down = Model { up: false, sessions: vec![] };
+        let circles = render(&down, Mode::Circles, 2., &chars);
+        assert!(circles.segments.is_empty() && circles.targets.is_empty());
+        assert!(circles.image.width > 0);
+        assert_eq!(circles.tooltip, "switchboard is not running");
+        let chips = render(&down, Mode::Chips, 2., &chars);
+        assert_eq!(chips.labels[0].text, "switchboard down");
+        assert_eq!(render(&up(vec![]), Mode::Chips, 2., &chars).labels[0].text, "no sessions");
+    }
+
+    #[test]
+    fn should_describe_the_focused_session_when_it_has_a_tooltip() {
+        let model = up(vec![session("a", "idle", false), session("b", "working", true)]);
+        assert_eq!(render(&model, Mode::Circles, 2., &chars).tooltip, "b\nworking");
+        let none = up(vec![session("a", "idle", false), session("b", "working", false)]);
+        assert_eq!(render(&none, Mode::Circles, 2., &chars).tooltip, "a · idle\nb · working");
+    }
+
+    fn titles(entries: &[Entry]) -> Vec<String> {
+        entries
+            .iter()
+            .map(|e| match e {
+                Entry::Separator => "-".into(),
+                Entry::Item(i) => i.title.clone(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn should_list_sessions_in_order_then_the_actions_when_building_the_menu() {
+        let model = up(vec![session("a", "idle", false), session("b", "working", true)]);
+        let entries = menu(&model, Mode::Circles, Some("ctrl+alt+a"), true);
+        assert_eq!(
+            titles(&entries),
+            ["a  ·  idle", "b  ·  working", "-", "Attention  (ctrl+alt+a)", "Show chips", "Open dashboard"]
+        );
+        let Entry::Item(first) = &entries[0] else { panic!() };
+        let Entry::Item(second) = &entries[1] else { panic!() };
+        assert_eq!((first.checked, second.checked), (false, true));
+        assert_eq!(first.action, Some(Action::Focus("sel-a".into())));
+        assert_eq!(second.dot, Some(style(Status::Working, true)));
+    }
+
+    #[test]
+    fn should_offer_the_other_mode_when_building_the_menu() {
+        let model = up(vec![]);
+        assert!(titles(&menu(&model, Mode::Chips, None, false)).contains(&"Show circles".into()));
+        let plain = titles(&menu(&model, Mode::Circles, None, false));
+        assert!(plain.contains(&"Attention".into()));
+        assert!(!plain.contains(&"Open dashboard".into()));
+    }
+
+    #[test]
+    fn should_list_no_sessions_when_the_daemon_is_down() {
+        let entries = menu(&Model { up: false, sessions: vec![] }, Mode::Circles, None, true);
+        let focusable = entries
+            .iter()
+            .filter(|e| matches!(e, Entry::Item(Item { action: Some(Action::Focus(_)), .. })))
+            .count();
+        assert_eq!(focusable, 0);
+        assert_eq!(titles(&entries)[0], "switchboard down");
+    }
+
+    #[test]
+    fn should_build_the_model_from_the_presentation_when_the_view_has_targets() {
+        let view = json!({"targets":[
+            {"boot":"00000000000000000000000000000001","pid":42,"starttime":100,"title":"proj",
+             "project":"proj","agent":"claude","cwd":"/nonexistent/proj","status":1,"focused":true},
+            {"boot":"00000000000000000000000000000001","pid":43,"starttime":101,"title":"other",
+             "project":"other","agent":"claude","cwd":"/nonexistent/other","status":5}]});
+        let cells = present::cells(&Feed::from_json(&view), &Projects::default(), 0);
+        let model = model(&cells, true);
+        assert!(model.up);
+        let names: Vec<_> = model.sessions.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(names, ["proj", "other"]);
+        assert_eq!(model.sessions[0].status, Status::Working);
+        assert!(model.sessions[0].focused && !model.sessions[1].focused);
+        assert!(model.sessions[1].dim && !model.sessions[0].dim);
+        assert_eq!(model.sessions[0].selector, "boot:00000000000000000000000000000001:pid:42:start:100");
+        let down = super::model(&cells, false);
+        assert!(!down.up && down.sessions.is_empty());
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = super::scratch_helper::scratch(format!("switchboard-board-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("live.json")
+    }
+
+    fn write_view(path: &PathBuf, version: u64, publisher: i32) {
+        let key = process::key_for_pid(publisher).unwrap();
+        let view = json!({"version": version, "publisher_pid": key.pid, "publisher_started": key.starttime,
+            "publisher_boot": format!("{:032x}", key.boot), "targets": [
+            {"boot":"00000000000000000000000000000001","pid":42,"starttime":100,"title":"proj",
+             "project":"proj","agent":"claude","cwd":"/nonexistent/proj","status":2}]});
+        std::fs::write(path, view.to_string()).unwrap();
+    }
+
+    #[test]
+    fn should_render_only_when_the_version_or_mode_changes_when_polling() {
+        let path = scratch("poll");
+        write_view(&path, 1, std::process::id() as i32);
+        let mut board = Board::new(path.clone(), None, false, Box::new(chars));
+        let first = board.poll(Mode::Circles).expect("first frame");
+        assert_eq!(first.segments.len(), 1);
+        assert!(board.poll(Mode::Circles).is_none());
+        let chips = board.poll(Mode::Chips).expect("mode change");
+        assert_eq!(chips.labels.len(), 1);
+        assert!(board.poll(Mode::Chips).is_none());
+        write_view(&path, 2, std::process::id() as i32);
+        assert!(board.poll(Mode::Chips).is_some());
+        assert!(board.poll(Mode::Chips).is_none());
+    }
+
+    #[test]
+    fn should_show_down_when_the_file_is_missing_or_the_publisher_is_dead() {
+        let path = scratch("down");
+        let mut board = Board::new(path.clone(), None, true, Box::new(chars));
+        let missing = board.poll(Mode::Circles).expect("frame without a file");
+        assert!(missing.segments.is_empty());
+        assert_eq!(missing.tooltip, "switchboard is not running");
+        // a live file whose publisher started at another time is a dead publisher
+        write_view(&path, 1, std::process::id() as i32);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let key = process::key_for_pid(std::process::id() as i32).unwrap();
+        let stale = text.replace(&format!("\"publisher_started\":{}", key.starttime), "\"publisher_started\":1");
+        std::fs::write(&path, stale).unwrap();
+        let dead = board.poll(Mode::Circles).expect("frame for a dead publisher");
+        assert!(dead.segments.is_empty());
+        write_view(&path, 2, std::process::id() as i32);
+        assert_eq!(board.poll(Mode::Circles).expect("recovered").segments.len(), 1);
+    }
+
+    #[test]
+    fn should_attach_the_menu_when_polling() {
+        let path = scratch("menu");
+        write_view(&path, 1, std::process::id() as i32);
+        let mut board = Board::new(path, Some("ctrl+alt+a".into()), true, Box::new(chars));
+        let frame = board.poll(Mode::Circles).unwrap();
+        assert_eq!(titles(&frame.menu)[0], "proj  ·  idle");
+        assert!(titles(&frame.menu).contains(&"Attention  (ctrl+alt+a)".into()));
+    }
+}

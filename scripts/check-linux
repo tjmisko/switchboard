@@ -1,0 +1,39 @@
+#!/bin/sh
+# Type-check and lint for Linux from any host. Stub cc/ar stand in for the C
+# toolchain: check never links, so empty objects satisfy bundled C build scripts.
+set -eu
+
+target=aarch64-unknown-linux-gnu
+stubs="$HOME/.cache/switchboard-xcheck"
+mkdir -p "$stubs"
+
+cat > "$stubs/cc" <<'STUB'
+#!/bin/sh
+while [ $# -gt 0 ]; do
+    if [ "$1" = "-o" ]; then
+        : > "$2"
+        exit 0
+    fi
+    shift
+done
+exit 0
+STUB
+
+cat > "$stubs/ar" <<'STUB'
+#!/bin/sh
+for arg in "$@"; do
+    case "$arg" in
+        *.a) [ -e "$arg" ] || : > "$arg" ;;
+    esac
+done
+exit 0
+STUB
+chmod +x "$stubs/cc" "$stubs/ar"
+
+export CC_aarch64_unknown_linux_gnu="$stubs/cc"
+export AR_aarch64_unknown_linux_gnu="$stubs/ar"
+export CARGO_TARGET_DIR="$HOME/.cache/switchboard-linux-check"
+
+cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+cargo check --target "$target" --all-targets
+cargo clippy --target "$target" --all-targets -- -D warnings

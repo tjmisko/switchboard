@@ -1,8 +1,11 @@
+#![cfg(feature = "history")]
+use switchboard::model::location::Location;
+use switchboard::model::status::Status;
 mod common;
 
 use switchboard::{
     Harness, Process, Switchboard,
-    events::{Action, ChildObservation, Event, EventKind, Hook},
+    model::events::{Action, ChildObservation, Event, EventKind, Hook},
     process::ProcessKey,
     view::{History, Window},
     workflows::{Run, Worker},
@@ -19,7 +22,7 @@ fn root(action: Action, at: i64) -> Event {
     Event {
         at,
         kind: EventKind::Hook(Hook {
-            key: Some(KEY),
+            key: Some(KEY.into()),
             session: "s".into(),
             writer: String::new(),
             correlation: None,
@@ -42,7 +45,7 @@ fn board() -> Switchboard {
             tty: 5,
             harness: Harness::Claude,
             cwd: Some("/tmp/project".into()),
-            state: procfs::process::ProcState::Sleeping,
+            state: switchboard::sys::ProcState::Sleeping,
             starttime: KEY.starttime,
             boot: KEY.boot,
         }),
@@ -55,7 +58,7 @@ fn workflow(at: i64, end: Option<i64>) -> Event {
     Event {
         at,
         kind: EventKind::WorkflowObserved {
-            key: KEY,
+            key: KEY.into(),
             run: Run {
                 session: "s".into(),
                 id: "wf_x".into(),
@@ -80,7 +83,7 @@ fn worker(id: &str, start: i64, end: Option<i64>, phase: &str) -> Event {
         at: end.unwrap_or(start),
         kind: EventKind::WorkerObserved {
             child: ChildObservation {
-                key: KEY,
+                key: KEY.into(),
                 session: "s".into(),
                 id: id.into(),
                 label: "workflow-subagent".into(),
@@ -118,7 +121,7 @@ fn draw(board: &Switchboard, end: i64) -> Value {
 fn parent_can_work_and_return_to_delegating_without_ending_the_workflow() {
     let mut board = board();
     board.apply(workflow(10, None));
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
     assert_eq!(
         board
             .agents()
@@ -132,23 +135,23 @@ fn parent_can_work_and_return_to_delegating_without_ending_the_workflow() {
         "workflow"
     );
     board.apply(root(Action::RunStart, 20));
-    assert_eq!(board.agents().next().unwrap().spans.status(), 1);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Working);
     board.apply(root(Action::RunEnd, 30));
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
     assert!(
         board.agents().next().unwrap().spans.workflows["wf_x"]
             .end
             .is_none()
     );
     board.apply(workflow(80, Some(80)));
-    assert_eq!(board.agents().next().unwrap().spans.status(), 2);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Idle);
     let spans = &board.agents().next().unwrap().spans;
     let runs: Vec<_> = spans
         .settled
         .iter()
         .chain(&spans.hot)
         .filter(|r| r.start >= 10)
-        .map(|r| (r.start, r.end, r.status))
+        .map(|r| (r.start, r.end, r.status as u8))
         .collect();
     assert_eq!(
         runs,
@@ -172,19 +175,19 @@ fn idle_pane_status_does_not_hide_a_running_workflow_or_parent_work() {
     let mut board = board();
     board.apply(Event {
         at: 5,
-        kind: EventKind::HerdrStatus([(5, 2)].into()),
+        kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: [(Location::Tty(5), Status::Idle)].into() }),
     });
     board.apply(workflow(10, None));
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
     board.apply(root(Action::RunStart, 20));
-    assert_eq!(board.agents().next().unwrap().spans.status(), 1);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Working);
     board.apply(root(Action::RunEnd, 30));
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
     board.apply(Event {
         at: 40,
-        kind: EventKind::HerdrStatus([(5, 3)].into()),
+        kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: [(Location::Tty(5), Status::Permission)].into() }),
     });
-    assert_eq!(board.agents().next().unwrap().spans.status(), 3);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Permission);
 }
 
 #[test]
@@ -233,7 +236,7 @@ fn replaying_legacy_workflow_children_keeps_status_without_creating_work() {
     let event = Event {
         at: 10,
         kind: EventKind::ChildObserved(ChildObservation {
-            key: KEY,
+            key: KEY.into(),
             session: "s".into(),
             id: "wf_old".into(),
             label: "old-workflow".into(),
@@ -244,7 +247,7 @@ fn replaying_legacy_workflow_children_keeps_status_without_creating_work() {
     };
     let mut entries = Vec::new();
     switchboard::journal::apply(&mut board, event, &mut entries);
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
     assert!(board.agents().next().unwrap().spans.children.is_empty());
     assert!(
         draw(&board, 100)["lanes"][0]["children"]
@@ -261,7 +264,7 @@ fn legacy_completion_closes_the_run_and_unrelated_worker_hooks_do_not_reopen_it(
     board.apply(Event {
         at: 80,
         kind: EventKind::ChildObserved(ChildObservation {
-            key: KEY,
+            key: KEY.into(),
             session: "s".into(),
             id: "wf_x".into(),
             label: "workflow".into(),
@@ -282,7 +285,7 @@ fn legacy_completion_closes_the_run_and_unrelated_worker_hooks_do_not_reopen_it(
     value.tool = Some("Bash".into());
     value.correlation = Some("call".into());
     board.apply(hook);
-    assert_eq!(board.agents().next().unwrap().spans.status(), 2);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Idle);
     assert_eq!(
         board.agents().next().unwrap().spans.workflows["wf_x"].end,
         Some(80)
@@ -310,10 +313,10 @@ fn a_new_completion_observation_beats_an_estimated_heartbeat_but_an_old_completi
     let mut completed = workflow(80, Some(80));
     completed.at = 2000;
     board.apply(completed);
-    assert_eq!(board.agents().next().unwrap().spans.status(), 2);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Idle);
     board.apply(workflow(3000, None));
     board.apply(workflow(80, Some(80)));
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
     assert_eq!(
         board.agents().next().unwrap().spans.workflows["wf_x"].end,
         None
@@ -334,7 +337,7 @@ fn upgraded_history_can_replace_a_replayed_running_record_with_its_real_completi
     run.updated_at = 2000;
     switchboard::history::write_settled(
         &mut db,
-        &switchboard::stored::Settled {
+        &switchboard::settled::Settled {
             workflows: vec![run],
             ..Default::default()
         },
@@ -382,16 +385,16 @@ fn stale_backfill_cannot_close_a_live_run_but_expiry_is_persisted() {
     board.apply(Event {
         at: 11,
         kind: EventKind::WorkflowObserved {
-            key: KEY,
+            key: KEY.into(),
             run: stale,
         },
     });
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
     board.apply(Event {
         at: 120_010,
         kind: EventKind::Tick,
     });
-    assert_eq!(board.agents().next().unwrap().spans.status(), 2);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Idle);
     let path = common::temp("workflow-model-expire").join("history.sqlite");
     let mut db = switchboard::history::open(&path).unwrap();
     switchboard::history::write_settled(&mut db, &board.take_settled()).unwrap();
@@ -407,7 +410,7 @@ fn resumed_workflows_keep_their_identity_and_parent_work_across_midnight() {
     board.apply(workflow(86_399_000, None));
     board.apply(root(Action::RunStart, 86_399_500));
     board.apply(root(Action::RunEnd, 86_400_500));
-    assert_eq!(board.agents().next().unwrap().spans.status(), 4);
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
     let window = Window::utc(86_400_000, 86_401_000).unwrap();
     let data = switchboard::view::envelope(history(&board, window.end), &window);
     assert_eq!(data["lanes"][0]["workflows"][0]["id"], "wf_x");

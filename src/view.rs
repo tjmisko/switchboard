@@ -1,10 +1,12 @@
 use crate::{
-    agents::Agent,
+    model::status::Status,
+    model::agents::Agent,
     children::Closed,
-    events::Focus,
-    process::ProcessKey,
-    spans::{Spans, StatusSpan},
-    stored::{ClosedAttention, RunRow, Stored},
+    model::events::Focus,
+    model::agents::AgentKey,
+    model::spans::{Spans, StatusSpan},
+    settled::{ClosedAttention, RunRow},
+    stored::Stored,
 };
 use serde_json::{Value, json};
 
@@ -78,7 +80,7 @@ pub struct History {
     pub version: u64,
     pub generated_at: i64,
     pub agents: Vec<Agent>,
-    pub usage: Vec<crate::events::Usage>,
+    pub usage: Vec<crate::model::events::Usage>,
     pub activity: Vec<(i64, bool)>,
     pub focus: Vec<(i64, Focus)>,
 }
@@ -196,10 +198,8 @@ pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Va
 }
 
 fn pid_id(agent: &Agent) -> String {
-    format!(
-        "pid:{}:{}:{:032x}",
-        agent.process.pid, agent.process.starttime, agent.process.boot
-    )
+    let (pid, starttime, boot) = agent.key().parts();
+    format!("pid:{pid}:{starttime}:{boot:032x}")
 }
 
 fn merge_runs(spans: &mut Spans, runs: &[&RunRow]) {
@@ -215,7 +215,7 @@ fn merge_runs(spans: &mut Spans, runs: &[&RunRow]) {
         .map(|run| StatusSpan {
             start: run.start,
             end: Some(run.end),
-            status: run.status,
+            status: Status::from_u8(run.status),
         })
         .collect();
     if keep.is_empty() {
@@ -230,18 +230,27 @@ fn merge_runs(spans: &mut Spans, runs: &[&RunRow]) {
 
 type Episodes<'a> = Vec<(String, Vec<&'a RunRow>)>;
 
-fn ghost(row: &crate::stored::AgentRow, episodes: &Episodes) -> Agent {
-    let process = crate::Process {
-        pid: row.key.pid,
-        ppid: 0,
-        tty: 0,
-        harness: crate::Harness::from_name(&row.harness).unwrap_or(crate::Harness::Claude),
-        cwd: None,
-        state: procfs::process::ProcState::Sleeping,
-        starttime: row.key.starttime,
-        boot: row.key.boot,
+fn ghost(row: &crate::settled::AgentRow, episodes: &Episodes) -> Option<Agent> {
+    let harness = crate::Harness::from_name(&row.harness).unwrap_or(crate::Harness::Claude);
+    let mut agent = match (row.key, harness) {
+        (crate::model::agents::AgentKey::Process(key), harness) => {
+            let process = crate::Process {
+                pid: key.pid,
+                ppid: 0,
+                tty: 0,
+                harness,
+                cwd: None,
+                state: crate::sys::ProcState::Sleeping,
+                starttime: key.starttime,
+                boot: key.boot,
+            };
+            Agent::new(process, row.observed_at)
+        }
+        (crate::model::agents::AgentKey::Reported { serial }, crate::Harness::External(source)) => {
+            Agent::reported(source, serial, None, row.observed_at)
+        }
+        (crate::model::agents::AgentKey::Reported { .. }, _) => return None,
     };
-    let mut agent = Agent::new(process, row.observed_at);
     agent.title = row.title.clone();
     agent.project = row.project.clone();
     agent.ended_at = row.ended_at;
@@ -262,11 +271,11 @@ fn ghost(row: &crate::stored::AgentRow, episodes: &Episodes) -> Agent {
             agent.previous.push((session.clone(), spans));
         }
     }
-    agent
+    Some(agent)
 }
 
 fn merge_stored(mut agents: Vec<Agent>, stored: &Stored) -> Vec<Agent> {
-    let mut by_agent: Vec<(ProcessKey, Episodes)> = Vec::new();
+    let mut by_agent: Vec<(AgentKey, Episodes)> = Vec::new();
     for run in &stored.runs {
         let at = match by_agent.iter().position(|(key, _)| *key == run.key) {
             Some(at) => at,
@@ -283,11 +292,14 @@ fn merge_stored(mut agents: Vec<Agent>, stored: &Stored) -> Vec<Agent> {
     }
     let mut added = false;
     for (key, episodes) in &by_agent {
-        let Some(agent) = agents.iter_mut().find(|a| a.process.process_key() == *key) else {
+        let Some(agent) = agents.iter_mut().find(|a| a.key() == *key) else {
             let Some(row) = stored.agents.iter().find(|row| row.key == *key) else {
                 continue;
             };
-            agents.push(ghost(row, episodes));
+            let Some(ghost) = ghost(row, episodes) else {
+                continue;
+            };
+            agents.push(ghost);
             added = true;
             continue;
         };
@@ -318,12 +330,12 @@ fn merge_stored(mut agents: Vec<Agent>, stored: &Stored) -> Vec<Agent> {
         }
     }
     if added {
-        agents.sort_by_key(|a| (a.observed_at, a.process.pid, a.process.starttime));
+        agents.sort_by_key(|a| (a.observed_at, a.key().parts().0, a.key().parts().1));
     }
     agents
 }
 
-type LaneRuns = (ProcessKey, Vec<(i64, Option<i64>)>);
+type LaneRuns = (AgentKey, Vec<(i64, Option<i64>)>);
 
 fn episodes_of<'a>(agent: &'a Agent, current: &'a str) -> Vec<(&'a str, &'a Spans)> {
     agent
@@ -343,8 +355,8 @@ fn windowed_runs<'a>(spans: &'a Spans, window: &Window) -> Vec<&'a StatusSpan> {
         .collect()
 }
 
-fn owner(lanes: &[LaneRuns], at: i64) -> ProcessKey {
-    let order = |key: &ProcessKey| (key.pid, key.starttime, key.boot);
+fn owner(lanes: &[LaneRuns], at: i64) -> AgentKey {
+    let order = |key: &AgentKey| key.parts();
     let covering = lanes
         .iter()
         .filter_map(|(key, runs)| {
@@ -404,7 +416,7 @@ fn build(
         }
     }
     let mut lanes = Vec::new();
-    let mut local_edges: std::collections::HashMap<ProcessKey, Vec<usize>> = std::collections::HashMap::new();
+    let mut local_edges: std::collections::HashMap<AgentKey, Vec<usize>> = std::collections::HashMap::new();
     for (i, (_, target)) in history.focus.iter().enumerate() {
         if let Focus::Local(key) = target {
             local_edges.entry(*key).or_default().push(i);
@@ -456,7 +468,7 @@ fn build(
             session_lanes
                 .entry(id.into())
                 .or_default()
-                .push((agent.process.process_key(), intervals));
+                .push((agent.key(), intervals));
         }
     }
     for agent in &history.agents {
@@ -468,15 +480,15 @@ fn build(
             }
             let lanes_here = session_lanes.get(id).map_or(&[][..], Vec::as_slice);
             let owns = |at: i64| {
-                lanes_here.len() < 2 || owner(lanes_here, at) == agent.process.process_key()
+                lanes_here.len() < 2 || owner(lanes_here, at) == agent.key()
             };
             let start = runs[0].start.max(window.start);
             let end = runs.last().unwrap().end.map(|end| end.min(window.end));
-            let before = (runs[0].status == 5)
+            let before = (runs[0].status == Status::Suspended)
                 .then(|| spans.settled.iter().chain(&spans.hot).rfind(|run| run.end == Some(runs[0].start)))
                 .flatten()
                 .map(|run| run.status)
-                .filter(|status| *status != 0 && *status != 5);
+                .filter(|status| *status != Status::Unknown && *status != Status::Suspended);
             let mut segments = Vec::new();
             for run in runs {
                 let a = run.start.max(window.start);
@@ -484,12 +496,12 @@ fn build(
                 let dur = b.map(|end| (end - a).max(0));
                 if let Some(dur) = dur {
                     by_status[run.status as usize] += dur;
-                    if run.status == 3 {
+                    if run.status == Status::Permission {
                         attention.push((a, b.unwrap()));
                         fanout += dur;
                     }
                 }
-                segments.push(json!([dur, run.status]));
+                segments.push(json!([dur, run.status as u8]));
             }
             let reports: Vec<_> = usage.get(id).into_iter().flat_map(|models| models.iter()).map(|(model,(tokens,cost))|
                 json!({"model": model, "tokens": {"input": tokens[0], "output": tokens[1], "cache_read": tokens[2], "cache_create": tokens[3]}, "cost_usd": cost.map(|n| n as f64 / 1_000_000.)})).collect();
@@ -639,17 +651,17 @@ fn build(
                 .map(|run| json!({"id": run.id, "name": run.label, "status": run.status,
                     "start": run.start.max(window.start) - window.start,
                     "end": run.end.map(|end| end.min(window.end) - window.start)})).collect();
-            let own = local_edges.get(&agent.process.process_key()).map_or(&[][..], Vec::as_slice);
+            let own = local_edges.get(&agent.key()).map_or(&[][..], Vec::as_slice);
             let focus: Vec<_> = focus_spans_at(&history.focus, own.iter().copied(), window, history.generated_at, Some((start, end)))
                 .into_iter()
                 .map(|(offset, length, _)| json!([offset, length]))
                 .collect();
-            let mut lane = json!({"id": id, "pid": agent.process.pid, "starttime": agent.process.starttime,
-                "agent": agent.process.harness.name(), "source": "local", "project": agent.project,
+            let mut lane = json!({"id": id, "pid": agent.key().parts().0, "starttime": agent.key().parts().1,
+                "agent": agent.harness.name(), "source": "local", "project": agent.project,
                 "start": start - window.start, "end": end.map(|end| end - window.start),
                 "segments": segments, "children": children, "workflows": lane_workflows, "focus": focus, "suspect": false });
             if let Some(status) = before {
-                lane["before"] = json!(status);
+                lane["before"] = json!(status as u8);
             }
             lanes.push(lane);
         }

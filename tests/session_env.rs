@@ -1,4 +1,9 @@
-use switchboard::wm::{Wm, parse_session_environment};
+// The session environment comes from the systemd user manager, so Linux only.
+#![cfg(target_os = "linux")]
+mod common;
+
+
+use switchboard::wm::{Wm, clear_session_environment, parse_session_environment};
 use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,
@@ -25,7 +30,7 @@ impl Sandbox {
     fn new(case: &str, systemctl: &str) -> Sandbox {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir =
-            std::env::temp_dir().join(format!("switchboard-session-env-{}-{case}", std::process::id()));
+            common::scratch(format!("switchboard-session-env-{}-{case}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("systemctl");
@@ -41,6 +46,7 @@ impl Sandbox {
             std::env::set_var("PATH", &dir);
             std::env::set_var("XDG_RUNTIME_DIR", &dir);
         }
+        clear_session_environment();
         Sandbox {
             dir,
             saved,
@@ -71,10 +77,10 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-async fn detect_within(wait: Duration) -> Wm {
+async fn detect_within(wait: Duration) -> Option<Wm> {
     let start = Instant::now();
     while start.elapsed() < wait {
-        if Wm::detect() != Wm::None {
+        if Wm::detect().is_some() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -82,10 +88,11 @@ async fn detect_within(wait: Duration) -> Wm {
     Wm::detect()
 }
 
-async fn run_watcher_and_detect(wait: Duration) -> Wm {
+async fn run_watcher_and_detect(wait: Duration) -> Option<Wm> {
     let changed = Arc::new(tokio::sync::Notify::new());
     let (active, _rx) = tokio::sync::watch::channel(None);
-    let task = tokio::spawn(switchboard::wm::watch_layout(changed, active));
+    let (desktop, _found) = tokio::sync::watch::channel(None);
+    let task = tokio::spawn(switchboard::wm::watch_layout(changed, active, desktop));
     let wm = detect_within(wait).await;
     task.abort();
     wm
@@ -114,7 +121,7 @@ fn should_return_nothing_when_the_manager_environment_is_garbage() {
     assert!(parse_session_environment("\0\n===\nno-equals").is_empty());
 }
 
-fn detect_after(case: &str, systemctl: &str, wait: Duration) -> Wm {
+fn detect_after(case: &str, systemctl: &str, wait: Duration) -> Option<Wm> {
     let _sandbox = Sandbox::new(case, systemctl);
     runtime().block_on(run_watcher_and_detect(wait))
 }
@@ -123,10 +130,27 @@ fn detect_after(case: &str, systemctl: &str, wait: Duration) -> Wm {
 fn should_follow_the_manager_environment_when_the_session_appears_after_the_daemon_started() {
     let short = Duration::from_millis(400);
     let long = Duration::from_secs(3);
-    assert_eq!(detect_after("none", "echo PATH=/usr/bin", short), Wm::None);
+    assert_eq!(detect_after("none", "echo PATH=/usr/bin", short), None);
     assert_eq!(
         detect_after("fail", "echo DISPLAY=:9; exit 1", short),
-        Wm::None
+        None
     );
-    assert_eq!(detect_after("x11", "echo DISPLAY=:42", long), Wm::X11);
+    assert_eq!(detect_after("x11", "echo DISPLAY=:42", long), Some(Wm::X11));
+}
+
+#[test]
+fn should_use_the_strategy_of_the_desktop_that_appears_after_the_daemon_starts() {
+    let _sandbox = Sandbox::new("strategy", "echo DISPLAY=:42");
+    let found = runtime().block_on(async {
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let (active, _rx) = tokio::sync::watch::channel(None);
+        let (desktop, mut found) = tokio::sync::watch::channel(None);
+        assert!(found.borrow().is_none());
+        let task = tokio::spawn(switchboard::wm::watch_layout(changed, active, desktop));
+        let wm = tokio::time::timeout(Duration::from_secs(3), found.wait_for(Option::is_some)).await;
+        task.abort();
+        (*wm.unwrap().unwrap()).unwrap()
+    });
+    assert_eq!(found, Wm::X11);
+    assert_eq!(found.focus_strategy(), switchboard::nav::focus::FocusStrategy::ExactWindowUnreported);
 }

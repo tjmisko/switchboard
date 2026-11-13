@@ -1,3 +1,5 @@
+mod common;
+
 use switchboard::config;
 use std::{ffi::OsString, path::PathBuf};
 
@@ -31,7 +33,7 @@ fn should_end_the_config_dir_with_the_base_name_when_derived() {
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("switchboard-adopt-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-adopt-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

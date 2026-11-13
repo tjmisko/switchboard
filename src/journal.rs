@@ -1,22 +1,27 @@
 use crate::{
-    events::{Event, EventKind},
-    process::ProcessKey,
-    switchboard::Switchboard,
-    wire,
+    model::events::{Event, EventKind},
+    model::agents::AgentKey,
+    model::switchboard::Switchboard,
 };
+#[cfg(feature = "history")]
+use crate::wire;
+#[cfg(feature = "history")]
 use rusqlite::{Connection, params};
 
 pub const RETAIN_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 pub const IMPORT_BASE: i64 = i64::MIN / 2;
+#[cfg(feature = "history")]
 const TICK_KIND: u8 = 4;
 
-pub type Entry = (Option<ProcessKey>, Event);
+pub type Entry = (Option<AgentKey>, Event);
 
 pub fn kept(kind: &EventKind) -> bool {
     matches!(
         kind,
         EventKind::ProcessDetect(_)
+            | EventKind::ReportedDetect { .. }
             | EventKind::ProcessDeath(_)
+            | EventKind::ReportedEnd { .. }
             | EventKind::ProcessSuspend { .. }
             | EventKind::SessionStart { .. }
             | EventKind::Hook(_)
@@ -25,13 +30,13 @@ pub fn kept(kind: &EventKind) -> bool {
             | EventKind::ChildObserved(_)
             | EventKind::WorkflowObserved { .. }
             | EventKind::WorkerObserved { .. }
-            | EventKind::CodexState(_)
+            | EventKind::SessionSnapshot(_)
     )
 }
 
 pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) -> bool {
-    if let EventKind::CodexTitle(title) = &event.kind {
-        let answers = board.title_answers(title, event.at);
+    if let EventKind::BlockSighting(title) = &event.kind {
+        let answers = board.sighting_answers(title, event.at);
         let mut changed = false;
         for answer in answers {
             changed |= apply(board, answer, entries);
@@ -44,7 +49,7 @@ pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) ->
     let held = match &event.kind {
         EventKind::SessionStart { session, .. } => Some(session),
         EventKind::Hook(h) => Some(&h.session),
-        EventKind::CodexState(s) => Some(&s.session),
+        EventKind::SessionSnapshot(s) => Some(&s.session),
         _ => None,
     }
     .and_then(|session| {
@@ -73,14 +78,12 @@ pub fn apply(board: &mut Switchboard, event: Event, entries: &mut Vec<Entry>) ->
     changed
 }
 
-pub fn key_blob(key: ProcessKey) -> Vec<u8> {
-    let mut out = Vec::with_capacity(28);
-    out.extend(key.pid.to_le_bytes());
-    out.extend(key.starttime.to_le_bytes());
-    out.extend(key.boot.to_le_bytes());
-    out
+#[cfg(feature = "history")]
+pub fn key_blob(key: AgentKey) -> Vec<u8> {
+    key.to_bytes().to_vec()
 }
 
+#[cfg(feature = "history")]
 pub fn write(conn: &mut Connection, entries: &[Entry]) -> rusqlite::Result<()> {
     if entries.is_empty() {
         return Ok(());
@@ -116,11 +119,19 @@ pub fn write(conn: &mut Connection, entries: &[Entry]) -> rusqlite::Result<()> {
             insert.execute(params![event.at, bytes[1], key, bytes])?;
             match &event.kind {
                 EventKind::ProcessDetect(p) => {
-                    live.execute(params![key_blob(p.process_key())])?;
+                    live.execute(params![key_blob(AgentKey::Process(p.process_key()))])?;
+                }
+                EventKind::ReportedDetect { serial, .. } => {
+                    live.execute(params![key_blob(AgentKey::Reported { serial: *serial })])?;
                 }
                 EventKind::ProcessDeath(k) => {
-                    dead.execute(params![key_blob(*k)])?;
-                    released.execute(params![key_blob(*k)])?;
+                    dead.execute(params![key_blob(AgentKey::Process(*k))])?;
+                    released.execute(params![key_blob(AgentKey::Process(*k))])?;
+                }
+                EventKind::ReportedEnd { serial } => {
+                    let key = key_blob(AgentKey::Reported { serial: *serial });
+                    dead.execute(params![key])?;
+                    released.execute(params![key])?;
                 }
                 _ => {}
             }
@@ -129,6 +140,7 @@ pub fn write(conn: &mut Connection, entries: &[Entry]) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+#[cfg(feature = "history")]
 pub fn write_imported(conn: &mut Connection, entries: &[(i64, Entry)]) -> rusqlite::Result<()> {
     if entries.is_empty() {
         return Ok(());
@@ -148,6 +160,7 @@ pub fn write_imported(conn: &mut Connection, entries: &[(i64, Entry)]) -> rusqli
     tx.commit()
 }
 
+#[cfg(feature = "history")]
 pub fn read_live(conn: &Connection) -> rusqlite::Result<Vec<Event>> {
     let live: Vec<(Vec<u8>, i64)> = conn
         .prepare_cached(
@@ -217,6 +230,7 @@ pub fn replay(events: Vec<Event>) -> Switchboard {
     board
 }
 
+#[cfg(feature = "history")]
 pub fn retain(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
     conn.execute(
         "DELETE FROM events WHERE at < ?1

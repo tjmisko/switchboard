@@ -1,10 +1,12 @@
 use crate::{
     children::Closed,
-    events::{Event, Focus, Usage},
+    model::events::{Event, Focus, Usage},
     journal,
-    process::ProcessKey,
-    stored::{AgentRow, ClosedAttention, RunRow, Settled, Stored},
+    model::agents::AgentKey,
+    settled::{AgentRow, ClosedAttention, RunRow, Settled},
+    stored::Stored,
 };
+use super::edges::{Edge, EdgeLog};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
     collections::HashMap,
@@ -19,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub enum Record {
+pub enum Message {
     Closed(Vec<Closed>),
     Usage { at: i64, usage: Usage },
     Settled(Settled),
@@ -28,9 +30,9 @@ pub enum Record {
 }
 
 #[derive(Clone)]
-pub struct Flushed {
-    pub activity: Arc<AtomicI64>,
-    pub focus: Arc<AtomicI64>,
+pub(super) struct Flushed {
+    activity: Arc<AtomicI64>,
+    focus: Arc<AtomicI64>,
 }
 
 impl Default for Flushed {
@@ -43,11 +45,11 @@ impl Default for Flushed {
 }
 
 impl Flushed {
-    pub fn activity_at(&self) -> i64 {
+    pub(super) fn activity_at(&self) -> i64 {
         self.activity.load(Ordering::Acquire)
     }
 
-    pub fn focus_at(&self) -> i64 {
+    pub(super) fn focus_at(&self) -> i64 {
         self.focus.load(Ordering::Acquire)
     }
 }
@@ -288,9 +290,9 @@ pub fn write_usage(conn: &mut Connection, reports: &[(i64, Usage)]) -> rusqlite:
                 u.message,
                 event_at,
                 u.at,
-                u.key.pid,
-                sql_count(u.key.starttime),
-                u.key.boot.to_le_bytes().to_vec(),
+                u.key.parts().0,
+                sql_count(u.key.parts().1),
+                boot_blob(u.key),
                 u.model,
                 sql_count(u.tokens[0]),
                 sql_count(u.tokens[1]),
@@ -303,8 +305,12 @@ pub fn write_usage(conn: &mut Connection, reports: &[(i64, Usage)]) -> rusqlite:
     tx.commit()
 }
 
-fn boot_blob(key: ProcessKey) -> Vec<u8> {
-    key.boot.to_le_bytes().to_vec()
+fn boot_blob(key: AgentKey) -> Vec<u8> {
+    key.parts().2.to_le_bytes().to_vec()
+}
+
+fn key_from(pid: i32, starttime: i64, boot: Vec<u8>) -> AgentKey {
+    AgentKey::from_parts(pid, starttime.max(0) as u64, boot_from(boot))
 }
 
 fn boot_from(blob: Vec<u8>) -> u128 {
@@ -316,8 +322,8 @@ fn focus_columns(target: &Focus) -> (i64, i64, i64, Vec<u8>, String, String) {
         Focus::None => (0, 0, 0, Vec::new(), String::new(), String::new()),
         Focus::Local(key) => (
             1,
-            key.pid.into(),
-            sql_count(key.starttime),
+            key.parts().0.into(),
+            sql_count(key.parts().1),
             boot_blob(*key),
             String::new(),
             String::new(),
@@ -336,11 +342,7 @@ fn focus_columns(target: &Focus) -> (i64, i64, i64, Vec<u8>, String, String) {
 fn focus_from(row: &rusqlite::Row) -> rusqlite::Result<(i64, Focus)> {
     let at = row.get(0)?;
     let target = match row.get::<_, i64>(1)? {
-        1 => Focus::Local(ProcessKey {
-            pid: row.get(2)?,
-            starttime: row.get::<_, i64>(3)?.max(0) as u64,
-            boot: boot_from(row.get(4)?),
-        }),
+        1 => Focus::Local(key_from(row.get(2)?, row.get(3)?, row.get(4)?)),
         2 => Focus::Remote(crate::federation::RemoteKey {
             pid: row.get(2)?,
             starttime: row.get::<_, i64>(3)?.max(0) as u64,
@@ -383,8 +385,8 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
         )?;
         for row in &settled.agents {
             agent.execute(params![
-                row.key.pid,
-                sql_count(row.key.starttime),
+                row.key.parts().0,
+                sql_count(row.key.parts().1),
                 boot_blob(row.key),
                 row.harness,
                 row.project,
@@ -400,8 +402,8 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
         )?;
         for (key, session, from) in &settled.revised {
             revise.execute(params![
-                key.pid,
-                sql_count(key.starttime),
+                key.parts().0,
+                sql_count(key.parts().1),
                 boot_blob(*key),
                 session,
                 from,
@@ -415,8 +417,8 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
         )?;
         for row in &settled.runs {
             run.execute(params![
-                row.key.pid,
-                sql_count(row.key.starttime),
+                row.key.parts().0,
+                sql_count(row.key.parts().1),
                 boot_blob(row.key),
                 row.session,
                 row.start,
@@ -468,6 +470,9 @@ pub fn read_stored(
     window_start: i64,
     window_end: i64,
 ) -> rusqlite::Result<Stored> {
+    // One snapshot: a writer committing between the queries must not split them.
+    let snapshot = conn.unchecked_transaction()?;
+    let conn = &snapshot;
     let children = read(conn, window_start, window_end)?;
     let mut workflows: HashMap<(String, String), crate::workflows::Run> = children.iter()
         .filter(|c| c.id.starts_with("wf_"))
@@ -503,11 +508,7 @@ pub fn read_stored(
     let agents = agents
         .query_map(params![window_start, window_end], |row| {
             Ok(AgentRow {
-                key: ProcessKey {
-                    pid: row.get(0)?,
-                    starttime: row.get::<_, i64>(1)?.max(0) as u64,
-                    boot: boot_from(row.get(2)?),
-                },
+                key: key_from(row.get(0)?, row.get(1)?, row.get(2)?),
                 harness: row.get(3)?,
                 project: row.get(4)?,
                 title: row.get(5)?,
@@ -524,11 +525,7 @@ pub fn read_stored(
     let runs = runs
         .query_map(params![window_start, window_end], |row| {
             Ok(RunRow {
-                key: ProcessKey {
-                    pid: row.get(0)?,
-                    starttime: row.get::<_, i64>(1)?.max(0) as u64,
-                    boot: boot_from(row.get(2)?),
-                },
+                key: key_from(row.get(0)?, row.get(1)?, row.get(2)?),
                 session: row.get(3)?,
                 start: row.get(4)?,
                 end: row.get(5)?,
@@ -646,11 +643,7 @@ pub fn read_usage(
                 session: row.get(0)?,
                 message: row.get(1)?,
                 at: row.get(2)?,
-                key: ProcessKey {
-                    pid: row.get(3)?,
-                    starttime: count(4)?,
-                    boot: boot_from(boot),
-                },
+                key: AgentKey::from_parts(row.get(3)?, count(4)?, boot_from(boot)),
                 model: row.get(6)?,
                 tokens: [count(7)?, count(8)?, count(9)?, count(10)?],
                 cost_micros: row.get::<_, Option<i64>>(11)?.map(|n| n.max(0) as u64),
@@ -775,7 +768,7 @@ pub fn read_file(path: &Path, window_start: i64, window_end: i64) -> Vec<Closed>
     })
 }
 
-pub fn spawn(path: PathBuf, retry: Duration) -> io::Result<(Sender<Record>, JoinHandle<()>)> {
+pub fn spawn(path: PathBuf, retry: Duration) -> io::Result<(Sender<Message>, JoinHandle<()>)> {
     let (sender, receiver) = mpsc::channel();
     let thread = std::thread::Builder::new()
         .name("switchboard-history".into())
@@ -783,9 +776,13 @@ pub fn spawn(path: PathBuf, retry: Duration) -> io::Result<(Sender<Record>, Join
     Ok((sender, thread))
 }
 
-pub type Started = (Sender<Record>, Receiver<Vec<Event>>, JoinHandle<()>);
+pub type Started = (Sender<Message>, Receiver<Vec<Event>>, JoinHandle<()>);
 
-pub fn start(path: PathBuf, retry: Duration, flushed: Flushed) -> io::Result<Started> {
+pub fn start(path: PathBuf, retry: Duration) -> io::Result<Started> {
+    start_with(path, retry, Flushed::default())
+}
+
+pub(super) fn start_with(path: PathBuf, retry: Duration, flushed: Flushed) -> io::Result<Started> {
     let (sender, receiver) = mpsc::channel();
     let (replay, journal) = mpsc::channel();
     let thread = std::thread::Builder::new()
@@ -825,16 +822,16 @@ fn retain(path: &Path, conn: &mut Option<Connection>) {
     }
 }
 
-fn take(record: Record, pending: &mut Pending, imports: &mut Vec<PathBuf>) {
+fn take(record: Message, pending: &mut Pending, imports: &mut Vec<PathBuf>) {
     match record {
-        Record::Import(dir) => imports.push(dir),
+        Message::Import(dir) => imports.push(dir),
         record => pending.merge(record),
     }
 }
 
 fn run(
     path: &Path,
-    receiver: Receiver<Record>,
+    receiver: Receiver<Message>,
     retry: Duration,
     replay: Option<Sender<Vec<Event>>>,
     flushed: &Flushed,
@@ -844,7 +841,7 @@ fn run(
     if let Some(replay) = replay {
         let _ = replay.send(recover(path, &mut conn));
     }
-    lower_priority();
+    crate::sys::lower_thread_priority();
     let mut pending = Pending::default();
     let mut imports: Vec<PathBuf> = Vec::new();
     let mut delay = retry;
@@ -925,7 +922,7 @@ fn import(
     path: &Path,
     conn: &mut Option<Connection>,
     dir: &Path,
-    receiver: &Receiver<Record>,
+    receiver: &Receiver<Message>,
     pending: &mut Pending,
     imports: &mut Vec<PathBuf>,
     flushed: &Flushed,
@@ -980,9 +977,9 @@ struct Pending {
     workers: HashMap<(String, String), crate::workflows::Worker>,
     children: HashMap<(String, String), Closed>,
     usage: HashMap<(String, String), (i64, Usage)>,
-    agents: HashMap<ProcessKey, AgentRow>,
-    runs: HashMap<(ProcessKey, String, i64), RunRow>,
-    revised: HashMap<(ProcessKey, String), i64>,
+    agents: HashMap<AgentKey, AgentRow>,
+    runs: HashMap<(AgentKey, String, i64), RunRow>,
+    revised: HashMap<(AgentKey, String), i64>,
     attention: HashMap<(String, String, i64), ClosedAttention>,
     activity: Vec<(i64, bool)>,
     focus: Vec<(i64, Focus)>,
@@ -1004,13 +1001,13 @@ impl Pending {
             && self.journal.is_empty()
     }
 
-    fn merge(&mut self, record: Record) {
+    fn merge(&mut self, record: Message) {
         match record {
-            Record::Closed(batch) => self.merge_children(batch),
-            Record::Usage { at, usage } => self.merge_usage(at, usage),
-            Record::Settled(settled) => self.merge_settled(settled),
-            Record::Journal(entries) => self.journal.extend(entries),
-            Record::Import(_) => {}
+            Message::Closed(batch) => self.merge_children(batch),
+            Message::Usage { at, usage } => self.merge_usage(at, usage),
+            Message::Settled(settled) => self.merge_settled(settled),
+            Message::Journal(entries) => self.journal.extend(entries),
+            Message::Import(_) => {}
         }
     }
 
@@ -1141,15 +1138,82 @@ fn flush_into(
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-fn lower_priority() {
-    if let Err(error) = rustix::process::setpriority_process(Some(rustix::thread::gettid()), 19) {
-        eprintln!("switchboard: history writer priority unchanged: {error}");
-    }
+pub struct Writer {
+    pub(super) sender: Sender<Message>,
+    thread: Option<JoinHandle<()>>,
+    flushed: Flushed,
+    pub(super) log: EdgeLog,
+    pub(super) entries: Vec<journal::Entry>,
 }
 
-#[cfg(not(target_os = "linux"))]
-fn lower_priority() {}
+const HISTORY_RETRY: Duration = Duration::from_secs(1);
+const HISTORY_DRAIN: Duration = Duration::from_secs(2);
+
+impl Writer {
+    pub(super) fn open(path: PathBuf) -> io::Result<(Writer, Vec<Event>)> {
+        let flushed = Flushed::default();
+        let (sender, journal, thread) = start_with(path, HISTORY_RETRY, flushed.clone())?;
+        let events = journal.recv().unwrap_or_default();
+        let writer = Writer {
+            sender,
+            thread: Some(thread),
+            flushed,
+            log: EdgeLog::new(),
+            entries: Vec::new(),
+        };
+        Ok((writer, events))
+    }
+
+    pub fn detached(sender: Sender<Message>) -> Writer {
+        Writer {
+            sender,
+            thread: None,
+            flushed: Flushed::default(),
+            log: EdgeLog::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    pub(super) fn record(&mut self, settled: Settled, closed: Vec<Closed>) -> bool {
+        self.log
+            .trim_flushed(self.flushed.activity_at(), self.flushed.focus_at());
+        let entries = std::mem::take(&mut self.entries);
+        let mut sent = true;
+        if !entries.is_empty() {
+            sent &= self.sender.send(Message::Journal(entries)).is_ok();
+        }
+        if !closed.is_empty() {
+            sent &= self.sender.send(Message::Closed(closed)).is_ok();
+        }
+        if !settled.is_empty() {
+            sent &= self.sender.send(Message::Settled(settled)).is_ok();
+        }
+        sent
+    }
+
+    pub(super) fn edge(&mut self, at: i64, edge: Edge) -> bool {
+        if !self.log.push(at, edge) {
+            return true;
+        }
+        let new = self.log.take_new();
+        let settled = Settled {
+            activity: new.activity,
+            focus: new.focus,
+            ..Settled::default()
+        };
+        self.sender.send(Message::Settled(settled)).is_ok()
+    }
+
+    pub(super) fn close(self) {
+        let Writer { sender, thread, .. } = self;
+        drop(sender);
+        // The writer gets a bounded wait for its final write, then is left behind.
+        let deadline = Instant::now() + HISTORY_DRAIN;
+        while thread.as_ref().is_some_and(|t| !t.is_finished()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
