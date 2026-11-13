@@ -34,27 +34,25 @@ pub fn print_board(board: &LiveView) {
     draw(&body);
 }
 
-pub fn watch_body(view: &serde_json::Value, names: &serde_json::Value) -> String {
-    let rows = view["targets"].as_array().map(Vec::as_slice).unwrap_or_default();
-    if rows.is_empty() {
+pub fn watch_body(cells: &[crate::present::Cell]) -> String {
+    if cells.is_empty() {
         return "no agents\n".into();
     }
     let mut body = String::new();
-    for row in rows {
-        let (project, _, task) = crate::waybar::display_name(row, names);
-        let workspace = row["workspace"].as_i64().map(|n| n.to_string()).unwrap_or_default();
-        let focus = if row["focused"] == true { '*' } else { ' ' };
+    for cell in cells {
+        let workspace = cell.workspace.map(|n| n.to_string()).unwrap_or_default();
+        let focus = if cell.focused { '*' } else { ' ' };
         writeln!(
             body,
             "{focus} {:<10} {:>3} {} \u{b7} {}",
-            if row["suspended"] == true {
+            if cell.suspended {
                 "suspended"
             } else {
-                row["status_name"].as_str().unwrap_or("unknown")
+                cell.status.name()
             },
             workspace,
-            printable(&project),
-            printable(&task),
+            printable(&cell.project),
+            printable(&cell.task),
         )
         .unwrap();
     }
@@ -77,11 +75,12 @@ pub async fn watch(path: std::path::PathBuf, every: Duration) -> std::io::Result
                 return Ok(());
             }
         }
-        let body = match std::fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(view) => watch_body(&view, &crate::waybar::projects()),
-                Err(_) => continue,
-            },
+        let body = match crate::present::read(&path) {
+            Ok(feed) => {
+                let now = chrono::Utc::now().timestamp_millis();
+                watch_body(&crate::present::cells(&feed, &crate::present::Projects::load(), now))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => continue,
             Err(_) => "switchboard is not publishing\n".into(),
         };
         draw(&body);

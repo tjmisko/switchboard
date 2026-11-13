@@ -544,13 +544,13 @@ fn should_leave_published_rows_alone_when_no_host_is_configured() {
 fn should_use_the_host_selector_when_a_waybar_row_is_remote() {
     let hosts = hosts_with(vec![row(42, 100, 1)]);
     let rows = remote_rows(&hosts, &[]);
-    let selector = switchboard::waybar::selector(&rows[0].json);
+    let selector = switchboard::present::Row::from_json(&rows[0].json).selector;
     assert_eq!(selector, format!("host:alpha:boot:{BOOT}:pid:42:start:100"));
 }
 
 #[test]
 fn should_not_trust_a_selector_field_when_the_row_is_not_remote() {
-    let selector = switchboard::waybar::selector(&json!({"selector": "host:evil:x", "boot": BOOT, "pid": 1, "starttime": 2}));
+    let selector = switchboard::present::Row::from_json(&json!({"selector": "host:evil:x", "boot": BOOT, "pid": 1, "starttime": 2})).selector;
     assert_eq!(selector, format!("boot:{BOOT}:pid:1:start:2"));
 }
 

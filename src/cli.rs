@@ -1,4 +1,4 @@
-use crate::{config, feed, names, nav, utils, waybar};
+use crate::{config, names, nav, present, utils, waybar};
 use std::io;
 
 #[cfg(target_os = "linux")]
@@ -16,7 +16,8 @@ pub async fn run(args: &[String]) -> io::Result<()> {
         ["backfill", ..] => crate::backfill::run(&args[1..]),
         ["bar"] => bar(),
         ["bar", "polybar"] => {
-            println!("{}", feed::polybar(&read_view()?, &waybar::projects()));
+            let feed = read_feed()?;
+            println!("{}", present::polybar::line(&present::cells(&feed, &present::Projects::load(), now())));
             Ok(())
         }
         ["activity", state] => activity(state),
@@ -31,15 +32,16 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             utils::watch(config::feed_path(), std::time::Duration::from_millis(250)).await
         }
         ["pick"] => {
-            print!("{}", feed::pick(&read_view()?, &waybar::projects()));
+            let feed = read_feed()?;
+            print!("{}", present::pick::lines(&present::cells(&feed, &present::Projects::load(), now())));
             Ok(())
         }
         ["display"] | ["display", "status"] => {
-            println!("{}", waybar::mode()?);
+            println!("{}", present::mode()?);
             Ok(())
         }
         ["display", "mode", mode] => {
-            println!("{}", waybar::set_mode(mode)?);
+            println!("{}", present::set_mode(mode)?);
             Ok(())
         }
         ["display", ..] => Err(io::Error::other(
@@ -74,20 +76,22 @@ fn activity(state: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn read_view() -> io::Result<serde_json::Value> {
-    let bytes = std::fs::read(config::feed_path())?;
-    serde_json::from_slice(&bytes).map_err(io::Error::other)
+fn read_feed() -> io::Result<present::Feed> {
+    present::read(&config::feed_path())
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp_millis()
 }
 
 fn bar() -> io::Result<()> {
-    let view = read_view()?;
-    println!("{}", feed::bar(&view));
+    println!("{}", present::summary::bar(&read_feed()?));
     Ok(())
 }
 
 fn refresh() -> io::Result<()> {
     let stamp = chrono::Utc::now().timestamp_millis().to_string();
-    waybar::atomic(
+    config::atomic(
         &config::runtime_dir().join("waybar.refresh"),
         stamp.as_bytes(),
     )
@@ -99,11 +103,7 @@ fn slot(index: &str) -> io::Result<()> {
 }
 
 async fn focus(index: &str) -> io::Result<()> {
-    let row: serde_json::Value =
-        serde_json::from_str(&waybar::slot(parse_index(index)?)?).unwrap_or_default();
-    let selector = row["selector"]
-        .as_str()
-        .ok_or_else(|| io::Error::other("slot unavailable"))?;
+    let selector = waybar::slot_selector(parse_index(index)?)?;
     let response = nav::client(&config::commands_socket(), &format!("focus {selector}")).await?;
     if response != "ok\n" {
         return Err(io::Error::other(response.trim_end().to_owned()));

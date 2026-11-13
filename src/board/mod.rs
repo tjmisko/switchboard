@@ -4,13 +4,11 @@
 //! turns a `Frame` into a status item image and a menu.
 
 use crate::{
+    present::{self, Cell, Feed, Projects},
     status::Status,
-    process::ProcessKey,
-    waybar,
 };
 #[cfg(target_os = "macos")]
 use crate::{config, keys, sys};
-use serde_json::Value;
 #[cfg(target_os = "macos")]
 use std::io;
 use std::{os::unix::fs::MetadataExt, path::PathBuf, time::SystemTime};
@@ -62,7 +60,7 @@ impl Mode {
 
 /// The display mode file, or the platform default when it is missing or bad.
 pub fn current_mode() -> Mode {
-    waybar::mode()
+    present::mode()
         .ok()
         .and_then(|mode| Mode::parse(&mode))
         .unwrap_or(Mode::Circles)
@@ -109,45 +107,30 @@ pub struct Model {
     pub sessions: Vec<Session>,
 }
 
-pub fn model(view: &Value, names: &Value, mode: &str, owner: Option<ProcessKey>, now: i64) -> Model {
-    let key = owner.unwrap_or(ProcessKey {
-        pid: 0,
-        starttime: 0,
-        boot: 0,
-    });
-    let rendered = waybar::presentation(view, names, mode, owner.is_some(), true, key, now);
-    let rows = rendered.frame["sessions"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let text = |row: &Value, field: &str| row[field].as_str().unwrap_or_default().to_owned();
-    let labels: Vec<String> = rows.iter().take(MAX_SEGMENTS).map(|row| text(row, "label")).collect();
+pub fn model(cells: &[Cell], up: bool) -> Model {
+    if !up {
+        return Model { up, sessions: Vec::new() };
+    }
+    let labels: Vec<String> = cells.iter().take(MAX_SEGMENTS).map(|cell| cell.label.clone()).collect();
     let width = std::env::var("SWITCHBOARD_BOARD_WIDTH")
         .ok()
         .and_then(|s| s.parse::<f64>().ok())
         .filter(|n| n.is_finite() && *n > 0.)
         .unwrap_or(BOARD_WIDTH);
-    let mut fitted = waybar::fit(&labels, width).into_iter();
-    let sessions = rows
+    let mut fitted = present::fit(&labels, width).into_iter();
+    let sessions = cells
         .iter()
-        .map(|row| {
-            let label = text(row, "label");
-            let classes = row["classes"].as_array().map(Vec::as_slice).unwrap_or_default();
-            Session {
-                selector: text(row, "focus_selector"),
-                short: fitted.next().unwrap_or_else(|| label.clone()),
-                label,
-                status: Status::from_name(&text(row, "status")),
-                focused: row["focused"] == true,
-                dim: classes.iter().any(|c| c == "suspended" || c == "stale"),
-                tooltip: text(row, "tooltip"),
-            }
+        .map(|cell| Session {
+            selector: cell.selector.clone(),
+            short: fitted.next().unwrap_or_else(|| cell.label.clone()),
+            label: cell.label.clone(),
+            status: cell.status,
+            focused: cell.focused,
+            dim: cell.dim,
+            tooltip: cell.tooltip.clone(),
         })
         .collect();
-    Model {
-        up: owner.is_some(),
-        sessions,
-    }
+    Model { up, sessions }
 }
 
 /// A horizontal span of the image, in points.
@@ -472,7 +455,7 @@ pub struct Board {
     dashboard: bool,
     measure: Box<dyn Fn(&str) -> f64>,
     stamp: Option<(SystemTime, u64, u64)>,
-    view: Value,
+    latest: Feed,
     shown: Option<Shown>,
 }
 
@@ -489,7 +472,7 @@ impl Board {
             dashboard,
             measure,
             stamp: None,
-            view: Value::Null,
+            latest: Feed::default(),
             shown: None,
         }
     }
@@ -502,29 +485,28 @@ impl Board {
             return;
         }
         self.stamp = stamp;
-        self.view = stamp
-            .and_then(|_| std::fs::read(&self.feed).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or(Value::Null);
+        self.latest = stamp
+            .and_then(|_| present::read(&self.feed).ok())
+            .unwrap_or_default();
     }
 
     /// A new frame when the version, the mode, or the publisher's liveness changed.
     pub fn poll(&mut self, mode: Mode) -> Option<Frame> {
         self.refresh_view();
-        let owner = waybar::live_owner(&self.view);
+        let owner = present::live_owner(&self.latest);
         let key = (
-            self.view["version"].as_u64(),
+            Some(self.latest.version),
             mode,
             owner.map(|o| (o.pid, o.starttime)),
-            std::fs::metadata(waybar::projects_path()).and_then(|m| m.modified()).ok(),
+            std::fs::metadata(crate::names::path()).and_then(|m| m.modified()).ok(),
         );
         if self.shown == Some(key) {
             return None;
         }
         self.shown = Some(key);
-        let mode_name = if mode == Mode::Chips { "chips" } else { "circles" };
         let now = chrono::Utc::now().timestamp_millis();
-        let model = model(&self.view, &waybar::projects(), mode_name, owner, now);
+        let cells = present::cells(&self.latest, &Projects::load(), now);
+        let model = model(&cells, owner.is_some());
         let mut frame = render(&model, mode, SCALE, &*self.measure);
         frame.menu = menu(&model, mode, self.attention.as_deref(), self.dashboard);
         Some(frame)
@@ -561,7 +543,7 @@ pub fn run() -> io::Result<()> {
             let _ = act.try_send("attention".into());
         }
         Action::ToggleMode => {
-            if let Err(error) = waybar::set_mode("toggle") {
+            if let Err(error) = present::set_mode("toggle") {
                 eprintln!("switchboard ui: display mode: {error}");
             }
         }
@@ -814,13 +796,13 @@ mod tests {
 
     #[test]
     fn should_build_the_model_from_the_presentation_when_the_view_has_targets() {
-        let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
         let view = json!({"targets":[
             {"boot":"00000000000000000000000000000001","pid":42,"starttime":100,"title":"proj",
              "project":"proj","agent":"claude","cwd":"/nonexistent/proj","status":1,"focused":true},
             {"boot":"00000000000000000000000000000001","pid":43,"starttime":101,"title":"other",
              "project":"other","agent":"claude","cwd":"/nonexistent/other","status":5}]});
-        let model = model(&view, &json!({}), "circles", Some(owner), 0);
+        let cells = present::cells(&Feed::from_json(&view), &Projects::default(), 0);
+        let model = model(&cells, true);
         assert!(model.up);
         let names: Vec<_> = model.sessions.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(names, ["proj", "other"]);
@@ -828,7 +810,7 @@ mod tests {
         assert!(model.sessions[0].focused && !model.sessions[1].focused);
         assert!(model.sessions[1].dim && !model.sessions[0].dim);
         assert_eq!(model.sessions[0].selector, "boot:00000000000000000000000000000001:pid:42:start:100");
-        let down = super::model(&view, &json!({}), "circles", None, 0);
+        let down = super::model(&cells, false);
         assert!(!down.up && down.sessions.is_empty());
     }
 

@@ -1,20 +1,6 @@
 use crate::live::LiveView;
-use crate::status::Status;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::watch;
-
-pub fn bar(view: &serde_json::Value) -> serde_json::Value {
-    let rows = view["targets"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let live = || rows.iter().filter(|t| t["suspended"] != true);
-    let attention = live().filter(|t| Status::from_json(&t["status"]) == Status::Permission).count();
-    let working = live().filter(|t| Status::from_json(&t["status"]).is_working()).count();
-    serde_json::json!({"text": format!("{} agents · {} working · {} attention", rows.len(), working, attention),
-        "class": if attention > 0 { "attention" } else { "normal" },
-        "tooltip": rows.iter().map(|t| format!("{} · {}", t["title"].as_str().unwrap_or_default(), t["project"].as_str().unwrap_or_default())).collect::<Vec<_>>().join("\n") })
-}
 
 pub fn terminal_names(available: impl Fn(crate::terminal::Terminal) -> bool) -> Vec<String> {
     crate::terminal::Terminal::ALL
@@ -29,62 +15,6 @@ pub fn capabilities() -> serde_json::Value {
     let terminals = terminal_names(crate::terminal::Terminal::available);
     let wm = crate::wm::Wm::detect().map_or("none".into(), |wm| format!("{wm:?}").to_lowercase());
     serde_json::json!({"terminals": terminals, "wm": wm})
-}
-
-fn rows(view: &serde_json::Value) -> &[serde_json::Value] {
-    view["targets"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-}
-
-fn label(row: &serde_json::Value, names: &serde_json::Value) -> String {
-    let (project, _, task) = crate::waybar::display_name(row, names);
-    let text = match (project.is_empty(), task.is_empty()) {
-        (_, true) => project,
-        (true, false) => task,
-        (false, false) => format!("{project} {task}"),
-    };
-    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
-}
-
-pub fn polybar(view: &serde_json::Value, names: &serde_json::Value) -> String {
-    rows(view)
-        .iter()
-        .map(|row| {
-            let colour = if row["stale"] == true || row["suspended"] == true {
-                Status::Unknown.colour()
-            } else {
-                Status::from_json(&row["status"]).colour()
-            };
-            let text: String = label(row, names).chars().take(24).collect();
-            let text = text.replace('%', "%%");
-            let mut cell = format!("%{{F{colour}}}\u{25cf}%{{F-}} {text}");
-            if row["focused"] == true {
-                cell = format!("%{{u#fab387}}%{{+u}}{cell}%{{-u}}");
-            }
-            let command = format!("switchboard focus {}", crate::waybar::selector(row)).replace(':', "\\:");
-            format!("%{{A1:{command}:}}{cell}%{{A}}")
-        })
-        .collect::<Vec<_>>()
-        .join("  ")
-}
-
-pub fn pick(view: &serde_json::Value, names: &serde_json::Value) -> String {
-    let clean = |text: &str| text.replace(|c: char| c.is_control(), " ");
-    rows(view)
-        .iter()
-        .map(|row| {
-            let workspace = row["workspace"].as_i64().map(|n| n.to_string()).unwrap_or_default();
-            format!(
-                "{}\t{}\t{}\t{}\n",
-                crate::waybar::selector(row),
-                label(row, names),
-                workspace,
-                clean(row["cwd"].as_str().unwrap_or_default())
-            )
-        })
-        .collect()
 }
 
 pub async fn publish(

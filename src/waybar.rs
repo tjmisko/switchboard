@@ -1,362 +1,9 @@
-use crate::{
-    status::Status,
-    config,
-    process::{self, ProcessKey},
-    sys,
-};
-use serde_json::{Value, json};
+use crate::{config, process, sys};
+use serde_json::Value;
 use std::{
     io,
-    os::unix::fs::PermissionsExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
-
-pub fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
-fn key_string(text: &str) -> String {
-    text.replace('\\', "\\\\")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
-        .replace(' ', "\\s")
-}
-
-pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("next");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(tmp, path)
-}
-
-/// What a missing mode file means: the macOS menu bar is too narrow for chips.
-#[cfg(target_os = "macos")]
-const DEFAULT_MODE: &str = "circles";
-#[cfg(not(target_os = "macos"))]
-const DEFAULT_MODE: &str = "chips";
-
-pub fn mode() -> io::Result<String> {
-    let path = config::state_dir().join("display-mode");
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_MODE.into(),
-        Err(error) => return Err(error),
-    };
-    if matches!(text.trim(), "chips" | "circles") {
-        Ok(text.trim().into())
-    } else {
-        Err(io::Error::other("display mode must be chips or circles"))
-    }
-}
-
-pub fn set_mode(requested: &str) -> io::Result<String> {
-    let dir = config::state_dir();
-    std::fs::create_dir_all(&dir)?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-    let lock = std::fs::File::create(dir.join("display-mode.lock"))?;
-    lock.lock()?;
-    let next = match requested {
-        "chips" => "chips",
-        "circles" => "circles",
-        "toggle" => {
-            if mode()? == "chips" {
-                "circles"
-            } else {
-                "chips"
-            }
-        }
-        _ => {
-            return Err(io::Error::other(
-                "display mode must be chips, circles, or toggle",
-            ));
-        }
-    };
-    atomic(&dir.join("display-mode"), format!("{next}\n").as_bytes())?;
-    Ok(next.into())
-}
-
-pub fn projects_path() -> std::path::PathBuf {
-    crate::names::path()
-}
-
-pub fn projects() -> Value {
-    std::fs::read(projects_path())
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or(Value::Null)
-}
-
-pub fn display_name(row: &Value, names: &Value) -> (String, String, String) {
-    let project = row["project"].as_str().unwrap_or_default();
-    let cwd = row["cwd"].as_str().unwrap_or_default();
-    let rule = names["projects"].as_object().and_then(|rules| {
-        rules
-            .iter()
-            .filter(|(key, _)| {
-                **key == project
-                    || **key == cwd
-                    || cwd
-                        .strip_prefix(key.as_str())
-                        .is_some_and(|tail| tail.starts_with('/'))
-            })
-            .max_by_key(|(key, _)| key.len())
-            .map(|(_, rule)| rule)
-    });
-    let own = (!cwd.is_empty())
-        .then(|| crate::names::lookup(Path::new(cwd)))
-        .flatten()
-        .unwrap_or_default();
-    let short = own
-        .short
-        .or_else(|| rule.and_then(|r| r["canonical"].as_str()).map(str::to_owned))
-        .unwrap_or_else(|| project.to_owned());
-    let full = own
-        .full
-        .or_else(|| rule.and_then(|r| r["full"].as_str()).map(str::to_owned))
-        .unwrap_or_else(|| project.to_owned());
-    let title = row["title"].as_str().unwrap_or_default();
-    let task = if title == row["agent"].as_str().unwrap_or_default() || title == project {
-        String::new()
-    } else {
-        task_title(title, &[&short, &full, project])
-    };
-    (short, full, task)
-}
-
-fn title_words(s: &str) -> Vec<&str> {
-    s.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect()
-}
-
-pub fn task_title(name: &str, projects: &[&str]) -> String {
-    let mut words = title_words(name);
-    let mut prefixes: Vec<Vec<&str>> = projects.iter().map(|p| title_words(p)).collect();
-    prefixes.sort_by_key(|p| std::cmp::Reverse(p.len()));
-    if let Some(prefix) = prefixes.iter().find(|p| {
-        !p.is_empty()
-            && p.len() <= words.len()
-            && p.iter().zip(&words).all(|(a, b)| a.to_lowercase() == b.to_lowercase())
-    }) {
-        words.drain(..prefix.len());
-    }
-    words
-        .iter()
-        .take(5)
-        .map(|w| {
-            let lower = w.to_lowercase();
-            let mut chars = lower.chars();
-            chars
-                .next()
-                .map(|c| c.to_uppercase().chain(chars).collect::<String>())
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-pub fn selector(row: &Value) -> String {
-    if row["remote"] == true
-        && let Some(selector) = row["selector"].as_str()
-    {
-        return selector.to_owned();
-    }
-    if let (None, Some(serial)) = (row["pid"].as_i64(), row["serial"].as_u64()) {
-        return format!("{}:{serial}", row["agent"].as_str().unwrap_or_default());
-    }
-    format!(
-        "boot:{}:pid:{}:start:{}",
-        row["boot"].as_str().unwrap_or_default(),
-        row["pid"].as_i64().unwrap_or(0),
-        row["starttime"].as_u64().unwrap_or(0)
-    )
-}
-
-pub struct Presentation {
-    pub frame: Value,
-    pub ini: String,
-    pub slots: Vec<Value>,
-}
-
-pub fn fit(labels: &[String], width: f64) -> Vec<String> {
-    let lengths: Vec<_> = labels.iter().map(|s| s.chars().count()).collect();
-    let mut allowed = lengths.clone();
-    let budget =
-        (((width - labels.len() as f64 * 24.) / 8.05).max(0.) as usize).max(labels.len() * 3);
-    while allowed.iter().sum::<usize>() > budget {
-        let Some((index, _)) = allowed
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(_, n)| **n > 3)
-            .max_by_key(|(_, n)| **n)
-        else {
-            break;
-        };
-        allowed[index] -= 1;
-    }
-    labels
-        .iter()
-        .zip(allowed)
-        .zip(lengths)
-        .map(|((text, count), original)| {
-            if count >= original {
-                text.clone()
-            } else {
-                format!(
-                    "{}…",
-                    text.chars()
-                        .take(count.saturating_sub(1))
-                        .collect::<String>()
-                )
-            }
-        })
-        .collect()
-}
-
-pub fn presentation(
-    view: &Value,
-    names: &Value,
-    mode: &str,
-    connected: bool,
-    visible: bool,
-    owner: ProcessKey,
-    now: i64,
-) -> Presentation {
-    let rows = view["targets"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let mut sessions = Vec::new();
-    let mut slots = Vec::new();
-    if connected {
-        for (index, row) in rows.iter().enumerate() {
-            let kind = Status::from_json(&row["status"]);
-            let status = kind.name();
-            let mut classes = vec![if kind == Status::Delegating {
-                "working"
-            } else {
-                status
-            }];
-            if kind == Status::Delegating {
-                classes.push("delegating");
-            }
-            if row["focused"] == true {
-                classes.push("focused");
-            }
-            if row["stale"] == true {
-                classes.push("stale");
-            }
-            let suspended = row["suspended"] == true || kind == Status::Suspended;
-            if suspended && kind != Status::Suspended {
-                classes.push("suspended");
-            }
-            let (project, full, task) = display_name(row, names);
-            let label = if task.is_empty() {
-                project.clone()
-            } else if project.is_empty() {
-                task.clone()
-            } else {
-                format!("{project} {task}")
-            };
-            let since = row["status_since"]
-                .as_i64()
-                .or_else(|| row["observed_at"].as_i64())
-                .unwrap_or(now);
-            let age = (now - since).max(0) / 60000;
-            let up = (now - row["observed_at"].as_i64().unwrap_or(now)).max(0) / 60000;
-            let colour = kind.colour();
-            let cwd = row["cwd"].as_str().unwrap_or_default();
-            let state = if suspended && kind != Status::Suspended {
-                format!("{status} · suspended")
-            } else {
-                format!("{status} · {age}m")
-            };
-            let tooltip = format!(
-                "<span variant='small-caps'>{}</span>  <span foreground='#9399b2'>{}</span>\n<span foreground='{colour}'>● {state}</span>\n{}\n<span foreground='#9399b2'>up {up}m · pid {} · {}</span>",
-                escape(&full.to_lowercase()),
-                escape(cwd),
-                escape(&task),
-                row["pid"],
-                match row["children"].as_u64().unwrap_or(0) {
-                    1 => "1 child".to_owned(),
-                    n => format!("{n} children"),
-                }
-            );
-            let select = selector(row);
-            sessions.push(json!({"key": select, "index": index, "pid": row["pid"], "label": label, "status": status,
-                "classes": classes, "suspended": suspended, "focused": row["focused"] == true, "navigable": row["navigable"].as_bool().unwrap_or_else(|| row["tty"].as_i64().is_some_and(|tty| tty != 0)),
-                "focus_selector": select, "tooltip": if suspended && kind != Status::Suspended { format!("{label}\n{status} · suspended") } else { format!("{label}\n{status}") }, "tooltip_markup": tooltip}));
-            let fitted: String = task.chars().take(36).collect();
-            slots.push(json!({"text": format!("<span size='90%'><b>{}</b>{}</span>", escape(&project), if fitted.is_empty() { String::new() } else { format!(" {}{}", escape(&fitted), if fitted != task { "…" } else { "" }) }),
-                "tooltip": tooltip, "class": classes, "alt": classes[0], "selector": select}));
-        }
-    }
-    while slots.len() < 10 {
-        slots.push(json!({"text":"", "class":["empty"]}));
-    }
-    slots.truncate(10);
-    let width = std::env::var("SWITCHBOARD_WAYBAR_WIDTH")
-        .ok()
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|n| n.is_finite() && *n > 0.)
-        .unwrap_or(1400.);
-    let labels: Vec<_> = sessions
-        .iter()
-        .take(10)
-        .map(|s| s["label"].as_str().unwrap_or_default().to_owned())
-        .collect();
-    let fitted = fit(&labels, width);
-    for (index, label) in fitted.iter().enumerate() {
-        let project = display_name(&rows[index], names).0;
-        let prefix: String = label.chars().take(project.chars().count()).collect();
-        let tail: String = label.chars().skip(project.chars().count()).collect();
-        slots[index]["text"] = format!(
-            "<span size='90%'><b>{}</b>{}</span>",
-            escape(&prefix),
-            escape(&tail)
-        )
-        .into();
-    }
-    let frame = json!({"version":1, "mode":mode, "connected":connected, "visible":visible, "publisher_pid":owner.pid, "publisher_started":owner.starttime, "sessions":sessions});
-    let mut ini = format!(
-        "[display]\nversion=1\nmode={mode}\nconnected={connected}\nvisible={visible}\npublisher_pid={}\npublisher_started={}\ncount={}\n",
-        owner.pid,
-        owner.starttime,
-        sessions.len()
-    );
-    for (index, session) in sessions.iter().enumerate() {
-        ini.push_str(&format!(
-            "\n[session-{index}]\nkey={}\nselector={}\ntooltip={}\ntooltip_markup={}\nclasses={}\n",
-            key_string(session["key"].as_str().unwrap()),
-            key_string(session["focus_selector"].as_str().unwrap()),
-            key_string(session["tooltip"].as_str().unwrap()),
-            key_string(session["tooltip_markup"].as_str().unwrap()),
-            session["classes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| format!("{};", key_string(v.as_str().unwrap()).replace(';', "\\;")))
-                .collect::<String>()
-        ));
-    }
-    Presentation { frame, ini, slots }
-}
-
-pub fn live_owner(view: &Value) -> Option<ProcessKey> {
-    let pid = i32::try_from(view["publisher_pid"].as_i64()?).ok()?;
-    let key = process::key_for_pid(pid)?;
-    if process::definitely_dead(key) {
-        return None;
-    }
-    (key.starttime == view["publisher_started"].as_u64()?
-        && format!("{:032x}", key.boot) == view["publisher_boot"].as_str()?)
-    .then_some(key)
-}
 
 pub fn slot(index: usize) -> io::Result<String> {
     if index >= 10 {
@@ -369,7 +16,7 @@ pub fn slot(index: usize) -> io::Result<String> {
         if let Some(parent) = process::key_for_pid(stat.ppid)
             && sys::stat(parent.pid).is_ok_and(|s| s.is_some_and(|s| s.comm == "waybar"))
         {
-            atomic(
+            config::atomic(
                 &dir.join("waybar.ready"),
                 format!("{} {}\n", parent.pid, parent.starttime).as_bytes(),
             )?;
@@ -378,12 +25,27 @@ pub fn slot(index: usize) -> io::Result<String> {
     std::fs::read_to_string(dir.join(format!("slot-{index}.json")))
 }
 
+pub fn slot_selector(index: usize) -> io::Result<String> {
+    let row: Value = serde_json::from_str(&slot(index)?).unwrap_or_default();
+    row["selector"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| io::Error::other("slot unavailable"))
+}
+
 /// The Waybar publisher signals Waybar through pidfds, so it exists on Linux only.
 #[cfg(target_os = "linux")]
 mod publisher {
     use super::*;
+    use crate::{
+        present::{self, Projects},
+        process::ProcessKey,
+    };
     use rustix::process::Signal;
-    use std::{collections::HashMap, os::fd::OwnedFd, path::PathBuf, time::Duration};
+    use serde_json::json;
+    use std::{
+        collections::HashMap, os::fd::OwnedFd, os::unix::fs::PermissionsExt, time::Duration,
+    };
     use tokio::io::unix::AsyncFd;
 
     fn open_pidfd(key: ProcessKey) -> io::Result<OwnedFd> {
@@ -455,36 +117,32 @@ mod publisher {
             .exists();
         let no_launch = std::env::var_os("SWITCHBOARD_WAYBAR_NO_LAUNCH").is_some();
         loop {
-            let view: Value = std::fs::read(config::feed_path())
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or(Value::Null);
-            let key = live_owner(&view);
+            let feed = present::read(&config::feed_path()).unwrap_or_default();
+            let key = present::live_owner(&feed);
             if key != daemon_key {
                 daemon = key.and_then(process::open_watch);
                 daemon_key = key;
             }
-            let mode = mode()?;
+            let mode = present::mode()?;
             let visible = !Path::new("/tmp/hypr-float-center/waybar-hidden").exists();
-            let render = presentation(
-                &view,
-                &projects(),
-                &mode,
-                key.is_some(),
-                visible,
-                owner,
-                chrono::Utc::now().timestamp_millis(),
-            );
-            let wants_bottom =
-                mode == "chips" && visible && !render.frame["sessions"].as_array().unwrap().is_empty();
+            let connected = key.is_some();
+            let cells = if connected {
+                present::cells(&feed, &Projects::load(), chrono::Utc::now().timestamp_millis())
+            } else {
+                Vec::new()
+            };
+            let wants_bottom = mode == "chips" && visible && !cells.is_empty();
             let mut outputs = vec![
                 (
                     dir.join("display.json"),
-                    format!("{}\n", render.frame).into_bytes(),
+                    format!("{}\n", present::frame(&cells, &mode, connected, visible, owner)).into_bytes(),
                 ),
-                (dir.join("waybar-circles.ini"), render.ini.into_bytes()),
+                (
+                    dir.join("waybar-circles.ini"),
+                    present::circles(&cells, &mode, connected, visible, owner).into_bytes(),
+                ),
             ];
-            for (index, slot) in render.slots.iter().enumerate() {
+            for (index, slot) in present::slots(&cells, present::slot_width()).iter().enumerate() {
                 let path = dir.join(format!("slot-{index}.json"));
                 let bytes = format!("{slot}\n").into_bytes();
                 if files.get(&path) != Some(&bytes) {
@@ -494,7 +152,7 @@ mod publisher {
             }
             for (path, bytes) in outputs {
                 if files.get(&path) != Some(&bytes) {
-                    atomic(&path, &bytes)?;
+                    config::atomic(&path, &bytes)?;
                     files.insert(path, bytes);
                 }
             }
@@ -531,7 +189,7 @@ mod publisher {
                         && previous["visible"] == true;
                     if shown != wants_bottom {
                         sys::linux::pidfd_send_signal(&fd, Signal::USR2)?;
-                        atomic(
+                        config::atomic(
                             &dir.join("bottom-visible.json"),
                             json!({"pid":key.pid,"starttime":key.starttime,"visible":wants_bottom})
                                 .to_string()

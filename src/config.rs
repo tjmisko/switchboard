@@ -57,6 +57,12 @@ pub fn providers_socket() -> PathBuf {
     runtime_dir().join("providers.sock")
 }
 
+pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension("next");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(tmp, path)
+}
+
 pub fn feed_path() -> PathBuf {
     runtime_dir().join("live.json")
 }

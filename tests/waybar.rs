@@ -1,5 +1,27 @@
-use switchboard::{process::ProcessKey, waybar};
+use switchboard::{
+    present::{self, Feed, Projects},
+    process::ProcessKey,
+};
 use serde_json::{Value, json};
+
+struct Out {
+    frame: Value,
+    ini: String,
+    slots: Vec<Value>,
+}
+
+fn render(view: &Value, projects: Projects, mode: &str, connected: bool, owner: ProcessKey, now: i64) -> Out {
+    let feed = Feed::from_json(view);
+    let cells = if connected { present::cells(&feed, &projects, now) } else { Vec::new() };
+    Out {
+        frame: serde_json::from_str(&present::frame(&cells, mode, connected, true, owner)).unwrap(),
+        ini: present::circles(&cells, mode, connected, true, owner),
+        slots: present::slots(&cells, 1400.)
+            .iter()
+            .map(|slot| serde_json::from_str(slot).unwrap())
+            .collect(),
+    }
+}
 
 #[test]
 fn native_frame_preserves_stable_identity_status_focus_and_escaping() {
@@ -11,15 +33,8 @@ fn native_frame_preserves_stable_identity_status_focus_and_escaping() {
         starttime: 20,
         boot: 1,
     };
-    let out = waybar::presentation(
-        &view,
-        &json!({"projects":{"/tmp/project":{"canonical":"pr","full":"Project"}}}),
-        "circles",
-        true,
-        true,
-        owner,
-        120000,
-    );
+    let projects = Projects::from_json(json!({"projects":{"/tmp/project":{"canonical":"pr","full":"Project"}}}));
+    let out = render(&view, projects, "circles", true, owner, 120000);
     assert_eq!(
         out.frame["sessions"][0]["focus_selector"],
         "boot:00000000000000000000000000000001:pid:42:start:100"
@@ -33,7 +48,7 @@ fn native_frame_preserves_stable_identity_status_focus_and_escaping() {
     assert_eq!(out.ini.matches("\n[display]\n").count(), 0);
     assert_eq!(out.slots.len(), 10);
     assert_eq!(out.slots[1]["class"], json!(["empty"]));
-    let down = waybar::presentation(&view, &json!({}), "circles", false, true, owner, 120000);
+    let down = render(&view, Projects::default(), "circles", false, owner, 120000);
     assert_eq!(down.frame["sessions"], json!([]));
     assert_eq!(down.slots[0]["text"], "");
 }
@@ -45,12 +60,12 @@ fn fitting_is_stable_unicode_safe_and_keeps_short_labels() {
         "a-long-project-and-session-name".into(),
         "another-long-project-and-session-name".into(),
     ];
-    let fitted = waybar::fit(&labels, 240.);
+    let fitted = present::fit(&labels, 240.);
     assert_eq!(fitted[0], "短名");
     assert!(fitted[1].ends_with('…'));
     assert!(fitted[2].ends_with('…'));
-    assert_eq!(waybar::fit(&labels, 240.), fitted);
-    assert_eq!(waybar::fit(&labels, 10000.), labels);
+    assert_eq!(present::fit(&labels, 240.), fitted);
+    assert_eq!(present::fit(&labels, 10000.), labels);
 }
 
 #[test]
@@ -60,7 +75,7 @@ fn should_pluralize_children_only_when_count_is_not_one() {
         let view = json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
             "title":"t", "project":"p", "agent":"claude", "cwd":"/tmp/p", "status":1, "tty":1,
             "observed_at":0, "children":n}]});
-        let out = waybar::presentation(&view, &json!({}), "chips", true, true, owner, 0);
+        let out = render(&view, Projects::default(), "chips", true, owner, 0);
         assert!(out.frame["sessions"][0]["tooltip_markup"].as_str().unwrap().contains(text), "{n}");
     }
 }
@@ -71,7 +86,7 @@ fn should_render_the_suspended_class_and_grey_tooltip_when_a_live_row_has_status
     let view = json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
         "title":"task", "project":"pro", "agent":"claude", "cwd":"/tmp/elsewhere",
         "status":5, "tty":1, "observed_at":0, "children":0}]});
-    let out = waybar::presentation(&view, &json!({}), "circles", true, true, owner, 120000);
+    let out = render(&view, Projects::default(), "circles", true, owner, 120000);
     assert_eq!(out.frame["sessions"][0]["classes"], json!(["suspended"]));
     let rendered = format!("{} {}", out.frame, out.slots.iter().map(|s| s.to_string()).collect::<String>());
     let seen = rendered.contains("#9399b2'>● suspended") || out.ini.contains("#9399b2'>● suspended");
@@ -92,7 +107,7 @@ fn suspended_row(status: u64, extra: Value) -> Value {
 fn should_keep_the_status_colour_and_hide_the_age_when_a_permission_row_is_suspended() {
     let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
     let view = json!({"targets":[suspended_row(3, json!({}))]});
-    let out = waybar::presentation(&view, &json!({}), "circles", true, true, owner, 120000);
+    let out = render(&view, Projects::default(), "circles", true, owner, 120000);
     let session = &out.frame["sessions"][0];
     assert_eq!(session["classes"], json!(["permission", "suspended"]));
     assert_eq!(session["suspended"], true);
@@ -107,7 +122,7 @@ fn should_keep_the_status_colour_and_hide_the_age_when_a_permission_row_is_suspe
 fn should_list_every_class_in_order_when_a_delegating_focused_row_is_suspended() {
     let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
     let view = json!({"targets":[suspended_row(4, json!({"focused":true}))]});
-    let out = waybar::presentation(&view, &json!({}), "circles", true, true, owner, 0);
+    let out = render(&view, Projects::default(), "circles", true, owner, 0);
     assert_eq!(
         out.frame["sessions"][0]["classes"],
         json!(["working", "delegating", "focused", "suspended"])
@@ -119,7 +134,7 @@ fn should_not_add_the_suspended_class_when_the_flag_is_not_a_boolean() {
     let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
     for flag in [json!("true"), json!(1), json!(null)] {
         let view = json!({"targets":[suspended_row(3, json!({"suspended": flag}))]});
-        let out = waybar::presentation(&view, &json!({}), "circles", true, true, owner, 0);
+        let out = render(&view, Projects::default(), "circles", true, owner, 0);
         assert_eq!(out.frame["sessions"][0]["classes"], json!(["permission"]));
         assert_eq!(out.frame["sessions"][0]["suspended"], false);
     }
@@ -129,6 +144,6 @@ fn should_not_add_the_suspended_class_when_the_flag_is_not_a_boolean() {
 fn should_not_duplicate_the_suspended_class_when_a_legacy_status_5_row_carries_the_flag() {
     let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
     let view = json!({"targets":[suspended_row(5, json!({}))]});
-    let out = waybar::presentation(&view, &json!({}), "circles", true, true, owner, 0);
+    let out = render(&view, Projects::default(), "circles", true, owner, 0);
     assert_eq!(out.frame["sessions"][0]["classes"], json!(["suspended"]));
 }

@@ -1,4 +1,7 @@
-use switchboard::{feed, status::Status};
+use switchboard::{
+    present::{self, Feed},
+    status::Status,
+};
 use serde_json::{Value, json};
 
 fn view(rows: &[(u8, bool)]) -> Value {
@@ -7,6 +10,10 @@ fn view(rows: &[(u8, bool)]) -> Value {
         .map(|(status, suspended)| json!({"status": status, "suspended": suspended, "title": "t", "project": "p"}))
         .collect();
     json!({"targets": targets})
+}
+
+fn bar(view: &Value) -> Value {
+    serde_json::from_str(&present::summary::bar(&Feed::from_json(view))).unwrap()
 }
 
 #[test]
@@ -31,13 +38,13 @@ fn should_read_an_out_of_range_number_as_unknown_when_converting() {
 
 #[test]
 fn should_count_delegating_as_working_when_summarising_the_bar() {
-    let bar = feed::bar(&view(&[(1, false), (4, false), (2, false)]));
+    let bar = bar(&view(&[(1, false), (4, false), (2, false)]));
     assert_eq!(bar["text"], "3 agents · 2 working · 0 attention");
 }
 
 #[test]
 fn should_leave_suspended_rows_out_of_the_working_and_attention_counts_when_summarising_the_bar() {
-    let bar = feed::bar(&view(&[(1, true), (4, true), (3, true), (5, false)]));
+    let bar = bar(&view(&[(1, true), (4, true), (3, true), (5, false)]));
     assert_eq!(bar["text"], "4 agents · 0 working · 0 attention");
     assert_eq!(bar["class"], "normal");
 }

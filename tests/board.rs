@@ -1,6 +1,6 @@
 use switchboard::{
     board::{self, Board, Mode},
-    process, waybar,
+    present, process,
 };
 use serde_json::json;
 
@@ -24,18 +24,18 @@ fn should_pick_up_the_mode_file_when_it_changes() {
     std::fs::write(&feed, view.to_string()).unwrap();
     let mut board = Board::new(feed, None, false, Box::new(chars));
 
-    waybar::set_mode("circles").unwrap();
+    present::set_mode("circles").unwrap();
     assert_eq!(board::current_mode(), Mode::Circles);
     let circles = board.poll(board::current_mode()).expect("first frame");
     assert!(circles.labels.is_empty());
     assert!(board.poll(board::current_mode()).is_none());
 
-    waybar::set_mode("chips").unwrap();
+    present::set_mode("chips").unwrap();
     assert_eq!(board::current_mode(), Mode::Chips);
     let chips = board.poll(board::current_mode()).expect("frame after the mode changed");
     assert_eq!(chips.labels.len(), 1);
 
-    assert_eq!(waybar::set_mode("toggle").unwrap(), "circles");
+    assert_eq!(present::set_mode("toggle").unwrap(), "circles");
     assert_eq!(board::current_mode(), Mode::Circles);
     assert!(board.poll(board::current_mode()).is_some());
 }
