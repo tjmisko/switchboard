@@ -6,8 +6,8 @@ cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
 os=$(uname -s)
 
-# The tests leave scratch directories in TMPDIR; keep them on disk.
-TMPDIR=${TMPDIR:-$HOME/.cache/switchboard-test-tmp}
+# The tests leave scratch directories in TMPDIR; keep them on disk. The path stays short for unix socket limits.
+TMPDIR=${TMPDIR:-$HOME/.cache/sbt}
 mkdir -p "$TMPDIR"
 export TMPDIR
 
