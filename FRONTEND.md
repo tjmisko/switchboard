@@ -22,12 +22,4 @@ Validation:
 
 ```sh
 node --test web/*.test.js
-node scripts/dashboard-smoke.cjs
 ```
-
-The browser test starts temporary Rust and reference servers with the same
-timeline. It compares chart geometry and pixels, then exercises the controls,
-field guide, live-tail growth, and HTTP 304 handling. It uses an installed or
-npm-cached Playwright driver and a cached Chromium executable. Overrides are
-`PLAYWRIGHT_MODULE`, `PLAYWRIGHT_CHROMIUM`, and `SWITCHBOARD_DASHBOARD_WEB`.
-Screenshots are written to `artifacts/dashboard/`.
