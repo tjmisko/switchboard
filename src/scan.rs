@@ -407,12 +407,11 @@ impl Scanner {
                 }
             });
             self.codex_cursors.insert(path, end);
-            if let Some(event) = latest {
-                if !first
-                    || matches!(&event.kind, EventKind::Hook(hook) if hook.action == Action::RunLimited)
-                {
-                    out.push(event);
-                }
+            if let Some(event) = latest
+                && (!first
+                    || matches!(&event.kind, EventKind::Hook(hook) if hook.action == Action::RunLimited))
+            {
+                out.push(event);
             }
         }
         out
