@@ -86,17 +86,6 @@ impl History {
         let _ = (at, usage);
     }
 
-    pub fn import_logs(&mut self, dir: PathBuf) {
-        #[cfg(feature = "history")]
-        if let History::On(writer) = self
-            && writer.sender.send(Message::Import(dir)).is_err()
-        {
-            self.turn_off();
-        }
-        #[cfg(not(feature = "history"))]
-        let _ = dir;
-    }
-
     pub fn edges_around(&self, start: i64, end: i64) -> Edges {
         #[cfg(feature = "history")]
         if let History::On(writer) = self {

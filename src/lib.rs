@@ -20,8 +20,6 @@ pub mod hook;
 pub mod journal;
 pub mod keys;
 pub mod limit;
-#[cfg(feature = "history")]
-pub mod log;
 pub mod model;
 pub mod names;
 pub mod nav;

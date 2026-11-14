@@ -242,8 +242,7 @@ failed write is retried with backoff.
 Events live in `STATE/history.sqlite`. Restart replays the events of sessions
 that were still running and reconciles process lifetimes using boot ID, PID,
 and starttime. Unreadable rows are skipped. Events of ended sessions are
-deleted after 14 days. Old `STATE/log/*.sblog` segments are imported once and
-moved to `log/archive/`. SIGINT and SIGTERM stop the sources and drain accepted
+deleted after 14 days. SIGINT and SIGTERM stop the sources and drain accepted
 records.
 
 The replaceable live feed is separate from the journal. It publishes after

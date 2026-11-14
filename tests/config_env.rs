@@ -24,17 +24,4 @@ fn should_derive_every_config_path_from_one_directory_when_no_override_is_set() 
     assert_eq!(config::dashboard_settings().unwrap()["away_after_ms"], 300000);
     assert!(!base.exists());
     unsafe { std::env::remove_var("SWITCHBOARD_DASHBOARD_SETTINGS") };
-
-    fs::create_dir_all(config::legacy_config_dir()).unwrap();
-    fs::write(
-        config::legacy_config_dir().join("dashboard.json"),
-        r#"{"away_after_ms": 1234}"#,
-    )
-    .unwrap();
-    config::dashboard_settings().unwrap();
-    assert!(!base.exists());
-    config::adopt_legacy();
-    let adopted = config::dashboard_settings().unwrap();
-    assert_eq!(adopted["away_after_ms"], 1234);
-    assert!(base.join("dashboard.json").is_file());
 }

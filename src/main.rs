@@ -35,7 +35,6 @@ fn main() -> ExitCode {
         println!("{} {}", env!("CARGO_BIN_NAME"), switchboard::VERSION);
         return ExitCode::SUCCESS;
     }
-    config::adopt_legacy();
     // The hotkey and menu-bar run loops need the real main thread, so it starts before the runtime.
     let result = match args.as_slice() {
         #[cfg(target_os = "macos")]
@@ -112,14 +111,13 @@ async fn daemon() -> io::Result<()> {
 async fn recover(record: config::Record) -> io::Result<(History, Switchboard)> {
     tokio::task::spawn_blocking(move || {
         let started = std::time::Instant::now();
-        let (mut history, events) = History::open(&record);
+        let (history, events) = History::open(&record);
         let count = events.len();
         let board = switchboard::journal::replay(events);
         eprintln!(
             "switchboard: replayed {count} journal events in {} ms",
             started.elapsed().as_millis()
         );
-        history.import_logs(config::log_dir());
         (history, board)
     })
     .await

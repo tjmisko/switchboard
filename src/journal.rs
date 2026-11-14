@@ -9,7 +9,6 @@ use crate::wire;
 use rusqlite::{Connection, params};
 
 pub const RETAIN_MS: i64 = 14 * 24 * 60 * 60 * 1000;
-pub const IMPORT_BASE: i64 = i64::MIN / 2;
 #[cfg(feature = "history")]
 const TICK_KIND: u8 = 4;
 
@@ -135,26 +134,6 @@ pub fn write(conn: &mut Connection, entries: &[Entry]) -> rusqlite::Result<()> {
                 }
                 _ => {}
             }
-        }
-    }
-    tx.commit()
-}
-
-#[cfg(feature = "history")]
-pub fn write_imported(conn: &mut Connection, entries: &[(i64, Entry)]) -> rusqlite::Result<()> {
-    if entries.is_empty() {
-        return Ok(());
-    }
-    let tx = conn.transaction()?;
-    {
-        let mut insert = tx.prepare_cached(
-            "INSERT OR IGNORE INTO events (seq, at, kind, key, bytes) VALUES (?1, ?2, ?3, ?4, ?5)",
-        )?;
-        for (seq, (key, event)) in entries {
-            let Ok(bytes) = wire::encode(event) else {
-                continue;
-            };
-            insert.execute(params![seq, event.at, bytes[1], key.map(key_blob), bytes])?;
         }
     }
     tx.commit()

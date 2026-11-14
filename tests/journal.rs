@@ -4,7 +4,6 @@ mod common;
 use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
-    log,
     model::events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
     history::{self, Message},
     journal,
@@ -640,34 +639,26 @@ fn should_hand_back_the_live_journal_at_startup_when_the_writer_starts() {
 }
 
 #[test]
-fn should_import_an_old_log_on_the_writer_thread_while_it_keeps_writing_live_records() {
-    let dir = temp("thread-import");
-    let logs = dir.join("log");
-    std::fs::create_dir_all(&logs).unwrap();
-    let mut bytes = Vec::new();
-    for i in 0..30_000 {
-        let event = if i % 2 == 0 { detect(1_000 + i, i as i64) } else { death(999 + i, i as i64) };
-        let record = wire::encode(&event).unwrap();
-        bytes.extend((record.len() as u32).to_le_bytes());
-        bytes.extend(record);
+fn should_not_replay_rows_below_the_journal_when_an_earlier_import_left_them() {
+    let (_, mut conn) = store("negative-seq");
+    let old = [(detect(77, 0), 77), (death(77, 1), 77), (detect(88, 2), 42)];
+    for (i, (event, owner)) in old.iter().enumerate() {
+        let bytes = wire::encode(event).unwrap();
+        conn.execute(
+            "INSERT INTO events (seq, at, kind, key, bytes) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![i64::MIN / 2 + 1 + i as i64, event.at, bytes[1], journal::key_blob(key(*owner).into()), bytes],
+        )
+        .unwrap();
     }
-    std::fs::write(logs.join("2026-11-01.sblog"), bytes).unwrap();
-    let path = dir.join("history.sqlite");
-    let (sender, writer) = history::spawn(path.clone(), Duration::from_millis(10)).unwrap();
-    sender.send(Message::Import(logs.clone())).unwrap();
-    let running = run(vec![detect(42, 0)]);
-    sender.send(Message::Journal(running.entries)).unwrap();
-    let conn = Connection::open(&path).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !logs.join("archive/2026-11-01.sblog").exists() {
-        assert!(Instant::now() < deadline, "import did not finish");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    drop(sender);
-    writer.join().unwrap();
-    assert_eq!(count(&conn, "SELECT count(*) FROM live"), 1);
-    assert_eq!(count(&conn, "SELECT count(*) FROM agents"), 15_000);
-    assert_eq!(count(&conn, "SELECT count(*) FROM events WHERE seq > 0"), 1);
+    assert!(journal::read_live(&conn).unwrap().is_empty());
+    let running = run(vec![detect(42, 10), root(42, "s", Action::RunStart, 11)]);
+    journal::write(&mut conn, &running.entries).unwrap();
+    assert_eq!(count(&conn, "SELECT min(since) FROM live"), 1);
+    let board = journal::replay(journal::read_live(&conn).unwrap());
+    assert_eq!(live_state(&board), live_state(&running.board));
+    assert_eq!(journal::retain(&conn, T + 3 + journal::RETAIN_MS).unwrap(), 2);
+    assert_eq!(count(&conn, "SELECT count(*) FROM events WHERE seq < 0"), 1);
+    assert_eq!(count(&conn, "SELECT count(*) FROM events WHERE seq > 0"), 2);
 }
 
 fn put(conn: &Connection, at: i64, kind: u8, key: Option<ProcessKey>) {
@@ -884,51 +875,6 @@ fn should_serve_navigation_with_the_replayed_status_within_a_second_of_startup()
     assert_eq!(target["status"], 1);
     assert_eq!(target["session"], "s");
     std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn should_keep_serving_navigation_while_an_old_log_is_imported_in_the_background() {
-    let base = temp("daemon-import");
-    let logs = base.join("state/log");
-    std::fs::create_dir_all(&logs).unwrap();
-    let mut bytes = Vec::new();
-    let now = chrono::Utc::now().timestamp_millis();
-    for i in 0..300_000i64 {
-        let pid = 10_000 + (i / 50) as i32;
-        let at = now - 10 * DAY + i * 100;
-        let event = match i % 50 {
-            0 => Event { at, kind: EventKind::ProcessDetect(process(pid, 1)) },
-            49 => Event { at, kind: EventKind::ProcessDeath(key(pid)) },
-            n if n % 2 == 1 => root(pid, "s", Action::RunStart, 0),
-            _ => root(pid, "s", Action::RunEnd, 0),
-        };
-        let event = Event { at, ..event };
-        let record = wire::encode(&event).unwrap();
-        bytes.extend((record.len() as u32).to_le_bytes());
-        bytes.extend(record);
-    }
-    std::fs::write(logs.join("2026-10-01.sblog"), bytes).unwrap();
-    let daemon = Daemon::start(&base);
-    let (elapsed, _) = daemon.first_list(Duration::from_secs(5));
-    let importing = logs.join("2026-10-01.sblog").exists();
-    let mut slowest = Duration::ZERO;
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while !logs.join("archive/2026-10-01.sblog").exists() {
-        assert!(Instant::now() < deadline, "import did not finish");
-        let asked = Instant::now();
-        assert!(daemon.list().is_some());
-        slowest = slowest.max(asked.elapsed());
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    drop(daemon);
-    eprintln!("navigation served after {elapsed:?}, slowest during import {slowest:?}, importing at first answer: {importing}");
-    assert!(elapsed < Duration::from_secs(2), "navigation took {elapsed:?}");
-    assert!(importing, "import finished before navigation was first served");
-    assert!(slowest < Duration::from_secs(1), "navigation stalled for {slowest:?}");
-    let conn = Connection::open(base.join("state/history.sqlite")).unwrap();
-    assert_eq!(count(&conn, "SELECT count(*) FROM agents WHERE pid >= 10000 AND starttime = 1"), 6_000);
-    assert!(log::segments(&logs).unwrap().is_empty());
-    std::fs::remove_dir_all(base).unwrap();
 }
 
 

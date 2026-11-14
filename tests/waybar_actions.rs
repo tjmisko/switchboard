@@ -46,22 +46,6 @@ fn rename(dir: &Path, bin: Option<&str>) -> Output {
 }
 
 #[test]
-fn should_write_the_rename_into_the_switchboard_file_when_only_the_legacy_file_exists() {
-    let dir = temp("legacy");
-    fake_rofi(&dir, "echo renamed");
-    fs::create_dir_all(dir.join("switchboard")).unwrap();
-    let legacy = r#"{"projects": {"/other": {"canonical": "o"}}}"#;
-    fs::write(dir.join("switchboard/projects.json"), legacy).unwrap();
-    let out = rename(&dir, Some(env!("CARGO_BIN_EXE_switchboard")));
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let data: serde_json::Value =
-        serde_json::from_slice(&fs::read(dir.join("switchboard/projects.json")).unwrap()).unwrap();
-    assert_eq!(data["projects"]["/other"]["canonical"], "o");
-    assert_eq!(data["projects"]["/tmp/proj"]["canonical"], "renamed");
-    assert_eq!(fs::read_to_string(dir.join("switchboard/projects.json")).unwrap(), legacy);
-}
-
-#[test]
 fn should_create_the_switchboard_file_when_neither_file_exists() {
     let dir = temp("neither");
     fake_rofi(&dir, "echo renamed");

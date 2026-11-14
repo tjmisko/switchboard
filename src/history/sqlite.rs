@@ -15,7 +15,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicI64, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -26,7 +26,6 @@ pub enum Message {
     Usage { at: i64, usage: Usage },
     Settled(Settled),
     Journal(Vec<journal::Entry>),
-    Import(PathBuf),
 }
 
 #[derive(Clone)]
@@ -822,13 +821,6 @@ fn retain(path: &Path, conn: &mut Option<Connection>) {
     }
 }
 
-fn take(record: Message, pending: &mut Pending, imports: &mut Vec<PathBuf>) {
-    match record {
-        Message::Import(dir) => imports.push(dir),
-        record => pending.merge(record),
-    }
-}
-
 fn run(
     path: &Path,
     receiver: Receiver<Message>,
@@ -843,7 +835,6 @@ fn run(
     }
     crate::sys::lower_thread_priority();
     let mut pending = Pending::default();
-    let mut imports: Vec<PathBuf> = Vec::new();
     let mut delay = retry;
     let mut zone_checked = Instant::now();
     let mut retained = Instant::now();
@@ -858,16 +849,10 @@ fn run(
             retained = Instant::now();
             retain(path, &mut conn);
         }
-        if let Some(dir) = imports.pop() {
-            if !import(path, &mut conn, &dir, &receiver, &mut pending, &mut imports, flushed) {
-                return;
-            }
-            continue;
-        }
         if pending.is_empty() {
             let wait = ZONE_CHECK.saturating_sub(zone_checked.elapsed());
             match receiver.recv_timeout(wait) {
-                Ok(record) => take(record, &mut pending, &mut imports),
+                Ok(record) => pending.merge(record),
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -880,7 +865,7 @@ fn run(
                 break;
             }
             match receiver.recv_timeout(left) {
-                Ok(record) => take(record, &mut pending, &mut imports),
+                Ok(record) => pending.merge(record),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
                     if let Err(error) = flush(path, &mut conn, &mut pending, flushed) {
@@ -905,7 +890,7 @@ fn run(
                 break;
             }
             match receiver.recv_timeout(left) {
-                Ok(record) => take(record, &mut pending, &mut imports),
+                Ok(record) => pending.merge(record),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
                     if let Err(error) = flush(path, &mut conn, &mut pending, flushed) {
@@ -916,59 +901,6 @@ fn run(
             }
         }
     }
-}
-
-fn import(
-    path: &Path,
-    conn: &mut Option<Connection>,
-    dir: &Path,
-    receiver: &Receiver<Message>,
-    pending: &mut Pending,
-    imports: &mut Vec<PathBuf>,
-    flushed: &Flushed,
-) -> bool {
-    let mut db = match conn.take() {
-        Some(db) => db,
-        None => match open(path) {
-            Ok(db) => db,
-            Err(error) => {
-                eprintln!("switchboard: log import skipped: {error}");
-                return true;
-            }
-        },
-    };
-    let started = Instant::now();
-    let now = chrono::Utc::now().timestamp_millis();
-    let mut connected = true;
-    // Live writes are flushed between import chunks so they are never held behind it.
-    let result = crate::log::import(&mut db, dir, now, &mut |db| {
-        loop {
-            match receiver.try_recv() {
-                Ok(record) => take(record, pending, imports),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    connected = false;
-                    break;
-                }
-            }
-        }
-        if let Err(error) = flush_into(db, pending, flushed) {
-            eprintln!("switchboard: child history write failed: {error}");
-        }
-        connected
-    });
-    *conn = Some(db);
-    match result {
-        Ok(done) if done.finished && done.frames > 0 => eprintln!(
-            "switchboard: imported {} log frames in {} ms",
-            done.frames,
-            started.elapsed().as_millis()
-        ),
-        Ok(done) if done.finished => {}
-        Ok(_) => eprintln!("switchboard: log import interrupted; it resumes on the next start"),
-        Err(error) => eprintln!("switchboard: log import failed: {error}"),
-    }
-    connected
 }
 
 #[derive(Default)]
@@ -1007,7 +939,6 @@ impl Pending {
             Message::Usage { at, usage } => self.merge_usage(at, usage),
             Message::Settled(settled) => self.merge_settled(settled),
             Message::Journal(entries) => self.journal.extend(entries),
-            Message::Import(_) => {}
         }
     }
 
