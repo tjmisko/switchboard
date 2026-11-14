@@ -55,7 +55,10 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
     let view = LiveView::new(&board, 1, 2);
     let mut scanner = Scanner::default();
     assert!(scanner.scan(&dir, &view.targets, 50).is_empty());
-    for path in [project.join("session.jsonl"), children.join("agent-child.jsonl")] {
+    for path in [
+        project.join("session.jsonl"),
+        children.join("agent-child.jsonl"),
+    ] {
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
         file.write_all(row.as_bytes()).unwrap();
@@ -336,18 +339,28 @@ const TITLES: &str = "{\"type\":\"ai-title\",\"aiTitle\":\"First guess\",\"sessi
 #[test]
 fn should_use_latest_ai_title_when_session_name_is_derived() {
     let record = r#"{"pid":42,"procStart":"7","sessionId":"session","name":"project-5b","nameSource":"derived"}"#;
-    assert_eq!(claude_title("ai-derived", Some(record), Some(TITLES)), "Remote cargo tool");
+    assert_eq!(
+        claude_title("ai-derived", Some(record), Some(TITLES)),
+        "Remote cargo tool"
+    );
 }
 
 #[test]
 fn should_prefer_user_name_over_ai_title_when_session_was_renamed() {
-    let record = r#"{"pid":42,"procStart":"7","sessionId":"session","name":"my-name","nameSource":"user"}"#;
-    assert_eq!(claude_title("ai-user", Some(record), Some(TITLES)), "my-name");
+    let record =
+        r#"{"pid":42,"procStart":"7","sessionId":"session","name":"my-name","nameSource":"user"}"#;
+    assert_eq!(
+        claude_title("ai-user", Some(record), Some(TITLES)),
+        "my-name"
+    );
 }
 
 #[test]
 fn should_use_ai_title_when_session_file_is_missing() {
-    assert_eq!(claude_title("ai-nofile", None, Some(TITLES)), "Remote cargo tool");
+    assert_eq!(
+        claude_title("ai-nofile", None, Some(TITLES)),
+        "Remote cargo tool"
+    );
 }
 
 #[test]
@@ -361,7 +374,10 @@ fn should_keep_default_title_when_name_is_derived_and_no_ai_title_exists() {
     let record = r#"{"pid":42,"procStart":"7","sessionId":"session","name":"project-5b","nameSource":"derived"}"#;
     let blank = "{\"type\":\"ai-title\",\"aiTitle\":\"   \",\"sessionId\":\"session\"}\n{\"type\":\"ai-title\",\"aiTitle\":5,\"sessionId\":\"session\"}\n";
     assert_eq!(claude_title("ai-none", Some(record), None), "claude");
-    assert_eq!(claude_title("ai-blank", Some(record), Some(blank)), "claude");
+    assert_eq!(
+        claude_title("ai-blank", Some(record), Some(blank)),
+        "claude"
+    );
 }
 
 fn row(id: &str, time: &str) -> String {
@@ -452,12 +468,18 @@ fn should_start_files_at_their_current_length_when_the_session_is_first_seen() {
     append(&transcript, &row("m1", "2026-11-05T12:00:00Z"));
     append(&flat, &row("a1", "2026-11-05T12:00:00Z"));
     append(&run.join("journal.jsonl"), "{}\n");
-    append(&run.join("agent-w.jsonl"), &row("w1", "2026-11-05T12:00:00Z"));
+    append(
+        &run.join("agent-w.jsonl"),
+        &row("w1", "2026-11-05T12:00:00Z"),
+    );
     let targets = LiveView::new(&board, 1, 2).targets;
     let mut scanner = Scanner::default();
     scanner.workflows(&dir, &targets, now_ms());
     assert!(scanner.scan(&dir, &targets, 100).is_empty());
-    append(&run.join("agent-w.jsonl"), &row("w2", "2026-11-05T12:00:01Z"));
+    append(
+        &run.join("agent-w.jsonl"),
+        &row("w2", "2026-11-05T12:00:01Z"),
+    );
     assert_eq!(usage_ids(&scanner.scan(&dir, &targets, 200)), ["w:w2"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -467,12 +489,18 @@ fn should_start_a_file_at_zero_when_it_appears_under_a_live_run() {
     let (dir, board) = named_board("live-run-file");
     let session = dir.join("-tmp-project/session");
     let run = session.join("subagents/workflows/wf_x");
-    append(&dir.join("-tmp-project/session.jsonl"), &row("m1", "2026-11-05T12:00:00Z"));
+    append(
+        &dir.join("-tmp-project/session.jsonl"),
+        &row("m1", "2026-11-05T12:00:00Z"),
+    );
     let targets = LiveView::new(&board, 1, 2).targets;
     let mut scanner = Scanner::default();
     assert!(scanner.scan(&dir, &targets, 100).is_empty());
     append(&run.join("journal.jsonl"), "{}\n");
-    append(&run.join("agent-w.jsonl"), &row("w1", "2026-11-05T12:00:00Z"));
+    append(
+        &run.join("agent-w.jsonl"),
+        &row("w1", "2026-11-05T12:00:00Z"),
+    );
     assert_eq!(scanner.workflows(&dir, &targets, now_ms()).len(), 1);
     assert_eq!(usage_ids(&scanner.scan(&dir, &targets, 200)), ["w:w1"]);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -482,10 +510,19 @@ fn should_start_a_file_at_zero_when_it_appears_under_a_live_run() {
 fn should_not_walk_subagents_workflows_when_scanning_a_session_with_many_workflow_agents() {
     let (dir, board) = named_board("no-walk");
     let run = dir.join("-tmp-project/session/subagents/workflows/wf_x");
-    append(&dir.join("-tmp-project/session.jsonl"), &row("m1", "2026-11-05T12:00:00Z"));
+    append(
+        &dir.join("-tmp-project/session.jsonl"),
+        &row("m1", "2026-11-05T12:00:00Z"),
+    );
     for n in 0..300 {
-        append(&run.join(format!("agent-{n}.meta.json")), "{\"agentType\":\"x\"}");
-        append(&run.join(format!("agent-{n}.jsonl")), &row("w", "2026-11-05T12:00:00Z"));
+        append(
+            &run.join(format!("agent-{n}.meta.json")),
+            "{\"agentType\":\"x\"}",
+        );
+        append(
+            &run.join(format!("agent-{n}.jsonl")),
+            &row("w", "2026-11-05T12:00:00Z"),
+        );
     }
     let targets = LiveView::new(&board, 1, 2).targets;
     let mut scanner = Scanner::default();
@@ -497,7 +534,10 @@ fn should_not_walk_subagents_workflows_when_scanning_a_session_with_many_workflo
 #[test]
 fn should_request_a_full_backfill_on_first_sight_only_once() {
     let (dir, board) = named_board("backfill-first");
-    append(&dir.join("-tmp-project/session.jsonl"), &row("m1", "2026-11-05T12:00:00Z"));
+    append(
+        &dir.join("-tmp-project/session.jsonl"),
+        &row("m1", "2026-11-05T12:00:00Z"),
+    );
     let targets = LiveView::new(&board, 1, 2).targets;
     let mut scanner = Scanner::default().with_markers(dir.join("markers"));
     scanner.scan(&dir, &targets, 100);
@@ -514,7 +554,10 @@ fn should_request_a_full_backfill_on_first_sight_only_once() {
 #[test]
 fn should_skip_the_full_backfill_when_the_marker_is_newer_than_the_transcript_and_session_dir() {
     let (dir, board) = named_board("backfill-marker");
-    append(&dir.join("-tmp-project/session.jsonl"), &row("m1", "2026-11-05T12:00:00Z"));
+    append(
+        &dir.join("-tmp-project/session.jsonl"),
+        &row("m1", "2026-11-05T12:00:00Z"),
+    );
     std::fs::create_dir_all(dir.join("-tmp-project/session")).unwrap();
     let targets = LiveView::new(&board, 1, 2).targets;
     let markers = dir.join("markers");
@@ -538,7 +581,10 @@ fn should_produce_the_same_usage_as_backfill_when_both_read_the_same_transcripts
     let flat = session.join("subagents/agent-a.jsonl");
     append(&transcript, "");
     append(&flat, "");
-    append(&session.join("subagents/agent-a.meta.json"), "{\"agentType\":\"x\"}");
+    append(
+        &session.join("subagents/agent-a.meta.json"),
+        "{\"agentType\":\"x\"}",
+    );
     let targets = LiveView::new(&board, 1, 2).targets;
     let mut scanner = Scanner::default();
     scanner.scan(&dir, &targets, 100);
@@ -578,7 +624,10 @@ fn should_title_the_session_at_first_sight_when_the_ai_title_is_older_than_a_meg
     let transcript = dir.join("-tmp-project/session.jsonl");
     append(&transcript, TITLES);
     let filler = row("m", "2026-11-05T12:00:00Z");
-    append(&transcript, &filler.repeat(2 * 1024 * 1024 / filler.len() + 1));
+    append(
+        &transcript,
+        &filler.repeat(2 * 1024 * 1024 / filler.len() + 1),
+    );
     let view = LiveView::new(&board, 1, 2);
     let mut scanner = Scanner::default();
     let mut events = scanner.scan(&dir, &view.targets, 100);
@@ -604,7 +653,10 @@ fn should_keep_cursors_and_skip_a_second_backfill_when_the_project_dir_is_briefl
     std::fs::rename(&project, &away).unwrap();
     assert!(scanner.scan(&dir, &targets, 200).is_empty());
     std::fs::rename(&away, &project).unwrap();
-    append(&project.join("session.jsonl"), &row("m2", "2026-11-05T12:00:01Z"));
+    append(
+        &project.join("session.jsonl"),
+        &row("m2", "2026-11-05T12:00:01Z"),
+    );
     assert_eq!(usage_ids(&scanner.scan(&dir, &targets, 300)), ["m2"]);
     assert!(scanner.take_backfills().is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
@@ -644,7 +696,10 @@ fn tool_hook(key: switchboard::process::ProcessKey, writer: &str, at: i64) -> Ev
 fn should_keep_run_delegating_when_its_agents_send_tool_hooks() {
     let (dir, mut board, key) = board_with_run("hb-alive");
     board.apply(tool_hook(key, "a6385268df932968b", 100_000));
-    board.apply(Event { at: 200_000, kind: EventKind::Tick });
+    board.apply(Event {
+        at: 200_000,
+        kind: EventKind::Tick,
+    });
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
@@ -652,7 +707,10 @@ fn should_keep_run_delegating_when_its_agents_send_tool_hooks() {
 #[test]
 fn should_let_run_expire_when_no_heartbeat_arrives() {
     let (dir, mut board, _) = board_with_run("hb-quiet");
-    board.apply(Event { at: 200_000, kind: EventKind::Tick });
+    board.apply(Event {
+        at: 200_000,
+        kind: EventKind::Tick,
+    });
     std::fs::remove_dir_all(&dir).unwrap();
     assert_ne!(board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
@@ -660,7 +718,10 @@ fn should_let_run_expire_when_no_heartbeat_arrives() {
 #[test]
 fn should_revive_expired_run_when_a_tool_hook_arrives_within_the_stall_cap() {
     let (dir, mut board, key) = board_with_run("hb-revive");
-    board.apply(Event { at: 200_000, kind: EventKind::Tick });
+    board.apply(Event {
+        at: 200_000,
+        kind: EventKind::Tick,
+    });
     board.apply(tool_hook(key, "agent", 300_000));
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
@@ -669,7 +730,10 @@ fn should_revive_expired_run_when_a_tool_hook_arrives_within_the_stall_cap() {
 #[test]
 fn should_not_revive_run_when_tool_hook_comes_from_main_thread() {
     let (dir, mut board, key) = board_with_run("hb-main");
-    board.apply(Event { at: 200_000, kind: EventKind::Tick });
+    board.apply(Event {
+        at: 200_000,
+        kind: EventKind::Tick,
+    });
     board.apply(tool_hook(key, "", 300_000));
     std::fs::remove_dir_all(&dir).unwrap();
     assert_ne!(board.agents().next().unwrap().spans.status(), Status::Delegating);
@@ -679,7 +743,10 @@ fn should_not_revive_run_when_tool_hook_comes_from_main_thread() {
 fn should_not_revive_run_when_it_has_been_silent_past_the_stall_cap() {
     let (dir, mut board, key) = board_with_run("hb-stalled");
     board.apply(tool_hook(key, "agent", 1_000 + 30 * 60_000 + 1));
-    board.apply(Event { at: 1_000 + 31 * 60_000, kind: EventKind::Tick });
+    board.apply(Event {
+        at: 1_000 + 31 * 60_000,
+        kind: EventKind::Tick,
+    });
     std::fs::remove_dir_all(&dir).unwrap();
     assert_ne!(board.agents().next().unwrap().spans.status(), Status::Delegating);
 }
@@ -744,7 +811,10 @@ fn should_stop_counting_child_as_running_when_it_goes_quiet() {
     let (dir, mut board) = named_board("count-quiet");
     let key = board.agents().next().unwrap().process().unwrap().process_key();
     board.apply(child(key, "a", 1_000, None));
-    board.apply(Event { at: 200_000, kind: EventKind::Tick });
+    board.apply(Event {
+        at: 200_000,
+        kind: EventKind::Tick,
+    });
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(counts(&board), (0, 1));
 }
@@ -1005,4 +1075,51 @@ fn should_return_to_the_own_session_when_the_job_is_no_longer_parked() {
         board.apply(event);
     }
     assert_eq!(board.agents().next().unwrap().session.as_deref(), Some("session"));
+}
+
+#[test]
+fn should_report_a_codex_usage_limit_from_the_rollout_tail() {
+    let (dir, board) = named_board_for("codex-limit", Harness::Codex);
+    let sessions = dir.join("sessions/2026/11/07");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let rollout = sessions.join("rollout-2026-11-07T09-52-20-session.jsonl");
+    let limit = "{\"timestamp\":\"2026-11-07T18:35:53Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"error\":{\"message\":\"You've hit your usage limit.\",\"codex_error_info\":\"usage_limit_exceeded\"}}}\n";
+    std::fs::write(&rollout, limit).unwrap();
+    let view = LiveView::new(&board, 1, 2);
+    let mut scanner = Scanner::default();
+    let first = scanner.codex_limits(&dir.join("sessions"), &view.targets, 100);
+    assert!(matches!(
+        first.as_slice(),
+        [Event {
+            kind: EventKind::Hook(Hook {
+                action: Action::RunLimited,
+                ..
+            }),
+            ..
+        }]
+    ));
+    assert!(
+        scanner
+            .codex_limits(&dir.join("sessions"), &view.targets, 200)
+            .is_empty()
+    );
+
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&rollout)
+        .unwrap();
+    file.write_all(b"{\"timestamp\":\"2026-11-07T18:40:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n").unwrap();
+    let resumed = scanner.codex_limits(&dir.join("sessions"), &view.targets, 300);
+    assert!(matches!(
+        resumed.as_slice(),
+        [Event {
+            kind: EventKind::Hook(Hook {
+                action: Action::RunStart,
+                ..
+            }),
+            ..
+        }]
+    ));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

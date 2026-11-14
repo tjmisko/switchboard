@@ -37,7 +37,15 @@ fn slim(value: Value) -> Value {
     }})
 }
 
-pub fn lines(path: &Path, from: u64, mut each: impl FnMut(Value)) -> u64 {
+pub fn lines(path: &Path, from: u64, each: impl FnMut(Value)) -> u64 {
+    read_lines(path, from, true, each)
+}
+
+pub fn raw_lines(path: &Path, from: u64, each: impl FnMut(Value)) -> u64 {
+    read_lines(path, from, false, each)
+}
+
+fn read_lines(path: &Path, from: u64, slimmed: bool, mut each: impl FnMut(Value)) -> u64 {
     let Ok(file) = File::open(path) else {
         return from;
     };
@@ -71,7 +79,7 @@ pub fn lines(path: &Path, from: u64, mut each: impl FnMut(Value)) -> u64 {
             continue;
         }
         if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
-            each(slim(value));
+            each(if slimmed { slim(value) } else { value });
         }
     }
     from + consumed

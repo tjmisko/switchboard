@@ -1,10 +1,10 @@
 use crate::{
     backfill::{self, BackfillRequest},
-    model::events::{ChildObservation, Event, EventKind},
+    model::events::{Action, ChildObservation, Event, EventKind, Hook},
     harness::Harness,
     model::live::{LiveView, Target},
     model::agents::AgentKey,
-    transcript::{agent_label, agent_transcripts, epoch, lines, safe_id, usage},
+    transcript::{agent_label, agent_transcripts, epoch, lines, raw_lines, safe_id, usage},
 };
 use serde_json::Value;
 use std::{
@@ -28,6 +28,9 @@ pub struct Scanner {
     workers: HashMap<(AgentKey, String, String), (i64, i64, bool)>,
     dead: HashMap<(AgentKey, String), (Option<SystemTime>, Option<SystemTime>)>,
     links: HashMap<AgentKey, (String, i64)>,
+    codex_cursors: HashMap<PathBuf, u64>,
+    codex_sessions: HashMap<AgentKey, String>,
+    codex_paths: HashMap<String, PathBuf>,
 }
 
 const RUN_STALL_MS: i64 = 30 * 60_000;
@@ -89,6 +92,70 @@ fn workflow_label(scripts: &Path, run: &str) -> String {
             (!name.is_empty()).then_some(name)
         })
         .unwrap_or_else(|| "workflow".into())
+}
+
+fn codex_rollout(base: &Path, session: &str) -> Option<PathBuf> {
+    let suffix = format!("-{session}.jsonl");
+    let mut stack = vec![base.to_path_buf()];
+    let mut seen = 0;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.take(4096).filter_map(Result::ok) {
+            seen += 1;
+            if seen > 100_000 {
+                return None;
+            }
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                stack.push(path);
+            } else if file_type.is_file()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.ends_with(&suffix))
+            {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn codex_event(value: &Value, key: AgentKey, session: &str, at: i64) -> Option<Event> {
+    if value["type"] != "event_msg" {
+        return None;
+    }
+    let payload = &value["payload"];
+    let action = match payload["type"].as_str()? {
+        "task_started" => Action::RunStart,
+        "task_complete"
+            if crate::limit::codex(&payload["error"]["codexErrorInfo"])
+                || crate::limit::codex(&payload["error"]["codex_error_info"]) =>
+        {
+            Action::RunLimited
+        }
+        "task_complete" | "turn_aborted" => Action::RunEnd,
+        _ => return None,
+    };
+    Some(Event {
+        at: epoch(&value["timestamp"]).unwrap_or(at),
+        kind: EventKind::Hook(Hook {
+            key: Some(key),
+            session: session.into(),
+            writer: String::new(),
+            correlation: None,
+            action,
+            user_input: false,
+            label: None,
+            tool: None,
+            hint: false,
+        }),
+    })
 }
 
 fn newest_agent_transcript(dir: &Path) -> Option<SystemTime> {
@@ -281,7 +348,8 @@ impl Scanner {
     }
 
     pub fn links(&mut self, dir: &Path, roots: &[Target], at: i64) -> Vec<Event> {
-        self.links.retain(|key, _| roots.iter().any(|r| r.key == *key));
+        self.links
+            .retain(|key, _| roots.iter().any(|r| r.key == *key));
         let mut out = Vec::new();
         for root in roots.iter().filter(|r| r.harness == Harness::Claude) {
             let Some((session, updated)) = session_link(dir, root) else {
@@ -303,6 +371,49 @@ impl Scanner {
                     session,
                 },
             });
+        }
+        out
+    }
+
+    pub fn codex_limits(&mut self, base: &Path, roots: &[Target], at: i64) -> Vec<Event> {
+        let mut out = Vec::new();
+        for root in roots.iter().filter(|r| r.harness == Harness::Codex) {
+            let Some(session) = root.session.as_ref().filter(|id| safe_id(id)) else {
+                continue;
+            };
+            let path = match self.codex_paths.get(session) {
+                Some(path) if path.exists() => path.clone(),
+                _ => {
+                    let Some(path) = codex_rollout(base, session) else {
+                        continue;
+                    };
+                    self.codex_paths.insert(session.clone(), path.clone());
+                    path
+                }
+            };
+            let first = self.codex_sessions.get(&root.key) != Some(session);
+            if first {
+                self.codex_sessions.insert(root.key, session.clone());
+            }
+            let from = if first {
+                0
+            } else {
+                *self.codex_cursors.get(&path).unwrap_or(&0)
+            };
+            let mut latest = None;
+            let end = raw_lines(&path, from, |value| {
+                if let Some(event) = codex_event(&value, root.key, session, at) {
+                    latest = Some(event);
+                }
+            });
+            self.codex_cursors.insert(path, end);
+            if let Some(event) = latest {
+                if !first
+                    || matches!(&event.kind, EventKind::Hook(hook) if hook.action == Action::RunLimited)
+                {
+                    out.push(event);
+                }
+            }
         }
         out
     }
@@ -381,16 +492,21 @@ impl Scanner {
                     }
                     out.push(Event {
                         at,
-                        kind: EventKind::WorkflowObserved { key: root.key, run: crate::workflows::Run {
-                            updated_at: at,
-                            session: session.clone(),
-                            id: run.into(),
-                            label: open.label,
-                            start: open.start,
-                            last_activity: millis(snapshot),
-                            end: Some(millis(snapshot)),
-                            status: crate::workflows::snapshot(&session_dir, run).and_then(|v| v["status"].as_str().map(str::to_owned)).unwrap_or_else(|| "unknown".into()),
-                        } },
+                        kind: EventKind::WorkflowObserved {
+                            key: root.key,
+                            run: crate::workflows::Run {
+                                updated_at: at,
+                                session: session.clone(),
+                                id: run.into(),
+                                label: open.label,
+                                start: open.start,
+                                last_activity: millis(snapshot),
+                                end: Some(millis(snapshot)),
+                                status: crate::workflows::snapshot(&session_dir, run)
+                                    .and_then(|v| v["status"].as_str().map(str::to_owned))
+                                    .unwrap_or_else(|| "unknown".into()),
+                            },
+                        },
                     });
                     continue;
                 }
@@ -439,16 +555,19 @@ impl Scanner {
                 );
                 out.push(Event {
                     at,
-                    kind: EventKind::WorkflowObserved { key: root.key, run: crate::workflows::Run {
-                        updated_at: at,
-                        session: session.clone(),
-                        id: run.into(),
-                        label,
-                        start,
-                        last_activity,
-                        end: None,
-                        status: "running".into(),
-                    } },
+                    kind: EventKind::WorkflowObserved {
+                        key: root.key,
+                        run: crate::workflows::Run {
+                            updated_at: at,
+                            session: session.clone(),
+                            id: run.into(),
+                            label,
+                            start,
+                            last_activity,
+                            end: None,
+                            status: "running".into(),
+                        },
+                    },
                 });
             }
         }
@@ -539,12 +658,17 @@ impl Scanner {
                 let journal = crate::workflows::journal(&dir);
                 for (id, data) in agent_transcripts(&dir) {
                     let values = self.read_new(root.key, &data, first, &mut tracked);
-                    let times: Vec<_> = values.iter().filter_map(|v| epoch(&v["timestamp"])).collect();
+                    let times: Vec<_> = values
+                        .iter()
+                        .filter_map(|v| epoch(&v["timestamp"]))
+                        .collect();
                     let worker_key = (root.key, run.clone(), id.clone());
                     let previous = self.workers.get(&worker_key).copied();
                     let span = match (times.iter().min(), times.iter().max(), previous) {
-                        (Some(start), Some(last), old) => Some((old.map_or(*start, |s| s.0.min(*start)),
-                            old.map_or(*last, |s| s.1.max(*last)))),
+                        (Some(start), Some(last), old) => Some((
+                            old.map_or(*start, |s| s.0.min(*start)),
+                            old.map_or(*last, |s| s.1.max(*last)),
+                        )),
                         (_, _, Some((start, last, _))) => Some((start, last)),
                         _ => None,
                     };
@@ -552,16 +676,31 @@ impl Scanner {
                         let ended = journal.get(&id).is_some_and(|entry| entry.ended);
                         let current = (start, last, ended);
                         if previous != Some(current) {
-                        self.workers.insert(worker_key, current);
-                        let mut worker = crate::workflows::metadata(&dir, session, &run, &id);
-                        if let Some(entry) = journal.get(&id) {
-                            if worker.description.is_empty() { worker.description = entry.label.clone(); }
-                            if worker.phase.is_empty() { worker.phase = entry.phase.clone(); }
-                        }
-                        out.push(Event { at, kind: EventKind::WorkerObserved {
-                            child: ChildObservation { key: root.key, session: session.clone(), id: id.clone(),
-                                label: agent_label(&dir, &id), start, last_activity: last,
-                                end: ended.then_some(last) }, worker } });
+                            self.workers.insert(worker_key, current);
+                            let mut worker = crate::workflows::metadata(&dir, session, &run, &id);
+                            if let Some(entry) = journal.get(&id) {
+                                if worker.description.is_empty() {
+                                    worker.description = entry.label.clone();
+                                }
+                                if worker.phase.is_empty() {
+                                    worker.phase = entry.phase.clone();
+                                }
+                            }
+                            out.push(Event {
+                                at,
+                                kind: EventKind::WorkerObserved {
+                                    child: ChildObservation {
+                                        key: root.key,
+                                        session: session.clone(),
+                                        id: id.clone(),
+                                        label: agent_label(&dir, &id),
+                                        start,
+                                        last_activity: last,
+                                        end: ended.then_some(last),
+                                    },
+                                    worker,
+                                },
+                            });
                         }
                     }
                     for value in values {
@@ -588,7 +727,9 @@ impl Scanner {
             tracked.contains(id) || (seen.contains(&id.0) && !resolved.contains(&id.0))
         });
         self.sessions.retain(|key, _| seen.contains(key));
-        self.workers.retain(|(key, run, _), _| seen.contains(key) && self.runs.contains_key(&(*key, run.clone())));
+        self.workers.retain(|(key, run, _), _| {
+            seen.contains(key) && self.runs.contains_key(&(*key, run.clone()))
+        });
         out
     }
 }
@@ -615,6 +756,10 @@ pub async fn run(
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
                 .join(".codex/session_index.jsonl")
         });
+    let codex_sessions = codex
+        .parent()
+        .map(|parent| parent.join("sessions"))
+        .unwrap_or_default();
     let mut scanner = Scanner::default().with_markers(backfill::marker_dir());
     let mut full = true;
     let mut quiet_ticks = 0;
@@ -623,6 +768,7 @@ pub async fn run(
         let path = base.clone();
         let sessions = sessions.clone();
         let codex = codex.clone();
+        let codex_sessions = codex_sessions.clone();
         let result = tokio::task::spawn_blocking(move || {
             let at = chrono::Utc::now().timestamp_millis();
             let mut events = scanner.workflows(&path, &roots, at);
@@ -631,6 +777,7 @@ pub async fn run(
                 events.extend(scanner.scan(&path, &roots, at));
                 events.extend(scanner.names(&sessions, &roots, at));
                 events.extend(scanner.codex_names(&codex, &roots, at));
+                events.extend(scanner.codex_limits(&codex_sessions, &roots, at));
             }
             (scanner, events)
         })
