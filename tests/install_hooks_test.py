@@ -122,7 +122,7 @@ class InstallHooksTest(unittest.TestCase):
                 self.assertIn("usage", result.stderr)
 
     def test_should_not_name_target_release_or_a_home_path_in_any_consumer_file(self):
-        files = ["integrations/pi/switchboard.ts", "scripts/install-hooks.sh", "scripts/waybar-actions.py", "scripts/waybar-cutover.py", "examples/switchboard.service"]
+        files = ["integrations/pi/switchboard.ts", "scripts/install-hooks.sh", "scripts/waybar-actions.py","examples/switchboard.service"]
         for name in files:
             text = (REPO / name).read_text()
             with self.subTest(file=name):

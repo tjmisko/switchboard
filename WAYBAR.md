@@ -1,4 +1,4 @@
-# Waybar cutover
+# Waybar
 
 The existing circles renderer is retained. Its source, stylesheet, ABI header,
 and functional test are copied into `waybar/circles/`. Build and test it with:
@@ -44,30 +44,7 @@ It validates the Waybar PID generation before sending slot signals. The native
 module watches the publisher's pidfd so an abruptly stopped publisher cannot
 leave stale circles. Daemon death clears the published sessions.
 
-## Prepare and apply
-
-```sh
-python3 scripts/waybar-cutover.py prepare artifacts/waybar-cutover
-```
-
-Preparation leaves active configuration untouched. Review the generated files
-and `plan.json`. The plan includes original hashes and backups. Applying it
-updates files under `~/dotfiles`, links the new service units, enables the
-switchboard services, stops the old Waybar publishers, restarts Waybar, and reloads
-Hyprland. It retains the installed native library and the Go daemon used by
-other consumers. It does not change provider hook configuration.
-
-The standing permission policy requires approval before the persistent service
-operations:
-
-```sh
-python3 scripts/waybar-cutover.py apply artifacts/waybar-cutover
-python3 scripts/waybar-cutover.py rollback artifacts/waybar-cutover
-```
-
-The apply operation checks for concurrent edits and restores configuration and
-service state if verification fails. A later rollback also rejects concurrent
-edits. The active services are `switchboard.service` and `switchboard-waybar.service`.
+The active services are `switchboard.service` and `switchboard-waybar.service`.
 
 Provider coverage remains that of the backend. A session without status evidence
 is unknown; the display does not manufacture idle or working state.

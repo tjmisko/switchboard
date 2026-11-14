@@ -1,6 +1,6 @@
 # Distribution and installation plan
 
-Working plan for shipping `switchboard` (later `switchboard`). This records the
+Working plan for shipping `switchboard`. This records the
 decisions we settled on and the specs that follow from them. It is not a spec
 for the daemon itself.
 

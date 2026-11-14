@@ -41,16 +41,7 @@ Run from the main checkout, the script rebuilds `target/release`.
 `scripts/install --rollback` flips to the most recently activated other release.
 A second `--rollback` flips back. Restart the services afterwards.
 
-## Manual consumer migration
-
-Not done by the script. After the first install:
-
-- Repoint the dotfiles units, or delete them so the installed ones apply, then `systemctl --user enable` again.
-- `~/.claude/settings.json` hook paths: `~/.local/bin/switchboard-hook`.
-- Hyprland binds and waybar `ctl` and scroll: `~/.local/bin/switchboard`.
-- waybar `module_path`: `~/.local/lib/switchboard/libswitchboard-waybar.so`.
-- Pi: `scripts/install-hooks.sh pi` links the extension to `current/switchboard.ts`.
-- WezTerm: `scripts/install-hooks.sh wezterm` prints the lines to add.
+## Dev tools
 
 Dev tools still use `target/release` on purpose: `scripts/verify-focus.py`,
 `scripts/build-waybar-circles.py` and the README command block.
