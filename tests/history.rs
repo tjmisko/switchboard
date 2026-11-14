@@ -199,7 +199,7 @@ fn should_run_the_writer_at_nice_19_when_on_linux() {
             .filter_map(Result::ok)
             .filter(|task| {
                 std::fs::read_to_string(task.path().join("comm"))
-                    .is_ok_and(|comm| comm.trim() == "switchboard-his")
+                    .is_ok_and(|comm| comm.trim() == "sb-history")
             })
             .filter_map(|task| {
                 let stat = std::fs::read_to_string(task.path().join("stat")).ok()?;

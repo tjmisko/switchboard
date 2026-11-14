@@ -770,7 +770,7 @@ pub fn read_file(path: &Path, window_start: i64, window_end: i64) -> Vec<Closed>
 pub fn spawn(path: PathBuf, retry: Duration) -> io::Result<(Sender<Message>, JoinHandle<()>)> {
     let (sender, receiver) = mpsc::channel();
     let thread = std::thread::Builder::new()
-        .name("switchboard-history".into())
+        .name("sb-history".into())
         .spawn(move || run(&path, receiver, retry, None, &Flushed::default()))?;
     Ok((sender, thread))
 }
@@ -785,7 +785,7 @@ pub(super) fn start_with(path: PathBuf, retry: Duration, flushed: Flushed) -> io
     let (sender, receiver) = mpsc::channel();
     let (replay, journal) = mpsc::channel();
     let thread = std::thread::Builder::new()
-        .name("switchboard-history".into())
+        .name("sb-history".into())
         .spawn(move || run(&path, receiver, retry, Some(replay), &flushed))?;
     Ok((sender, journal, thread))
 }
