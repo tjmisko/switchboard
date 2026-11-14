@@ -15,23 +15,23 @@ What switchboard integrates with, and where switchboard stands.
 | Claude hooks | yes | yes |
 | Claude artifact scan (children, usage) | yes | yes |
 | Codex hooks | yes | yes, cwd fallback for app-server hooks |
-| Codex app-server observer (turn end, failure, usage limit) | yes | no |
-| Codex transcript poll / usage | yes | no |
+| Codex app-server observer (turn end, failure, usage limit) | yes | yes, read-only |
+| Codex transcript poll / usage | yes | no; usage comes from the app-server |
 | Pi extension (lifecycle, dialogs) | yes | yes |
-| Pi usage and session-file naming | yes | no |
-| herdr status (agents with no adapter: OpenCode, Cursor, …) | yes | no |
-| Usage-limit status (StopFailure classification) | yes | no |
+| Pi usage and session-file naming | yes | usage yes; names from `session_name` |
+| herdr status (agents with no adapter: OpenCode, Cursor, …) | yes | yes for tracked agents' panes; no sessions for agents without an adapter |
+| Usage-limit status (StopFailure classification) | yes | yes |
 
 ### Terminals (pane locate + activate)
 
 | Terminal | switchboard | switchboard | Installed here |
 |---|---|---|---|
-| WezTerm | yes, own Lua module | yes, but depends on switchboard's Lua and `switchboard-ctl` | yes |
-| tmux (with outer-terminal bridge) | yes | no | 3.7c |
-| herdr (client/server; `HostTTY` bridge) | yes | no | 0.9.1 |
-| foot | yes (pty owner, `--toplevel-tag`) | no | 1.27 |
-| Alacritty | yes (pty owner) | no | yes |
-| kitty | planned, ready | no | 0.47.4 |
+| WezTerm | yes, own Lua module | yes, own Lua module | yes |
+| tmux (with outer-terminal bridge) | yes | yes | 3.7c |
+| herdr (client/server; `HostTTY` bridge) | yes | yes | 0.9.1 |
+| foot | yes (pty owner, `--toplevel-tag`) | yes | 1.27 |
+| Alacritty | yes (pty owner) | yes | yes |
+| kitty | planned, ready | yes | 0.47.4 |
 | Ghostty | blocked upstream | no | no |
 
 ### Window managers (windows, focus, events)
@@ -39,31 +39,32 @@ What switchboard integrates with, and where switchboard stands.
 | WM | switchboard | switchboard | Installed here |
 |---|---|---|---|
 | Hyprland (Lua and legacy dispatch) | yes | yes | yes |
-| sway / i3 (i3 IPC) | yes | no | i3 only, no X server to nest it |
-| X11 / EWMH | yes | no | no Xvfb/Xephyr |
-| none (Observe only) | yes | implicit | — |
+| sway / i3 (i3 IPC) | yes | yes | i3 only, no X server to nest it |
+| X11 / EWMH | yes | yes | no Xvfb/Xephyr |
+| none (Observe only) | yes | yes | — |
 
 ### Consumers and services
 
 | Integration | switchboard | switchboard |
 |---|---|---|
 | Waybar circles + bottom chips | yes | yes |
-| Polybar | `switchboard-polybar` streaming client | no |
-| eww / i3blocks | jq recipes over `state.json` | no recipes; `live.json` differs in shape |
-| Terminal renderer (`claude-tui`) | yes | stdout board only when on a tty |
-| Picker (`pick` for fzf/rofi) | yes | `waybar-actions.py picker` |
-| Attention cycling by urgency layer | yes | first session in attention only |
-| SSH federation (remote hosts, local pane binding) | yes | no |
-| User activity edges (`activity idle|active`, hypridle) | yes | no |
-| `explain` / `diagnose` | yes | `metrics` only |
+| Polybar | `switchboard-polybar` streaming client | `switchboard bar polybar` |
+| eww / i3blocks | jq recipes over `state.json` | recipes in `LIVE.md` |
+| Terminal renderer (`claude-tui`) | yes | `switchboard watch`; stdout board when on a tty |
+| Picker (`pick` for fzf/rofi) | yes | `switchboard pick`, `waybar-actions.py picker` |
+| Attention cycling by urgency layer | yes | yes |
+| SSH federation (remote hosts, local pane binding) | yes | yes |
+| User activity edges (`activity idle|active`, hypridle) | yes | yes |
+| `explain` / `diagnose` | yes | `explain PID`, `metrics` |
 | History / timeline | CLI + files | web dashboard |
 | Pricing cache, billing route | yes | provider-reported cost only |
-| Project naming (`name` abbrev/full) | yes | cwd basename |
+| Project naming (`name` abbrev/full) | yes | `projects.json` short/full |
 
-The one hidden dependency: switchboard's WezTerm route needs the `[sbw:PID:WINDOW]`
+The one hidden dependency: switchboard's WezTerm route needed the `[sbw:PID:WINDOW]`
 title marker from switchboard's `switchboard.lua`, which also calls
-`switchboard-ctl pane-bind` and `pane-state`. Retiring switchboard breaks
-those callbacks. That makes owning the Lua module the first piece of work.
+`switchboard-ctl pane-bind` and `pane-state`. Retiring switchboard would break
+those callbacks. That made owning the Lua module the first piece of work.
+`integrations/wezterm/switchboard.lua` now supplies the marker and both callbacks.
 
 ## 2. Seam design
 

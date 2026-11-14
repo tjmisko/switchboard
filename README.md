@@ -25,8 +25,8 @@ target/release/switchboard metrics
 `list` supplies the PID and starttime. A bound session ID also works with
 `focus`. Discovery alone shows unknown status. Hooks provide status evidence.
 
-Navigation joins the controlling tty to a WezTerm pane and its Hyprland window.
-The terminal must supply `[sbw:GUI_PID:WINDOW_ID]` in the window title. The
+Navigation joins the controlling tty to a terminal pane and its window.
+WezTerm must supply `[sbw:GUI_PID:WINDOW_ID]` in the window title. The
 existing Switchboard WezTerm formatter supplies it. Mappings refresh every two
 seconds; unavailable or stale routes return an error. Commands reply at
 dispatch. Dispatch runs off the command loop, in command order, and the
@@ -227,23 +227,25 @@ The longest matching directory wins, and either name may be left out:
 The short name is read when a session is discovered. The full name is read when
 the bar renders.
 
-The runtime directory contains `commands.sock`, `hooks.sock`, `live.json`, and
-the daemon lock. Runtime and state directories are private. Only one daemon can
-own a runtime or state directory. HTTP accepts loopback addresses only.
+The runtime directory contains `commands.sock`, `hooks.sock`, `providers.sock`,
+`live.json`, and the daemon lock. Runtime and state directories are private.
+Only one daemon can own a runtime or state directory. HTTP accepts loopback
+addresses only.
 
-The single store owner appends binary records before applying them. Each batch
-contains at most 64 records. File data and the log directory are synced before
-the batch changes the store. An append error stops the daemon.
+The single store owner applies each batch, then hands its records to a history
+thread that writes them to SQLite. Each batch contains at most 64 records. A
+failed write is retried with backoff.
 
-Logs live in `STATE/log/YYYY-MM-DD.sblog`, partitioned by UTC append day.
-Restart replays every retained segment, repairs only an incomplete final frame,
-and reconciles process lifetimes using boot ID, PID, and starttime. Corruption
-stops recovery. Logs are not deleted automatically. SIGINT and SIGTERM stop the
-sources and drain accepted records.
+Events live in `STATE/history.sqlite`. Restart replays the events of sessions
+that were still running and reconciles process lifetimes using boot ID, PID,
+and starttime. Unreadable rows are skipped. Events of ended sessions are
+deleted after 14 days. Old `STATE/log/*.sblog` segments are imported once and
+moved to `log/archive/`. SIGINT and SIGTERM stop the sources and drain accepted
+records.
 
-The replaceable live feed is separate from the log. It publishes after changed
-batches, with no publication timer. Encoding and file replacement run outside
-the store. Navigation and publication receive independent latest values.
+The replaceable live feed is separate from the journal. It publishes after
+changed batches, with no publication timer. Encoding and file replacement run
+outside the store. Navigation and publication receive independent latest values.
 
 `GET /api/timeline?day=YYYY-MM-DD` clips maintained status spans to a local day.
 Times are millisecond offsets from `t0`; null durations remain open. Responses
@@ -296,14 +298,12 @@ percentiles separately.
 ## MVP limits
 
 Claude is the first complete hook/artifact path. Codex and Pi processes can be
-discovered and navigated; their provider readers and Pi extension remain later
-work. Codex hooks can use the same emitter vocabulary, but shared app-server
-attribution still depends on an existing session binding.
+discovered and navigated; Codex is also read by the app-server observer, and Pi
+by `integrations/pi/switchboard.ts`. Codex hooks can use the same emitter vocabulary,
+but shared app-server attribution still depends on an existing session binding.
 
-The dashboard is a compact timeline page. Migrating the existing dashboard's
-full layout, operator activity, quota readers, and the optional pane-title idle
-hint remains planned work. Missed interrupt hooks can therefore leave working
-status stale. Quiet live roots and observed approvals never expire merely for
+The dashboard is the existing dashboard's frontend. Its quota readers remain
+planned work. Quiet live roots and observed approvals never expire merely for
 being quiet.
 
 Status projections are maintained per agent. Updates currently reproject that
