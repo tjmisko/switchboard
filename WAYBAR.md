@@ -22,7 +22,7 @@ feed through an independent latest-value channel.
 Both circles and chips keep the existing CSS classes, order, tooltips, focus
 highlight, click navigation, scroll navigation, picker, and abbreviation editor.
 Selectors include boot identity, PID, and starttime. Project abbreviations come
-from the existing `switchboard/projects.json`. Labels fit a shared width budget;
+from `switchboard/projects.json`. Labels fit a shared width budget;
 `SWITCHBOARD_WAYBAR_WIDTH` overrides its conservative 1,400-pixel default.
 
 Personal setup comes from the environment of `switchboard waybar serve` and the daemon:
@@ -38,7 +38,7 @@ target/release/switchboard display mode chips
 target/release/switchboard display mode toggle
 ```
 
-The existing display mode is adopted until switchboard's mode file is written. The
+Without a mode file the mode is `chips`. The
 publisher supports the combined Waybar profile and the standalone bottom bar.
 It validates the Waybar PID generation before sending slot signals. The native
 module watches the publisher's pidfd so an abruptly stopped publisher cannot

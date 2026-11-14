@@ -16,7 +16,7 @@ What switchboard integrates with, and where switchboard stands.
 | Claude artifact scan (children, usage) | yes | yes |
 | Codex hooks | yes | yes, cwd fallback for app-server hooks |
 | Codex app-server observer (turn end, failure, usage limit) | yes | yes, read-only |
-| Codex transcript poll / usage | yes | no; usage comes from the app-server |
+| Codex transcript poll / usage | yes | rollout tail for run start, end and usage limit; usage comes from the app-server |
 | Pi extension (lifecycle, dialogs) | yes | yes |
 | Pi usage and session-file naming | yes | usage yes; names from `session_name` |
 | herdr status (agents with no adapter: OpenCode, Cursor, …) | yes | yes for tracked agents' panes; no sessions for agents without an adapter |

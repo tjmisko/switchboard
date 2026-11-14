@@ -26,8 +26,8 @@ target/release/switchboard metrics
 `focus`. Discovery alone shows unknown status. Hooks provide status evidence.
 
 Navigation joins the controlling tty to a terminal pane and its window.
-WezTerm must supply `[sbw:GUI_PID:WINDOW_ID]` in the window title. The
-existing Switchboard WezTerm formatter supplies it. Mappings refresh every two
+WezTerm must supply `[sbw:GUI_PID:WINDOW_ID]` in the window title.
+`integrations/wezterm/switchboard.lua` supplies it. Mappings refresh every two
 seconds; unavailable or stale routes return an error. Commands reply at
 dispatch. Dispatch runs off the command loop, in command order, and the
 compositor event confirms focus within 500 ms.
@@ -56,7 +56,7 @@ scripts/install-launchd.sh
 
 Install hooks with
 `SWITCHBOARD_HOOK_BIN=~/.cargo/bin/switchboard-hook scripts/install-hooks.sh claude`;
-without the variable the hooks point at `target/release`. For WezTerm, run
+without the variable the hooks point at `~/.local/bin/switchboard-hook`. For WezTerm, run
 `scripts/install-hooks.sh wezterm` and add the Lua it prints to `wezterm.lua`.
 Open `http://127.0.0.1:8788` for the dashboard. `switchboard watch` is the terminal
 UI.
@@ -260,9 +260,9 @@ edges, and the layers depend downward only.
   and on macOS the desktop (front-most app, activation, Accessibility, hotkeys).
   Each OS answers the whole API, so no other module carries a `#[cfg]` for a
   process or desktop fact.
-- `wm.rs` models windows: Hyprland, i3 and Sway, and X11 on Linux; on macOS the
+- `wm/` models windows: Hyprland, i3 and Sway, and X11 on Linux; on macOS the
   WezTerm GUIs and Terminal.app as `Wm::MacOS`. `terminal.rs` models panes, with
-  one adapter per terminal (`apple_terminal.rs`, `herdr.rs`). `nav.rs` joins
+  one adapter per terminal (`apple_terminal.rs`, `herdr.rs`). `nav/` joins
   windows and panes into routes and dispatches focus.
 - The bars are the platform front ends. `waybar.rs` holds the shared
   presentation and, on Linux, the publisher; `board/` renders the macOS menu-bar
