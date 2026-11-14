@@ -63,7 +63,6 @@ fn should_exit_nonzero_without_writing_when_the_resolver_fails() {
     let out = rename(&dir, Some("/bin/false"));
     assert!(!out.status.success());
     assert!(!dir.join("switchboard").exists());
-    assert!(!dir.join("switchboard").exists());
 }
 
 #[test]
@@ -94,6 +93,5 @@ fn should_exit_nonzero_without_writing_when_switchboard_bin_is_unset_and_nothing
     fake_rofi(&dir, "echo renamed");
     let out = rename(&dir, None);
     assert!(!out.status.success());
-    assert!(!dir.join("switchboard").exists());
     assert!(!dir.join("switchboard").exists());
 }

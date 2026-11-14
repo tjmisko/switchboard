@@ -1,16 +1,16 @@
-# Integrations: parity with switchboard
+# Integrations: parity with the Go version
 
-Plan for reaching parity with `~/Projects/switchboard`'s integrations, and for
+Plan for reaching parity with `the Go version`'s integrations, and for
 the terminal and window-manager seams that make it possible. Written
-2026-11-05 against switchboard `main` and switchboard `1e67054`.
+2026-11-05 against the Go version `main` and switchboard `1e67054`.
 
 ## 1. Inventory
 
-What switchboard integrates with, and where switchboard stands.
+What the Go version integrates with, and where switchboard stands.
 
 ### Providers (status evidence)
 
-| Integration | switchboard | switchboard |
+| Integration | the Go version | switchboard |
 |---|---|---|
 | Claude hooks | yes | yes |
 | Claude artifact scan (children, usage) | yes | yes |
@@ -24,7 +24,7 @@ What switchboard integrates with, and where switchboard stands.
 
 ### Terminals (pane locate + activate)
 
-| Terminal | switchboard | switchboard | Installed here |
+| Terminal | the Go version | switchboard | Installed here |
 |---|---|---|---|
 | WezTerm | yes, own Lua module | yes, own Lua module | yes |
 | tmux (with outer-terminal bridge) | yes | yes | 3.7c |
@@ -36,7 +36,7 @@ What switchboard integrates with, and where switchboard stands.
 
 ### Window managers (windows, focus, events)
 
-| WM | switchboard | switchboard | Installed here |
+| WM | the Go version | switchboard | Installed here |
 |---|---|---|---|
 | Hyprland (Lua and legacy dispatch) | yes | yes | yes |
 | sway / i3 (i3 IPC) | yes | yes | i3 only, no X server to nest it |
@@ -45,7 +45,7 @@ What switchboard integrates with, and where switchboard stands.
 
 ### Consumers and services
 
-| Integration | switchboard | switchboard |
+| Integration | the Go version | switchboard |
 |---|---|---|
 | Waybar circles + bottom chips | yes | yes |
 | Polybar | `switchboard-polybar` streaming client | `switchboard bar polybar` |
@@ -60,9 +60,9 @@ What switchboard integrates with, and where switchboard stands.
 | Pricing cache, billing route | yes | provider-reported cost only |
 | Project naming (`name` abbrev/full) | yes | `projects.json` short/full |
 
-The one hidden dependency: switchboard's WezTerm route needed the `[sbw:PID:WINDOW]`
-title marker from switchboard's `switchboard.lua`, which also calls
-`switchboard-ctl pane-bind` and `pane-state`. Retiring switchboard would break
+The one hidden dependency: the Go version's WezTerm route needed the `[sbw:PID:WINDOW]`
+title marker from the Go version's `switchboard.lua`, which also calls
+`switchboard-ctl pane-bind` and `pane-state`. Retiring the Go version would break
 those callbacks. That made owning the Lua module the first piece of work.
 `integrations/wezterm/switchboard.lua` now supplies the marker and both callbacks.
 
@@ -185,7 +185,7 @@ pass and its live check has passed on this machine.
 3. Add an `install-hooks.sh wezterm` target. It prints the two lines to add
    to `wezterm.lua` and does not edit the file.
 
-Done when switchboard's `switchboard.lua` can be removed and focus, cycling
+Done when the Go version's `switchboard.lua` can be removed and focus, cycling
 and the chip highlight still work.
 
 ### Phase 1 — Extract the seams, behavior unchanged
@@ -272,7 +272,7 @@ unchanged.
 
 ### Phase 9 — Attention parity
 
-Port switchboard's urgency-layer rule: move to the most urgent populated
+Port the Go version's urgency-layer rule: move to the most urgent populated
 layer; if already there, cycle its peers; unknown sessions are excluded. It is
 a pure function over the ordered live view, so it is cheap to test
 exhaustively.
@@ -364,7 +364,7 @@ cost is provider-reported only, so they need a decision before any work.
 
 ## 4. Order and rationale
 
-Phase 0 comes first: it removes the last runtime dependency on switchboard,
+Phase 0 comes first: it removes the last runtime dependency on the Go version,
 and federation's pane binding builds on its Lua. Phase 1 must come before
 any other backend. After that, the backend order follows daily use and how
 easily fixtures can be captured here: tmux (3), foot and Alacritty (2),

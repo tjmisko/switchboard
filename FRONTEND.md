@@ -3,7 +3,7 @@
 The frontend comes from an earlier dashboard. Its CSS, render
 model, field guide, and existing tests are unchanged. The HTML adds `backend.js`
 before `app.js`. Application changes are limited to the data boundary and
-features absent from switchboard.
+features absent from the Go version.
 
 `backend.js` adapts the compact Rust envelope to the existing render model:
 millisecond offsets become timestamps and legacy display durations, child spans
@@ -15,7 +15,7 @@ late usage revisions can update them.
 The existing calendar, zoom, frozen gutter, session grouping, tooltips, pinned
 cards, themes, keyboard controls, agents-aloft chart, and project view remain.
 Costs show provider-reported amounts; missing cost remains unknown. Tokens come
-from switchboard's session details. Pricing estimates, investigations, generated
+from the Go version's session details. Pricing estimates, investigations, generated
 summaries, and memory collectors are not reintroduced.
 
 Validation:

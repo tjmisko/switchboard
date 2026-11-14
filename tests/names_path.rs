@@ -38,10 +38,8 @@ fn should_create_nothing_when_neither_file_exists() {
 }
 
 #[test]
-fn should_print_the_override_and_not_migrate_when_switchboard_projects_is_set() {
+fn should_print_the_override_and_create_nothing_when_switchboard_projects_is_set() {
     let cfg = temp("override");
-    fs::create_dir_all(cfg.join("switchboard")).unwrap();
-    fs::write(cfg.join("switchboard/projects.json"), "{}").unwrap();
     let custom = cfg.join("custom.json");
     let out = names_path(&cfg, Some(&custom));
     assert!(out.status.success());
@@ -53,18 +51,7 @@ fn should_print_the_override_and_not_migrate_when_switchboard_projects_is_set() 
 }
 
 #[test]
-fn should_keep_the_switchboard_file_when_both_exist() {
-    let cfg = temp("both");
-    fs::create_dir_all(cfg.join("switchboard")).unwrap();
-    fs::create_dir_all(cfg.join("switchboard")).unwrap();
-    fs::write(cfg.join("switchboard/projects.json"), "{\"old\":1}").unwrap();
-    fs::write(cfg.join("switchboard/projects.json"), "{\"new\":1}").unwrap();
-    names_path(&cfg, None);
-    assert_eq!(fs::read(cfg.join("switchboard/projects.json")).unwrap(), b"{\"new\":1}");
-}
-
-#[test]
-fn should_label_sessions_from_a_bare_name_rule_when_only_the_switchboard_file_exists() {
+fn should_label_sessions_from_a_bare_name_rule_when_the_projects_file_has_one() {
     let cfg = temp("bare");
     fs::create_dir_all(cfg.join("switchboard")).unwrap();
     fs::write(
@@ -94,10 +81,8 @@ fn should_label_sessions_from_a_bare_name_rule_when_only_the_switchboard_file_ex
 }
 
 #[test]
-fn should_create_nothing_when_the_library_resolves_names_with_a_legacy_file_present() {
+fn should_create_nothing_when_the_library_resolves_names() {
     let cfg = temp("library");
-    fs::create_dir_all(cfg.join("switchboard")).unwrap();
-    fs::write(cfg.join("switchboard/projects.json"), "{}").unwrap();
     unsafe {
         std::env::set_var("HOME", &cfg);
         std::env::set_var("XDG_CONFIG_HOME", &cfg);
@@ -106,22 +91,4 @@ fn should_create_nothing_when_the_library_resolves_names_with_a_legacy_file_pres
     let _ = switchboard::names::path();
     let _ = switchboard::names::lookup(Path::new("/tmp/elsewhere"));
     assert!(!cfg.join("switchboard").exists());
-}
-
-#[test]
-fn should_use_the_platform_default_when_only_a_switchboard_display_mode_exists() {
-    let tmp = temp("display");
-    let old = tmp.join("xdg-state/switchboard");
-    fs::create_dir_all(&old).unwrap();
-    let (default, other) = if cfg!(target_os = "macos") { ("circles", "chips") } else { ("chips", "circles") };
-    fs::write(old.join("display-mode"), format!("{other}\n")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_switchboard"))
-        .arg("display")
-        .env("HOME", &tmp)
-        .env("XDG_STATE_HOME", tmp.join("xdg-state"))
-        .env("SWITCHBOARD_STATE_DIR", tmp.join("state"))
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), default);
 }

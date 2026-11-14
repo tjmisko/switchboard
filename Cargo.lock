@@ -531,23 +531,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
-name = "switchboard"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "flate2",
- "futures-util",
- "libc",
- "procfs",
- "rusqlite",
- "rustix",
- "serde_json",
- "tokio",
- "tokio-tungstenite",
- "x11rb",
-]
-
-[[package]]
 name = "serde"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -652,6 +635,23 @@ checksum = "36bd8e29bf08189a005b2df1df99823aa0861cabe9044e5f31ed54ca292ee618"
 dependencies = [
  "cc",
  "rsqlite-vfs",
+]
+
+[[package]]
+name = "switchboard"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "flate2",
+ "futures-util",
+ "libc",
+ "procfs",
+ "rusqlite",
+ "rustix",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "x11rb",
 ]
 
 [[package]]

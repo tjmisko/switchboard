@@ -409,17 +409,17 @@ done
 
     def test_should_use_the_new_base_name_when_only_the_name_line_changes(self):
         script = self.repo / "scripts/install"
-        script.write_text(script.read_text().replace("name=switchboard\n", "name=switchboard\n", 1))
-        src = self.source(self.full("aaa"), names=("switchboard", "switchboard-hook"))
+        script.write_text(script.read_text().replace("name=switchboard\n", "name=altboard\n", 1))
+        src = self.source(self.full("aaa"), names=("altboard", "altboard-hook"))
         self.install("--from", str(src), "--revision", "aaa")
-        root = self.prefix / "share/switchboard"
+        root = self.prefix / "share/altboard"
         self.assertEqual(os.readlink(root / "current"), "releases/0.1.0+aaa")
-        self.assertTrue((self.prefix / "bin/switchboard-hook").is_symlink())
-        unit = (self.prefix / "share/systemd/user/switchboard-waybar.service").read_text()
-        self.assertIn("Wants=switchboard.service", unit)
-        daemon = (self.prefix / "share/systemd/user/switchboard.service").read_text()
+        self.assertTrue((self.prefix / "bin/altboard-hook").is_symlink())
+        unit = (self.prefix / "share/systemd/user/altboard-waybar.service").read_text()
+        self.assertIn("Wants=altboard.service", unit)
+        daemon = (self.prefix / "share/systemd/user/altboard.service").read_text()
         self.assertIn("WantedBy=default.target", daemon)
-        self.assertIn(f"ExecStart={root}/current/switchboard waybar serve", unit)
+        self.assertIn(f"ExecStart={root}/current/altboard waybar serve", unit)
 
 
 if __name__ == "__main__":

@@ -97,7 +97,7 @@ fn short_of(names: &Names, cwd: &str) -> Option<String> {
 }
 
 #[test]
-fn should_resolve_canonical_and_full_from_the_projects_wrapper_when_the_file_uses_switchboards_shape() {
+fn should_resolve_canonical_and_full_from_the_projects_wrapper_when_the_file_is_wrapped() {
     let names = Names::parse(include_bytes!("fixtures/names/switchboard-projects.json"));
     let name = names.resolve(Path::new("/home/user/Projects/acme-data/src")).unwrap();
     assert_eq!(name.short.as_deref(), Some("acme"));

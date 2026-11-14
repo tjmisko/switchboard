@@ -209,7 +209,7 @@ void *wbcffi_init(const wbcffi_init_info *info, const wbcffi_config_entry *entri
     Display *display = g_new0(Display, 1);
     display->owner_fd = -1;
     display->root = (GtkWidget *)info->get_root_widget(info->obj);
-    display->ctl = g_build_filename(g_get_home_dir(), ".local", "bin", "switchboard-ctl", NULL);
+    display->ctl = g_build_filename(g_get_home_dir(), ".local", "bin", "switchboard", NULL);
     display->path = g_build_filename(g_get_user_runtime_dir(), "switchboard", "waybar-circles.ini", NULL);
     for (size_t i = 0; i < len; ++i) {
         if (strcmp(entries[i].key, "data_file") == 0) {g_free(display->path); display->path = g_strdup(entries[i].value);}
