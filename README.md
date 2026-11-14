@@ -179,8 +179,11 @@ long ago it opened, and the open evidence that agreed or lost.
 timeline returns them as `activity` spans. An active hold past two hours is
 treated as unknown, and so is the time before the first edge.
 
-The Codex observer runs `codex app-server proxy` (`SWITCHBOARD_CODEX` names the
-binary) and only sends `initialize`, `initialized`, and `thread/turns/list`. It
+The Codex observer connects to the app-server control socket,
+`$CODEX_HOME/app-server-control/app-server-control.sock` (`~/.codex` by
+default). With `SWITCHBOARD_CODEX` set it runs that binary's `app-server proxy`
+instead. It only sends `initialize`, `initialized`, `thread/turns/list`,
+`thread/read`, `thread/loaded/list`, and `mcpServerStatus/list`. It
 reads turn end, turn failure, usage-limit, and token-usage evidence for bound
 Codex sessions, and reconnects with backoff. It never starts the daemon.
 

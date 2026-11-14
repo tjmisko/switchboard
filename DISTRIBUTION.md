@@ -73,8 +73,8 @@ Detection uses:
 
 What `setup` writes:
 
-- Config at `$XDG_CONFIG_HOME/switchboard/config.toml` (fallback
-  `~/.config/switchboard/config.toml`). Merge with an existing file unless `--force`.
+- Config at `$XDG_CONFIG_HOME/switchboard/config` (fallback
+  `~/.config/switchboard/config`). Merge with an existing file unless `--force`.
 - No unit file. The package owns the unit. `setup` only enables it.
 
 What `setup` prints or applies, by environment:
@@ -107,13 +107,14 @@ its own backend.
 | Generic X11 (MATE, XFCE) | EWMH via `x11rb` | partial |
 | KDE Plasma | KWin D-Bus / scripting | not started |
 | GNOME | Shell extension or D-Bus | not started |
+| macOS (WezTerm, Terminal.app) | Accessibility API, AppleScript | built |
 
 Sway is covered by the i3 backend. GNOME is the hardest: it hides window focus
 from external processes, so expect a small Shell extension. That extension is
 part of the install story and needs its own enable step.
 
-Navigation is core MVP, including a macOS backend. The macOS backend needs the
-Accessibility API or `CGWindowList`; that is separate integration work.
+Navigation is core MVP, including a macOS backend. The macOS backend is built on
+the Accessibility API; see the macOS section of `README.md`.
 
 ## Release pipeline
 
@@ -149,5 +150,5 @@ prints a link; it does not auto-install.
   already the closest.
 - Whether the Homebrew formula ships the launchd agent or relies on `setup`.
 - Exact runtime dependencies to declare in `.deb` and `.rpm`.
-- Whether the macOS backend needs Accessibility permission at first run and how
-  `setup` reports that.
+- How `setup` reports the macOS Accessibility grant. The daemon already asks for
+  it at start.
