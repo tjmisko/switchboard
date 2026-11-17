@@ -147,3 +147,26 @@ fn should_not_duplicate_the_suspended_class_when_a_legacy_status_5_row_carries_t
     let out = render(&view, Projects::default(), "circles", true, owner, 0);
     assert_eq!(out.frame["sessions"][0]["classes"], json!(["suspended"]));
 }
+
+mod common;
+
+#[test]
+fn should_write_ready_without_errors_when_writers_run_concurrently() {
+    let dir = common::scratch_dir(format!("switchboard-ready-{}", std::process::id()));
+    let path = dir.join("waybar.ready");
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                for _ in 0..200 {
+                    switchboard::waybar::write_ready(&path, b"42 100\n").unwrap();
+                }
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "42 100\n");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+}

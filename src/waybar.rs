@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 pub fn hidden_flag() -> Option<PathBuf> {
@@ -19,6 +20,19 @@ pub fn combined() -> bool {
     std::env::var("SWITCHBOARD_WAYBAR_COMBINED").is_ok_and(|value| value == "1")
 }
 
+pub fn write_ready(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let tmp = path.with_extension(format!(
+        "next.{}.{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
 pub fn slot(index: usize) -> io::Result<String> {
     if index >= 10 {
         return Err(io::Error::other("Waybar slot must be 0..9"));
@@ -30,10 +44,10 @@ pub fn slot(index: usize) -> io::Result<String> {
         if let Some(parent) = process::key_for_pid(stat.ppid)
             && sys::stat(parent.pid).is_ok_and(|s| s.is_some_and(|s| s.comm == "waybar"))
         {
-            config::atomic(
+            let _ = write_ready(
                 &dir.join("waybar.ready"),
                 format!("{} {}\n", parent.pid, parent.starttime).as_bytes(),
-            )?;
+            );
         }
     }
     std::fs::read_to_string(dir.join(format!("slot-{index}.json")))
