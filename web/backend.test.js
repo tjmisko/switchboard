@@ -264,3 +264,29 @@ test("a stored summary record joins the session by id and never replaces the pro
   assert.deepEqual([bare.description, bare.tasks, bare.summary], ["", [], ""]);
   assert.equal(switchboardSessionSummary(data, data.lanes[0], { tasks: "not a list" }).tasks.length, 0);
 });
+
+test("tool waits reach lanes and subagents and stay out of work totals", () => {
+  const raw = fixture();
+  raw.lanes[0].tool_waits = [[1200, 500]];
+  raw.lanes[0].children[0].tool_waits = [[2000, 300]];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  const lane = data.lanes[0];
+  assert.deepEqual(lane.tool_waits, [{ start: "2026-11-05T00:00:01.200Z", end: "2026-11-05T00:00:01.700Z" }]);
+  const waited = lane.subagents.find((sa) => sa.tool_waits.length);
+  assert.deepEqual(waited.tool_waits, [{ start: "2026-11-05T00:00:02.000Z", end: "2026-11-05T00:00:02.300Z" }]);
+  assert.equal(data.summary.attention_fanout, (3500 - 500 - 300) * 1e6);
+  assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 3500 - 500 - 300);
+});
+
+test("an open tool wait runs to the reader's now", () => {
+  const raw = fixture();
+  raw.lanes[0].tool_waits = [[3000, null]];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  assert.deepEqual(data.lanes[0].tool_waits, [{ start: "2026-11-05T00:00:03.000Z", end: "2026-11-05T00:00:04.000Z" }]);
+});
+
+test("lanes without tool waits carry an empty list", () => {
+  const data = adaptSwitchboardTimeline(fixture(), Date.parse("2026-11-05T00:00:04Z"));
+  assert.deepEqual(data.lanes[0].tool_waits, []);
+  assert.ok(data.lanes[0].subagents.every((sa) => Array.isArray(sa.tool_waits) && sa.tool_waits.length === 0));
+});

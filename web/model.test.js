@@ -2756,3 +2756,43 @@ test("localDayBoundsMs should give 25 and 23 hours on New York DST days when the
     assert.equal(shownStatus({ status: "working", underlying: "idle" }), "working");
   });
 }
+
+// ---------------------------------------------------------------------------
+// tool waits: drawn, never credited as work.
+// ---------------------------------------------------------------------------
+
+test("workIntervalsMs should cut a lane's tool waits out of its working time", () => {
+  const lane = {
+    start: at(0), end: at(60),
+    intervals: [{ start: at(0), end: at(60), status: "working" }],
+    tool_waits: [{ start: at(10), end: at(20) }, { start: at(40), end: at(70) }],
+  };
+  assert.deepEqual(workIntervalsMs([lane]), [[ms(0), ms(10)], [ms(20), ms(40)]]);
+});
+
+test("workIntervalsMs should cut a subagent's tool waits out of its span", () => {
+  const lane = {
+    start: at(0), end: at(60), intervals: [],
+    subagents: [{ start: at(0), end: at(30), tool_waits: [{ start: at(5), end: at(25) }] }],
+  };
+  assert.deepEqual(workIntervalsMs([lane]), [[ms(0), ms(5)], [ms(25), ms(30)]]);
+});
+
+test("projectHoursMs should leave tool waits out of a project's agent time", () => {
+  const lane = {
+    project: "alpha", start: at(0), end: at(60),
+    intervals: [{ start: at(0), end: at(60), status: "working" }],
+    tool_waits: [{ start: at(0), end: at(30) }],
+    subagents: [{ start: at(0), end: at(20), tool_waits: [{ start: at(0), end: at(20) }] }],
+  };
+  assert.equal(projectHoursMs([lane])[0].ms, 30 * MIN);
+});
+
+test("workIntervalsMs should ignore a malformed tool wait", () => {
+  const lane = {
+    start: at(0), end: at(60),
+    intervals: [{ start: at(0), end: at(60), status: "working" }],
+    tool_waits: [{ start: "nonsense", end: at(20) }, { start: at(30), end: at(30) }],
+  };
+  assert.deepEqual(workIntervalsMs([lane]), [[ms(0), ms(60)]]);
+});

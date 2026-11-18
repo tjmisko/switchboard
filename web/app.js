@@ -2613,6 +2613,15 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal)
     el.svg.appendChild(rect);
   }
 
+  for (const [ws, we] of spansToMs(lane.tool_waits)) {
+    const wx = x(ws), ww = Math.max(1, x(we) - wx);
+    const overlay = svgEl("rect", {
+      class: "tool-wait", x: wx, y: barY, width: ww, height: GEO.BAR_H, rx: 2, fill: "url(#toolwaithatch)",
+    });
+    attachTip(overlay, () => toolWaitTipHTML(lane.labels?.[0] || "Session", ws, we));
+    el.svg.appendChild(overlay);
+  }
+
   // ---- suspect tail: the stretch a producer synthesized because nothing ever
   // closed the session. Drawn OVER the status bars rather than instead of them —
   // the bar keeps its real geometry, and the hatch says "inferred, not observed".
@@ -2702,6 +2711,18 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal)
         attachTip(bar, () => subagentTipHTML(sa));
         bar.addEventListener("click", (ev) => { ev.stopPropagation(); pinPopout(subagentPopoutHTML(sa), ev); });
         el.svg.appendChild(bar);
+
+        for (const [ws0, we0] of spansToMs(sa.tool_waits)) {
+          const ws = Math.max(sa.s, ws0), we = Math.min(sa.e, we0);
+          if (!(we > ws)) continue;
+          const wx = x(ws), ww = Math.max(1, x(we) - wx);
+          const overlay = svgEl("rect", {
+            class: "tool-wait", x: wx, y: ry, width: ww, height: GEO.SUB_ROW_H, rx: 1.5, fill: "url(#toolwaithatch)",
+          });
+          attachTip(overlay, () => toolWaitTipHTML(sa.agent_type || "Subagent", ws, we));
+          overlay.addEventListener("click", (ev) => { ev.stopPropagation(); pinPopout(subagentPopoutHTML(sa), ev); });
+          el.svg.appendChild(overlay);
+        }
 
         // Codex child threads carry approval/user-input waits independently of
         // their activity span. Draw those waits on the child bar itself: a red
@@ -3574,6 +3595,13 @@ function subagentWaitSummaryHTML(sa, rowClass = "t-sub t-sub-wait") {
   if (!totals.size) return "";
   const text = [...totals].map(([reason, ms]) => `${String(reason || "attention").replace("_", " ")} ${humanDurationMs(ms)}`).join(" · ");
   return `<div class="${rowClass}">${escapeHTML(text)}</div>`;
+}
+
+function toolWaitTipHTML(who, startMs, endMs) {
+  return `<div class="t-status" style="color:${statusColor("working")}">Waiting on a tool</div>`
+    + `<div class="t-desc">${escapeHTML(who)}</div>`
+    + `<div class="t-row">${fmtClock(startMs)} – ${fmtClock(endMs)} · ${humanDurationMs(endMs - startMs)}</div>`
+    + `<div class="t-hint">Not counted as work</div>`;
 }
 
 function subagentAttentionTipHTML(sa, wait) {

@@ -722,6 +722,23 @@
   //
   // Pure; reads only lane.intervals[].status/start/end, lane.subagents[], and
   // the lane's suspect fields.
+  function withoutWaitsMs(s, e, waits) {
+    const cuts = (waits || [])
+      .map((w) => [Date.parse(w.start), Date.parse(w.end)])
+      .filter(([a, b]) => isFinite(a) && isFinite(b) && b > a)
+      .sort((x, y) => x[0] - y[0]);
+    const out = [];
+    let cur = s;
+    for (const [a, b] of cuts) {
+      if (b <= cur) continue;
+      if (a >= e) break;
+      if (a > cur) out.push([cur, a]);
+      cur = Math.max(cur, b);
+    }
+    if (cur < e) out.push([cur, e]);
+    return out;
+  }
+
   function aloftSpans(lanes) {
     const out = [];
     for (const lane of lanes || []) {
@@ -736,12 +753,14 @@
       for (const iv of lane.intervals || []) {
         if (iv.status !== "working") continue;
         const span = clipSpanMs(Date.parse(iv.start), Date.parse(iv.end), cut);
-        if (span) out.push({ s: span[0], e: span[1], open: span[1] >= laneLast });
+        if (!span) continue;
+        for (const [s, e] of withoutWaitsMs(span[0], span[1], lane.tool_waits)) out.push({ s, e, open: e >= laneLast });
       }
       for (const sa of lane.subagents || []) {
         if (sa.suspect) continue; // a phantom span is drawn, never credited
         const span = clipSpanMs(Date.parse(sa.start), Date.parse(sa.end), cut);
-        if (span) out.push({ s: span[0], e: span[1], open: span[1] >= laneLast });
+        if (!span) continue;
+        for (const [s, e] of withoutWaitsMs(span[0], span[1], sa.tool_waits)) out.push({ s, e, open: e >= laneLast });
       }
     }
     return out;
@@ -915,12 +934,14 @@
       for (const iv of lane.intervals || []) {
         if (iv.status !== "working") continue;
         const span = clipSpanMs(Date.parse(iv.start), Date.parse(iv.end), cut);
-        if (span) laneMs += span[1] - span[0];
+        if (!span) continue;
+        for (const [s, e] of withoutWaitsMs(span[0], span[1], lane.tool_waits)) laneMs += e - s;
       }
       for (const sa of lane.subagents || []) {
         if (sa.suspect) continue; // a phantom span is drawn, never credited
         const span = clipSpanMs(Date.parse(sa.start), Date.parse(sa.end), cut);
-        if (span) laneMs += span[1] - span[0];
+        if (!span) continue;
+        for (const [s, e] of withoutWaitsMs(span[0], span[1], sa.tool_waits)) laneMs += e - s;
       }
       if (laneMs <= 0) continue;
       const project = lane.project_full || lane.project || "(no project)";

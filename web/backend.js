@@ -49,6 +49,8 @@
     const t0 = data.t0;
     const limit = Math.max(t0, Math.min(now, data.window_end));
     const endAt = (offset, length) => length == null ? limit : Math.min(t0 + offset + length, data.window_end);
+    const waitPairs = (spans) => union((spans || []).map(([offset, length]) => [Math.max(t0, t0 + offset), endAt(offset, length)]));
+    const waitSpans = (pairs) => pairs.map(([a, b]) => ({ start: iso(a), end: iso(b) }));
     const details = data.detail || {};
     const byStatus = Object.fromEntries(STATUS.map((status) => [status, 0]));
     const allWork = [];
@@ -63,6 +65,7 @@
       const intervals = [];
       let offset = source.start;
       const work = [];
+      const laneWaits = waitPairs(source.tool_waits);
       let previous = Number.isInteger(source.before) ? STATUS[source.before] || "" : "";
       for (const [length, code] of source.segments || []) {
         const a = Math.max(start, t0 + offset);
@@ -73,7 +76,7 @@
           if (status === "suspended" && previous && previous !== "suspended") interval.underlying = previous;
           intervals.push(interval);
           byStatus[status] += (b - a) * 1e6;
-          if (status === "working") work.push([a, b]);
+          if (status === "working") work.push(...subtract([[a, b]], laneWaits));
         }
         if (status !== "suspended") previous = status;
         if (length != null) offset += length;
@@ -86,6 +89,7 @@
         const attention = (child.attention || []).map(([offset, length, reason]) => ({
           start: iso(t0 + offset), end: iso(endAt(offset, length)), reason: reason === 1 ? "user_input" : "approval",
         })).filter((span) => Date.parse(span.end) > Date.parse(span.start));
+        const childWaits = waitPairs(child.tool_waits);
         const openActivity = (child.activity || []).some((span) => span[1] == null);
         const openAttention = (child.attention || []).find((span) => span[1] == null);
         const geometry = activity.length ? activity : union(attention.map((span) => [Date.parse(span.start), Date.parse(span.end)]));
@@ -97,8 +101,8 @@
             runtime: openActivity ? "active" : "idle", lifecycle: openActivity ? "running" : "ended",
             attention_state: openAttention ? (openAttention[2] === 1 ? "user_input" : "approval") : "none",
             canonical_agent: source.agent === "codex", attention_only: !activity.length, suspect: !!child.suspect || !activity.length,
-            suspect_reason: child.suspect_reason || "" });
-          if (!child.suspect && activity.length) work.push([a, b]);
+            suspect_reason: child.suspect_reason || "", tool_waits: waitSpans(intersect(childWaits, [[a, b]])) });
+          if (!child.suspect && activity.length) work.push(...subtract([[a, b]], childWaits));
         }
       }
       fanout += duration(work);
@@ -118,7 +122,7 @@
       lanes.push({ ...source, session_id: source.id, start: iso(start), end: iso(end), intervals, names,
         workflows: (source.workflows || []).map((run) => ({ ...run, start: iso(t0 + run.start),
           end: run.end == null ? iso(limit) : iso(t0 + run.end) })),
-        labels: detail.name ? [detail.name] : [], subagents, focus,
+        labels: detail.name ? [detail.name] : [], subagents, focus, tool_waits: waitSpans(laneWaits),
         suspect_since: Number.isFinite(source.suspect_since) ? iso(t0 + source.suspect_since) : undefined,
         model: (detail.usage || []).length === 1 ? detail.usage[0].model : undefined,
         switchboard_usage: detail.usage || [], reported_cost_usd: reportedCost(detail.usage || []) });
