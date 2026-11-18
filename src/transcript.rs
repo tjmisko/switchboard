@@ -302,7 +302,7 @@ pub fn call_details(value: &Value) -> Vec<(String, CallDetail)> {
         .collect()
 }
 
-fn timer(command: &str) -> bool {
+pub(crate) fn timer(command: &str) -> bool {
     let Some(rest) = command.trim().strip_prefix("sleep ") else {
         return false;
     };

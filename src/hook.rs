@@ -59,12 +59,10 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         return None;
     }
     let tool = (!tool.is_empty()).then(|| tool.chars().take(64).collect());
-    let in_flight = action == Action::RunEnd
-        && payload
-            .get("background_tasks")
-            .and_then(Value::as_array)
-            .is_some_and(|tasks| tasks.iter().any(in_flight));
-    let background = if in_flight { Background::Firm } else { Background::None };
+    let background = match payload.get("background_tasks").and_then(Value::as_array) {
+        Some(tasks) if action == Action::RunEnd => background(tasks),
+        _ => Background::None,
+    };
     Some(Event {
         at,
         kind: EventKind::Hook(Hook {
@@ -80,6 +78,29 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
             background,
         }),
     })
+}
+
+fn background(tasks: &[Value]) -> Background {
+    let mut background = Background::None;
+    for task in tasks.iter().filter(|task| in_flight(task)) {
+        match kind(task) {
+            Background::Firm => return Background::Firm,
+            Background::Shell => background = Background::Shell,
+            Background::None => {}
+        }
+    }
+    background
+}
+
+fn kind(task: &Value) -> Background {
+    match task.get("type").and_then(Value::as_str) {
+        Some("subagent" | "workflow" | "monitor" | "MCP task" | "cloud session") => Background::Firm,
+        Some("shell") => match task.get("command").and_then(Value::as_str) {
+            Some(command) if crate::transcript::timer(command) => Background::None,
+            _ => Background::Shell,
+        },
+        _ => Background::None,
+    }
 }
 
 fn in_flight(task: &Value) -> bool {

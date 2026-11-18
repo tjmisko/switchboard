@@ -485,7 +485,7 @@ fn shell() -> serde_json::Value {
 fn should_mark_the_run_end_as_background_when_stop_lists_a_running_shell() {
     let h = stop(shell());
     assert_eq!(h.action, Action::RunEnd);
-    assert_eq!(h.background, switchboard::model::events::Background::Firm);
+    assert_eq!(h.background, switchboard::model::events::Background::Shell);
 }
 
 #[test]
@@ -538,8 +538,8 @@ fn should_show_delegating_until_the_wake_up_turn_when_stop_lists_a_running_shell
 
 #[test]
 fn should_mark_background_when_a_task_is_pending_or_has_no_status() {
-    assert_eq!(stop(json!([{"id":"b1", "type":"shell", "status":"pending"}])).background, switchboard::model::events::Background::Firm);
-    assert_eq!(stop(json!([{"id":"b1", "type":"shell"}])).background, switchboard::model::events::Background::Firm);
+    assert_eq!(stop(json!([{"id":"b1", "type":"shell", "status":"pending"}])).background, switchboard::model::events::Background::Shell);
+    assert_eq!(stop(json!([{"id":"b1", "type":"shell"}])).background, switchboard::model::events::Background::Shell);
 }
 
 #[test]
@@ -552,6 +552,100 @@ fn should_not_mark_background_when_every_task_has_finished_or_an_unknown_status(
 
 #[test]
 fn should_mark_background_when_one_task_still_runs_among_finished_ones() {
-    let tasks = json!([{"id":"b1", "status":"completed"}, {"id":"b2", "status":"running"}]);
+    let tasks = json!([{"id":"b1", "status":"completed"}, {"id":"b2", "type":"subagent", "status":"running"}]);
     assert_eq!(stop(tasks).background, switchboard::model::events::Background::Firm);
+}
+
+fn tasks_background(tasks: serde_json::Value) -> switchboard::model::events::Background {
+    stop(tasks).background
+}
+
+fn running(kind: &str) -> serde_json::Value {
+    json!({"id":"b", "type":kind, "status":"running"})
+}
+
+fn running_shell(command: &str) -> serde_json::Value {
+    json!({"id":"b", "type":"shell", "status":"running", "command":command})
+}
+
+#[test]
+fn should_not_mark_background_when_stop_lists_only_teammates() {
+    let tasks = json!([running("teammate"), running("teammate")]);
+    assert_eq!(tasks_background(tasks), switchboard::model::events::Background::None);
+}
+
+#[test]
+fn should_not_mark_background_when_the_only_shell_is_a_bare_sleep() {
+    for command in ["sleep 1500", "sleep 30s", "  sleep 2m "] {
+        let tasks = json!([running_shell(command)]);
+        assert_eq!(tasks_background(tasks), switchboard::model::events::Background::None, "{command}");
+    }
+}
+
+#[test]
+fn should_mark_shell_when_the_shell_command_is_not_a_bare_sleep() {
+    for command in ["cargo test", "sleep 5 && cargo test", "sleep abc", "sed -i s/a/b/ f"] {
+        let tasks = json!([running_shell(command)]);
+        assert_eq!(tasks_background(tasks), switchboard::model::events::Background::Shell, "{command}");
+    }
+}
+
+#[test]
+fn should_mark_shell_when_the_shell_has_no_command_or_a_non_string_command() {
+    for task in [running("shell"), json!({"type":"shell", "status":"running", "command":5}), json!({"type":"shell", "status":"running", "command":null})] {
+        assert_eq!(tasks_background(json!([task.clone()])), switchboard::model::events::Background::Shell, "{task}");
+    }
+}
+
+#[test]
+fn should_mark_firm_when_stop_lists_a_firm_kind() {
+    for kind in ["subagent", "workflow", "monitor", "MCP task", "cloud session"] {
+        assert_eq!(tasks_background(json!([running(kind)])), switchboard::model::events::Background::Firm, "{kind}");
+    }
+}
+
+#[test]
+fn should_mark_firm_when_a_subagent_runs_beside_a_teammate_or_a_shell() {
+    let with_teammate = json!([running("teammate"), running("subagent")]);
+    assert_eq!(tasks_background(with_teammate), switchboard::model::events::Background::Firm);
+    let with_shell = json!([running_shell("cargo test"), running("subagent")]);
+    assert_eq!(tasks_background(with_shell), switchboard::model::events::Background::Firm);
+}
+
+#[test]
+fn should_not_mark_background_when_the_kind_is_ignored_unknown_or_missing() {
+    for kind in ["teammate", "dream", "auto-mode scan", "memory import", "frobnicator", "Shell", ""] {
+        assert_eq!(tasks_background(json!([running(kind)])), switchboard::model::events::Background::None, "{kind}");
+    }
+    let missing = json!({"id":"b", "status":"running", "command":"cargo test"});
+    assert_eq!(tasks_background(json!([missing])), switchboard::model::events::Background::None);
+}
+
+#[test]
+fn should_not_panic_when_task_entries_are_malformed() {
+    let tasks = json!(["x", 3, null, [], {"type":5, "status":"running"}, {"type":["shell"], "status":"running"}, {"type":null}]);
+    assert_eq!(tasks_background(tasks), switchboard::model::events::Background::None);
+    let tasks = json!(["x", {"type":"shell", "status":"running", "command":{"a":1}}]);
+    assert_eq!(tasks_background(tasks), switchboard::model::events::Background::Shell);
+}
+
+#[test]
+fn should_mark_shell_when_stop_has_the_2026_11_18_shape() {
+    let tasks = json!([
+        {"id":"t93lykl3n", "type":"teammate", "status":"running", "description":"a"},
+        {"id":"t716mqgw9", "type":"teammate", "status":"running", "description":"b"},
+        running_shell("sed -n '1,40p' notes.txt"),
+        running_shell("sleep 1500"),
+        running_shell("commodore run"),
+        running_shell("python3 - <<'EOF'\nprint(1)\nEOF"),
+    ]);
+    assert_eq!(tasks_background(tasks), switchboard::model::events::Background::Shell);
+}
+
+#[test]
+fn should_not_send_a_sleep_or_teammate_command_when_stop_lists_them() {
+    let payload = json!({"session_id":"s", "background_tasks": [running_shell("PRIVATE SLEEP"), {"type":"teammate", "status":"running", "command":"PRIVATE TEAM"}]});
+    let record = hook::parse(&payload, "Stop", None, 10).unwrap();
+    let bytes = switchboard::wire::encode(&record).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
 }
