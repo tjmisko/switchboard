@@ -327,6 +327,7 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
     use tokio::sync::{mpsc, watch};
     use tokio_tungstenite::tungstenite::Message;
 
+    let mut env = common::env::lock();
     let mut listener = Listener(
         Command::new("python3")
             .arg("tests/fixtures/codex/listener.py")
@@ -361,9 +362,12 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
         let socket =
             tokio::net::UnixListener::bind(dir.join("app-server-control/app-server-control.sock"))
                 .unwrap();
+        // SAFETY: nothing in this binary reads the environment outside std, and `env` keeps
+        // other tests from changing it. The previous case's tasks were aborted and awaited, and
+        // their spawn_blocking work reads only /proc.
         unsafe {
-            std::env::set_var("CODEX_HOME", &dir);
-            std::env::remove_var("SWITCHBOARD_CODEX");
+            env.set("CODEX_HOME", &dir);
+            env.remove("SWITCHBOARD_CODEX");
         }
         let (done, mut completed) = mpsc::channel(8);
         let server = tokio::spawn(async move {
@@ -507,8 +511,5 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
         server.abort();
         let _ = server.await;
         std::fs::remove_dir_all(dir).unwrap();
-    }
-    unsafe {
-        std::env::remove_var("CODEX_HOME");
     }
 }

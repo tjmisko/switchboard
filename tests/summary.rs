@@ -229,11 +229,14 @@ async fn should_kill_the_command_and_its_children_when_it_runs_past_the_timeout(
 
 #[tokio::test]
 async fn should_store_a_record_once_and_skip_the_command_while_the_record_is_newer_than_the_transcript() {
+    let mut env = common::env::lock();
     let root = dir("end-to-end");
     let projects = root.join("projects");
     std::fs::create_dir_all(projects.join("-work")).unwrap();
     write_lines(&projects.join("-work/sess-1.jsonl"), &claude_lines());
-    unsafe { std::env::set_var("SWITCHBOARD_CLAUDE_PROJECTS", &projects) };
+    // SAFETY: nothing in this binary reads the environment outside std, and `env` keeps other
+    // tests from changing it. summarize awaits its spawn_blocking reads before `env` drops.
+    unsafe { env.set("SWITCHBOARD_CLAUDE_PROJECTS", &projects) };
     let store = root.join("summaries");
     let job = Ended { session: "sess-1".into(), harness: Harness::Claude, cwd: Some("/work".into()) };
     let command = "grep -c 'flaky focus test' > seen-prompt; printf '{\"name\":\"Fix %s\",\"description\":\"%s\"}' \"$SWITCHBOARD_SESSION_ID\" \"$SWITCHBOARD_HARNESS\"; echo x >> runs";

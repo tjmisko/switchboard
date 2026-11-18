@@ -32,7 +32,7 @@ fn is_clear(event: &Event) -> bool {
     matches!(&event.kind, EventKind::Hook(h) if h.action == Action::AttentionClear)
 }
 
-async fn first_clear_after(waiting: bool) -> Duration {
+async fn first_clear_after(env: &mut common::env::Env, waiting: bool) -> Duration {
     let dir = common::scratch_dir(format!(
         "switchboard-scan-waiting-{waiting}-{}",
         std::process::id()
@@ -45,10 +45,13 @@ async fn first_clear_after(waiting: bool) -> Duration {
         "{\"type\":\"ai-title\",\"aiTitle\":\"Title\",\"sessionId\":\"session\"}\n",
     )
     .unwrap();
+    // SAFETY: nothing in this binary reads the environment outside std, and `env` keeps other
+    // tests from changing it. scan::run reads these once on entry; the spawn_blocking scan an
+    // aborted run may leave behind reads only files, never the environment.
     unsafe {
-        std::env::set_var("SWITCHBOARD_CLAUDE_PROJECTS", dir.join("projects"));
-        std::env::set_var("SWITCHBOARD_CLAUDE_SESSIONS", dir.join("sessions"));
-        std::env::set_var("SWITCHBOARD_CODEX_INDEX", dir.join("codex/session_index.jsonl"));
+        env.set("SWITCHBOARD_CLAUDE_PROJECTS", dir.join("projects"));
+        env.set("SWITCHBOARD_CLAUDE_SESSIONS", dir.join("sessions"));
+        env.set("SWITCHBOARD_CODEX_INDEX", dir.join("codex/session_index.jsonl"));
     }
     let process = Process {
         pid: 42,
@@ -107,8 +110,9 @@ async fn first_clear_after(waiting: bool) -> Duration {
 
 #[tokio::test(start_paused = true)]
 async fn should_scan_transcripts_on_the_next_poll_when_a_claude_session_is_waiting() {
-    let waiting = first_clear_after(true).await;
+    let mut env = common::env::lock();
+    let waiting = first_clear_after(&mut env, true).await;
     assert!(waiting <= Duration::from_secs(6), "waiting session cleared after {waiting:?}");
-    let working = first_clear_after(false).await;
+    let working = first_clear_after(&mut env, false).await;
     assert!(working >= Duration::from_secs(15), "working session cleared after {working:?}");
 }
