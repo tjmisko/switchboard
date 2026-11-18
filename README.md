@@ -2,6 +2,24 @@
 
 Linux and macOS agent discovery, keyboard navigation, and a local timeline.
 
+## Quick start
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tjmisko/switchboard/main/install.sh | sh
+```
+
+This installs the latest release under `~/.local` (see `INSTALL.md`).
+Set `SWITCHBOARD_VERSION` for another release.
+
+From source, in a checkout: `scripts/install` on Linux, or
+`cargo install --path .` on macOS (see macOS below).
+
+| Platform | Install | Desktop |
+|---|---|---|
+| Linux x86_64, glibc 2.17+ | release | Hyprland, sway / i3, X11 |
+| Linux aarch64 | from source | Hyprland, sway / i3, X11 |
+| macOS | from source | WezTerm, Terminal.app |
+
 ## Run
 
 ```sh
