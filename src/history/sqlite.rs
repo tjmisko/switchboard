@@ -73,10 +73,20 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             start INTEGER NOT NULL,
             end INTEGER NOT NULL,
             suspect INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY (session, id)
+            legacy INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (session, id, start)
         );
         CREATE INDEX IF NOT EXISTS children_start ON children (start);
         CREATE INDEX IF NOT EXISTS children_end ON children (end);
+        CREATE TABLE IF NOT EXISTS tool_waits (
+            session TEXT NOT NULL,
+            writer TEXT NOT NULL,
+            start INTEGER NOT NULL,
+            end INTEGER NOT NULL,
+            PRIMARY KEY (session, writer, start)
+        );
+        CREATE INDEX IF NOT EXISTS tool_waits_start ON tool_waits (start);
+        CREATE INDEX IF NOT EXISTS tool_waits_end ON tool_waits (end);
         CREATE TABLE IF NOT EXISTS workflows (
             session TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL,
             start INTEGER NOT NULL, last_activity INTEGER NOT NULL, end INTEGER, status TEXT NOT NULL,
@@ -184,7 +194,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 fn has_suspect_column(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row(
@@ -207,6 +217,29 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if updated == 0 { conn.execute_batch("ALTER TABLE workflows ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0")?; }
     conn.execute_batch("INSERT OR IGNORE INTO workflows (session,id,name,start,last_activity,end,status)
         SELECT session,id,label,start,end,end,'unknown' FROM children WHERE id GLOB 'wf_*'")?;
+    if version < 9 {
+        // Spans stored before bursts merged a resumed subagent across its idle gaps.
+        conn.execute_batch(
+            "BEGIN;
+            CREATE TABLE children_v9 (
+                session TEXT NOT NULL,
+                id TEXT NOT NULL,
+                label TEXT NOT NULL,
+                start INTEGER NOT NULL,
+                end INTEGER NOT NULL,
+                suspect INTEGER NOT NULL DEFAULT 0,
+                legacy INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (session, id, start)
+            );
+            INSERT OR IGNORE INTO children_v9 (session, id, label, start, end, suspect, legacy)
+                SELECT session, id, label, start, end, suspect, id NOT GLOB 'wf_*' FROM children;
+            DROP TABLE children;
+            ALTER TABLE children_v9 RENAME TO children;
+            CREATE INDEX IF NOT EXISTS children_start ON children (start);
+            CREATE INDEX IF NOT EXISTS children_end ON children (end);
+            COMMIT;",
+        )?;
+    }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)
 }
 
@@ -219,39 +252,120 @@ pub fn merge_span(old: (i64, i64, bool), new: (i64, i64, bool)) -> (i64, i64, bo
     }
 }
 
+// Fold a span into the spans it overlaps.
+pub fn fold_span(spans: &mut Vec<Closed>, incoming: Closed) {
+    let mut merged = incoming;
+    while let Some(i) = spans.iter().position(|old| {
+        old.session == merged.session && old.id == merged.id && old.start <= merged.end && merged.start <= old.end
+    }) {
+        let old = spans.swap_remove(i);
+        (merged.start, merged.end, merged.suspect) =
+            merge_span((old.start, old.end, old.suspect), (merged.start, merged.end, merged.suspect));
+        if merged.label.is_empty() {
+            merged.label = old.label;
+        }
+    }
+    spans.push(merged);
+}
+
 pub fn write(conn: &mut Connection, closed: &[Closed]) -> rusqlite::Result<()> {
     if closed.is_empty() {
         return Ok(());
     }
     let tx = conn.transaction()?;
     {
-        let mut upsert = tx.prepare_cached(
-            "INSERT INTO children (session, id, label, start, end, suspect)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-            ON CONFLICT (session, id) DO UPDATE SET
-                start = CASE
-                    WHEN suspect = 1 AND excluded.suspect = 0 THEN excluded.start
-                    WHEN suspect = 0 AND excluded.suspect = 1 THEN start
-                    ELSE min(start, excluded.start) END,
-                end = CASE
-                    WHEN suspect = 1 AND excluded.suspect = 0 THEN excluded.end
-                    WHEN suspect = 0 AND excluded.suspect = 1 THEN end
-                    ELSE max(end, excluded.end) END,
-                suspect = suspect AND excluded.suspect,
-                label = CASE WHEN excluded.label = '' THEN label ELSE excluded.label END",
+        let mut overlapping = tx.prepare_cached(
+            "SELECT label, start, end, suspect, legacy FROM children
+            WHERE session = ?1 AND id = ?2 AND start <= ?4 AND end >= ?3",
+        )?;
+        let mut remove = tx.prepare_cached(
+            "DELETE FROM children WHERE session = ?1 AND id = ?2 AND start <= ?4 AND end >= ?3",
+        )?;
+        let mut insert = tx.prepare_cached(
+            "INSERT OR REPLACE INTO children (session, id, label, start, end, suspect, legacy)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
+        )?;
+        let mut known = tx.prepare_cached(
+            "SELECT label FROM children WHERE session = ?1 AND id = ?2 AND label != '' LIMIT 1",
         )?;
         for child in closed {
-            upsert.execute(params![
-                child.session,
-                child.id,
-                child.label,
-                child.start,
-                child.end,
-                child.suspect
-            ])?;
+            let fallback: String = known
+                .query_row(params![child.session, child.id], |row| row.get(0))
+                .optional()?
+                .unwrap_or_default();
+            let mut stored = Vec::new();
+            let (mut start, mut end) = (child.start, child.end);
+            loop {
+                let found = overlapping
+                    .query_map(params![child.session, child.id, start, end], |row| {
+                        Ok((
+                            Closed {
+                                session: child.session.clone(),
+                                id: child.id.clone(),
+                                label: row.get(0)?,
+                                start: row.get(1)?,
+                                end: row.get(2)?,
+                                suspect: row.get(3)?,
+                            },
+                            row.get::<_, bool>(4)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                remove.execute(params![child.session, child.id, start, end])?;
+                if found.is_empty() {
+                    break;
+                }
+                for (old, legacy) in found {
+                    if legacy {
+                        continue;
+                    }
+                    start = start.min(old.start);
+                    end = end.max(old.end);
+                    stored.push(old);
+                }
+            }
+            let mut merged = stored;
+            fold_span(&mut merged, child.clone());
+            for span in merged {
+                let label = [span.label, child.label.clone(), fallback.clone()]
+                    .into_iter()
+                    .find(|label| !label.is_empty())
+                    .unwrap_or_default();
+                insert.execute(params![span.session, span.id, label, span.start, span.end, span.suspect])?;
+            }
         }
     }
     tx.commit()
+}
+
+pub fn write_waits(tx: &rusqlite::Transaction, waits: &[crate::settled::ClosedWait]) -> rusqlite::Result<()> {
+    let mut overlapping = tx.prepare_cached(
+        "SELECT min(start), max(end), count(*) FROM tool_waits
+        WHERE session = ?1 AND writer = ?2 AND start <= ?4 AND end >= ?3",
+    )?;
+    let mut remove = tx.prepare_cached(
+        "DELETE FROM tool_waits WHERE session = ?1 AND writer = ?2 AND start <= ?4 AND end >= ?3",
+    )?;
+    let mut insert = tx.prepare_cached(
+        "INSERT OR REPLACE INTO tool_waits (session, writer, start, end) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for wait in waits {
+        let (mut start, mut end) = (wait.start, wait.end);
+        loop {
+            let (low, high, count): (Option<i64>, Option<i64>, i64) = overlapping
+                .query_row(params![wait.session, wait.writer, start, end], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+            if count == 0 {
+                break;
+            }
+            remove.execute(params![wait.session, wait.writer, start, end])?;
+            start = start.min(low.unwrap_or(start));
+            end = end.max(high.unwrap_or(end));
+        }
+        insert.execute(params![wait.session, wait.writer, start, end])?;
+    }
+    Ok(())
 }
 
 fn sql_count(n: u64) -> i64 {
@@ -442,6 +556,7 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
                 row.placeholder,
             ])?;
         }
+        write_waits(&tx, &settled.tool_waits)?;
         let mut edge =
             tx.prepare_cached("INSERT OR IGNORE INTO activity_edges (at, active) VALUES (?1, ?2)")?;
         for (at, active) in &settled.activity {
@@ -548,6 +663,23 @@ pub fn read_stored(
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let tool_waits = if has_table("tool_waits")? {
+        conn.prepare_cached(
+            "SELECT session, writer, start, end FROM tool_waits
+            WHERE start < ?2 AND end > ?1 ORDER BY start, session, writer",
+        )?
+        .query_map(params![window_start, window_end], |row| {
+            Ok(crate::settled::ClosedWait {
+                session: row.get(0)?,
+                writer: row.get(1)?,
+                start: row.get(2)?,
+                end: row.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
     let edge = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?));
     let mut activity: Vec<(i64, bool)> = conn
         .prepare_cached(
@@ -596,6 +728,7 @@ pub fn read_stored(
         runs,
         children: children.into_iter().filter(|c| !c.id.starts_with("wf_")).collect(),
         attention,
+        tool_waits,
         activity,
         focus,
     })
@@ -907,7 +1040,8 @@ fn run(
 struct Pending {
     workflows: HashMap<(String, String), crate::workflows::Run>,
     workers: HashMap<(String, String), crate::workflows::Worker>,
-    children: HashMap<(String, String), Closed>,
+    children: HashMap<(String, String), Vec<Closed>>,
+    waits: HashMap<(String, String, i64), crate::settled::ClosedWait>,
     usage: HashMap<(String, String), (i64, Usage)>,
     agents: HashMap<AgentKey, AgentRow>,
     runs: HashMap<(AgentKey, String, i64), RunRow>,
@@ -921,6 +1055,7 @@ struct Pending {
 impl Pending {
     fn is_empty(&self) -> bool {
         self.children.is_empty()
+            && self.waits.is_empty()
             && self.workflows.is_empty()
             && self.workers.is_empty()
             && self.usage.is_empty()
@@ -974,6 +1109,11 @@ impl Pending {
             old.user_input = row.user_input;
             old.placeholder = row.placeholder;
         }
+        for wait in settled.tool_waits {
+            let id = (wait.session.clone(), wait.writer.clone(), wait.start);
+            let end = self.waits.get(&id).map_or(wait.end, |old| old.end.max(wait.end));
+            self.waits.insert(id, crate::settled::ClosedWait { end, ..wait });
+        }
         self.activity.extend(settled.activity);
         self.focus.extend(settled.focus);
     }
@@ -992,21 +1132,8 @@ impl Pending {
 
     fn merge_children(&mut self, batch: Vec<Closed>) {
         for child in batch {
-            let Some(old) = self
-                .children
-                .get_mut(&(child.session.clone(), child.id.clone()))
-            else {
-                self.children
-                    .insert((child.session.clone(), child.id.clone()), child);
-                continue;
-            };
-            (old.start, old.end, old.suspect) = merge_span(
-                (old.start, old.end, old.suspect),
-                (child.start, child.end, child.suspect),
-            );
-            if !child.label.is_empty() {
-                old.label = child.label;
-            }
+            let spans = self.children.entry((child.session.clone(), child.id.clone())).or_default();
+            fold_span(spans, child);
         }
     }
 }
@@ -1040,7 +1167,7 @@ fn flush_into(
     // Journal rows are not idempotent, so they leave pending as soon as they commit.
     journal::write(db, &pending.journal)?;
     pending.journal.clear();
-    let closed: Vec<_> = pending.children.values().cloned().collect();
+    let closed: Vec<_> = pending.children.values().flatten().cloned().collect();
     write(db, &closed)?;
     let reports: Vec<_> = pending.usage.values().cloned().collect();
     write_usage(db, &reports)?;
@@ -1055,6 +1182,7 @@ fn flush_into(
             .map(|((key, session), from)| (*key, session.clone(), *from))
             .collect(),
         attention: pending.attention.values().cloned().collect(),
+        tool_waits: pending.waits.values().cloned().collect(),
         activity: pending.activity.clone(),
         focus: pending.focus.clone(),
     };
@@ -1178,7 +1306,7 @@ mod tests {
             conn.execute_batch(
                 "CREATE TABLE children (session TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL,
                 start INTEGER NOT NULL, end INTEGER NOT NULL, suspect INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (session, id))",
+                legacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (session, id, start))",
             )
             .unwrap();
             write(&mut conn, std::slice::from_ref(&existing)).unwrap();
@@ -1187,7 +1315,7 @@ mod tests {
             let mut pending = Pending::default();
             pending.merge_children(vec![existing]);
             pending.merge_children(vec![incoming]);
-            let merged: Vec<_> = pending.children.into_values().collect();
+            let merged: Vec<_> = pending.children.into_values().flatten().collect();
             assert_eq!(merged, vec![expected], "pending case {n}");
         }
     }

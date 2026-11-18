@@ -1,7 +1,7 @@
 use crate::{
     children::Closed,
     model::events::Focus,
-    settled::{AgentRow, ClosedAttention, RunRow},
+    settled::{AgentRow, ClosedAttention, ClosedWait, RunRow},
 };
 
 #[derive(Debug, Default)]
@@ -12,6 +12,7 @@ pub struct Stored {
     pub runs: Vec<RunRow>,
     pub children: Vec<Closed>,
     pub attention: Vec<ClosedAttention>,
+    pub tool_waits: Vec<ClosedWait>,
     pub activity: Vec<(i64, bool)>,
     pub focus: Vec<(i64, Focus)>,
 }

@@ -118,7 +118,7 @@ fn should_keep_existing_rows_when_reopening_an_existing_database() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
 }
 
@@ -341,7 +341,7 @@ fn should_add_the_suspect_column_and_keep_rows_when_a_version_5_database_is_open
     let path = v5_path("migrate-v5");
     let conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 8);
+    assert_eq!(version(&conn), 9);
     let rows = history::read(&conn, 0, 1000).unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| !row.suspect));
@@ -354,7 +354,7 @@ fn should_change_nothing_when_a_migrated_database_is_opened_again() {
     drop(history::open(&path).unwrap());
     let mut conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 8);
+    assert_eq!(version(&conn), 9);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 2);
     history::write(&mut conn, &[Closed { suspect: true, ..child("s", "e", "x", 1, 2) }]).unwrap();
     drop(conn);
@@ -370,7 +370,7 @@ fn should_finish_the_migration_when_the_column_exists_but_the_version_is_still_5
     drop(old);
     let conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 8);
+    assert_eq!(version(&conn), 9);
 }
 
 #[test]
@@ -409,4 +409,102 @@ fn should_read_stored_history_when_a_full_version_5_database_is_read_only() {
     let stored = history::read_stored_file(&path, 0, 1000);
     assert_eq!(stored.children, vec![child("s", "c", "a", 100, 200)]);
     assert_eq!(suspect_columns(&Connection::open(&path).unwrap()), 0);
+}
+
+fn v8_path(name: &str) -> PathBuf {
+    let path = db_path(name);
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(
+        "CREATE TABLE children (session TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL,
+            start INTEGER NOT NULL, end INTEGER NOT NULL, suspect INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (session, id));
+        INSERT INTO children VALUES ('s', 'kid', 'implementer', 100, 20000, 0);
+        INSERT INTO children VALUES ('s', 'wf_1', 'workflow', 100, 20000, 0);
+        INSERT INTO children VALUES ('gone', 'old', 'reviewer', 100, 20000, 0);
+        PRAGMA user_version = 8;",
+    )
+    .unwrap();
+    path
+}
+
+fn legacy(conn: &Connection, id: &str) -> Vec<bool> {
+    conn.prepare("SELECT legacy FROM children WHERE id = ?1 ORDER BY start")
+        .unwrap()
+        .query_map([id], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn should_mark_merged_subagent_rows_as_legacy_when_a_version_8_database_is_opened() {
+    let conn = history::open(&v8_path("migrate-v8")).unwrap();
+    assert_eq!(version(&conn), 9);
+    assert_eq!(history::read(&conn, 0, 100_000).unwrap().len(), 3);
+    assert_eq!(legacy(&conn, "kid"), [true]);
+    assert_eq!(legacy(&conn, "wf_1"), [false]);
+}
+
+#[test]
+fn should_replace_a_legacy_row_with_bursts_when_rebuilt_bursts_overlap_it() {
+    let mut conn = history::open(&v8_path("legacy-replace")).unwrap();
+    history::write(&mut conn, &[child("s", "kid", "", 100, 600), child("s", "kid", "", 15000, 20000)]).unwrap();
+    let rows: Vec<_> = history::read(&conn, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.id == "kid")
+        .map(|row| (row.start, row.end, row.label))
+        .collect();
+    assert_eq!(rows, [(100, 600, "implementer".to_string()), (15000, 20000, "implementer".to_string())]);
+    assert_eq!(legacy(&conn, "kid"), [false, false]);
+}
+
+#[test]
+fn should_keep_a_legacy_row_when_no_burst_is_written_for_it() {
+    let mut conn = history::open(&v8_path("legacy-keep")).unwrap();
+    history::write(&mut conn, &[child("s", "kid", "x", 100, 600)]).unwrap();
+    let old: Vec<_> = history::read(&conn, 0, 100_000).unwrap().into_iter().filter(|row| row.id == "old").collect();
+    assert_eq!(old, [child("gone", "old", "reviewer", 100, 20000)]);
+    assert_eq!(legacy(&conn, "old"), [true]);
+}
+
+#[test]
+fn should_keep_bursts_apart_when_they_do_not_overlap() {
+    let mut conn = history::open(&db_path("apart")).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 100, 200)]).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 500, 900)]).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 150, 250)]).unwrap();
+    let rows = history::read(&conn, 0, 1000).unwrap();
+    assert_eq!(rows, vec![child("s", "c", "a", 100, 250), child("s", "c", "a", 500, 900)]);
+}
+
+#[test]
+fn should_join_bursts_into_one_row_when_a_later_span_bridges_them() {
+    let mut conn = history::open(&db_path("bridge")).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 100, 200), child("s", "c", "a", 500, 900)]).unwrap();
+    history::write(&mut conn, &[child("s", "c", "a", 150, 600)]).unwrap();
+    assert_eq!(history::read(&conn, 0, 1000).unwrap(), vec![child("s", "c", "a", 100, 900)]);
+}
+
+fn wait(writer: &str, start: i64, end: i64) -> switchboard::settled::ClosedWait {
+    switchboard::settled::ClosedWait { session: "s".into(), writer: writer.into(), start, end }
+}
+
+#[test]
+fn should_store_and_read_tool_waits_merged_when_they_overlap() {
+    let path = db_path("waits");
+    let mut conn = history::open(&path).unwrap();
+    let settled = |waits| switchboard::settled::Settled { tool_waits: waits, ..Default::default() };
+    history::write_settled(&mut conn, &settled(vec![wait("", 100, 200), wait("kid", 100, 200)])).unwrap();
+    history::write_settled(&mut conn, &settled(vec![wait("", 150, 300), wait("", 500, 600)])).unwrap();
+    let stored = history::read_stored(&conn, 0, 1000).unwrap();
+    assert_eq!(stored.tool_waits, vec![wait("", 100, 300), wait("kid", 100, 200), wait("", 500, 600)]);
+}
+
+#[test]
+fn should_read_no_tool_waits_when_the_window_misses_them() {
+    let mut conn = history::open(&db_path("waits-window")).unwrap();
+    let settled = switchboard::settled::Settled { tool_waits: vec![wait("", 100, 200)], ..Default::default() };
+    history::write_settled(&mut conn, &settled).unwrap();
+    assert!(history::read_stored(&conn, 200, 1000).unwrap().tool_waits.is_empty());
 }

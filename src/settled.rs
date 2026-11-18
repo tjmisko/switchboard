@@ -30,6 +30,14 @@ pub struct ClosedAttention {
     pub placeholder: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosedWait {
+    pub session: String,
+    pub writer: String,
+    pub start: i64,
+    pub end: i64,
+}
+
 #[derive(Debug, Default)]
 pub struct Settled {
     pub workflows: Vec<crate::workflows::Run>,
@@ -38,6 +46,7 @@ pub struct Settled {
     pub runs: Vec<RunRow>,
     pub revised: Vec<(AgentKey, String, i64)>,
     pub attention: Vec<ClosedAttention>,
+    pub tool_waits: Vec<ClosedWait>,
     pub activity: Vec<(i64, bool)>,
     pub focus: Vec<(i64, Focus)>,
 }
@@ -50,6 +59,7 @@ impl Settled {
             && self.runs.is_empty()
             && self.revised.is_empty()
             && self.attention.is_empty()
+            && self.tool_waits.is_empty()
             && self.activity.is_empty()
             && self.focus.is_empty()
     }

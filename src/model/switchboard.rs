@@ -431,11 +431,13 @@ impl Switchboard {
             }
             for (session, spans) in &mut agent.previous {
                 drain_attention(&mut out.attention, session, spans);
+                drain_waits(&mut out.tool_waits, session, spans);
                 out.workflows.append(&mut spans.workflow_updates);
                 out.workers.append(&mut spans.worker_updates);
             }
             if let Some(session) = &agent.session {
                 drain_attention(&mut out.attention, session, &mut agent.spans);
+                drain_waits(&mut out.tool_waits, session, &mut agent.spans);
                 out.workflows.append(&mut agent.spans.workflow_updates);
                 out.workers.append(&mut agent.spans.worker_updates);
             }
@@ -907,6 +909,12 @@ fn drain_attention(out: &mut Vec<ClosedAttention>, session: &str, spans: &mut cr
             user_input,
             placeholder,
         });
+    }
+}
+
+fn drain_waits(out: &mut Vec<crate::settled::ClosedWait>, session: &str, spans: &mut crate::model::spans::Spans) {
+    for (writer, start, end) in std::mem::take(&mut spans.closed_waits) {
+        out.push(crate::settled::ClosedWait { session: session.into(), writer, start, end });
     }
 }
 

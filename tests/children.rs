@@ -205,14 +205,14 @@ fn draw(
 }
 
 #[test]
-fn should_draw_a_reopened_child_as_one_bar_spanning_both_when_it_closes_again() {
+fn should_draw_a_resumed_child_as_two_bars_when_its_bursts_are_stored_apart() {
     let window = day("2026-11-05");
     let t = window.start;
     let dir = store("reopen", &[child("a", t + 1_000, t + 2_000), child("a", t + 5_000, t + 9_000)]);
     let data = draw(&lane_board(t), &window, &dir, t + 10_000);
     let kids = data["lanes"][0]["children"].as_array().unwrap();
     assert_eq!(kids.len(), 1);
-    assert_eq!(kids[0]["activity"], serde_json::json!([[1_000, 8_000]]));
+    assert_eq!(kids[0]["activity"], serde_json::json!([[1_000, 1_000], [5_000, 4_000]]));
 }
 
 #[test]
@@ -291,7 +291,7 @@ fn should_return_lanes_without_children_when_the_database_is_missing() {
 const THREE_HOURS: i64 = 3 * 60 * 60 * 1000;
 
 #[test]
-fn should_store_the_union_of_a_child_s_spans_when_a_later_span_exceeds_three_hours() {
+fn should_store_each_burst_apart_when_a_later_burst_exceeds_three_hours() {
     let mut board = board();
     observe(&mut board, "a", 1_000, 5_000, Some(1_000 + 600_000));
     let mut closed = board.take_closed();
@@ -303,7 +303,7 @@ fn should_store_the_union_of_a_child_s_spans_when_a_later_span_exceeds_three_hou
     let mut conn = history::open(&path).unwrap();
     history::write(&mut conn, &closed).unwrap();
     let rows = history::read(&conn, 0, i64::MAX).unwrap();
-    assert_eq!(rows, vec![child("a", 1_000, later + THREE_HOURS + 1_800_000)]);
+    assert_eq!(rows, vec![child("a", 1_000, 601_000), child("a", later, later + THREE_HOURS + 1_800_000)]);
 }
 
 fn suspect_child(id: &str, start: i64, end: i64) -> Closed {
