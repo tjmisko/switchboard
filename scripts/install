@@ -229,6 +229,7 @@ if ((dry)); then
         ((want_module)) && echo "would: SWITCHBOARD_DISPLAY_REVISION=$ver python3 scripts/build-waybar-circles.py"
     fi
     [[ -d $root/releases/$ver ]] || echo "would: copy switchboard.lua switchboard.ts into the release"
+    [[ -d $root/releases/$ver ]] || echo "would: copy scripts/install-hooks.sh and its examples into the release"
     echo "would: smoke test $ver"
     echo "would: write units to $unitdir"
     echo "would: link ${bins[*]} in $bindir"
@@ -260,6 +261,12 @@ if [[ ! -d $rel ]]; then
     for f in wezterm/switchboard.lua pi/switchboard.ts; do
         [[ -f $repo/integrations/$f ]] || die "missing integration: $repo/integrations/$f"
         install -m644 "$repo/integrations/$f" "$stage/${f#*/}"
+    done
+    for f in scripts/install-hooks.sh examples/claude-hooks.json examples/codex-hooks.json; do
+        [[ -f $repo/$f ]] || die "missing hook file: $repo/$f"
+        mode=644
+        [[ $f == *.sh ]] && mode=755
+        install -D -m$mode "$repo/$f" "$stage/$f"
     done
     if ((want_module)); then
         if [[ -n $from ]]; then

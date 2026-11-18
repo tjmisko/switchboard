@@ -56,10 +56,11 @@ jobs:
         run: |
           name=switchboard-$TARGET
           dir=dist/$name
-          mkdir -p "$dir/scripts" "$dir/systemd" "$dir/integrations/wezterm" "$dir/integrations/pi"
+          mkdir -p "$dir/scripts" "$dir/systemd" "$dir/examples" "$dir/integrations/wezterm" "$dir/integrations/pi"
           install -m755 target/$TARGET/release/switchboard target/$TARGET/release/switchboard-hook "$dir/"
           install -m755 scripts/install scripts/install-hooks.sh "$dir/scripts/"
           install -m644 systemd/daemon.service systemd/waybar.service "$dir/systemd/"
+          install -m644 examples/claude-hooks.json examples/codex-hooks.json "$dir/examples/"
           install -m644 integrations/wezterm/switchboard.lua "$dir/integrations/wezterm/"
           install -m644 integrations/pi/switchboard.ts "$dir/integrations/pi/"
           install -m644 Cargo.toml README.md INSTALL.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES "$dir/"
