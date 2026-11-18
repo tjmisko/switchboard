@@ -2,9 +2,11 @@ const SKIPPED: [&str; 6] = ["cd", "echo", "export", "set", "source", "true"];
 const WRAPPERS: [&str; 5] = ["timeout", "nice", "env", "time", "nohup"];
 const SUBCOMMANDS: [&str; 9] = ["cargo", "npm", "npx", "pnpm", "git", "gh", "commodore", "uv", "go"];
 
+const CATEGORY_CHARS: usize = 64;
+
 pub fn category(command: &str) -> String {
     let found = segments(command).into_iter().find_map(|words| classify(&words));
-    found.unwrap_or_else(|| "?".into())
+    found.map_or_else(|| "?".into(), |name| name.chars().take(CATEGORY_CHARS).collect())
 }
 
 fn segments(command: &str) -> Vec<Vec<String>> {
@@ -161,6 +163,14 @@ mod tests {
         ];
         for (command, expected) in table {
             assert_eq!(category(command), expected, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn should_clip_the_category_when_the_command_begins_with_a_very_long_word() {
+        let long = "x".repeat(100_000);
+        for command in [long.clone(), format!("git {long}"), format!("cargo {long}"), format!("é{long}")] {
+            assert!(category(&command).chars().count() <= 64, "{}", &command[..10]);
         }
     }
 
