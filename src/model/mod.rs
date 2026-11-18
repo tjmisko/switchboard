@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod bursts;
 pub mod events;
 pub mod ingest;
 pub mod live;

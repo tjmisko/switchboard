@@ -38,10 +38,116 @@ fn slim(value: Value) -> Value {
         .filter(|block| value["type"] == "user" && block["type"] == "tool_result")
         .filter_map(|block| block["tool_use_id"].as_str().filter(|id| safe_id(id)))
         .collect();
-    serde_json::json!({"timestamp": value["timestamp"], "tool_results": results, "message": {
+    serde_json::json!({"timestamp": value["timestamp"], "tool_results": results, "marks": marks(&value), "message": {
         "id": value["message"]["id"], "model": value["message"]["model"],
         "usage": value["message"]["usage"], "stop_reason": value["message"]["stop_reason"]
     }})
+}
+
+fn marks(value: &Value) -> Vec<Value> {
+    use serde_json::json;
+    let content = &value["message"]["content"];
+    let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut out = Vec::new();
+    match value["type"].as_str() {
+        Some("assistant") => {
+            for block in blocks.iter().filter(|block| block["type"] == "tool_use") {
+                let Some(id) = block["id"].as_str().filter(|id| safe_id(id)) else {
+                    continue;
+                };
+                let kind = match block["name"].as_str() {
+                    Some("Bash") => "bash",
+                    Some("SubagentHandback") => "last",
+                    _ => "",
+                };
+                out.push(json!(["use", id, kind]));
+            }
+            let stop = value["message"]["stop_reason"].as_str();
+            let ended = matches!(stop, Some("end_turn" | "stop_sequence"));
+            out.push(json!([if ended { "end" } else { "model" }]));
+        }
+        Some("api-request") => out.push(json!(["model"])),
+        Some("user") => {
+            let mut inbound = content.as_str().map(|text| vec![text]).unwrap_or_default();
+            for block in blocks {
+                if block["type"] == "text" {
+                    inbound.extend(block["text"].as_str());
+                    continue;
+                }
+                if block["type"] != "tool_result" {
+                    continue;
+                }
+                let Some(id) = block["tool_use_id"].as_str().filter(|id| safe_id(id)) else {
+                    continue;
+                };
+                out.push(json!(["result", id, background_task(value, block)]));
+            }
+            if !inbound.is_empty() {
+                out.push(json!(["in"]));
+            }
+            out.extend(inbound.into_iter().filter_map(task_done).map(|task| json!(["done", task])));
+        }
+        Some("attachment") if value["attachment"]["type"] == "queued_command" => {
+            out.extend(value["attachment"]["prompt"].as_str().and_then(task_done).map(|task| json!(["done", task])));
+        }
+        Some("queue-operation") if value["operation"] == "enqueue" => {
+            out.extend(value["content"].as_str().and_then(task_done).map(|task| json!(["done", task])));
+        }
+        _ => {}
+    }
+    out
+}
+
+fn background_task<'a>(value: &'a Value, block: &'a Value) -> Option<&'a str> {
+    if let Some(id) = value["toolUseResult"]["backgroundTaskId"].as_str() {
+        return Some(id).filter(|id| safe_id(id));
+    }
+    let text = block["content"]
+        .as_str()
+        .or_else(|| block["content"][0]["text"].as_str())?;
+    let rest = text
+        .strip_prefix("Command running in background with ID: ")
+        .or_else(|| {
+            let (head, tail) = text.split_once("moved to the background (ID: ")?;
+            head.starts_with("Command did not complete").then_some(tail)
+        })?;
+    let end = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
+    Some(&rest[..end]).filter(|id| safe_id(id))
+}
+
+fn task_done(text: &str) -> Option<&str> {
+    let (_, rest) = text.split_once("<task-id>")?;
+    let (id, _) = rest.split_once("</task-id>")?;
+    Some(id).filter(|id| safe_id(id))
+}
+
+pub fn entries(value: &Value) -> Vec<crate::model::bursts::Entry> {
+    use crate::model::bursts::{Entry, Mark};
+    let Some(at) = epoch(&value["timestamp"]) else {
+        return Vec::new();
+    };
+    let text = |mark: &Value, i: usize| mark[i].as_str().map(str::to_owned);
+    value["marks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|mark| {
+            let mark = match mark[0].as_str()? {
+                "in" => Mark::Inbound,
+                "model" => Mark::Model,
+                "end" => Mark::TurnEnd,
+                "use" => Mark::ToolUse {
+                    id: text(mark, 1)?,
+                    bash: mark[2] == "bash",
+                    last: mark[2] == "last",
+                },
+                "result" => Mark::ToolResult { id: text(mark, 1)?, background: text(mark, 2) },
+                "done" => Mark::TaskDone { task: text(mark, 1)? },
+                _ => return None,
+            };
+            Some(Entry { at, mark })
+        })
+        .collect()
 }
 
 pub fn tool_results(
