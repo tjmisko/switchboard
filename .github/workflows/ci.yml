@@ -20,6 +20,14 @@ jobs:
           toolchain: stable
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Ubuntu 26.04 ships uutils, a multicall binary that dispatches on argv[0]. The tests
+      # run /bin/sleep through a symlink with another name, so they need GNU coreutils.
+      - name: Install GNU coreutils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --allow-remove-essential coreutils-from-gnu
+          ln -s "$(readlink -f /bin/sleep)" "$RUNNER_TEMP/renamed-sleep"
+          "$RUNNER_TEMP/renamed-sleep" 0
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --no-fail-fast --all-targets
 
