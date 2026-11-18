@@ -3,7 +3,7 @@ mod common;
 use serde_json::json;
 use switchboard::{
     model::bursts::{Entry, Mark},
-    transcript::{entries, lines},
+    transcript::{call_details, entries, lines},
 };
 
 fn read(name: &str, rows: &[serde_json::Value]) -> Vec<Entry> {
@@ -134,4 +134,79 @@ fn should_mark_a_bash_wait_when_a_sleep_is_part_of_a_longer_command() {
     for command in ["sleep 60 && cargo test", "cargo nextest run", "sleep", "sleep 5ms", "sleepy 10"] {
         assert_eq!(bash_use(command)[0], Mark::ToolUse { id: "toolu_a".into(), bash: true, last: false }, "{command}");
     }
+}
+
+fn details_of(name: &str, rows: &[serde_json::Value]) -> Vec<(String, switchboard::transcript::CallDetail)> {
+    let path = common::scratch(format!("switchboard-marks-{name}-{}.jsonl", std::process::id()));
+    let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+    std::fs::write(&path, text).unwrap();
+    let mut out = Vec::new();
+    lines(&path, 0, |value| out.extend(call_details(&value)));
+    out
+}
+
+fn bash_row(id: &str, input: serde_json::Value) -> serde_json::Value {
+    json!({"type": "assistant", "timestamp": T, "message": {"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": id, "name": "Bash", "input": input}]}})
+}
+
+#[test]
+fn should_carry_command_description_and_category_when_a_bash_call_has_input() {
+    let got = details_of("detail", &[bash_row("toolu_a", json!({"command": "cd x && cargo test -p foo", "description": "Run tests"}))]);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].0, "toolu_a");
+    assert_eq!(got[0].1.command, "cd x && cargo test -p foo");
+    assert_eq!(got[0].1.description, "Run tests");
+    assert_eq!(got[0].1.category, "cargo test");
+}
+
+#[test]
+fn should_truncate_command_to_300_and_description_to_200_chars_when_they_are_longer() {
+    let command = format!("echo {}", "é".repeat(400));
+    let description = "d".repeat(500);
+    let got = details_of("clip", &[bash_row("toolu_a", json!({"command": command, "description": description}))]);
+    assert_eq!(got[0].1.command.chars().count(), 300);
+    assert_eq!(got[0].1.description.chars().count(), 200);
+    assert!(got[0].1.command.starts_with("echo ééé"));
+}
+
+#[test]
+fn should_redact_every_environment_assignment_value_when_the_command_has_them() {
+    let got = details_of("redact", &[bash_row("toolu_a", json!({"command":
+        "API_TOKEN=abc123 FOO='a b' BAR=$(cat key) cargo build && X=1 make"}))]);
+    assert_eq!(got[0].1.command, "API_TOKEN=… FOO=… BAR=… cargo build && X=… make");
+    assert_eq!(got[0].1.category, "cargo build");
+}
+
+#[test]
+fn should_leave_flags_and_quoted_text_alone_when_they_only_contain_an_equals_sign() {
+    let got = details_of("keep", &[bash_row("toolu_a", json!({"command": "git commit -m \"a=b\" --author=me && 1=2"}))]);
+    assert_eq!(got[0].1.command, "git commit -m \"a=b\" --author=me && 1=2");
+}
+
+#[test]
+fn should_redact_the_secret_before_truncating_when_it_sits_near_the_cut() {
+    let command = format!("{} SECRET=hunter2hunter2", "a".repeat(285));
+    let got = details_of("redact-cut", &[bash_row("toolu_a", json!({"command": command}))]);
+    assert!(!got[0].1.command.contains("hunter"));
+}
+
+#[test]
+fn should_give_empty_text_when_the_bash_input_is_missing_or_not_a_string() {
+    let got = details_of("odd", &[
+        bash_row("toolu_a", json!({})),
+        bash_row("toolu_b", json!({"command": 5, "description": ["x"]})),
+    ]);
+    assert_eq!(got.len(), 2);
+    assert!(got.iter().all(|(_, d)| d.command.is_empty() && d.description.is_empty() && d.category == "?"));
+}
+
+#[test]
+fn should_give_no_details_when_the_call_is_a_bare_sleep_or_not_bash() {
+    let got = details_of("none", &[json!({"type": "assistant", "timestamp": T, "message": {"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "toolu_a", "name": "Bash", "input": {"command": "sleep 30"}},
+        {"type": "tool_use", "id": "toolu_b", "name": "Read", "input": {"command": "cargo test"}},
+        {"type": "tool_use", "id": "bad id", "name": "Bash", "input": {"command": "ls"}},
+    ]}})]);
+    assert!(got.is_empty());
 }

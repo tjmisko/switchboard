@@ -1,7 +1,7 @@
 use crate::model::status::Status;
 use crate::{
     model::agents::AgentKey,
-    model::events::{Action, ChildObservation, Event, EventKind, Hook, ToolWait, Usage},
+    model::events::{Action, ChildObservation, Event, EventKind, Hook, ToolCall, ToolWait, Usage},
     harness::Harness,
     process::Process,
 };
@@ -81,6 +81,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::SessionSnapshot(_) => 12,
         EventKind::ShellsGone(_) => 13,
         EventKind::ToolWaitObserved(_) => 14,
+        EventKind::ToolCallObserved(_) => 15,
         EventKind::BlockSighting(_) => return Err(invalid()),
         EventKind::Placement(_)
         | EventKind::Named { .. }
@@ -196,6 +197,16 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             }
             field(&mut out, 2, w.session.as_bytes())?;
             field(&mut out, 3, w.writer.as_bytes())?;
+        }
+        EventKind::ToolCallObserved(c) => {
+            out.extend(c.start.to_le_bytes());
+            out.extend(c.end.to_le_bytes());
+            field(&mut out, 2, c.session.as_bytes())?;
+            field(&mut out, 3, c.writer.as_bytes())?;
+            field(&mut out, 8, c.id.as_bytes())?;
+            field(&mut out, 9, c.command.as_bytes())?;
+            field(&mut out, 10, c.description.as_bytes())?;
+            field(&mut out, 11, c.category.as_bytes())?;
         }
         EventKind::WorkflowObserved { key: k, run } => {
             key(&mut out, *k);
@@ -547,6 +558,32 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 return Err(invalid());
             }
             EventKind::ToolWaitObserved(ToolWait { key, session, writer, start, end })
+        }
+        15 => {
+            let start = i64::from_le_bytes(r.take()?);
+            let end = i64::from_le_bytes(r.take()?);
+            if start < 0 || end < start {
+                return Err(invalid());
+            }
+            let fields = r.fields()?;
+            let session = text(&fields, 2)?.ok_or_else(invalid)?;
+            let writer = text(&fields, 3)?.unwrap_or_default();
+            let id = text(&fields, 8)?.ok_or_else(invalid)?;
+            let command = text(&fields, 9)?.unwrap_or_default();
+            let description = text(&fields, 10)?.unwrap_or_default();
+            let category = text(&fields, 11)?.unwrap_or_default();
+            if session.is_empty()
+                || session.len() > 256
+                || writer.len() > 256
+                || id.is_empty()
+                || id.len() > 256
+                || command.len() > 2048
+                || description.len() > 1024
+                || category.len() > 256
+            {
+                return Err(invalid());
+            }
+            EventKind::ToolCallObserved(ToolCall { session, writer, id, start, end, command, description, category })
         }
         6 => {
             let key = r.key()?;

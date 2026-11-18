@@ -60,7 +60,20 @@ fn marks(value: &Value) -> Vec<Value> {
                     Some("SubagentHandback") => "last",
                     _ => "",
                 };
-                out.push(json!(["use", id, kind]));
+                if kind != "bash" {
+                    out.push(json!(["use", id, kind]));
+                    continue;
+                }
+                let command = block["input"]["command"].as_str().unwrap_or_default();
+                let description = block["input"]["description"].as_str().unwrap_or_default();
+                out.push(json!([
+                    "use",
+                    id,
+                    kind,
+                    clip(&redact(command), COMMAND_CHARS),
+                    clip(description, DESCRIPTION_CHARS),
+                    crate::model::commands::category(command)
+                ]));
             }
             let stop = value["message"]["stop_reason"].as_str();
             let ended = matches!(stop, Some("end_turn" | "stop_sequence"));
@@ -99,6 +112,77 @@ fn marks(value: &Value) -> Vec<Value> {
         out.push(json!(["seen"]));
     }
     out
+}
+
+const COMMAND_CHARS: usize = 300;
+const DESCRIPTION_CHARS: usize = 200;
+
+fn clip(text: &str, limit: usize) -> String {
+    text.chars().take(limit).collect()
+}
+
+fn redact(command: &str) -> String {
+    let chars: Vec<char> = command.chars().collect();
+    let mut out = String::with_capacity(command.len());
+    let mut at = 0;
+    while at < chars.len() {
+        let word_start = at == 0 || chars[at - 1].is_whitespace();
+        let name_end = chars[at..]
+            .iter()
+            .position(|c| !(c.is_ascii_alphanumeric() || *c == '_'))
+            .map_or(chars.len(), |n| at + n);
+        let named = name_end > at
+            && !chars[at].is_ascii_digit()
+            && chars.get(name_end) == Some(&'=');
+        if !(word_start && named) {
+            out.push(chars[at]);
+            at += 1;
+            continue;
+        }
+        out.extend(&chars[at..=name_end]);
+        out.push('…');
+        at = name_end + 1;
+        let mut quote = None;
+        let mut depth = 0usize;
+        while let Some(&c) = chars.get(at) {
+            match quote {
+                Some(open) => {
+                    if c == open {
+                        quote = None;
+                    }
+                }
+                None if c == '\'' || c == '"' => quote = Some(c),
+                None if c == '(' => depth += 1,
+                None if c == ')' => depth = depth.saturating_sub(1),
+                None if c.is_whitespace() && depth == 0 => break,
+                None => {}
+            }
+            at += 1;
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CallDetail {
+    pub command: String,
+    pub description: String,
+    pub category: String,
+}
+
+pub fn call_details(value: &Value) -> Vec<(String, CallDetail)> {
+    let text = |mark: &Value, i: usize| mark[i].as_str().unwrap_or_default().to_owned();
+    value["marks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|mark| mark[0] == "use" && mark[2] == "bash")
+        .filter_map(|mark| {
+            let id = mark[1].as_str().filter(|id| safe_id(id))?.to_owned();
+            let detail = CallDetail { command: text(mark, 3), description: text(mark, 4), category: text(mark, 5) };
+            Some((id, detail))
+        })
+        .collect()
 }
 
 fn timer(command: &str) -> bool {
@@ -311,6 +395,47 @@ pub fn agent_label(dir: &Path, id: &str) -> String {
         .unwrap_or_default()
         .chars()
         .take(128)
+        .collect()
+}
+
+pub fn tool_calls(
+    segments: &crate::model::bursts::Segments,
+    details: &std::collections::HashMap<String, CallDetail>,
+    skip: &std::collections::HashSet<String>,
+    session: &str,
+    writer: &str,
+) -> Vec<crate::model::events::ToolCall> {
+    segments
+        .calls
+        .iter()
+        .filter(|call| !skip.contains(&call.id))
+        .filter_map(|call| {
+            let end = call.end?;
+            let detail = details.get(&call.id).cloned().unwrap_or_default();
+            Some(crate::model::events::ToolCall {
+                session: session.into(),
+                writer: writer.into(),
+                id: call.id.clone(),
+                start: call.start,
+                end,
+                command: detail.command,
+                description: detail.description,
+                category: if detail.category.is_empty() { "?".into() } else { detail.category },
+            })
+        })
+        .collect()
+}
+
+pub fn call_events(
+    segments: &crate::model::bursts::Segments,
+    details: &std::collections::HashMap<String, CallDetail>,
+    skip: &std::collections::HashSet<String>,
+    writer: &Writer,
+    now: i64,
+) -> Vec<Event> {
+    tool_calls(segments, details, skip, writer.session, writer.id)
+        .into_iter()
+        .map(|call| Event { at: now, kind: EventKind::ToolCallObserved(call) })
         .collect()
 }
 

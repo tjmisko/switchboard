@@ -3,10 +3,11 @@ use crate::{
     model::bursts::Segments,
     model::events::{ChildObservation, Event, EventKind},
     process::ProcessKey,
-    transcript::{Writer, agent_label, agent_transcripts, entries, epoch, lines, safe_id, segment_events, usage},
+    transcript::{Writer, agent_label, agent_transcripts, call_details, call_events, entries, epoch, lines, safe_id, segment_events, usage},
     wire,
 };
 use std::{
+    collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
     time::Duration,
@@ -138,15 +139,18 @@ fn root(request: &BackfillRequest, send: &mut impl FnMut(Event)) {
     transcript.push(".jsonl");
     let at = now();
     let mut found = Vec::new();
+    let mut details = HashMap::new();
     lines(Path::new(&transcript), 0, |value| {
         if let Some(event) = usage(&value, request.key, &request.session, "", at) {
             send(event);
         }
         found.extend(entries(&value));
+        details.extend(call_details(&value));
     });
     let writer = Writer { key: request.key.into(), session: &request.session, id: "", label: None };
-    let (_, events) = segment_events(&found, &Segments::default(), &writer, at);
-    events.into_iter().for_each(send);
+    let (next, events) = segment_events(&found, &Segments::default(), &writer, at);
+    events.into_iter().for_each(&mut *send);
+    call_events(&next, &details, &HashSet::new(), &writer, at).into_iter().for_each(send);
 }
 
 fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
@@ -160,6 +164,7 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
         let prefix = format!("{id}:");
         let mut span: Option<(i64, i64)> = None;
         let mut found = Vec::new();
+        let mut details = HashMap::new();
         lines(&path, 0, |value| {
             if let Some(time) = epoch(&value["timestamp"]) {
                 span = Some(span.map_or((time, time), |(a, b)| (a.min(time), b.max(time))));
@@ -169,6 +174,7 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
             }
             if run_id.is_none() {
                 found.extend(entries(&value));
+                details.extend(call_details(&value));
             }
         });
         let Some((start, last_activity)) = span else {
@@ -193,7 +199,8 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
         }
         let label = child.label.clone();
         let writer = Writer { key: request.key.into(), session: &request.session, id: &id, label: Some(&label) };
-        let (_, events) = segment_events(&found, &Segments::default(), &writer, at);
+        let (next, events) = segment_events(&found, &Segments::default(), &writer, at);
+        call_events(&next, &details, &HashSet::new(), &writer, at).into_iter().for_each(&mut *send);
         for event in events {
             let EventKind::ChildObserved(burst) = event.kind else {
                 send(event);

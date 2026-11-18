@@ -368,3 +368,32 @@ fn should_emit_a_root_tool_wait_when_backfilling_a_long_bash_call() {
         .collect();
     assert_eq!(waits, [(String::new(), 8)]);
 }
+
+fn bash_rows(id: &str, command: &str) -> String {
+    format!(
+        "{{\"type\":\"user\",\"timestamp\":\"2026-11-05T12:00:00Z\",\"message\":{{\"content\":\"go\"}}}}\n\
+         {{\"type\":\"assistant\",\"timestamp\":\"2026-11-05T12:01:00Z\",\"message\":{{\"stop_reason\":\"tool_use\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"Bash\",\"input\":{{\"command\":\"{command}\"}}}}]}}}}\n\
+         {{\"type\":\"user\",\"timestamp\":\"2026-11-05T12:05:00Z\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"ok\"}}]}}}}\n\
+         {{\"type\":\"assistant\",\"timestamp\":\"2026-11-05T12:06:00Z\",\"message\":{{\"stop_reason\":\"end_turn\",\"content\":[]}}}}\n"
+    )
+}
+
+#[test]
+fn should_emit_closed_tool_calls_for_root_and_flat_subagents_but_not_workflow_workers_when_backfilling() {
+    let tree = Tree::new("calls");
+    write(&tree.root.join("-tmp-project/session.jsonl"), &bash_rows("toolu_r", "cargo test"));
+    write(&tree.session.join("subagents/agent-a.jsonl"), &bash_rows("toolu_a", "npm run build"));
+    write(&tree.session.join("subagents/workflows/wf_1/agent-b.jsonl"), &bash_rows("toolu_b", "make"));
+    let mut calls: Vec<_> = collect(&tree.request(None))
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::ToolCallObserved(call) => Some((call.writer, call.id, call.category)),
+            _ => None,
+        })
+        .collect();
+    calls.sort();
+    assert_eq!(calls, vec![
+        ("".to_string(), "toolu_r".to_string(), "cargo test".to_string()),
+        ("a".to_string(), "toolu_a".to_string(), "npm run".to_string()),
+    ]);
+}

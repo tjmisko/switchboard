@@ -326,3 +326,48 @@ fn should_reject_a_tool_wait_when_it_ends_before_it_starts() {
     let bytes = wire::encode(&tool_wait("kid", Some(999))).unwrap();
     assert!(wire::decode(&bytes).is_err());
 }
+
+fn tool_call(writer: &str, command: &str) -> Event {
+    Event {
+        at: 5,
+        kind: EventKind::ToolCallObserved(switchboard::model::events::ToolCall {
+            session: "session".into(),
+            writer: writer.into(),
+            id: "toolu_a".into(),
+            start: 1_000,
+            end: 31_000,
+            command: command.into(),
+            description: "Run tests".into(),
+            category: "cargo test".into(),
+        }),
+    }
+}
+
+#[test]
+fn should_roundtrip_a_tool_call_when_it_is_on_the_root_or_a_subagent_or_has_no_text() {
+    for event in [tool_call("", "cargo test"), tool_call("kid", "é".repeat(300).as_str()), tool_call("", "")] {
+        let decoded = wire::decode(&wire::encode(&event).unwrap()).unwrap();
+        let (EventKind::ToolCallObserved(want), EventKind::ToolCallObserved(got)) = (&event.kind, &decoded.kind) else {
+            panic!("wrong kind");
+        };
+        assert_eq!(got, want);
+    }
+}
+
+#[test]
+fn should_reject_a_tool_call_when_it_ends_before_it_starts_or_the_id_is_missing_or_it_is_truncated() {
+    let mut early = tool_call("", "ls");
+    if let EventKind::ToolCallObserved(call) = &mut early.kind {
+        call.end = 999;
+    }
+    assert!(wire::decode(&wire::encode(&early).unwrap()).is_err());
+    let mut nameless = tool_call("", "ls");
+    if let EventKind::ToolCallObserved(call) = &mut nameless.kind {
+        call.id.clear();
+    }
+    assert!(wire::decode(&wire::encode(&nameless).unwrap()).is_err());
+    let bytes = wire::encode(&tool_call("", "ls")).unwrap();
+    for n in 0..20 {
+        assert!(wire::decode(&bytes[..n]).is_err());
+    }
+}

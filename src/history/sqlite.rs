@@ -1,6 +1,6 @@
 use crate::{
     children::Closed,
-    model::events::{Event, Focus, Usage},
+    model::events::{Event, Focus, ToolCall, Usage},
     journal,
     model::agents::AgentKey,
     settled::{AgentRow, ClosedAttention, RunRow, Settled},
@@ -24,6 +24,7 @@ use std::{
 pub enum Message {
     Closed(Vec<Closed>),
     Usage { at: i64, usage: Usage },
+    ToolCall(ToolCall),
     Settled(Settled),
     Journal(Vec<journal::Entry>),
 }
@@ -87,6 +88,19 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         );
         CREATE INDEX IF NOT EXISTS tool_waits_start ON tool_waits (start);
         CREATE INDEX IF NOT EXISTS tool_waits_end ON tool_waits (end);
+        CREATE TABLE IF NOT EXISTS tool_calls (
+            session TEXT NOT NULL,
+            writer TEXT NOT NULL,
+            id TEXT NOT NULL,
+            start INTEGER NOT NULL,
+            end INTEGER NOT NULL,
+            command TEXT NOT NULL,
+            description TEXT NOT NULL,
+            category TEXT NOT NULL,
+            PRIMARY KEY (session, writer, id)
+        );
+        CREATE INDEX IF NOT EXISTS tool_calls_start ON tool_calls (start);
+        CREATE INDEX IF NOT EXISTS tool_calls_category ON tool_calls (category);
         CREATE TABLE IF NOT EXISTS workflows (
             session TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL,
             start INTEGER NOT NULL, last_activity INTEGER NOT NULL, end INTEGER, status TEXT NOT NULL,
@@ -194,7 +208,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 
 fn has_suspect_column(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row(
@@ -373,6 +387,30 @@ pub fn write_waits(tx: &rusqlite::Transaction, waits: &[crate::settled::ClosedWa
 
 fn sql_count(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+pub fn write_calls(conn: &mut Connection, calls: &[ToolCall]) -> rusqlite::Result<()> {
+    if calls.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    {
+        let mut upsert = tx.prepare_cached(
+            "INSERT INTO tool_calls (session, writer, id, start, end, command, description, category)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            ON CONFLICT (session, writer, id) DO UPDATE SET
+                start = excluded.start, end = excluded.end, command = excluded.command,
+                description = excluded.description, category = excluded.category
+            WHERE excluded.end >= tool_calls.end",
+        )?;
+        for call in calls {
+            upsert.execute(params![
+                call.session, call.writer, call.id, call.start, call.end,
+                call.command, call.description, call.category
+            ])?;
+        }
+    }
+    tx.commit()
 }
 
 pub fn write_usage(conn: &mut Connection, reports: &[(i64, Usage)]) -> rusqlite::Result<()> {
@@ -1046,6 +1084,7 @@ struct Pending {
     children: HashMap<(String, String), Vec<Closed>>,
     waits: HashMap<(String, String, i64), crate::settled::ClosedWait>,
     usage: HashMap<(String, String), (i64, Usage)>,
+    calls: HashMap<(String, String, String), ToolCall>,
     agents: HashMap<AgentKey, AgentRow>,
     runs: HashMap<(AgentKey, String, i64), RunRow>,
     revised: HashMap<(AgentKey, String), i64>,
@@ -1062,6 +1101,7 @@ impl Pending {
             && self.workflows.is_empty()
             && self.workers.is_empty()
             && self.usage.is_empty()
+            && self.calls.is_empty()
             && self.agents.is_empty()
             && self.runs.is_empty()
             && self.revised.is_empty()
@@ -1075,6 +1115,7 @@ impl Pending {
         match record {
             Message::Closed(batch) => self.merge_children(batch),
             Message::Usage { at, usage } => self.merge_usage(at, usage),
+            Message::ToolCall(call) => self.merge_call(call),
             Message::Settled(settled) => self.merge_settled(settled),
             Message::Journal(entries) => self.journal.extend(entries),
         }
@@ -1119,6 +1160,14 @@ impl Pending {
         }
         self.activity.extend(settled.activity);
         self.focus.extend(settled.focus);
+    }
+
+    fn merge_call(&mut self, call: ToolCall) {
+        let id = (call.session.clone(), call.writer.clone(), call.id.clone());
+        if self.calls.get(&id).is_some_and(|old| old.end > call.end) {
+            return;
+        }
+        self.calls.insert(id, call);
     }
 
     fn merge_usage(&mut self, at: i64, usage: Usage) {
@@ -1174,6 +1223,8 @@ fn flush_into(
     write(db, &closed)?;
     let reports: Vec<_> = pending.usage.values().cloned().collect();
     write_usage(db, &reports)?;
+    let calls: Vec<_> = pending.calls.values().cloned().collect();
+    write_calls(db, &calls)?;
     let settled = Settled {
         workflows: pending.workflows.values().cloned().collect(),
         workers: pending.workers.values().cloned().collect(),

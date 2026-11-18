@@ -118,7 +118,7 @@ fn should_keep_existing_rows_when_reopening_an_existing_database() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 9);
+    assert_eq!(version, 10);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
 }
 
@@ -341,7 +341,7 @@ fn should_add_the_suspect_column_and_keep_rows_when_a_version_5_database_is_open
     let path = v5_path("migrate-v5");
     let conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 9);
+    assert_eq!(version(&conn), 10);
     let rows = history::read(&conn, 0, 1000).unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| !row.suspect));
@@ -354,7 +354,7 @@ fn should_change_nothing_when_a_migrated_database_is_opened_again() {
     drop(history::open(&path).unwrap());
     let mut conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 9);
+    assert_eq!(version(&conn), 10);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 2);
     history::write(&mut conn, &[Closed { suspect: true, ..child("s", "e", "x", 1, 2) }]).unwrap();
     drop(conn);
@@ -370,7 +370,7 @@ fn should_finish_the_migration_when_the_column_exists_but_the_version_is_still_5
     drop(old);
     let conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 9);
+    assert_eq!(version(&conn), 10);
 }
 
 #[test]
@@ -439,7 +439,7 @@ fn legacy(conn: &Connection, id: &str) -> Vec<bool> {
 #[test]
 fn should_mark_merged_subagent_rows_as_legacy_when_a_version_8_database_is_opened() {
     let conn = history::open(&v8_path("migrate-v8")).unwrap();
-    assert_eq!(version(&conn), 9);
+    assert_eq!(version(&conn), 10);
     assert_eq!(history::read(&conn, 0, 100_000).unwrap().len(), 3);
     assert_eq!(legacy(&conn, "kid"), [true]);
     assert_eq!(legacy(&conn, "wf_1"), [false]);
@@ -663,4 +663,158 @@ fn should_replace_stored_tool_waits_and_purge_journaled_ones_when_rebuilding() {
     assert_eq!(waits, [("kid".to_string(), 1, 9)]);
     let journaled: i64 = conn.query_row("SELECT count(*) FROM events WHERE kind = 14", [], |row| row.get(0)).unwrap();
     assert_eq!(journaled, 0);
+}
+
+fn tool_call(writer: &str, id: &str, start: i64, end: i64, command: &str) -> switchboard::model::events::ToolCall {
+    switchboard::model::events::ToolCall {
+        session: "s".into(),
+        writer: writer.into(),
+        id: id.into(),
+        start,
+        end,
+        command: command.into(),
+        description: "d".into(),
+        category: "cargo test".into(),
+    }
+}
+
+fn stored_calls(conn: &Connection) -> Vec<(String, String, i64, i64, String)> {
+    conn.prepare("SELECT writer, id, start, end, command FROM tool_calls ORDER BY writer, id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn should_store_one_row_per_call_when_calls_are_written() {
+    let mut conn = history::open(&db_path("calls")).unwrap();
+    history::write_calls(&mut conn, &[tool_call("", "a", 100, 200, "cargo test"), tool_call("kid", "a", 100, 300, "ls")]).unwrap();
+    assert_eq!(stored_calls(&conn), vec![
+        ("".to_string(), "a".to_string(), 100, 200, "cargo test".to_string()),
+        ("kid".to_string(), "a".to_string(), 100, 300, "ls".to_string()),
+    ]);
+    let indexes: i64 = conn
+        .query_row("SELECT count(*) FROM pragma_index_list('tool_calls') WHERE name IN ('tool_calls_start', 'tool_calls_category')", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(indexes, 2);
+}
+
+#[test]
+fn should_keep_the_latest_end_when_a_call_is_written_twice_in_any_order() {
+    let mut conn = history::open(&db_path("calls-twice")).unwrap();
+    history::write_calls(&mut conn, &[tool_call("", "a", 100, 500, "new")]).unwrap();
+    history::write_calls(&mut conn, &[tool_call("", "a", 100, 300, "old")]).unwrap();
+    assert_eq!(stored_calls(&conn)[0].3, 500);
+    assert_eq!(stored_calls(&conn)[0].4, "new");
+    history::write_calls(&mut conn, &[tool_call("", "a", 100, 700, "newest")]).unwrap();
+    assert_eq!(stored_calls(&conn).len(), 1);
+    assert_eq!(stored_calls(&conn)[0].3, 700);
+}
+
+#[test]
+fn should_write_nothing_when_given_no_calls() {
+    let mut conn = history::open(&db_path("calls-none")).unwrap();
+    history::write_calls(&mut conn, &[]).unwrap();
+    assert!(stored_calls(&conn).is_empty());
+}
+
+#[test]
+fn should_store_calls_sent_through_the_writer_and_keep_the_latest_end_when_the_channel_closes() {
+    let path = db_path("calls-writer");
+    let (sender, writer) = history::spawn(path.clone(), RETRY).unwrap();
+    sender.send(Message::ToolCall(tool_call("", "a", 100, 500, "x"))).unwrap();
+    sender.send(Message::ToolCall(tool_call("", "a", 100, 300, "y"))).unwrap();
+    sender.send(Message::ToolCall(tool_call("kid", "b", 100, 300, "z"))).unwrap();
+    drop(sender);
+    writer.join().unwrap();
+    let conn = history::open(&path).unwrap();
+    let rows = stored_calls(&conn);
+    assert_eq!(rows.len(), 2);
+    assert_eq!((rows[0].3, rows[0].4.as_str()), (500, "x"));
+}
+
+#[test]
+fn should_add_the_tool_calls_table_and_keep_rows_when_a_version_9_database_is_opened() {
+    let path = db_path("migrate-calls");
+    {
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(
+            "CREATE TABLE children (session TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL,
+                start INTEGER NOT NULL, end INTEGER NOT NULL, suspect INTEGER NOT NULL DEFAULT 0,
+                legacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (session, id, start));
+            INSERT INTO children VALUES ('s', 'kid', 'k', 100, 200, 0, 0);
+            PRAGMA user_version = 9;",
+        )
+        .unwrap();
+    }
+    let mut conn = history::open(&path).unwrap();
+    assert_eq!(version(&conn), 10);
+    assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
+    history::write_calls(&mut conn, &[tool_call("", "a", 1, 2, "ls")]).unwrap();
+    assert_eq!(stored_calls(&conn).len(), 1);
+}
+
+fn bash_use(minute: &str, id: &str, command: &str) -> (&'static str, String, String) {
+    (
+        "assistant",
+        format!("2026-11-05T{minute}Z"),
+        format!("{{\"stop_reason\":\"tool_use\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"Bash\",\"input\":{{\"command\":\"{command}\",\"description\":\"desc\"}}}}]}}"),
+    )
+}
+
+fn tool_result_row(minute: &str, id: &str) -> (&'static str, String, String) {
+    (
+        "user",
+        format!("2026-11-05T{minute}Z"),
+        format!("{{\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"ok\"}}]}}"),
+    )
+}
+
+fn plain(kind: &'static str, minute: &str, message: &str) -> (&'static str, String, String) {
+    (kind, format!("2026-11-05T{minute}Z"), message.to_string())
+}
+
+fn write_jsonl(path: &Path, rows: &[(&'static str, String, String)]) {
+    let borrowed: Vec<(&str, &str, &str)> = rows.iter().map(|(a, b, c)| (*a, b.as_str(), c.as_str())).collect();
+    std::fs::write(path, jsonl(&borrowed)).unwrap();
+}
+
+#[test]
+fn should_replace_stored_tool_calls_with_those_from_root_and_subagent_transcripts_when_rebuilding() {
+    let path = db_path("rebuild-calls");
+    let projects = path.parent().unwrap().join("projects");
+    let project = projects.join("-tmp-project");
+    std::fs::create_dir_all(project.join("s/subagents")).unwrap();
+    let go = "{\"content\":\"go\"}";
+    let end_turn = "{\"stop_reason\":\"end_turn\",\"content\":[]}";
+    write_jsonl(&project.join("s.jsonl"), &[
+        plain("user", "12:00:00", go),
+        bash_use("12:01:00", "toolu_a", "cd x && cargo test"),
+        tool_result_row("12:06:00", "toolu_a"),
+        bash_use("12:06:10", "toolu_quick", "ls"),
+        tool_result_row("12:06:12", "toolu_quick"),
+        plain("assistant", "12:07:00", end_turn),
+    ]);
+    write_jsonl(&project.join("s/subagents/agent-kid.jsonl"), &[
+        plain("user", "12:00:00", go),
+        bash_use("12:01:00", "toolu_b", "npm run build"),
+        tool_result_row("12:03:00", "toolu_b"),
+        plain("assistant", "12:04:00", end_turn),
+    ]);
+    let t = 1_793_880_000_000;
+    let mut conn = history::open(&path).unwrap();
+    history::write_calls(&mut conn, &[tool_call("", "stale", t, t + 1_000_000, "old")]).unwrap();
+    let report = history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    assert_eq!(report.calls, 2);
+    let rows = stored_calls(&conn);
+    assert_eq!(rows.iter().map(|r| (r.0.as_str(), r.1.as_str(), r.4.as_str())).collect::<Vec<_>>(), vec![
+        ("", "toolu_a", "cd x && cargo test"),
+        ("kid", "toolu_b", "npm run build"),
+    ]);
+    let category: String = conn.query_row("SELECT category FROM tool_calls WHERE id = 'toolu_a'", [], |row| row.get(0)).unwrap();
+    assert_eq!(category, "cargo test");
+    history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    assert_eq!(stored_calls(&conn), rows);
 }

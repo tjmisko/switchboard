@@ -4,7 +4,7 @@ use serde_json::json;
 use std::io::Write;
 use switchboard::{
     Harness, Process, Switchboard,
-    model::events::{Action, ChildObservation, Event, EventKind, Hook, ToolWait},
+    model::events::{Action, ChildObservation, Event, EventKind, Hook, ToolCall, ToolWait},
     model::live::LiveView,
     scan::Scanner,
 };
@@ -233,4 +233,70 @@ fn should_close_a_background_wait_when_a_late_task_done_arrives_after_compaction
     append(&f.child, &[done]);
     let events = scanner.scan(&f.dir, &f.view.targets, ms(210));
     assert!(closed_waits(&events).contains(&(ms(1), ms(90))), "{:?}", waits(&events));
+}
+
+fn bash_with(minutes: i64, id: &str, command: &str) -> serde_json::Value {
+    json!({"type": "assistant", "timestamp": stamp(minutes), "message": {"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command, "description": "why"}}]}})
+}
+
+fn calls(events: &[Event]) -> Vec<ToolCall> {
+    events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            EventKind::ToolCallObserved(call) => Some(call.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn should_emit_a_call_once_when_it_closes_and_not_while_it_runs() {
+    let f = fixture("call-once");
+    let mut scanner = Scanner::default();
+    assert!(scanner.scan(&f.dir, &f.view.targets, ms(0)).is_empty());
+    append(&f.root, &[inbound(0), bash_with(1, "toolu_a", "cd x && cargo test")]);
+    assert!(calls(&scanner.scan(&f.dir, &f.view.targets, ms(3))).is_empty());
+    append(&f.root, &[result(9, "toolu_a"), end_turn(10)]);
+    let closed = calls(&scanner.scan(&f.dir, &f.view.targets, ms(10)));
+    assert_eq!(closed.len(), 1);
+    assert_eq!((closed[0].writer.as_str(), closed[0].id.as_str()), ("", "toolu_a"));
+    assert_eq!((closed[0].start, closed[0].end), (ms(1), ms(9)));
+    assert_eq!((closed[0].command.as_str(), closed[0].description.as_str(), closed[0].category.as_str()), ("cd x && cargo test", "why", "cargo test"));
+    assert!(calls(&scanner.scan(&f.dir, &f.view.targets, ms(11))).is_empty());
+    assert!(calls(&scanner.scan(&f.dir, &f.view.targets, ms(200))).is_empty());
+}
+
+#[test]
+fn should_attribute_a_call_to_the_subagent_when_it_runs_bash() {
+    let f = fixture("call-child");
+    let mut scanner = Scanner::default();
+    assert!(scanner.scan(&f.dir, &f.view.targets, ms(0)).is_empty());
+    append(&f.child, &[inbound(0), bash_with(1, "toolu_b", "npm run build"), result(4, "toolu_b"), end_turn(5)]);
+    let got = calls(&scanner.scan(&f.dir, &f.view.targets, ms(5)));
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].writer.as_str(), got[0].category.as_str()), ("kid", "npm run"));
+}
+
+#[test]
+fn should_not_emit_a_call_when_the_bash_call_is_short() {
+    let f = fixture("call-short");
+    let mut scanner = Scanner::default();
+    assert!(scanner.scan(&f.dir, &f.view.targets, ms(0)).is_empty());
+    append(&f.root, &[inbound(0), bash_with(1, "toolu_a", "ls"), json!({"type": "user", "timestamp": stamp(1), "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_a", "content": "ok"}]}}), end_turn(2)]);
+    assert!(calls(&scanner.scan(&f.dir, &f.view.targets, ms(3))).is_empty());
+}
+
+#[test]
+fn should_emit_a_background_call_once_when_its_task_finishes() {
+    let f = fixture("call-background");
+    let mut scanner = Scanner::default();
+    assert!(scanner.scan(&f.dir, &f.view.targets, ms(0)).is_empty());
+    append(&f.root, &[inbound(0), bash_with(1, "toolu_a", "cargo build"), backgrounded(1, "toolu_a", "bg1"), end_turn(2)]);
+    assert!(calls(&scanner.scan(&f.dir, &f.view.targets, ms(5))).is_empty());
+    append(&f.root, &[json!({"type": "user", "timestamp": stamp(20), "message": {"content": "<task-notification><task-id>bg1</task-id></task-notification>"}}), end_turn(21)]);
+    let got = calls(&scanner.scan(&f.dir, &f.view.targets, ms(21)));
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].start, got[0].end), (ms(1), ms(20)));
+    assert!(calls(&scanner.scan(&f.dir, &f.view.targets, ms(40))).is_empty());
 }

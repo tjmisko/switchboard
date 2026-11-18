@@ -7,7 +7,7 @@ pub mod sqlite;
 use crate::{
     children::Closed,
     config::Record,
-    model::events::{Event, Usage},
+    model::events::{Event, ToolCall, Usage},
     journal,
     settled::Settled,
     model::switchboard::Switchboard,
@@ -86,6 +86,17 @@ impl History {
         }
         #[cfg(not(feature = "history"))]
         let _ = (at, usage);
+    }
+
+    pub fn tool_call(&mut self, call: ToolCall) {
+        #[cfg(feature = "history")]
+        if let History::On(writer) = self
+            && writer.sender.send(Message::ToolCall(call)).is_err()
+        {
+            self.turn_off();
+        }
+        #[cfg(not(feature = "history"))]
+        let _ = call;
     }
 
     pub fn edges_around(&self, start: i64, end: i64) -> Edges {

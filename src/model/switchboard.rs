@@ -102,6 +102,7 @@ impl Switchboard {
             EventKind::WorkerObserved { child, .. } => Some(child.key),
             EventKind::Named { key, .. } => Some(*key),
             EventKind::Usage(_)
+            | EventKind::ToolCallObserved(_)
             | EventKind::Placement(_)
             | EventKind::StatusClaims(_)
             | EventKind::Activity { .. }
@@ -373,6 +374,7 @@ impl Switchboard {
                 changed
             }
             EventKind::Usage(_)
+            | EventKind::ToolCallObserved(_)
             | EventKind::Provided(_)
             | EventKind::Activity { .. }
             | EventKind::Focus(_) => false,

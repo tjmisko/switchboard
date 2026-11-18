@@ -5,7 +5,7 @@ use crate::{
     model::live::{LiveView, Target},
     model::agents::AgentKey,
     model::status::Status,
-    transcript::{Writer, agent_label, agent_transcripts, entries, epoch, lines, raw_lines, safe_id, segment_events, tool_results, usage},
+    transcript::{Writer, agent_label, agent_transcripts, call_details, call_events, entries, epoch, lines, raw_lines, safe_id, segment_events, tool_results, usage},
 };
 use serde_json::Value;
 use std::{
@@ -39,6 +39,8 @@ pub struct Scanner {
 struct Segmented {
     entries: Vec<crate::model::bursts::Entry>,
     emitted: crate::model::bursts::Segments,
+    details: HashMap<String, crate::transcript::CallDetail>,
+    sent: HashSet<String>,
 }
 
 const SEGMENT_ENTRY_LIMIT: usize = 500_000;
@@ -332,26 +334,42 @@ impl Scanner {
         &mut self,
         path: &Path,
         fresh: Vec<crate::model::bursts::Entry>,
+        fresh_details: Vec<(String, crate::transcript::CallDetail)>,
         writer: &Writer,
         at: i64,
     ) -> Vec<Event> {
         let id = (writer.key, path.to_path_buf());
         let state = self.segmented.entry(id).or_default();
         let open = state.emitted.bursts.last().is_some_and(|burst| burst.end.is_none())
-            || state.emitted.waits.iter().any(|wait| wait.end.is_none());
+            || state.emitted.waits.iter().any(|wait| wait.end.is_none())
+            || state.emitted.calls.iter().any(|call| call.end.is_none());
         if fresh.is_empty() && !open {
             return Vec::new();
         }
         state.entries.extend(fresh);
+        state.details.extend(fresh_details);
         if state.entries.len() > SEGMENT_ENTRY_LIMIT {
             let excess = state.entries.len() - SEGMENT_ENTRY_LIMIT;
             state.entries.drain(..excess);
         }
-        let (next, events) = segment_events(&state.entries, &state.emitted, writer, at);
+        let (next, mut events) = segment_events(&state.entries, &state.emitted, writer, at);
+        let calls = call_events(&next, &state.details, &state.sent, writer, at);
+        state.sent.extend(next.calls.iter().filter(|call| call.end.is_some()).map(|call| call.id.clone()));
+        events.extend(calls);
         state.emitted = next;
         if let Some(watermark) = crate::model::bursts::keep_from(&state.entries, at) {
             state.entries.retain(|entry| entry.at >= watermark);
         }
+        let listed: HashSet<&str> = state
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.mark {
+                crate::model::bursts::Mark::ToolUse { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        state.details.retain(|id, _| listed.contains(id.as_str()));
+        state.sent.retain(|id| listed.contains(id.as_str()));
         events
     }
 
@@ -644,6 +662,7 @@ impl Scanner {
                 }
             }
             let mut fresh = Vec::new();
+            let mut fresh_details = Vec::new();
             for value in self.read_new(root.key, &transcript, first, &mut tracked) {
                 if let Some(title) = ai_title(&value, session) {
                     self.remember_title(root.key, title);
@@ -654,16 +673,18 @@ impl Scanner {
                 }
                 out.extend(tool_results(&value, root.key, session, "", at));
                 fresh.extend(entries(&value));
+                fresh_details.extend(call_details(&value));
             }
             let writer = Writer { key: root.key, session, id: "", label: None };
-            out.extend(self.resegment(&transcript, fresh, &writer, at));
+            out.extend(self.resegment(&transcript, fresh, fresh_details, &writer, at));
             let subagents = session_dir.join("subagents");
             for (id, data) in agent_transcripts(&subagents) {
                 let values = self.read_new(root.key, &data, first, &mut tracked);
                 let fresh: Vec<_> = values.iter().flat_map(entries).collect();
+                let fresh_details: Vec<_> = values.iter().flat_map(call_details).collect();
                 let label = agent_label(&subagents, &id);
                 let writer = Writer { key: root.key, session, id: &id, label: Some(&label) };
-                out.extend(self.resegment(&data, fresh, &writer, at));
+                out.extend(self.resegment(&data, fresh, fresh_details, &writer, at));
                 for value in &values {
                     out.extend(tool_results(value, root.key, session, &id, at));
                     if let Some(event) = usage(value, root.key, session, &format!("{id}:"), at) {

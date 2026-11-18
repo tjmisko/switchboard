@@ -44,6 +44,7 @@ pub enum EventKind {
     AttentionAnswered(AttentionAnswered),
     ChildObserved(ChildObservation),
     ToolWaitObserved(ToolWait),
+    ToolCallObserved(ToolCall),
     WorkflowObserved {
         key: AgentKey,
         run: crate::workflows::Run,
@@ -113,6 +114,18 @@ pub struct ToolWait {
     pub writer: String,
     pub start: i64,
     pub end: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolCall {
+    pub session: String,
+    pub writer: String,
+    pub id: String,
+    pub start: i64,
+    pub end: i64,
+    pub command: String,
+    pub description: String,
+    pub category: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]

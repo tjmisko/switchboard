@@ -1,4 +1,4 @@
-use switchboard::model::bursts::{Entry, Mark, Segment, segment};
+use switchboard::model::bursts::{Call, Entry, Mark, Segment, segment};
 
 const MIN: i64 = 60_000;
 
@@ -346,4 +346,109 @@ fn should_return_none_when_there_are_no_entries_or_only_idle_activity() {
     use switchboard::model::bursts::keep_from;
     assert_eq!(keep_from(&[], 0), None);
     assert_eq!(keep_from(&[at(1, Mark::Activity)], 5 * MIN), None);
+}
+
+fn call(id: &str, start: i64, end: Option<i64>) -> Call {
+    Call { id: id.into(), start: start * MIN, end: end.map(|end| end * MIN) }
+}
+
+#[test]
+fn should_report_a_closed_call_with_its_id_when_a_foreground_bash_call_runs_thirty_seconds() {
+    let entries = [at(0, Mark::Inbound), at(1, bash("a")), at(2, result("a")), at(3, Mark::TurnEnd)];
+    assert_eq!(segment(&entries, 600 * MIN).calls, vec![call("a", 1, Some(2))]);
+}
+
+#[test]
+fn should_report_no_call_when_a_bash_call_is_shorter_than_thirty_seconds() {
+    let entries = [secs(0, Mark::Inbound), secs(1, bash("a")), secs(30, result("a")), secs(31, Mark::TurnEnd)];
+    assert!(segment(&entries, 600 * MIN).calls.is_empty());
+}
+
+#[test]
+fn should_report_no_call_when_the_slow_tool_is_not_bash() {
+    let entries = [at(0, Mark::Inbound), at(1, read("a")), at(9, result("a")), at(10, Mark::TurnEnd)];
+    assert!(segment(&entries, 600 * MIN).calls.is_empty());
+}
+
+#[test]
+fn should_report_each_call_separately_when_parallel_calls_overlap() {
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(2, bash("b")),
+        at(5, result("a")),
+        at(6, result("b")),
+        at(7, Mark::TurnEnd),
+    ];
+    let out = segment(&entries, 600 * MIN);
+    assert_eq!(out.calls, vec![call("a", 1, Some(5)), call("b", 2, Some(6))]);
+    assert_eq!(out.waits, vec![closed(1, 6)]);
+}
+
+#[test]
+fn should_end_a_background_call_at_the_task_notification_when_it_started_in_the_background() {
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(1, backgrounded("a", "t1")),
+        at(2, Mark::TurnEnd),
+        at(11, done("t1")),
+    ];
+    assert_eq!(segment(&entries, 600 * MIN).calls, vec![call("a", 1, Some(11))]);
+}
+
+#[test]
+fn should_report_one_call_spanning_both_waits_when_a_call_times_out_into_the_background() {
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(11, backgrounded("a", "t1")),
+        at(12, Mark::TurnEnd),
+        at(30, done("t1")),
+        at(30, Mark::Model),
+        at(31, Mark::TurnEnd),
+    ];
+    assert_eq!(segment(&entries, 600 * MIN).calls, vec![call("a", 1, Some(30))]);
+}
+
+#[test]
+fn should_report_a_call_when_only_the_foreground_part_waited_and_the_task_finishes_at_once() {
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(5, backgrounded("a", "t1")),
+        at(5, done("t1")),
+        at(6, Mark::TurnEnd),
+    ];
+    assert_eq!(segment(&entries, 600 * MIN).calls, vec![call("a", 1, Some(5))]);
+}
+
+#[test]
+fn should_report_no_call_when_neither_the_foreground_nor_the_background_part_waited() {
+    let entries = [
+        secs(0, Mark::Inbound),
+        secs(1, bash("a")),
+        secs(2, backgrounded("a", "t1")),
+        secs(10, done("t1")),
+        secs(11, Mark::TurnEnd),
+    ];
+    assert!(segment(&entries, 600 * MIN).calls.is_empty());
+}
+
+#[test]
+fn should_report_an_open_call_when_a_bash_call_is_still_running() {
+    let entries = [at(0, Mark::Inbound), at(1, bash("a"))];
+    assert_eq!(segment(&entries, 3 * MIN).calls, vec![call("a", 1, None)]);
+}
+
+#[test]
+fn should_report_an_open_call_under_its_own_id_when_a_background_task_is_still_running() {
+    let entries = [at(0, Mark::Inbound), at(1, bash("a")), at(1, backgrounded("a", "t1")), at(2, Mark::TurnEnd)];
+    assert_eq!(segment(&entries, 5 * MIN).calls, vec![call("a", 1, None)]);
+}
+
+#[test]
+fn should_ignore_a_task_notification_when_no_call_started_that_task() {
+    let entries = [at(0, Mark::Inbound), at(5, done("unknown")), at(6, Mark::TurnEnd)];
+    assert!(segment(&entries, 600 * MIN).calls.is_empty());
 }

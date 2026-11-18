@@ -147,12 +147,16 @@ pub async fn run(
                 .partition(|event| {
                     matches!(
                         event.kind,
-                        EventKind::Usage(_) | EventKind::Activity { .. } | EventKind::Focus(_)
+                        EventKind::Usage(_)
+                            | EventKind::ToolCallObserved(_)
+                            | EventKind::Activity { .. }
+                            | EventKind::Focus(_)
                     )
                 });
             for event in reports {
                 match event.kind {
                     EventKind::Usage(usage) => history.usage(event.at, usage),
+                    EventKind::ToolCallObserved(call) => history.tool_call(call),
                     EventKind::Activity { active } => history.edge(event.at, Edge::Activity(active)),
                     EventKind::Focus(target) => history.edge(event.at, Edge::Focus(target)),
                     _ => {}

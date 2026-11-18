@@ -2,7 +2,7 @@ use crate::{
     children::Closed,
     model::bursts::{Entry, segment},
     settled::{ClosedWait, Settled},
-    transcript::{agent_label, entries, lines},
+    transcript::{CallDetail, agent_label, call_details, entries, lines, tool_calls},
 };
 use rusqlite::{Connection, params};
 use std::{
@@ -19,6 +19,7 @@ pub struct Report {
     pub workers: usize,
     pub bursts: usize,
     pub waits: usize,
+    pub calls: usize,
     pub missing: usize,
 }
 
@@ -52,9 +53,27 @@ fn workers(subagents: &Path) -> HashSet<String> {
 }
 
 fn read(path: &Path) -> Vec<Entry> {
+    read_with_details(path).0
+}
+
+fn read_with_details(path: &Path) -> (Vec<Entry>, HashMap<String, CallDetail>) {
     let mut found = Vec::new();
-    lines(path, 0, |value| found.extend(entries(&value)));
-    found
+    let mut details = HashMap::new();
+    lines(path, 0, |value| {
+        found.extend(entries(&value));
+        details.extend(call_details(&value));
+    });
+    (found, details)
+}
+
+fn closed_calls(
+    found: &[Entry],
+    details: &HashMap<String, CallDetail>,
+    now: i64,
+    session: &str,
+    writer: &str,
+) -> Vec<crate::model::events::ToolCall> {
+    tool_calls(&segment(found, now), details, &HashSet::new(), session, writer)
 }
 
 pub fn rebuild(conn: &mut Connection, projects: &Path, now: i64) -> rusqlite::Result<Report> {
@@ -76,6 +95,11 @@ pub fn rebuild(conn: &mut Connection, projects: &Path, now: i64) -> rusqlite::Re
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     sessions.extend(waited);
+    let called: Vec<String> = conn
+        .prepare("SELECT DISTINCT session FROM tool_calls")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    sessions.extend(called);
     let found = index(projects);
     let mut report = Report::default();
     conn.execute("DELETE FROM events WHERE kind = ?1", params![TOOL_WAIT_KIND])?;
@@ -87,11 +111,18 @@ pub fn rebuild(conn: &mut Connection, projects: &Path, now: i64) -> rusqlite::Re
         };
         report.sessions += 1;
         conn.execute("DELETE FROM tool_waits WHERE session = ?1", params![session])?;
-        let mut tool_waits = closed_waits(&read(&project.join(format!("{session}.jsonl"))), now, &session, "");
+        conn.execute("DELETE FROM tool_calls WHERE session = ?1", params![session])?;
+        let (root, root_details) = read_with_details(&project.join(format!("{session}.jsonl")));
+        let mut tool_waits = closed_waits(&root, now, &session, "");
         let subagents = project.join(&session).join("subagents");
+        let mut calls = closed_calls(&root, &root_details, now, &session, "");
         for (id, path) in crate::transcript::agent_transcripts(&subagents) {
-            tool_waits.extend(closed_waits(&read(&path), now, &session, &id));
+            let (found, details) = read_with_details(&path);
+            tool_waits.extend(closed_waits(&found, now, &session, &id));
+            calls.extend(closed_calls(&found, &details, now, &session, &id));
         }
+        super::write_calls(conn, &calls)?;
+        report.calls += calls.len();
         report.waits += tool_waits.len();
         super::write_settled(conn, &Settled { tool_waits, ..Settled::default() })?;
         let in_workflows = workers(&subagents);
