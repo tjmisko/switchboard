@@ -418,6 +418,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let background = match fields.get(&8) {
                 None => Background::None,
                 Some([1]) => Background::Firm,
+                Some([2]) => Background::Shell,
                 Some(_) => return Err(invalid()),
             };
             if writer.len() > 256
