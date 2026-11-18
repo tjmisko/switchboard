@@ -4,9 +4,71 @@ const SUBCOMMANDS: [&str; 9] = ["cargo", "npm", "npx", "pnpm", "git", "gh", "com
 
 const CATEGORY_CHARS: usize = 64;
 
+const SERVERS: [&str; 24] = [
+    "npm run dev",
+    "npm run start",
+    "npm start",
+    "npm run serve",
+    "pnpm dev",
+    "pnpm run dev",
+    "pnpm start",
+    "yarn dev",
+    "yarn start",
+    "bun dev",
+    "bun run dev",
+    "astro dev",
+    "vite",
+    "next dev",
+    "flask run",
+    "hugo server",
+    "jekyll serve",
+    "bundle exec jekyll serve",
+    "python -m http.server",
+    "python3 -m http.server",
+    "rails server",
+    "rails s",
+    "cargo watch",
+    "tail -f",
+];
+const NOT_SERVERS: [&str; 1] = ["vite build"];
+
 pub fn category(command: &str) -> String {
     let found = segments(command).into_iter().find_map(|words| classify(&words));
     found.map_or_else(|| "?".into(), |name| name.chars().take(CATEGORY_CHARS).collect())
+}
+
+pub fn server(command: &str, added: &[String], never: &[String]) -> bool {
+    let matches = |words: &[String], pattern: &str| {
+        let pattern: Vec<&str> = pattern.split_whitespace().collect();
+        if pattern.is_empty() || words.len() < pattern.len() {
+            return false;
+        }
+        let wanted_first = pattern[0].strip_prefix("./").unwrap_or(pattern[0]);
+        let first = words[0].strip_prefix("./").unwrap_or(&words[0]);
+        (first == wanted_first || basename(first) == wanted_first)
+            && words[1..].iter().zip(&pattern[1..]).all(|(word, wanted)| word == wanted)
+    };
+    segments(command).iter().any(|words| {
+        let words = launched(words);
+        let mut listed = SERVERS.iter().copied().chain(added.iter().map(String::as_str));
+        let mut blocked = NOT_SERVERS.iter().copied().chain(never.iter().map(String::as_str));
+        listed.any(|pattern| matches(&words, pattern)) && !blocked.any(|pattern| matches(&words, pattern))
+    })
+}
+
+fn launched(words: &[String]) -> Vec<String> {
+    let mut at = skip_wrappers(words);
+    loop {
+        let rest = &words[at..];
+        let step = match rest.first().map(|word| basename(word)) {
+            Some("npx" | "bunx") => 1 + rest[1..].iter().take_while(|word| word.starts_with('-')).count(),
+            Some("pnpm") if rest.get(1).is_some_and(|word| word == "exec") => 2,
+            Some("uv") if rest.get(1).is_some_and(|word| word == "run") => 2,
+            _ => break,
+        };
+        at += step;
+    }
+    words[at..].iter().map(|word| word.trim_matches(['"', '\'', '(', ')']).to_owned()).collect()
 }
 
 fn segments(command: &str) -> Vec<Vec<String>> {
@@ -82,7 +144,7 @@ fn basename(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
-fn classify(words: &[String]) -> Option<String> {
+fn skip_wrappers(words: &[String]) -> usize {
     let mut at = 0;
     let mut after_wrapper = false;
     while let Some(word) = words.get(at) {
@@ -95,6 +157,11 @@ fn classify(words: &[String]) -> Option<String> {
         after_wrapper = WRAPPERS.contains(&basename(word)) || (after_wrapper && !assignment(word));
         at += 1;
     }
+    at
+}
+
+fn classify(words: &[String]) -> Option<String> {
+    let at = skip_wrappers(words);
     let program = basename(words.get(at)?);
     if program.is_empty() || SKIPPED.contains(&program) {
         return None;
@@ -119,7 +186,11 @@ fn classify(words: &[String]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::category;
+    use super::{category, server};
+
+    fn is_server(command: &str) -> bool {
+        server(command, &[], &[])
+    }
 
     #[test]
     fn should_map_commands_to_categories_when_given_real_looking_commands() {
@@ -179,5 +250,105 @@ mod tests {
         for command in ["'", "\"unterminated && x", "=", "A=", "timeout", "timeout 5", "commodore run --", "\u{1F600} && \u{0}"] {
             let _ = category(command);
         }
+    }
+
+    #[test]
+    fn should_detect_a_server_when_the_command_starts_a_default_dev_server() {
+        for command in [
+            "npm run dev", "npm run dev -- --port 3000", "npm run start", "npm start", "npm run serve", "pnpm dev", "pnpm run dev",
+            "pnpm start", "yarn dev", "yarn start", "bun dev", "bun run dev", "astro dev", "astro dev --host", "vite", "vite dev",
+            "vite serve", "vite --port 3000", "next dev", "flask run", "hugo server", "jekyll serve", "bundle exec jekyll serve",
+            "python -m http.server 8000", "python3 -m http.server", "rails server", "rails s", "cargo watch -x test", "tail -f log.txt",
+        ] {
+            assert!(is_server(command), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn should_detect_a_server_when_launchers_wrappers_or_assignments_come_first() {
+        for command in [
+            "npx astro dev", "npx -y astro dev", "bunx vite", "pnpm exec astro dev", "uv run flask run", "PORT=3000 npm run dev",
+            "FOO=1 BAR='a b' npx astro dev", "nohup npm run dev", "timeout 600 npm run dev", "env A=1 npm start",
+            "nohup npx astro dev > log 2>&1 &", "/usr/bin/npm run dev", "\"npm\" run dev", "npm run dev | tee log",
+            "cd site && npm run dev", "(cd site && npm run dev)",
+        ] {
+            assert!(is_server(command), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn should_not_detect_a_server_when_the_command_builds_or_tests() {
+        for command in [
+            "vite build", "vite build --mode x", "npm run build", "cargo test", "cargo build", "npm test", "npm run", "npm", "astro build",
+            "next build", "flask --version", "tail log.txt", "cargo watching", "npm run development", "pnpm exec vitest", "npx playwright test",
+            "echo npm run dev", "echo \"npm run dev\"", "git commit -m 'npm run dev'", "grep -r \"astro dev\" .",
+        ] {
+            assert!(!is_server(command), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn should_detect_a_server_when_any_segment_of_a_compound_command_matches() {
+        assert!(is_server("npm run build && npm run dev"));
+        assert!(is_server("cargo build; flask run"));
+        assert!(is_server("sleep 1 & vite"));
+        assert!(!is_server("npm run dev-check && npm test"));
+    }
+
+    #[test]
+    fn should_not_detect_a_server_when_a_work_prefix_matches_the_segment() {
+        let never = vec!["npm run start".to_owned(), "tail -f".to_owned()];
+        assert!(!server("npm run start", &[], &never));
+        assert!(!server("npx tail -f x", &[], &never));
+        assert!(server("npm run dev", &[], &never));
+        assert!(!server("astro dev", &["astro dev --x".to_owned()], &["astro dev".to_owned()]));
+    }
+
+    #[test]
+    fn should_override_a_user_server_when_a_work_prefix_also_matches() {
+        let added = vec!["make serve".to_owned()];
+        assert!(server("make serve", &added, &[]));
+        assert!(!server("make serve", &added, &["make serve".to_owned()]));
+        assert!(server("make serve && cargo test", &added, &["cargo test".to_owned()]));
+    }
+
+    #[test]
+    fn should_detect_a_server_when_the_user_adds_a_prefix() {
+        let added = vec!["zola serve".to_owned(), "  make   watch ".to_owned()];
+        assert!(server("zola serve --port 1", &added, &[]));
+        assert!(server("make watch", &added, &[]));
+        assert!(!server("zola build", &added, &[]));
+        assert!(!is_server("zola serve"));
+    }
+
+    #[test]
+    fn should_detect_a_script_server_when_the_leading_dot_slash_differs() {
+        let added = vec!["./scripts/run.sh".to_owned()];
+        for command in [
+            "./scripts/run.sh", "scripts/run.sh", "./scripts/run.sh --port 3000", "cd ~/Projects/Widgets && ./scripts/run.sh",
+            "nohup ./scripts/run.sh &", "PORT=1 ./scripts/run.sh",
+        ] {
+            assert!(server(command, &added, &[]), "{command:?}");
+        }
+        let plain = vec!["scripts/run.sh".to_owned()];
+        assert!(server("./scripts/run.sh", &plain, &[]));
+    }
+
+    #[test]
+    fn should_not_detect_a_script_server_when_the_path_only_shares_a_string_prefix() {
+        let added = vec!["./scripts/run.sh".to_owned()];
+        for command in ["./scripts/run.sh.bak", "./scripts/runner.sh", "./scripts/run.sh2 --x", "./other/scripts/run.sh", "./run.sh", "echo ./scripts/run.sh"] {
+            assert!(!server(command, &added, &[]), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn should_not_detect_a_server_when_input_is_empty_or_odd() {
+        for command in ["", "   ", "'", "\"unterminated && npm", "&& ; |", "=", "A=", "timeout", "npx", "uv run", "pnpm exec", "\u{1F600} && \u{0}"] {
+            assert!(!is_server(command), "{command:?}");
+        }
+        assert!(server("npm run dev", &[String::new(), "   ".into()], &[]));
+        assert!(!server("npm test", &[String::new(), "   ".into()], &[]));
+        assert!(server("npm run dev", &[], &[String::new(), "  ".into()]));
     }
 }

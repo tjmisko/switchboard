@@ -151,6 +151,14 @@ struct Lines {
     record: Option<String>,
     listen: Option<String>,
     summarize: Option<String>,
+    server: Vec<String>,
+    work: Vec<String>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ServerPatterns {
+    pub server: Vec<String>,
+    pub work: Vec<String>,
 }
 
 fn parse_lines(text: &str) -> io::Result<Lines> {
@@ -163,6 +171,14 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
         let number = index + 1;
         let (key, value) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let value = value.trim();
+        if key == "server" || key == "work" {
+            if value.is_empty() {
+                return Err(io::Error::other(format!("config line {number}: {key} needs a command prefix")));
+            }
+            let list = if key == "server" { &mut lines.server } else { &mut lines.work };
+            list.push(value.split_whitespace().collect::<Vec<_>>().join(" "));
+            continue;
+        }
         let slot = match key {
             "record" => &mut lines.record,
             "listen" => &mut lines.listen,
@@ -253,6 +269,20 @@ pub fn resolve_summarize(file: Option<&str>, env: Option<&str>) -> io::Result<Op
     let command = env.map(str::to_owned).or(lines.summarize).unwrap_or_default();
     let command = command.trim();
     Ok((!command.is_empty() && command != "off").then(|| command.to_owned()))
+}
+
+pub fn resolve_server_patterns(file: Option<&str>) -> io::Result<ServerPatterns> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    Ok(ServerPatterns { server: lines.server, work: lines.work })
+}
+
+pub fn server_patterns() -> io::Result<ServerPatterns> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_server_patterns(file.as_deref())
 }
 
 pub fn summarize() -> io::Result<Option<String>> {

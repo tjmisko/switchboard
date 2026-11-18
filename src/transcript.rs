@@ -6,6 +6,7 @@ use std::{
     fs::File,
     io::{BufRead, BufReader, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 const FILE_LIMIT: u64 = 64 * 1024 * 1024;
@@ -55,8 +56,9 @@ fn marks(value: &Value) -> Vec<Value> {
                 let Some(id) = block["id"].as_str().filter(|id| safe_id(id)) else {
                     continue;
                 };
+                let typed = block["input"]["command"].as_str().unwrap_or_default();
                 let kind = match block["name"].as_str() {
-                    Some("Bash") if !timer(block["input"]["command"].as_str().unwrap_or_default()) => "bash",
+                    Some("Bash") if !timer(typed) && !server(typed) => "bash",
                     Some("SubagentHandback") => "last",
                     _ => "",
                 };
@@ -300,6 +302,17 @@ pub fn call_details(value: &Value) -> Vec<(String, CallDetail)> {
             Some((id, detail))
         })
         .collect()
+}
+
+fn server(command: &str) -> bool {
+    static PATTERNS: OnceLock<crate::config::ServerPatterns> = OnceLock::new();
+    let patterns = PATTERNS.get_or_init(|| {
+        crate::config::server_patterns().unwrap_or_else(|error| {
+            eprintln!("switchboard: server commands use defaults, config unreadable: {error}");
+            Default::default()
+        })
+    });
+    crate::model::commands::server(command, &patterns.server, &patterns.work)
 }
 
 pub(crate) fn timer(command: &str) -> bool {
