@@ -2,7 +2,7 @@
 
 (function (root) {
   const STATUS = ["", "working", "idle", "permission", "dormant", "suspended", "limited"];
-  const capabilities = { flags: false, summaries: false, memory: false, billing: false, plan: false };
+  const capabilities = { flags: false, summaries: true, memory: false, billing: false, plan: false };
   const iso = (ms) => new Date(ms).toISOString();
 
   function union(pairs) {
@@ -156,10 +156,12 @@
     return reports.reduce((total, report) => total + report.cost_usd, 0);
   }
 
-  function switchboardSessionSummary(data, lane) {
+  function switchboardSessionSummary(data, lane, record) {
     if (!data || !data.switchboard) return null;
     const detail = ((data.detail || {}).sessions || {})[lane.session_id] || {};
-    return { name: detail.name || lane.project || lane.agent, switchboard_usage: detail.usage || [] };
+    const written = record || {};
+    return { name: detail.name || written.name || lane.project || lane.agent, description: written.description || "",
+      tasks: Array.isArray(written.tasks) ? written.tasks : [], summary: written.summary || "", switchboard_usage: detail.usage || [] };
   }
 
   function switchboardTokenTotals(summary) {
@@ -199,8 +201,9 @@
     attachFormulaTips(document.getElementById("card-tokens"));
   };
 
-  root.switchboardSessionPopoutHTML = function (data, lane) {
-    const summary = switchboardSessionSummary(data, lane);
+  root.switchboardSessionPopoutHTML = function (data, lane, record) {
+    const summary = switchboardSessionSummary(data, lane, record);
+    const body = summaryBodyHTML(summary);
     const tokens = switchboardTokenTotals(summary);
     const figures = [];
     if (Number.isFinite(lane.reported_cost_usd)) figures.push(["Reported cost", fmtUSD(lane.reported_cost_usd)]);
@@ -211,7 +214,9 @@
       figures.push(["Models", tokens.models.map((m) => `${escapeHTML(m.label)} ${fmtTokens(m.output)} out`).join(" · ")]);
     }
     return `<div class="po-head">${escapeHTML(summary.name || "(unnamed)")}</div>`
+      + (summary.description ? `<div class="po-desc">${escapeHTML(summary.description)}</div>` : "")
       + `<div class="po-headline"><span class="po-dur">${humanDurationMs(Date.parse(lane.end) - Date.parse(lane.start))}</span><span class="po-span">${fmtClock(lane.start)} → ${fmtClock(lane.end)}</span></div>`
+      + (body ? poSection(summaryTasks(summary).length ? "what it did" : "narrative") + body : "")
       + (figures.length ? poSection("figures") + figGridHTML(figures) : "")
       + ((lane.workflows || []).length ? poSection("workflows") + lane.workflows.map((run) =>
         `<div class="po-row">${escapeHTML(run.name || "workflow")} <span class="dim">${escapeHTML(run.status)}</span></div>`).join("") : "")

@@ -84,6 +84,9 @@ async fn connection(
             .map(|(_, v)| *v)
             .unwrap_or_default()
     };
+    if !local_host(header("host")) {
+        return respond(&mut stream, "403 Forbidden", "text/plain", b"unknown host", "").await;
+    }
     let bytes = if let Some((kind, bytes)) = asset(path) {
         return respond(&mut stream, "200 OK", kind, bytes, "").await;
     } else if path == "/api/live" {
@@ -106,6 +109,12 @@ async fn connection(
                 .await;
             }
         }
+    } else if path == "/api/summaries" {
+        tokio::task::spawn_blocking(|| crate::summary::served(&crate::summary::dir()))
+            .await
+            .map_err(io::Error::other)?
+            .to_string()
+            .into_bytes()
     } else if let Some(query) = path.strip_prefix("/api/timeline?") {
         let window = match Window::from_query(query) {
             Ok(window) => window,
@@ -186,6 +195,18 @@ async fn connection(
         bytes
     };
     respond(&mut stream, "200 OK", "application/json", &bytes, &extra).await
+}
+
+/// A page on another site can point its own name at 127.0.0.1 and read this server from a
+/// browser. Its requests carry that name in `Host`, so only loopback names are answered.
+pub fn local_host(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(rest) => rest.split_once(']').map_or("", |(name, _)| name),
+        None => host.rsplit_once(':').map_or(host, |(name, port)| {
+            if port.bytes().all(|b| b.is_ascii_digit()) { name } else { host }
+        }),
+    };
+    name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {

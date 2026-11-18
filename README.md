@@ -200,6 +200,7 @@ after resume. Unreported cost stays null.
 | `SWITCHBOARD_STATE_DIR` | `$XDG_STATE_HOME/switchboard`, or `~/.local/state/switchboard` |
 | `SWITCHBOARD_LISTEN` | `127.0.0.1:8788`; `off` disables HTTP |
 | `SWITCHBOARD_RECORD` | `dashboard`; `history` or `nothing` keep less |
+| `SWITCHBOARD_SUMMARIZE` | unset; the command that writes session summaries, `off` for none |
 | `SWITCHBOARD_CONFIG` | `$XDG_CONFIG_HOME/switchboard/config`, or `~/.config/switchboard/config` |
 | `SWITCHBOARD_WAYBAR_HIDDEN_FLAG` | unset; a file whose presence hides the bar |
 | `SWITCHBOARD_WAYBAR_COMBINED` | unset; `1` selects the combined Waybar profile |
@@ -219,6 +220,41 @@ history and starts from an empty board; `history` keeps the SQLite history;
 `dashboard` also serves it over HTTP on the `listen` address. With no file the
 value is `dashboard`. `SWITCHBOARD_RECORD` and `SWITCHBOARD_LISTEN` win over the file.
 `switchboard config record history` rewrites the line; restart the daemon after.
+
+### Session summaries
+
+Off by default. A `summarize` line in the config file names a command, and the
+daemon runs it once for each Claude or Codex session that ends:
+
+```
+summarize claude -p --model haiku
+```
+
+The rest of the line is passed to `sh -c`, and a `#` starts a comment as on any
+other line. `SWITCHBOARD_SUMMARIZE` wins over the file. Restart the daemon after
+changing either.
+
+The command gets a prompt on stdin: short instructions, then the session's user
+and assistant prose. Tool calls, tool output, thinking and subagent turns are
+left out, each message is cut at 2,000 characters, and the middle of a session
+over 48 KiB is dropped. It should print one JSON object,
+`{"name", "description", "tasks", "summary"}`; any other text is kept as the
+description and summary. So the command can be a model CLI or a script of your
+own. It also sees `SWITCHBOARD_SESSION_ID`, `SWITCHBOARD_TRANSCRIPT` (the
+transcript file), `SWITCHBOARD_HARNESS`, and `SWITCHBOARD_SUMMARY=1`.
+`switchboard-hook` does nothing when `SWITCHBOARD_SUMMARY` is set, so an agent
+the command starts is not tracked or summarized in turn.
+
+Whatever the command does with the prompt is up to it: a model CLI sends the
+session text to that model's provider, at that provider's price per session.
+
+One command runs at a time, in `STATE/summaries`, and is killed with its children
+after 120 seconds. A session with no user prose, or under 200 bytes of it, is
+skipped, and so is one whose record is newer than its transcript. Records are
+`STATE/summaries/SESSION.json`, mode 0600. `/api/summaries` serves them and the
+dashboard shows them on a session's hover and pinned card.
+`switchboard summarize SESSION` runs the command for one session now. Sessions
+that end while the daemon is stopped are not summarized until then.
 
 Cargo features `history` and `dashboard` (both on by default) leave the SQLite
 code and the HTTP server out of the build. `scripts/check-features` checks each
@@ -248,6 +284,9 @@ records.
 The replaceable live feed is separate from the journal. It publishes after
 changed batches, with no publication timer. Encoding and file replacement run
 outside the store. Navigation and publication receive independent latest values.
+
+HTTP answers only requests whose `Host` is a loopback name, so a page on another
+site cannot read it through a rebound DNS name.
 
 `GET /api/timeline?day=YYYY-MM-DD` clips maintained status spans to a local day.
 Times are millisecond offsets from `t0`; null durations remain open. Responses

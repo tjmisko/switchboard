@@ -1047,7 +1047,7 @@ async function loadSummaries() {
 // Summaries are keyed by the bare session UUID, so the merged view's
 // "<provider>:" namespace is stripped first (model.js rawSessionId).
 function sessionSummary(lane) {
-  if (lastData && lastData.switchboard) return switchboardSessionSummary(lastData, lane);
+  if (lastData && lastData.switchboard) return switchboardSessionSummary(lastData, lane, lastSummaries[lane.session_id]);
   const id = rawSessionId(lane);
   return id ? lastSummaries[id] || null : null;
 }
@@ -3712,7 +3712,7 @@ const poSection = (label) => `<div class="po-sec">${escapeHTML(label)}</div>`;
 // bought a hover that had to advertise the click honestly, which is now simply
 // always true.
 function sessionPopoutHTML(lane) {
-  if (lastData && lastData.switchboard) return switchboardSessionPopoutHTML(lastData, lane);
+  if (lastData && lastData.switchboard) return switchboardSessionPopoutHTML(lastData, lane, lastSummaries[lane.session_id]);
   const sum = sessionSummary(lane);
   const startMs = Date.parse(lane.start), endMs = Date.parse(lane.end);
   const tokens = switchboardTokenTotals(sum) || tokenTotals(sum && sum.tokens);

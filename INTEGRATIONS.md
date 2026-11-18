@@ -19,6 +19,15 @@ behind it.
 | herdr status (agents with no adapter: OpenCode, Cursor, …) | yes for tracked agents' panes; no sessions for agents without an adapter |
 | Usage-limit status (StopFailure classification) | yes |
 
+Codex run ends and usage limits have two sources besides the hooks. The
+app-server observer (`src/codex.rs`) and the rollout tail (`codex_limits` in
+`src/scan.rs`) both emit `RunEnd` and `RunLimited` for the same root. The
+observer emits each turn's outcome once. The rollout tail emits only the
+newest event in the bytes it has not read. The second report of a limit does
+not open a second span: a limit span opens only when none is open, and a late
+limit that is older than a newer root run is ignored. `tests/limit.rs` covers
+both cases.
+
 ### Terminals (pane locate + activate)
 
 | Terminal | switchboard | Installed here |
@@ -30,6 +39,10 @@ behind it.
 | Alacritty | yes | yes |
 | kitty | yes | 0.47.4 |
 | Ghostty | no | no |
+| Terminal.app (macOS, over AppleScript) | yes | macOS only |
+
+On macOS only WezTerm and Terminal.app are built. The other terminals are
+Linux only.
 
 ### Window managers (windows, focus, events)
 
@@ -38,7 +51,8 @@ behind it.
 | Hyprland (Lua and legacy dispatch) | yes | yes |
 | sway / i3 (i3 IPC) | yes | i3 only, no X server to nest it |
 | X11 / EWMH | yes | no Xvfb/Xephyr |
-| none (Observe only) | yes | — |
+| macOS (Accessibility, app activation) | yes | macOS only |
+| none detected | sessions and status only; focus commands answer `no desktop session yet` | — |
 
 ### Consumers and services
 
@@ -47,8 +61,9 @@ behind it.
 | Waybar circles + bottom chips | yes |
 | Polybar | `switchboard bar polybar` |
 | eww / i3blocks | recipes in `LIVE.md` |
-| Terminal renderer (`claude-tui`) | `switchboard watch`; stdout board when on a tty |
+| Terminal renderer | `switchboard watch`; stdout board when on a tty |
 | Picker (`pick` for fzf/rofi) | `switchboard pick`, `waybar-actions.py picker` |
+| macOS menu-bar board and global hotkeys | `switchboard ui`, `switchboard keys` |
 | Attention cycling by urgency layer | yes |
 | SSH federation (remote hosts, local pane binding) | yes |
 | User activity edges (`activity idle|active`, hypridle) | yes |
@@ -59,11 +74,13 @@ behind it.
 
 ## 2. Seam design
 
-D15 already fixes the shape: `root pid → tty → pane → window`, more backends
-as `match` arms. This section makes that concrete without adding traits or a
-plugin layer.
+The shape is `root pid → tty → pane → window`. Backends are `match` arms on
+two enums. There are no traits and no plugin layer.
 
 ### Records
+
+The snippets leave out derives and the `cfg` attributes. See `src/terminal.rs`,
+`src/route.rs` and `src/wm/`.
 
 ```rust
 pub struct Pane {
@@ -77,15 +94,17 @@ pub struct Pane {
 }
 
 pub enum PaneHandle {
-    WezTerm { socket: PathBuf, pane: u64 },
-    Tmux { socket: PathBuf, pane: String },   // "%3"
-    Kitty { socket: PathBuf, window: u64 },
-    Herdr { pane: String },
-    Window,                                   // pty owner: the window is the pane
+    WezTerm { socket: Option<PathBuf>, gui: Option<i64>, window: u64, pane: u64 },
+    Kitty { socket: PathBuf, window: u64 },                  // Linux
+    Window,                                                  // pty owner: the window is the pane
+    Tmux { socket: PathBuf, pane: String, client: String },  // Linux; pane is "%3"
+    Herdr { socket: PathBuf, pane: String },                 // Linux
+    AppleTerminal { window: u64, tty: String },              // macOS
 }
 
 pub enum WindowHint {
-    Tag(String),     // xdgTag or title marker, matched exactly
+    Marker(Marker),  // WezTerm: the `[sbw:GUI:WINDOW]` title marker
+    Tag(String),     // window tag or title suffix, matched exactly
     Pid(i32),        // one window per process
     HostTty(i32),    // multiplexer client: resolve through the outer terminal
 }
@@ -93,6 +112,7 @@ pub enum WindowHint {
 pub struct Window {
     pub address: String,         // opaque, backend-owned
     pub pid: i32,
+    pub class: String,
     pub title: String,
     pub tag: Option<String>,
     pub workspace: i64,          // 0 = unknown, negative = special
@@ -104,26 +124,36 @@ pub struct Window {
 ### Backends
 
 ```rust
-pub enum Terminal { WezTerm, Tmux, Herdr, Kitty, Foot, Alacritty }
-pub enum Wm { Hyprland, I3, X11, None }    // sway speaks the i3 protocol
+// Linux
+pub enum Terminal { WezTerm, Kitty, Foot, Alacritty, Tmux, Herdr }
+pub enum Wm { Hyprland, X11, I3 }          // sway speaks the i3 protocol
+
+// macOS
+pub enum Terminal { WezTerm, AppleTerminal }
+pub enum Wm { MacOS }
 ```
 
-Each enum has three functions, written as `match` arms:
+`Wm::detect()` returns `Option<Wm>`. `None` means no desktop was found; there
+is no `Wm::None` variant.
 
-- `available()` — a cheap probe with no side effects (env var, socket, or process).
-- `panes()` / `windows()` — one enumeration per refresh, never per tty.
-- `activate(&PaneHandle)` / `focus(&str)` — runs only on the command path.
+Each enum has its functions written as `match` arms:
 
-The WM also gets `events() -> Stream<WmEvent>` with three kinds: layout
-changed, focus changed, and window closed. The current Hyprland socket2 reader
-becomes the first arm.
+- `Terminal::available()` and `Wm::available()` — a cheap probe with no side
+  effects (a binary on `PATH`, an env var, a socket, or a running process).
+- `Terminal::panes(&windows)` and `Wm::windows()` — one enumeration per refresh,
+  never per tty.
+- `Terminal::activate(&PaneHandle)` and `Wm::focus(&str)` — run only on the
+  command path.
+
+`wm::watch_layout` is the event source. It signals layout changes and
+publishes the active window address. A change triggers a refresh.
 
 ### Join
 
-One pure function replaces `join_for_gui`:
+One pure function in `src/route.rs`:
 
 ```rust
-pub fn join(panes: &[Pane], windows: &[Window]) -> HashMap<i32, Route>
+pub fn join(panes: &[Pane], windows: &[Window]) -> HashMap<Location, Route>
 
 pub struct Route {
     pub chain: Vec<Pane>,   // outermost first: wezterm pane, then tmux pane
@@ -131,35 +161,47 @@ pub struct Route {
 }
 ```
 
-The ladder, in order: an exact tag, then a unique pid, then `HostTty`
-(recursive, depth ≤ 2). An ambiguous match produces no route. It never guesses.
-Placement and focus come out of the same function: the window's workspace and
-position, the innermost pane's position, and `focused` when the window and
-every pane in the chain are focused. This keeps today's fix for focus
-flashing: focus comes from the backend's own focused-pane answer, not from
-per-tab `is_active`.
+A pane with a `Marker`, `Tag` or `Pid` hint takes the one window that matches
+it. A `HostTty` hint resolves through the pane on the host tty, at most two
+levels deep. An ambiguous match produces no route. It never guesses. On macOS
+a window can stand for a whole app; one exact window beats it, and it is used
+when no single exact window matches.
+
+Placement and focus come from the route: the window's workspace and position,
+the innermost pane's position, and `focused` when the window and every pane in
+the chain are focused. Focus comes from the backend's own focused-pane answer,
+not from per-tab `is_active`, so focus does not flash.
 
 ### Focus
 
-`wm.focus(window)`, then `activate` each pane in the chain from outermost to
-innermost, then verify against a fresh focused-pane read, as today. A backend
-with `PaneHandle::Window` skips the pane step.
+`FocusStrategy` is chosen once from the desktop.
+
+- Hyprland, i3/sway and X11: activate each pane in the chain, outermost first,
+  and focus the window, concurrently. Hyprland confirms from its active-window
+  event. i3/sway and X11 report nothing, so the focus is assumed.
+- macOS: activate the panes first, then the app, so the app comes up showing
+  the pane. A terminal that raises its own window (Terminal.app) is not
+  activated again. The result is confirmed by polling the route.
+
+A backend with `PaneHandle::Window` has no pane step.
 
 ### Detection and composition
 
-At startup, and again when a refresh fails, probe every terminal and every WM.
-All available terminals run on each refresh in parallel, because they compose:
-tmux inside WezTerm, herdr inside foot. Only one WM is active. The order is
-`HYPRLAND_INSTANCE_SIGNATURE`, then `SWAYSOCK`/`I3SOCK`, then `DISPLAY`, then
-none. The chosen stack is published in `live.json` as `capabilities`.
+Terminals compose: tmux inside WezTerm, herdr inside foot. A refresh asks
+every terminal that owns a listed window, and tmux and herdr when installed.
+Only one WM is active. On Linux the order is `HYPRLAND_INSTANCE_SIGNATURE`,
+then `SWAYSOCK`/`I3SOCK`, then a Hyprland instance found on disk, then
+`DISPLAY`, then none. On macOS it is always `MacOS`. The desktop does not
+change while the daemon runs. If another one appears, the daemon logs it and
+exits so that the service manager restarts it. The stack is published in
+`live.json` as `capabilities`.
 
-### Latency rules (unchanged)
+### Latency rules
 
 - Enumeration, the join, and placement stay in the refresh task, off the command path.
-- A command uses the cached route. A missing route triggers one bounded refresh.
+- A command uses the cached route.
 - Events trigger refreshes. Polling is only a backstop.
-- Each backend gets a 750 ms subprocess timeout and caps on how many sockets
-  it will enumerate.
+- Subprocess calls and WM socket requests time out after 750 ms.
 
 ## 3. Tests
 
@@ -177,12 +219,10 @@ Per backend:
 - **No live windows.** Tests never open, move or focus windows. Backends are
   tested from fixtures alone. Real CLI output is captured read-only (`list`,
   `ls`, `GET_TREE` against what is already open) and checked in after the
-  personal titles and paths are scrubbed. An optional read-only probe,
-  `switchboard probe <backend>`, prints the detected stack and the routes it would
-  use, without dispatching focus.
+  personal titles and paths are scrubbed.
 - **Subprocess fakes.** For command construction and timeouts, a fake binary
   earlier on `PATH` records its argv and replays a fixture. That covers
   `activate` and `focus` without touching the desktop.
-- **Latency.** Each backend's refresh and dispatch are timed in the probe and
-  the fakes. The goal is full functionality first, then the lowest latency the
-  backend allows. There is no per-backend gate yet.
+- **Latency.** `switchboard metrics` reports dispatch and verification times.
+  `scripts/nav-latency` and `scripts/verify-focus.py` measure them on a live
+  desktop. There is no per-backend gate.

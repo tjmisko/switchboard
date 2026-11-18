@@ -4,6 +4,10 @@ Working plan for shipping `switchboard`. This records the
 decisions we settled on and the specs that follow from them. It is not a spec
 for the daemon itself.
 
+Status (2026-11-18): the packages, the `setup` subcommand, the release pipeline
+and the update check are not built. Today's install is `scripts/install`; see
+`INSTALL.md`. Per-task status is in `IMPLEMENTATION_PLAN.md`.
+
 ## High-level plan
 
 - Ship prebuilt binaries. Do not require users to install Rust or compile.

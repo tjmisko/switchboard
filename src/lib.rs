@@ -32,6 +32,7 @@ pub mod scan;
 pub mod settled;
 pub mod stored;
 pub mod stream;
+pub mod summary;
 pub mod sys;
 pub mod terminal;
 pub mod transcript;

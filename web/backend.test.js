@@ -250,3 +250,17 @@ test("should give the open suspended tail an underlying status when the lane is 
   const intervals = adaptedIntervals(suspendedFixture([[1000, 2], [null, 5]]));
   assert.equal(intervals[1].underlying, "idle");
 });
+
+test("a stored summary record joins the session by id and never replaces the provider's title", () => {
+  const raw = fixture();
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  const record = { name: "Model title", description: "Ported the dashboard.", tasks: ["port", 7], summary: "Done." };
+  const joined = switchboardSessionSummary(data, data.lanes[0], record);
+  assert.equal(joined.name, "Port dashboard");
+  assert.equal(joined.description, "Ported the dashboard.");
+  assert.deepEqual(joined.tasks, ["port", 7]);
+  assert.equal(joined.summary, "Done.");
+  const bare = switchboardSessionSummary(data, data.lanes[0]);
+  assert.deepEqual([bare.description, bare.tasks, bare.summary], ["", [], ""]);
+  assert.equal(switchboardSessionSummary(data, data.lanes[0], { tasks: "not a list" }).tasks.length, 0);
+});

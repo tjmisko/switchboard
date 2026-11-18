@@ -200,6 +200,10 @@ pub fn main() {
     let mut bytes = Vec::new();
     let _ = stdin.by_ref().take(65537).read_to_end(&mut bytes);
     let _ = io::copy(&mut stdin, &mut io::sink());
+    // An agent started by the summarize command is not a session to track.
+    if std::env::var_os(crate::summary::GUARD).is_some() {
+        return;
+    }
     if bytes.len() > 65536 {
         return;
     }

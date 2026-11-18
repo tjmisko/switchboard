@@ -150,6 +150,7 @@ pub fn config_path() -> PathBuf {
 struct Lines {
     record: Option<String>,
     listen: Option<String>,
+    summarize: Option<String>,
 }
 
 fn parse_lines(text: &str) -> io::Result<Lines> {
@@ -165,6 +166,7 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
         let slot = match key {
             "record" => &mut lines.record,
             "listen" => &mut lines.listen,
+            "summarize" => &mut lines.summarize,
             _ => return Err(io::Error::other(format!("config line {number}: unknown key {key}"))),
         };
         if slot.is_some() {
@@ -242,6 +244,24 @@ pub fn missing_feature(feature: &str) -> io::Error {
     io::Error::other(format!(
         "this build of switchboard lacks the {feature} feature; rebuild with --features {feature} or choose a smaller record value"
     ))
+}
+
+/// The command that writes session summaries. The environment wins over the file; an empty
+/// value or `off` means none.
+pub fn resolve_summarize(file: Option<&str>, env: Option<&str>) -> io::Result<Option<String>> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    let command = env.map(str::to_owned).or(lines.summarize).unwrap_or_default();
+    let command = command.trim();
+    Ok((!command.is_empty() && command != "off").then(|| command.to_owned()))
+}
+
+pub fn summarize() -> io::Result<Option<String>> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_summarize(file.as_deref(), std::env::var("SWITCHBOARD_SUMMARIZE").ok().as_deref())
 }
 
 pub fn record() -> io::Result<Record> {

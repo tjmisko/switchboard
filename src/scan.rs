@@ -94,7 +94,7 @@ fn workflow_label(scripts: &Path, run: &str) -> String {
         .unwrap_or_else(|| "workflow".into())
 }
 
-fn codex_rollout(base: &Path, session: &str) -> Option<PathBuf> {
+pub fn codex_rollout(base: &Path, session: &str) -> Option<PathBuf> {
     let suffix = format!("-{session}.jsonl");
     let mut stack = vec![base.to_path_buf()];
     let mut seen = 0;

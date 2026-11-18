@@ -42,8 +42,10 @@ Lua dispatch on this desktop, with a legacy fallback.
 
 Automated coverage includes duplicate lifecycle edges, PID reuse, rotation,
 parallel attention ownership, same-millisecond closure, binary round trips,
-truncated-log repair, cross-day replay, child expiry, usage revisions, child
-artifact parsing, window-ID collisions, and silent emitter failure.
+journal replay after a restart, child expiry, usage revisions, child
+artifact parsing, window-ID collisions, and silent emitter failure. History is
+SQLite (`src/journal.rs`, `src/history/`); the append-only log and its repair
+are gone.
 
 `scripts/smoke.py` also exercises discovery, real hook subprocess delivery,
 child/usage ingestion, the file feed, command client, HTTP timeline, gzip, ETag

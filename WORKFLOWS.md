@@ -34,105 +34,79 @@ run. Agent transcript mtimes do not enter this test: a killed run can flush
 an agent transcript a second after its snapshot (seen on disk), and a resume
 appends to the journal before any agent transcript moves.
 
-There is no live registry on disk. Sessions accumulate runs: one session on
-this machine has 13 runs and 2475 agent metas. The per-session cap of 128
-metas in `Scanner::scan` silently skips the live run there.
+There is no live registry on disk. Sessions accumulate runs: one session
+had 13 runs and 2475 agent metas. The probe below does not depend on the number
+of finished runs.
 
-## Design
+## Probe
 
-Treat each live run as one child of the root. Do not create children for
-the run's agents on the live path.
-
-Add `Scanner::workflows(&mut self, base, roots, at) -> Vec<Event>`. For each
-Claude root with a session id:
+Each live run is one workflow record on the root, kept apart from the root's
+children. `Scanner::workflows(&mut self, base, roots, at) -> Vec<Event>` in
+`src/scan.rs` does the work. For each Claude root with a session id:
 
 1. Resolve the project dir the same way `scan` does.
-2. List `<session-id>/subagents/workflows/`. For each `wf_*` dir:
+2. List `<session-id>/subagents/workflows/`, at most 512 entries. For each
+   `wf_*` dir:
    - stat `<session-id>/workflows/<run-id>.json` and the run's
      `journal.jsonl`.
-   - If the snapshot exists and its mtime is at or after the journal
-     mtime, the run is terminal. Emit nothing unless this scanner
-     previously reported the run as open; then emit one final observation
-     with `end = Some(snapshot mtime)`. Terminal runs never get a readdir.
+   - If the snapshot exists and its mtime is at or after the journal mtime
+     (the run dir's mtime when there is no journal), the run is terminal. Emit
+     nothing unless this scanner had reported the run as open. Then emit one
+     final observation with `end = Some(snapshot mtime)` and the snapshot's
+     `status`, and request a backfill of the run dir (see `BACKFILL.md`).
+     Terminal runs never get a readdir.
    - Otherwise readdir the run dir and take the max mtime over `journal.jsonl`
-     and every `agent-*.jsonl`. That is `last_activity`.
-   - `start` is the journal's earliest known mtime: record it the first
-     time the run is seen and keep it. Fall back to the run dir's mtime.
-   - A run with no snapshot whose `last_activity` is more than 120 s old
-     and that this scanner never reported open is dead (crash, SIGKILL,
-     daemon started long after). Emit nothing and remember its journal and
-     run dir mtimes; skip its readdir until one of them changes. A resume
-     appends to the journal first, so it re-evaluates on its own.
-3. Emit `EventKind::ChildObserved` with `id = run-id`, `label = workflow
-   name` from the scripts dir (or "workflow" when unresolved),
-   `start`, `last_activity`, `end = None` while live. The label is
-   resolved once, on first sight, and sanitised to ASCII alphanumerics,
-   `-` and `_`.
-4. Skip emitting when nothing changed since the last probe (same
-   last_activity, same end). `Spans::observe` also drops unchanged records.
+     and every `agent-*.jsonl`. That is the real activity time.
+   - `start` is the journal's mtime the first time the run is seen, kept
+     after that. It falls back to the run dir's mtime.
+   - A run with no snapshot whose activity is more than 30 minutes old and
+     that this scanner never reported open is dead (crash, SIGKILL, daemon
+     started long after). Emit nothing and remember its journal and run dir
+     mtimes; skip its readdir until one of them changes. A resume appends to
+     the journal first, so it re-evaluates on its own.
+3. Emit `EventKind::WorkflowObserved` with a `workflows::Run`: `id = run-id`,
+   `label = workflow name` from the scripts dir (or "workflow" when
+   unresolved), `start`, `last_activity`, `end = None` and `status =
+   "running"` while live. The label is resolved once, on first sight, and
+   sanitised to ASCII alphanumerics, `-` and `_`.
+4. Skip emitting when `last_activity` did not change since the last probe.
+
+A long tool call writes nothing for minutes. While a known run is quiet for
+more than 60 s and less than 30 minutes, the probe restamps `last_activity`
+with the current time, at most once a minute. Past 30 minutes it stops.
 
 Cost: two stats per terminal run, three per dead run, one readdir plus one
-stat per file for a live run. No file contents are read. The journal is not
-parsed on this path.
+stat per file for a live run. The journal is not parsed on this path. The
+snapshot is read once, when the run ends.
 
-Existing machinery does the rest: `Spans::observe` opens an "artifact"
-activity span for the run id, `Spans::status` returns 4 while it is open,
-and `Spans::expire` closes it 120 s after `last_activity` if the snapshot
-never arrives.
+`Spans::observe_workflow` stores the run. `Spans::status` returns 4
+(delegating) while a run is open and the root would otherwise be idle.
+`Spans::expire` closes a run 120 s after `last_activity` with status
+`stalled` if the snapshot never arrives. Closing the session marks open runs
+`interrupted`.
+
+### Workers
+
+The run's agents are workers. They are not children of the root and do not
+count in `children`. The full scan reads the agent transcripts of the runs
+the probe holds as live and emits `EventKind::WorkerObserved` with each
+worker's bounds, its `description` and `workflowPhase` from the meta file,
+and the journal's label and phase when the meta has none. A worker ends
+when the journal has a `result` or `failed` line for it. Backfill reports the
+workers of a finished run.
 
 ### Wiring
 
-- `scan::run` calls `scanner.workflows` on its own tick of 5 s, separate
-  from the 20 s pass that reads transcripts. Simplest shape: a counter in
-  the existing loop so the full pass runs every fourth tick, on a rescan
-  notify, and on a live-view change. Keep one `Scanner`.
-- `Scanner::workflows` runs before `Scanner::scan` and is not subject to
-  the 128-meta cap.
-- The `rescan` notify already fires on `SubagentStart`/`SubagentStop`.
-  Also fire it on `Stop`/`RunEnd` hooks with an empty writer from a Claude
-  root so the probe runs on the exact transition that would otherwise paint
-  the root idle. Look at `ingest.rs` where `Action::Rescan` is matched.
-
-### Out of scope
-
-- Per-agent spans for the dashboard history (journal parsing, in-flight
-  counts). That is a later, slower pass. Do not build it here.
-- Changing `Scanner::scan`'s handling of `subagents/workflows/` agent metas.
-  Leave it as is.
-- Any change to existing comments or docs.
+- `scan::run` wakes every 5 s. `Scanner::workflows` runs on every wake. The
+  full pass that reads transcripts runs on the first wake, on every fourth
+  quiet wake (20 s), on a rescan notify, and on a live-view change.
+- `Scanner::workflows` runs before `Scanner::scan`.
+- The rescan notify fires on a `Rescan` hook action and on a root `RunEnd`
+  from a harness whose rules set `rescans_on_run_end`. So the probe runs on
+  the transition that would otherwise paint the root idle.
 
 ## Tests
 
-Integration tests in `tests/workflows.rs`, using a temp dir under
-`std::env::temp_dir()` like `tests/scan.rs`. Set mtimes with
-`std::fs::File::set_modified`. Name tests "should … when …".
-
-Cases:
-
-1. should report the run as a live child when the run dir has agent
-   transcripts and no snapshot.
-2. should report the run ended at the snapshot mtime when a completed
-   snapshot is newer than the journal.
-3. should keep the run live when a killed snapshot is older than the
-   journal (the resumed-in-place case).
-4. should emit nothing for a terminal run the scanner never reported open.
-5. should emit nothing on a second probe when nothing changed.
-6. should find the live run in a session with more than 128 historical
-   agent metas across several terminal runs.
-7. should set root status to 4 after the observation is applied to a
-   `Switchboard`, and to 2 after a `Tick` 120 s past `last_activity`.
-8. should resolve the label from `workflows/scripts/<name>-<run-id>.js`
-   and fall back to "workflow" when the script is absent.
-9. should ignore entries under `subagents/workflows/` that are not `wf_*`
-   directories.
-10. should not read any file contents (write a journal with invalid JSON
-    and assert the probe still reports the run live).
-11. should report the run ended when a snapshot is newer than the journal
-    but older than the newest agent transcript.
-12. should skip a run without a snapshot when its newest activity is older
-    than 120 s, on the first and on a second probe.
-13. should report a run without a snapshot as live when an agent transcript
-    is fresh even though the journal is old.
-14. should re-evaluate a skipped dead run when its journal mtime changes.
-15. should strip control characters from the label when the script name
-    contains them.
+`tests/workflows.rs` covers the probe: live, terminal, resumed and dead runs,
+the label, the heartbeat restamp, the stall cap, and the backfill request.
+`tests/workflow_model.rs` covers the run and worker records in the store.

@@ -85,6 +85,9 @@ async fn daemon() -> io::Result<()> {
     let mut sources = spawn_sources(hooks, providers, &board, &events, &live, &rescan, customs);
     sources.extend(spawn_observers(&live, &samples, &events));
     sources.extend(remotes);
+    if let Some(command) = config::summarize()? {
+        sources.push(tokio::spawn(switchboard::summary::run(live.clone(), command)).abort_handle());
+    }
     let mut worker = tokio::spawn(ingest::run(
         board,
         inbox,

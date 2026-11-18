@@ -1,7 +1,7 @@
 # Waybar
 
-The existing circles renderer is retained. Its source, stylesheet, ABI header,
-and functional test are copied into `waybar/circles/`. Build and test it with:
+The circles renderer is a native Waybar module. Its source, stylesheet, ABI
+header, and functional test are in `waybar/circles/`. Build and test it with:
 
 ```sh
 python3 scripts/build-waybar-circles.py
@@ -19,10 +19,10 @@ and keeps a two-second recovery check. It publishes `display.json`,
 The store and navigation do not wait for this process. Focus changes reach the
 feed through an independent latest-value channel.
 
-Both circles and chips keep the existing CSS classes, order, tooltips, focus
-highlight, click navigation, scroll navigation, picker, and abbreviation editor.
+Circles and chips share CSS classes, order, tooltips, focus highlight, click
+navigation, scroll navigation, picker, and abbreviation editor.
 Selectors include boot identity, PID, and starttime. Project abbreviations come
-from `switchboard/projects.json`. Labels fit a shared width budget;
+from `projects.json` in the config directory (`switchboard names path` prints it). Labels fit a shared width budget;
 `SWITCHBOARD_WAYBAR_WIDTH` overrides its conservative 1,400-pixel default.
 
 Personal setup comes from the environment of `switchboard waybar serve` and the daemon:
@@ -46,7 +46,7 @@ leave stale circles. Daemon death clears the published sessions.
 
 The active services are `switchboard.service` and `switchboard-waybar.service`.
 
-Provider coverage remains that of the backend. A session without status evidence
+Provider coverage is that of the daemon. A session without status evidence
 is unknown; the display does not manufacture idle or working state.
 
 ## Validation
