@@ -4,6 +4,7 @@ use crate::{
     harness::Harness,
     model::live::{LiveView, Target},
     model::agents::AgentKey,
+    model::status::Status,
     transcript::{agent_label, agent_transcripts, epoch, lines, raw_lines, safe_id, tool_results, usage},
 };
 use serde_json::Value;
@@ -767,6 +768,10 @@ pub async fn run(
     let mut quiet_ticks = 0;
     loop {
         let roots = views.borrow_and_update().targets.clone();
+        let scan_transcripts = full
+            || roots
+                .iter()
+                .any(|r| r.harness == Harness::Claude && r.status == Status::Permission);
         let path = base.clone();
         let sessions = sessions.clone();
         let codex = codex.clone();
@@ -774,7 +779,7 @@ pub async fn run(
         let result = tokio::task::spawn_blocking(move || {
             let at = chrono::Utc::now().timestamp_millis();
             let mut events = scanner.workflows(&path, &roots, at);
-            if full {
+            if scan_transcripts {
                 events.extend(scanner.links(&sessions, &roots, at));
                 events.extend(scanner.scan(&path, &roots, at));
                 events.extend(scanner.names(&sessions, &roots, at));
