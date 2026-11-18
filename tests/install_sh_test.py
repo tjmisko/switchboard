@@ -428,6 +428,22 @@ class InstallShTest(unittest.TestCase):
                 self.assertIn(f"  {self.installed_hooks()} claude", result.stdout)
                 self.assertEqual(self.leftovers(), [])
 
+    def test_should_keep_three_previous_releases_when_installing_on_darwin(self):
+        self.platform("Darwin", "arm64")
+        self.release(target="aarch64-apple-darwin")
+        releases = self.local / "share/switchboard/releases"
+        releases.mkdir(parents=True)
+        old = [f"0.0.{i}+old{i}" for i in range(5)]
+        for i, name in enumerate(old):
+            (releases / name).mkdir()
+            os.utime(releases / name, (1_000_000 + i, 1_000_000 + i))
+        (releases / "notes").mkdir()
+        result = self.run_script("--no-hooks")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(p.name for p in releases.iterdir()), sorted([FULL, *old[2:], "notes"]))
+        self.assertIn(f"pruned: {old[0]}", result.stdout)
+        self.assertIn(f"pruned: {old[1]}", result.stdout)
+
     def test_should_refuse_linux_only_flags_when_on_darwin(self):
         self.platform("Darwin", "arm64")
         self.release(target="aarch64-apple-darwin")

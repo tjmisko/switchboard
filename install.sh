@@ -118,12 +118,21 @@ install_macos() {
         cp -R "$dir/scripts" "$dir/examples" "$rel.new/"
         mv "$rel.new" "$rel"
     fi
+    touch "$rel"
     rm -f "$root/current"
     ln -s "releases/$ver" "$root/current"
     for b in switchboard switchboard-hook; do
         ln -sfn "$root/current/$b" "$prefix/bin/$b"
     done
     echo "current: $ver"
+    # Keep the three most recently activated other releases, like scripts/install.
+    # ls -t gives the order; the version pattern filters the names.
+    # shellcheck disable=SC2010
+    ls -1t "$root/releases" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\+[0-9A-Za-z.-]+$' | grep -vxF "$ver" | tail -n +4 |
+        while IFS= read -r r; do
+            rm -rf "${root:?}/releases/$r"
+            echo "pruned: $r"
+        done
     bash "$rel/scripts/install-launchd.sh" "$prefix/bin/switchboard" </dev/null
 }
 
