@@ -8,17 +8,24 @@ Linux and macOS agent discovery, keyboard navigation, and a local timeline.
 curl -fsSL https://raw.githubusercontent.com/tjmisko/switchboard/main/install.sh | sh
 ```
 
-This installs the latest release under `~/.local` (see `INSTALL.md`).
-Set `SWITCHBOARD_VERSION` for another release.
+This installs the latest release under `~/.local` (see `INSTALL.md`) and starts
+the daemon: a systemd user service on Linux, LaunchAgents on macOS. It then
+asks before adding hooks to each agent config it finds. Without a terminal to
+ask on, it changes nothing and prints the commands. `sh -s -- --yes` or
+`--no-hooks` answers for you. Set `SWITCHBOARD_VERSION` for another release.
 
 From source, in a checkout: `scripts/install` on Linux, or
 `cargo install --path .` on macOS (see macOS below).
 
-| Platform | Install | Desktop |
+| Platform | Release | Desktop |
 |---|---|---|
-| Linux x86_64, glibc 2.17+ | release | Hyprland, sway / i3, X11 |
-| Linux aarch64 | from source | Hyprland, sway / i3, X11 |
-| macOS | from source | WezTerm, Terminal.app |
+| Linux x86_64 and aarch64, glibc 2.17+ | yes | Hyprland, sway / i3, X11 |
+| macOS 11+, Apple silicon and Intel | yes, unsigned | WezTerm, Terminal.app |
+
+The macOS builds are unsigned and not notarized. `install.sh` downloads with
+curl, which does not quarantine them. For a tarball downloaded in a browser,
+run `xattr -d com.apple.quarantine switchboard-*-apple-darwin.tar.gz` before
+extracting it.
 
 ## Run
 
