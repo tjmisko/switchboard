@@ -30,29 +30,29 @@ both cases.
 
 ### Terminals (pane locate + activate)
 
-| Terminal | switchboard | Installed here |
-|---|---|---|
-| WezTerm | yes, own Lua module | yes |
-| tmux (with outer-terminal bridge) | yes | 3.7c |
-| herdr (client/server; `HostTTY` bridge) | yes | 0.9.1 |
-| foot | yes | 1.27 |
-| Alacritty | yes | yes |
-| kitty | yes | 0.47.4 |
-| Ghostty | no | no |
-| Terminal.app (macOS, over AppleScript) | yes | macOS only |
+| Terminal | switchboard |
+|---|---|
+| WezTerm | yes, own Lua module |
+| tmux (with outer-terminal bridge) | yes |
+| herdr (client/server; `HostTTY` bridge) | yes |
+| foot | yes |
+| Alacritty | yes |
+| kitty | yes |
+| Ghostty | no |
+| Terminal.app (macOS, over AppleScript) | yes |
 
 On macOS only WezTerm and Terminal.app are built. The other terminals are
 Linux only.
 
 ### Window managers (windows, focus, events)
 
-| WM | switchboard | Installed here |
-|---|---|---|
-| Hyprland (Lua and legacy dispatch) | yes | yes |
-| sway / i3 (i3 IPC) | yes | i3 only, no X server to nest it |
-| X11 / EWMH | yes | no Xvfb/Xephyr |
-| macOS (Accessibility, app activation) | yes | macOS only |
-| none detected | sessions and status only; focus commands answer `no desktop session yet` | — |
+| WM | switchboard |
+|---|---|
+| Hyprland (Lua and legacy dispatch) | yes |
+| sway / i3 (i3 IPC) | yes |
+| X11 / EWMH | yes |
+| macOS (Accessibility, app activation) | yes |
+| none detected | sessions and status only; focus commands answer `no desktop session yet` |
 
 ### Consumers and services
 
