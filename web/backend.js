@@ -51,6 +51,10 @@
     const endAt = (offset, length) => length == null ? limit : Math.min(t0 + offset + length, data.window_end);
     const waitPairs = (spans) => union((spans || []).map(([offset, length]) => [Math.max(t0, t0 + offset), endAt(offset, length)]));
     const waitSpans = (pairs) => pairs.map(([a, b]) => ({ start: iso(a), end: iso(b) }));
+    const callSpans = (calls) => (Array.isArray(calls) ? calls : []).map(([offset, length, category, command, description]) => ({
+      start: iso(Math.max(t0, t0 + offset)), end: iso(endAt(offset, length)),
+      category: category || "", command: command || "", description: description || "",
+    })).filter((call) => Date.parse(call.end) > Date.parse(call.start));
     const details = data.detail || {};
     const byStatus = Object.fromEntries(STATUS.map((status) => [status, 0]));
     const allWork = [];
@@ -101,7 +105,8 @@
             runtime: openActivity ? "active" : "idle", lifecycle: openActivity ? "running" : "ended",
             attention_state: openAttention ? (openAttention[2] === 1 ? "user_input" : "approval") : "none",
             canonical_agent: source.agent === "codex", attention_only: !activity.length, suspect: !!child.suspect || !activity.length,
-            suspect_reason: child.suspect_reason || "", tool_waits: waitSpans(intersect(childWaits, [[a, b]])) });
+            suspect_reason: child.suspect_reason || "", tool_waits: waitSpans(intersect(childWaits, [[a, b]])),
+            tool_calls: callSpans(child.tool_calls) });
           if (!child.suspect && activity.length) work.push(...subtract([[a, b]], childWaits));
         }
       }
@@ -122,7 +127,7 @@
       lanes.push({ ...source, session_id: source.id, start: iso(start), end: iso(end), intervals, names,
         workflows: (source.workflows || []).map((run) => ({ ...run, start: iso(t0 + run.start),
           end: run.end == null ? iso(limit) : iso(t0 + run.end) })),
-        labels: detail.name ? [detail.name] : [], subagents, focus, tool_waits: waitSpans(laneWaits),
+        labels: detail.name ? [detail.name] : [], subagents, focus, tool_waits: waitSpans(laneWaits), tool_calls: callSpans(source.tool_calls),
         suspect_since: Number.isFinite(source.suspect_since) ? iso(t0 + source.suspect_since) : undefined,
         model: (detail.usage || []).length === 1 ? detail.usage[0].model : undefined,
         switchboard_usage: detail.usage || [], reported_cost_usd: reportedCost(detail.usage || []) });

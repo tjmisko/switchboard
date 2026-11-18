@@ -290,3 +290,29 @@ test("lanes without tool waits carry an empty list", () => {
   assert.deepEqual(data.lanes[0].tool_waits, []);
   assert.ok(data.lanes[0].subagents.every((sa) => Array.isArray(sa.tool_waits) && sa.tool_waits.length === 0));
 });
+
+test("tool calls reach lanes and subagents with ISO times and their labels", () => {
+  const raw = fixture();
+  raw.lanes[0].tool_calls = [[1200, 500, "test", "cargo test", "run suite"]];
+  raw.lanes[0].children[0].tool_calls = [[2000, 300, "build", "make", ""]];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  assert.deepEqual(data.lanes[0].tool_calls, [{ start: "2026-11-05T00:00:01.200Z", end: "2026-11-05T00:00:01.700Z",
+    category: "test", command: "cargo test", description: "run suite" }]);
+  const child = data.lanes[0].subagents.find((sa) => sa.tool_calls.length);
+  assert.equal(child.tool_calls[0].category, "build");
+  assert.equal(child.tool_calls[0].description, "");
+});
+
+test("an open tool call runs to the reader's now and malformed calls are dropped", () => {
+  const raw = fixture();
+  raw.lanes[0].tool_calls = [[3000, null, "wait", "sleep 9", null], [3500, 0, "x", "y", "z"]];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  assert.equal(data.lanes[0].tool_calls.length, 1);
+  assert.equal(data.lanes[0].tool_calls[0].end, "2026-11-05T00:00:04.000Z");
+  assert.equal(data.lanes[0].tool_calls[0].description, "");
+});
+
+test("lanes without tool calls carry an empty list", () => {
+  const data = adaptSwitchboardTimeline(fixture(), Date.parse("2026-11-05T00:00:04Z"));
+  assert.deepEqual(data.lanes[0].tool_calls, []);
+});

@@ -317,6 +317,7 @@ const el = {
   gutterSvg: document.getElementById("timeline-gutter"),
   canvas: document.getElementById("concurrency"),
   projects: document.getElementById("projects"),
+  waitingOn: document.getElementById("waiting-on"),
   wrap: document.getElementById("timeline-wrap"),
   section: document.getElementById("timeline-section"),
   chartCaption: document.getElementById("chart-caption"),
@@ -2618,7 +2619,7 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal)
     const overlay = svgEl("rect", {
       class: "tool-wait", x: wx, y: barY, width: ww, height: GEO.BAR_H, rx: 2, fill: "url(#toolwaithatch)",
     });
-    attachTip(overlay, () => toolWaitTipHTML(lane.labels?.[0] || "Session", ws, we));
+    attachTip(overlay, () => toolWaitTipHTML(lane.labels?.[0] || "Session", ws, we, lane.tool_calls));
     el.svg.appendChild(overlay);
   }
 
@@ -2719,7 +2720,7 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal)
           const overlay = svgEl("rect", {
             class: "tool-wait", x: wx, y: ry, width: ww, height: GEO.SUB_ROW_H, rx: 1.5, fill: "url(#toolwaithatch)",
           });
-          attachTip(overlay, () => toolWaitTipHTML(sa.agent_type || "Subagent", ws, we));
+          attachTip(overlay, () => toolWaitTipHTML(sa.agent_type || "Subagent", ws, we, sa.tool_calls));
           overlay.addEventListener("click", (ev) => { ev.stopPropagation(); pinPopout(subagentPopoutHTML(sa), ev); });
           el.svg.appendChild(overlay);
         }
@@ -3266,7 +3267,72 @@ function sameProjectRows(keys) {
   return keys.every((k, i) => lastProjectKeys[i] === k);
 }
 
+let waitingKey = "";
+let waitingSummary = null;
+let waitingProjects = new Map();
+let waitingOpen = new Set();
+
+function renderWaitingOn() {
+  const rows = rankWaitCategories(waitingSummary);
+  if (!rows.length) {
+    el.waitingOn.hidden = true;
+    el.waitingOn.innerHTML = "";
+    return;
+  }
+  el.waitingOn.hidden = false;
+  const total = waitingSummary.total_ms > 0 ? waitingSummary.total_ms : rows.reduce((sum, row) => sum + row.ms, 0);
+  let html = `<div class="wait-total">Agents spent <b>${escapeHTML(humanDurationMs(total))}</b> waiting on tools</div>`;
+  rows.forEach((row, i) => {
+    const open = waitingOpen.has(row.category);
+    html += `<div class="wait-row"><button type="button" class="wait-head" data-wait="${i}" aria-expanded="${open}">`
+      + `<span class="wait-name">${escapeHTML(row.category)}</span>`
+      + `<span class="wait-track"><span class="wait-fill" style="width:${row.pct.toFixed(1)}%"></span></span>`
+      + `<span class="wait-hours">${humanDurationMs(row.ms)}</span>`
+      + `<span class="wait-runs">${row.runs}\u00d7</span></button>`;
+    if (open) {
+      html += `<div class="wait-longest">` + row.longest.slice(0, 5).map((run) => {
+        const project = waitingProjects.get(run.session) || "";
+        return `<div class="wait-run"><code title="${escapeHTML(run.command || "")}">${escapeHTML(truncateText(run.command || "", 160))}</code>`
+          + (project ? `<span>${escapeHTML(project)}</span>` : "")
+          + `<span>${humanDurationMs(run.ms)}</span></div>`;
+      }).join("") + `</div>`;
+    }
+    html += `</div>`;
+  });
+  el.waitingOn.innerHTML = html;
+  el.waitingOn.querySelectorAll(".wait-head").forEach((button) => {
+    button.addEventListener("click", () => {
+      const category = rows[Number(button.dataset.wait)].category;
+      if (waitingOpen.has(category)) waitingOpen.delete(category);
+      else waitingOpen.add(category);
+      renderWaitingOn();
+    });
+  });
+}
+
+function refreshWaitingOn(data) {
+  const t0 = data && data.t0, t1 = data && data.window_end;
+  if (!(Number.isFinite(t0) && Number.isFinite(t1) && t1 > t0)) return;
+  waitingProjects = new Map((data.lanes || []).map((lane) => [lane.session_id, lane.project || ""]));
+  const key = t0 + ":" + t1 + ":" + Math.floor(Date.now() / 30000);
+  if (key === waitingKey) return;
+  waitingKey = key;
+  fetch("/api/waits?start=" + t0 + "&end=" + t1, { cache: "no-store" })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((summary) => {
+      if (waitingKey !== key) return;
+      waitingSummary = summary;
+      renderWaitingOn();
+    })
+    .catch(() => {
+      if (waitingKey !== key) return;
+      waitingSummary = null;
+      renderWaitingOn();
+    });
+}
+
 function renderProjectsChart(data) {
+  refreshWaitingOn(data);
   const rows = projectHoursMs(renderableLanes(data.lanes));
   el.empty.hidden = true; // this view draws its own empty state
   scaleGeo = null; // no time axis here, so no fit floor to carry out of the view
@@ -3597,9 +3663,18 @@ function subagentWaitSummaryHTML(sa, rowClass = "t-sub t-sub-wait") {
   return `<div class="${rowClass}">${escapeHTML(text)}</div>`;
 }
 
-function toolWaitTipHTML(who, startMs, endMs) {
+function toolWaitTipHTML(who, startMs, endMs, calls) {
+  const shown = callsOverlappingMs(calls, startMs, endMs, 3);
+  const detail = shown.map((call) => {
+    const lines = [];
+    if (call.category) lines.push(`<div class="t-desc"><b>${escapeHTML(call.category)}</b></div>`);
+    if (call.command) lines.push(`<div class="t-cmd">${escapeHTML(truncateText(call.command, 160))}</div>`);
+    if (call.description) lines.push(`<div class="t-row">${escapeHTML(truncateText(call.description, 160))}</div>`);
+    return lines.join("");
+  }).join("");
   return `<div class="t-status" style="color:${statusColor("working")}">Waiting on a tool</div>`
     + `<div class="t-desc">${escapeHTML(who)}</div>`
+    + detail
     + `<div class="t-row">${fmtClock(startMs)} – ${fmtClock(endMs)} · ${humanDurationMs(endMs - startMs)}</div>`
     + `<div class="t-hint">Not counted as work</div>`;
 }

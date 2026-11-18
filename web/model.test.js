@@ -23,6 +23,7 @@ const {
   fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
   summaryTasks, summaryBodyHTML, summaryHintText,
   fmtTokens, shortModel, tokenBilled, tokenTotals, tokenRowsHTML,
+  callsOverlappingMs, rankWaitCategories, truncateText,
 } = require("./model.js");
 
 // ms helper: a fixed base instant + offset minutes, as RFC3339 with offset.
@@ -2795,4 +2796,48 @@ test("workIntervalsMs should ignore a malformed tool wait", () => {
     tool_waits: [{ start: "nonsense", end: at(20) }, { start: at(30), end: at(30) }],
   };
   assert.deepEqual(workIntervalsMs([lane]), [[ms(0), ms(60)]]);
+});
+
+test("callsOverlappingMs should return the calls that overlap the wait, longest overlap first", () => {
+  const calls = [
+    { start: at(0), end: at(2), command: "short" },
+    { start: at(0), end: at(10), command: "long" },
+    { start: at(20), end: at(30), command: "later" },
+  ];
+  const hits = callsOverlappingMs(calls, ms(1), ms(9));
+  assert.deepEqual(hits.map((c) => c.command), ["long", "short"]);
+});
+
+test("callsOverlappingMs should cap the list when many calls overlap", () => {
+  const calls = [0, 1, 2, 3, 4].map((i) => ({ start: at(0), end: at(10 + i), command: "c" + i }));
+  assert.equal(callsOverlappingMs(calls, ms(0), ms(5)).length, 3);
+  assert.equal(callsOverlappingMs(calls, ms(0), ms(5), 5).length, 5);
+});
+
+test("callsOverlappingMs should return nothing when calls are missing or malformed", () => {
+  assert.deepEqual(callsOverlappingMs(undefined, 0, 10), []);
+  assert.deepEqual(callsOverlappingMs([null, { start: "x", end: "y" }, { start: at(5), end: at(5) }], ms(0), ms(10)), []);
+  assert.deepEqual(callsOverlappingMs([{ start: at(0), end: at(1) }], ms(1), ms(2)), []);
+});
+
+test("rankWaitCategories should sort by time and scale the bar to the leader", () => {
+  const rows = rankWaitCategories({ categories: [
+    { category: "build", ms: 50, runs: 2 }, { category: "test", ms: 200, runs: 5, longest: [{ ms: 9 }] },
+  ] });
+  assert.deepEqual(rows.map((r) => [r.category, r.pct, r.runs]), [["test", 100, 5], ["build", 25, 2]]);
+  assert.equal(rows[0].longest.length, 1);
+  assert.deepEqual(rows[1].longest, []);
+});
+
+test("rankWaitCategories should return nothing when the summary is empty or malformed", () => {
+  assert.deepEqual(rankWaitCategories(null), []);
+  assert.deepEqual(rankWaitCategories({}), []);
+  assert.deepEqual(rankWaitCategories({ categories: "no" }), []);
+  assert.deepEqual(rankWaitCategories({ categories: [null, { category: "x", ms: 0 }, { category: "y", ms: "z" }] }), []);
+});
+
+test("truncateText should cut long text with an ellipsis and tolerate non-strings", () => {
+  assert.equal(truncateText("abcdef", 4), "abc\u2026");
+  assert.equal(truncateText("abc", 4), "abc");
+  assert.equal(truncateText(null, 4), "");
 });

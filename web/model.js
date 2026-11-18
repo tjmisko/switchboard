@@ -1884,7 +1884,37 @@
     };
   }
 
+  function callsOverlappingMs(calls, startMs, endMs, limit = 3) {
+    if (!Array.isArray(calls)) return [];
+    const hits = [];
+    for (const call of calls) {
+      const a = Date.parse(call && call.start), b = Date.parse(call && call.end);
+      if (!(Number.isFinite(a) && Number.isFinite(b) && b > a)) continue;
+      const overlap = Math.min(b, endMs) - Math.max(a, startMs);
+      if (overlap > 0) hits.push({ call, overlap });
+    }
+    hits.sort((x, y) => y.overlap - x.overlap);
+    return hits.slice(0, limit).map((hit) => hit.call);
+  }
+
+  function rankWaitCategories(summary) {
+    const categories = summary && Array.isArray(summary.categories) ? summary.categories : [];
+    const rows = categories
+      .filter((c) => c && Number.isFinite(c.ms) && c.ms > 0)
+      .map((c) => ({ category: String(c.category || "other"), ms: c.ms, runs: Number.isFinite(c.runs) ? c.runs : 0,
+        longest: Array.isArray(c.longest) ? c.longest : [] }))
+      .sort((a, b) => b.ms - a.ms);
+    const top = rows.length ? rows[0].ms : 0;
+    return rows.map((row) => ({ ...row, pct: top > 0 ? (row.ms / top) * 100 : 0 }));
+  }
+
+  function truncateText(text, max) {
+    const value = String(text == null ? "" : text);
+    return value.length > max ? value.slice(0, max - 1) + "\u2026" : value;
+  }
+
   return {
+    callsOverlappingMs, rankWaitCategories, truncateText,
     scaleGeometry,
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
