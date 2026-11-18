@@ -9,45 +9,64 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  TARGET: x86_64-unknown-linux-gnu
-  # cargo-zigbuild links against glibc 2.17 symbols, the oldest Rust supports.
-  GLIBC: "2.17"
 
 jobs:
-  linux-x86_64:
+  meta:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      revision: ${{ steps.meta.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the tag matches Cargo.toml
+        id: meta
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
+          test "$GITHUB_REF_NAME" = "v$version" || { echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2; exit 1; }
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "revision=$(git rev-parse --short HEAD)" >>"$GITHUB_OUTPUT"
+
+  linux:
+    needs: meta
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.meta.outputs.version }}
+      REVISION: ${{ needs.meta.outputs.revision }}
+      # cargo-zigbuild links against glibc 2.17 symbols, the oldest Rust supports.
+      GLIBC: "2.17"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-          targets: x86_64-unknown-linux-gnu
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: pip install cargo-zigbuild==0.24.1 ziglang==0.17.1
 
-      - name: Check the tag matches Cargo.toml
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
-          test "$GITHUB_REF_NAME" = "v$version" || { echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2; exit 1; }
-          echo "VERSION=$version" >>"$GITHUB_ENV"
-          echo "REVISION=$(git rev-parse --short HEAD)" >>"$GITHUB_ENV"
-
       - name: Build
         run: BUILD_REVISION=$REVISION cargo zigbuild --release --locked --bins --target "$TARGET.$GLIBC"
 
+      # readelf reads any ELF arch; the version check runs only on a matching host.
       - name: Check the glibc floor
         run: |
           for b in switchboard switchboard-hook; do
             bin=target/$TARGET/release/$b
-            newest=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n1)
+            newest=$(readelf -W --dyn-syms "$bin" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n1)
             echo "$b needs glibc $newest"
+            test -n "$newest"
             test "$(printf '%s\n%s\n' "$newest" "$GLIBC" | sort -V | tail -n1)" = "$GLIBC"
-            test "$("$bin" --version)" = "$b $VERSION+$REVISION"
+            if [ "${TARGET%%-*}" = "$(uname -m)" ]; then
+              test "$("$bin" --version)" = "$b $VERSION+$REVISION"
+            fi
           done
 
       # scripts/install --from reads the binaries from the directory, and
@@ -66,12 +85,105 @@ jobs:
           install -m644 Cargo.toml README.md INSTALL.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES "$dir/"
           echo "$REVISION" >"$dir/REVISION"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
-          cd dist
-          sha256sum "$name.tar.gz" >SHA256SUMS
-          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
 
+  # Unsigned: the linker's ad-hoc signature only. No Developer ID, no notarization.
+  macos:
+    needs: meta
+    runs-on: macos-15
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            arch: arm64
+          - target: x86_64-apple-darwin
+            arch: x86_64
+    env:
+      TARGET: ${{ matrix.target }}
+      ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.meta.outputs.version }}
+      REVISION: ${{ needs.meta.outputs.revision }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build
+        run: |
+          BUILD_REVISION=$REVISION cargo build --release --locked --bins --target "$TARGET"
+          cc -O2 -arch "$ARCH" -o switchboard-launch scripts/switchboard-launch.c
+          codesign --force --sign - --identifier com.switchboard.launch switchboard-launch
+          for b in switchboard switchboard-hook; do
+            codesign --force --sign - "target/$TARGET/release/$b"
+          done
+
+      - name: Check
+        run: |
+          for f in target/$TARGET/release/switchboard target/$TARGET/release/switchboard-hook switchboard-launch; do
+            lipo -archs "$f" | grep -qx "$ARCH"
+            codesign --verify "$f"
+          done
+          if [ "$ARCH" = "$(uname -m)" ]; then
+            for b in switchboard switchboard-hook; do
+              test "$("target/$TARGET/release/$b" --version)" = "$b $VERSION+$REVISION"
+            done
+          fi
+
+      # install.sh copies this tree into a release and runs scripts/install-launchd.sh from it.
+      - name: Package
+        run: |
+          name=switchboard-$TARGET
+          dir=dist/$name
+          mkdir -p "$dir/scripts" "$dir/examples" "$dir/integrations/wezterm" "$dir/integrations/pi"
+          cp target/$TARGET/release/switchboard target/$TARGET/release/switchboard-hook "$dir/"
+          cp switchboard-launch scripts/install-launchd.sh scripts/install-hooks.sh scripts/switchboard-launch.c "$dir/scripts/"
+          cp examples/switchboard.plist examples/switchboard-ui.plist examples/claude-hooks.json examples/codex-hooks.json "$dir/examples/"
+          cp integrations/wezterm/switchboard.lua "$dir/integrations/wezterm/"
+          cp integrations/pi/switchboard.ts "$dir/integrations/pi/"
+          cp Cargo.toml README.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES "$dir/"
+          echo "$REVISION" >"$dir/REVISION"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: [linux, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          ls
+          test "$(ls ./*.tar.gz | wc -l)" -eq 4
+          sha256sum ./*.tar.gz | sed 's# \./# #' >SHA256SUMS
+          cat SHA256SUMS
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes dist/*.tar.gz dist/SHA256SUMS
+        run: |
+          cat >notes.md <<'NOTES'
+          Install with `curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | sh`, or download a tarball and check it against SHA256SUMS.
+
+          The macOS builds are unsigned (ad-hoc signature only, not notarized). install.sh downloads with curl, which sets no quarantine flag. A tarball downloaded in a browser needs `xattr -d com.apple.quarantine switchboard-*-apple-darwin.tar.gz` before extracting.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*.tar.gz dist/SHA256SUMS
