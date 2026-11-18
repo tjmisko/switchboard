@@ -35,7 +35,15 @@ mkdir -p "$agents"
 support="$HOME/Library/Application Support/switchboard"
 launcher=$support/switchboard-launch
 mkdir -p "$support"
-if ! cmp -s "$repo/scripts/switchboard-launch.c" "$support/switchboard-launch.c" || [ ! -x "$launcher" ]; then
+shipped=$repo/scripts/switchboard-launch
+if [ -x "$shipped" ]; then
+  if ! cmp -s "$shipped" "$launcher"; then
+    cp "$shipped" "$launcher.new"
+    mv -f "$launcher.new" "$launcher"
+    cp "$repo/scripts/switchboard-launch.c" "$support/switchboard-launch.c"
+    echo "installed $launcher; grant it Accessibility in System Settings > Privacy & Security"
+  fi
+elif ! cmp -s "$repo/scripts/switchboard-launch.c" "$support/switchboard-launch.c" || [ ! -x "$launcher" ]; then
   cc -O2 -o "$launcher" "$repo/scripts/switchboard-launch.c"
   codesign --force --sign - --identifier com.switchboard.launch "$launcher"
   cp "$repo/scripts/switchboard-launch.c" "$support/switchboard-launch.c"
