@@ -24,6 +24,7 @@ pub async fn run(socket: UnixDatagram, tx: mpsc::Sender<Event>) -> std::io::Resu
                 | EventKind::Usage(_)
                 | EventKind::Activity { .. }
                 | EventKind::ChildObserved(_)
+                | EventKind::ToolWaitObserved(_)
                 | EventKind::WorkflowObserved { .. }
                 | EventKind::WorkerObserved { .. }
         ) {
@@ -32,7 +33,7 @@ pub async fn run(socket: UnixDatagram, tx: mpsc::Sender<Event>) -> std::io::Resu
         }
         if matches!(
             event.kind,
-            EventKind::Usage(_) | EventKind::ChildObserved(_)
+            EventKind::Usage(_) | EventKind::ChildObserved(_) | EventKind::ToolWaitObserved(_)
                 | EventKind::WorkflowObserved { .. } | EventKind::WorkerObserved { .. }
         ) {
             if tx.send(event).await.is_err() {

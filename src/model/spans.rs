@@ -22,6 +22,8 @@ pub struct Spans {
     pub limits: Vec<Span>,
     pub background: Vec<Span>,
     pub suspended: Vec<Span>,
+    pub tool_waits: Vec<Span>,
+    pub closed_waits: Vec<(String, i64, i64)>,
     edges: HashMap<(String, bool, Option<String>), (i64, bool)>,
     stopped: HashMap<String, i64>,
     pending: HashMap<String, Vec<(String, String, i64)>>,
@@ -212,6 +214,7 @@ impl Spans {
     pub fn close(&mut self, at: i64) {
         let before = self.open_children();
         let waiting = self.open_attention();
+        self.close_waits(at);
         self.close_raw(at);
         self.record_closed(before);
         self.record_attention(waiting);
@@ -607,10 +610,13 @@ impl Spans {
                 continue;
             }
             child.last_activity = at;
-            for span in self
+            let latest = self
                 .activity
                 .iter_mut()
                 .filter(|s| &s.writer == id && s.correlation.as_deref() == Some("artifact"))
+                .max_by_key(|s| s.start);
+            if let Some(span) = latest
+                && span.end.is_some_and(|end| at - end <= 120_000)
             {
                 span.end = None;
             }
@@ -628,6 +634,73 @@ impl Spans {
         let changed = self.observe_raw(record);
         self.record_closed(before);
         self.record_attention(waiting);
+        changed
+    }
+
+    pub fn observe_wait(&mut self, writer: &str, start: i64, end: Option<i64>) -> bool {
+        let wait_end = end.unwrap_or(i64::MAX);
+        let matched = self.tool_waits.iter_mut().find(|s| {
+            s.writer == writer && s.start <= wait_end && start <= s.end.unwrap_or(i64::MAX)
+        });
+        let Some(span) = matched else {
+            if self.tool_waits.len() >= 1024 {
+                self.tool_waits.remove(0);
+            }
+            self.tool_waits.push(Span {
+                start,
+                end,
+                writer: writer.into(),
+                correlation: None,
+                user_input: false,
+            });
+            if let Some(end) = end {
+                self.closed_waits.push((writer.into(), start, end));
+            }
+            return true;
+        };
+        let before = (span.start, span.end);
+        span.start = span.start.min(start);
+        span.end = match (span.end, end) {
+            (_, None) => None,
+            (None, Some(end)) => Some(end),
+            (Some(old), Some(end)) => Some(old.max(end)),
+        };
+        if (span.start, span.end) == before {
+            return false;
+        }
+        if let Some(end) = span.end {
+            self.closed_waits.push((writer.into(), span.start, end));
+        }
+        true
+    }
+
+    fn close_waits(&mut self, at: i64) -> bool {
+        let mut changed = false;
+        for span in self.tool_waits.iter_mut().filter(|s| s.end.is_none()) {
+            let stop = if at - span.start >= crate::model::bursts::BACKGROUND_LIMIT_MS {
+                span.start + crate::model::bursts::BACKGROUND_LIMIT_MS
+            } else {
+                let child = self.children.get(&span.writer).filter(|_| !span.writer.is_empty());
+                child.map_or(at, |c| at.min(c.last_activity.saturating_add(120_000)))
+            };
+            span.end = Some(stop.max(span.start));
+            self.closed_waits.push((span.writer.clone(), span.start, stop.max(span.start)));
+            changed = true;
+        }
+        changed
+    }
+
+    fn expire_waits(&mut self, at: i64) -> bool {
+        let mut changed = false;
+        for span in self.tool_waits.iter_mut().filter(|s| s.end.is_none()) {
+            if at - span.start < crate::model::bursts::BACKGROUND_LIMIT_MS {
+                continue;
+            }
+            let stop = span.start + crate::model::bursts::BACKGROUND_LIMIT_MS;
+            span.end = Some(stop);
+            self.closed_waits.push((span.writer.clone(), span.start, stop));
+            changed = true;
+        }
         changed
     }
 
@@ -682,11 +755,15 @@ impl Spans {
         }) {
             return false;
         }
-        let covered = self.activity.iter().any(|s| {
+        let record_end = record.end.unwrap_or(i64::MAX);
+        let matched = self.activity.iter().position(|s| {
             s.writer == record.id
                 && s.correlation.as_deref() == Some("artifact")
-                && s.end.is_some_and(|end| end >= record.last_activity)
+                && s.start <= record_end
+                && record.start <= s.end.unwrap_or(i64::MAX)
         });
+        let covered = matched
+            .is_some_and(|i| self.activity[i].end.is_some_and(|end| end >= record.last_activity));
         let reopen = !covered
             && old.is_none_or(|c| c.placeholder || record.last_activity > c.last_activity);
         let last_activity = old
@@ -702,11 +779,7 @@ impl Spans {
                 ended: record.end.is_some(),
             },
         );
-        let span = self
-            .activity
-            .iter_mut()
-            .find(|s| s.writer == record.id && s.correlation.as_deref() == Some("artifact"));
-        if let Some(span) = span {
+        if let Some(span) = matched.map(|i| &mut self.activity[i]) {
             span.start = span.start.min(record.start);
             let previous_end = span.end;
             if record.end.is_some() || reopen {
@@ -830,7 +903,7 @@ impl Spans {
     pub fn expire(&mut self, at: i64) -> bool {
         let before = self.open_children();
         let waiting = self.open_attention();
-        let changed = self.expire_raw(at);
+        let changed = self.expire_raw(at) | self.expire_waits(at);
         self.record_closed(before);
         self.record_attention(waiting);
         changed

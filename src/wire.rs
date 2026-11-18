@@ -1,7 +1,7 @@
 use crate::model::status::Status;
 use crate::{
     model::agents::AgentKey,
-    model::events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
+    model::events::{Action, ChildObservation, Event, EventKind, Hook, ToolWait, Usage},
     harness::Harness,
     process::Process,
 };
@@ -80,6 +80,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::WorkerObserved { .. } => 11,
         EventKind::SessionSnapshot(_) => 12,
         EventKind::ShellsGone(_) => 13,
+        EventKind::ToolWaitObserved(_) => 14,
         EventKind::BlockSighting(_) => return Err(invalid()),
         EventKind::Placement(_)
         | EventKind::Named { .. }
@@ -185,6 +186,16 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             field(&mut out, 2, c.session.as_bytes())?;
             field(&mut out, 3, c.id.as_bytes())?;
             field(&mut out, 5, c.label.as_bytes())?;
+        }
+        EventKind::ToolWaitObserved(w) => {
+            key(&mut out, w.key);
+            out.extend(w.start.to_le_bytes());
+            out.push(u8::from(w.end.is_some()));
+            if let Some(end) = w.end {
+                out.extend(end.to_le_bytes());
+            }
+            field(&mut out, 2, w.session.as_bytes())?;
+            field(&mut out, 3, w.writer.as_bytes())?;
         }
         EventKind::WorkflowObserved { key: k, run } => {
             key(&mut out, *k);
@@ -517,6 +528,25 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 last_activity,
                 end,
             })
+        }
+        14 => {
+            let key = r.key()?;
+            let start = i64::from_le_bytes(r.take()?);
+            let end = match r.byte()? {
+                0 => None,
+                1 => Some(i64::from_le_bytes(r.take()?)),
+                _ => return Err(invalid()),
+            };
+            if start < 0 || end.is_some_and(|end| end < start) {
+                return Err(invalid());
+            }
+            let fields = r.fields()?;
+            let session = text(&fields, 2)?.ok_or_else(invalid)?;
+            let writer = text(&fields, 3)?.unwrap_or_default();
+            if session.is_empty() || session.len() > 256 || writer.len() > 256 {
+                return Err(invalid());
+            }
+            EventKind::ToolWaitObserved(ToolWait { key, session, writer, start, end })
         }
         6 => {
             let key = r.key()?;

@@ -97,6 +97,7 @@ impl Switchboard {
             EventKind::SessionSnapshot(s) => Some(s.key),
             EventKind::Tick => None,
             EventKind::ChildObserved(c) => Some(c.key),
+            EventKind::ToolWaitObserved(w) => Some(w.key),
             EventKind::WorkflowObserved { key, .. } => Some(*key),
             EventKind::WorkerObserved { child, .. } => Some(child.key),
             EventKind::Named { key, .. } => Some(*key),
@@ -298,6 +299,14 @@ impl Switchboard {
                 } else {
                     agent.spans.observe(c)
                 }
+            }
+            EventKind::ToolWaitObserved(w) => {
+                let Some(agent) = self.agents.iter_mut().find(|a| {
+                    a.key() == w.key && a.session.as_deref() == Some(&w.session) && a.ended_at.is_none()
+                }) else {
+                    return false;
+                };
+                agent.spans.observe_wait(&w.writer, w.start, w.end)
             }
             EventKind::WorkflowObserved { key, mut run } => {
                 let Some(agent) = self.agents.iter_mut().find(|a| {
@@ -806,6 +815,7 @@ impl Switchboard {
             EventKind::AttentionAnswered(a) => Some(a.key),
             EventKind::SessionSnapshot(s) => Some(s.key),
             EventKind::ChildObserved(c) => Some(c.key),
+            EventKind::ToolWaitObserved(w) => Some(w.key),
             EventKind::WorkflowObserved { key, .. } => Some(*key),
             EventKind::WorkerObserved { child, .. } => Some(child.key),
             EventKind::Named { key, .. } => Some(*key),

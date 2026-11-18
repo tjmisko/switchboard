@@ -296,3 +296,33 @@ fn should_roundtrip_shells_gone_when_encoding_it() {
     };
     assert_eq!(got, key);
 }
+
+fn tool_wait(writer: &str, end: Option<i64>) -> Event {
+    Event {
+        at: 5,
+        kind: EventKind::ToolWaitObserved(switchboard::model::events::ToolWait {
+            key: ProcessKey { pid: 42, starttime: 100, boot: 1 }.into(),
+            session: "session".into(),
+            writer: writer.into(),
+            start: 1_000,
+            end,
+        }),
+    }
+}
+
+#[test]
+fn should_roundtrip_a_tool_wait_when_it_is_open_closed_or_on_the_root() {
+    for event in [tool_wait("kid", None), tool_wait("kid", Some(31_000)), tool_wait("", Some(31_000))] {
+        let decoded = wire::decode(&wire::encode(&event).unwrap()).unwrap();
+        let (EventKind::ToolWaitObserved(want), EventKind::ToolWaitObserved(got)) = (&event.kind, &decoded.kind) else {
+            panic!("wrong kind");
+        };
+        assert_eq!(got, want);
+    }
+}
+
+#[test]
+fn should_reject_a_tool_wait_when_it_ends_before_it_starts() {
+    let bytes = wire::encode(&tool_wait("kid", Some(999))).unwrap();
+    assert!(wire::decode(&bytes).is_err());
+}

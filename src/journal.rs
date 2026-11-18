@@ -28,6 +28,7 @@ pub fn kept(kind: &EventKind) -> bool {
             | EventKind::AttentionAnswered(_)
             | EventKind::Tick
             | EventKind::ChildObserved(_)
+            | EventKind::ToolWaitObserved(_)
             | EventKind::WorkflowObserved { .. }
             | EventKind::WorkerObserved { .. }
             | EventKind::SessionSnapshot(_)
