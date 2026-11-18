@@ -286,3 +286,13 @@ fn should_decode_old_rows_when_harness_is_a_builtin_without_a_source_tag() {
     };
     assert_eq!(p.harness, Harness::Pi);
 }
+
+#[test]
+fn should_roundtrip_shells_gone_when_encoding_it() {
+    let key = ProcessKey { pid: 42, starttime: 7, boot: 1 };
+    let bytes = wire::encode(&Event { at: 5, kind: EventKind::ShellsGone(key) }).unwrap();
+    let EventKind::ShellsGone(got) = wire::decode(&bytes).unwrap().kind else {
+        panic!("not shells gone");
+    };
+    assert_eq!(got, key);
+}

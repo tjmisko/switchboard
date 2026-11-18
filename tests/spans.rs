@@ -985,3 +985,19 @@ fn should_keep_delegating_when_a_pane_claims_idle_during_background_work() {
     spans.set_claim("herdr", Some(Status::Idle), 2500);
     assert_eq!(spans.status(), Status::Delegating);
 }
+
+#[test]
+fn should_end_the_background_span_when_the_shells_are_gone_after_the_stop() {
+    let mut spans = running();
+    spans.apply(&background_end(), 2000);
+    assert!(spans.shells_gone(2500));
+    assert_eq!(spans.status(), Status::Idle);
+}
+
+#[test]
+fn should_keep_the_background_span_when_the_shells_were_seen_gone_before_the_stop() {
+    let mut spans = running();
+    spans.apply(&background_end(), 2000);
+    assert!(!spans.shells_gone(1500));
+    assert_eq!(spans.status(), Status::Delegating);
+}

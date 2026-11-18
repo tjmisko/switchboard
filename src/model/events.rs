@@ -32,6 +32,7 @@ pub enum EventKind {
         key: ProcessKey,
         suspended: bool,
     },
+    ShellsGone(ProcessKey),
     SessionStart {
         key: AgentKey,
         session: String,

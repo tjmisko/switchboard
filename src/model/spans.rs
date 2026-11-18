@@ -560,6 +560,15 @@ impl Spans {
         true
     }
 
+    pub fn shells_gone(&mut self, at: i64) -> bool {
+        let mut changed = false;
+        for span in self.background.iter_mut().filter(|s| s.end.is_none() && s.start <= at) {
+            span.end = Some(at);
+            changed = true;
+        }
+        changed
+    }
+
     fn end_background(&mut self, at: i64) -> bool {
         let mut changed = false;
         for span in self.background.iter_mut().filter(|s| s.end.is_none()) {

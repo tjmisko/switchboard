@@ -79,6 +79,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::WorkflowObserved { .. } => 10,
         EventKind::WorkerObserved { .. } => 11,
         EventKind::SessionSnapshot(_) => 12,
+        EventKind::ShellsGone(_) => 13,
         EventKind::BlockSighting(_) => return Err(invalid()),
         EventKind::Placement(_)
         | EventKind::Named { .. }
@@ -120,7 +121,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 field(&mut out, 2, source.as_str().as_bytes())?;
             }
         }
-        EventKind::ProcessDeath(k) => key(&mut out, AgentKey::Process(*k)),
+        EventKind::ProcessDeath(k) | EventKind::ShellsGone(k) => key(&mut out, AgentKey::Process(*k)),
         EventKind::ReportedEnd { serial } => key(&mut out, AgentKey::Reported { serial: *serial }),
         EventKind::SessionStart { key: k, session } => {
             key(&mut out, *k);
@@ -418,6 +419,13 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
         4 => {
             r.fields()?;
             EventKind::Tick
+        }
+        13 => {
+            let AgentKey::Process(key) = r.key()? else {
+                return Err(invalid());
+            };
+            r.fields()?;
+            EventKind::ShellsGone(key)
         }
         12 => {
             let key = r.key()?;

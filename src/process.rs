@@ -1,8 +1,9 @@
 use crate::Harness;
 use crate::harness::Custom;
 use crate::model::events::{Event, EventKind};
+use crate::model::status::Status;
 use crate::sys::{self, ProcState};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -186,8 +187,12 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
 /// between the directory listing and the stat read. If
 /// the race condition is encountered, the processes is skipped.
 pub fn scan_harnesses(customs: &[Custom]) -> Option<Vec<Process>> {
+    scan_harnesses_in(sys::processes(), customs)
+}
+
+fn scan_harnesses_in(stats: Vec<sys::Stat>, customs: &[Custom]) -> Option<Vec<Process>> {
     let mut out = Vec::new();
-    for stat in sys::processes() {
+    for stat in stats {
         let pid = stat.pid;
         if stat.tty == 0 || matches!(stat.state, ProcState::Zombie | ProcState::Dead) {
             continue;
@@ -219,6 +224,48 @@ pub fn scan_harnesses(customs: &[Custom]) -> Option<Vec<Process>> {
     out.retain(|p| !keys.contains(&p.ppid));
     out.sort_by_key(|p| (p.starttime, p.pid));
     Some(out)
+}
+
+const SHELLS: [&str; 6] = ["bash", "sh", "zsh", "dash", "fish", "ksh"];
+
+pub fn is_shell(comm: &str) -> bool {
+    SHELLS.contains(&comm)
+}
+
+pub fn shell_parents(stats: &[sys::Stat], shell: impl Fn(&str) -> bool) -> HashSet<i32> {
+    stats
+        .iter()
+        .filter(|s| !matches!(s.state, ProcState::Zombie | ProcState::Dead) && shell(&s.comm))
+        .map(|s| s.ppid)
+        .collect()
+}
+
+pub fn shells_gone(
+    targets: &[crate::model::live::Target],
+    parents: &HashSet<i32>,
+    sent: &mut HashMap<ProcessKey, i64>,
+) -> Vec<ProcessKey> {
+    let mut gone = Vec::new();
+    let mut waiting = HashSet::new();
+    for target in targets {
+        let Some(key) = target.key.process() else {
+            continue;
+        };
+        if target.harness != Harness::Claude || target.status != Status::Delegating {
+            continue;
+        }
+        waiting.insert(key);
+        if parents.contains(&key.pid) {
+            sent.remove(&key);
+            continue;
+        }
+        if sent.insert(key, target.status_since) == Some(target.status_since) {
+            continue;
+        }
+        gone.push(key);
+    }
+    sent.retain(|key, _| waiting.contains(key));
+    gone
 }
 
 fn read_starttime(pid: i32) -> Option<u64> {
@@ -290,6 +337,7 @@ pub async fn poll_processes(
             tokio::spawn(watch_death(*key, pidfd, deaths_tx.clone()));
         }
     }
+    let mut shells_sent: HashMap<ProcessKey, i64> = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(500));
 
     loop {
@@ -308,7 +356,16 @@ pub async fn poll_processes(
                     stopped.remove(&key);
                     if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() { return; }
                 }
-                let Ok(Some(processes)) = tokio::task::spawn_blocking(move || scan_harnesses(customs)).await else { continue };
+                let Ok((Some(processes), parents)) = tokio::task::spawn_blocking(move || {
+                    let stats = sys::processes();
+                    let parents = shell_parents(&stats, is_shell);
+                    (scan_harnesses_in(stats, customs), parents)
+                }).await else { continue };
+                for key in shells_gone(&published.targets, &parents, &mut shells_sent) {
+                    if tx.send(Event::now(EventKind::ShellsGone(key))).await.is_err() {
+                        return;
+                    }
+                }
                 for p in &processes {
                     let key = p.process_key();
                     if watched.contains(&key) {

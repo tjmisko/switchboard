@@ -22,6 +22,7 @@ pub fn kept(kind: &EventKind) -> bool {
             | EventKind::ProcessDeath(_)
             | EventKind::ReportedEnd { .. }
             | EventKind::ProcessSuspend { .. }
+            | EventKind::ShellsGone(_)
             | EventKind::SessionStart { .. }
             | EventKind::Hook(_)
             | EventKind::AttentionAnswered(_)

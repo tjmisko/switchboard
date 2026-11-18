@@ -85,7 +85,9 @@ impl Switchboard {
             EventKind::ReportedDetect { serial, .. } | EventKind::ReportedEnd { serial } => {
                 Some(AgentKey::Reported { serial: *serial })
             }
-            EventKind::ProcessDeath(k) | EventKind::ProcessSuspend { key: k, .. } => {
+            EventKind::ProcessDeath(k)
+            | EventKind::ProcessSuspend { key: k, .. }
+            | EventKind::ShellsGone(k) => {
                 Some(AgentKey::Process(*k))
             }
             EventKind::SessionStart { key: k, .. } => Some(*k),
@@ -189,6 +191,17 @@ impl Switchboard {
                     return false;
                 };
                 a.spans.set_suspended(suspended, event.at)
+            }
+            EventKind::ShellsGone(key) => {
+                let key = AgentKey::Process(key);
+                let Some(a) = self
+                    .agents
+                    .iter_mut()
+                    .find(|a| a.key() == key && a.ended_at.is_none())
+                else {
+                    return false;
+                };
+                a.spans.shells_gone(event.at)
             }
             EventKind::SessionStart { key, session } => {
                 matches!(
@@ -784,7 +797,9 @@ impl Switchboard {
             EventKind::ReportedDetect { serial, .. } | EventKind::ReportedEnd { serial } => {
                 Some(AgentKey::Reported { serial: *serial })
             }
-            EventKind::ProcessDeath(k) | EventKind::ProcessSuspend { key: k, .. } => {
+            EventKind::ProcessDeath(k)
+            | EventKind::ProcessSuspend { key: k, .. }
+            | EventKind::ShellsGone(k) => {
                 Some(AgentKey::Process(*k))
             }
             EventKind::SessionStart { key: k, .. } => Some(*k),
