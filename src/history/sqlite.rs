@@ -232,7 +232,10 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
                 PRIMARY KEY (session, id, start)
             );
             INSERT OR IGNORE INTO children_v9 (session, id, label, start, end, suspect, legacy)
-                SELECT session, id, label, start, end, suspect, id NOT GLOB 'wf_*' FROM children;
+                SELECT session, id, label, start, end, suspect,
+                    id NOT GLOB 'wf_*' AND NOT EXISTS (
+                        SELECT 1 FROM workflow_workers w WHERE w.session = children.session AND w.id = children.id)
+                FROM children;
             DROP TABLE children;
             ALTER TABLE children_v9 RENAME TO children;
             CREATE INDEX IF NOT EXISTS children_start ON children (start);

@@ -508,3 +508,121 @@ fn should_read_no_tool_waits_when_the_window_misses_them() {
     history::write_settled(&mut conn, &settled).unwrap();
     assert!(history::read_stored(&conn, 200, 1000).unwrap().tool_waits.is_empty());
 }
+
+fn jsonl(rows: &[(&str, &str, &str)]) -> String {
+    rows.iter()
+        .map(|(kind, time, message)| format!("{{\"type\":\"{kind}\",\"timestamp\":\"{time}\",\"message\":{message}}}\n"))
+        .collect()
+}
+
+#[test]
+fn should_replace_legacy_rows_with_bursts_and_add_waits_when_rebuilding_from_transcripts() {
+    let path = db_path("rebuild");
+    let projects = path.parent().unwrap().join("projects");
+    let project = projects.join("-tmp-project");
+    std::fs::create_dir_all(project.join("s/subagents")).unwrap();
+    let end_turn = "{\"stop_reason\":\"end_turn\",\"content\":[]}";
+    let go = "{\"content\":\"go\"}";
+    std::fs::write(project.join("s.jsonl"), jsonl(&[
+        ("user", "2026-11-05T12:00:00Z", go),
+        ("assistant", "2026-11-05T12:01:00Z", "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_a\",\"name\":\"Bash\",\"input\":{}}]}"),
+        ("user", "2026-11-05T12:06:00Z", "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_a\",\"content\":\"ok\"}]}"),
+        ("assistant", "2026-11-05T12:07:00Z", end_turn),
+    ])).unwrap();
+    std::fs::write(project.join("s/subagents/agent-kid.jsonl"), jsonl(&[
+        ("user", "2026-11-05T12:00:00Z", go),
+        ("assistant", "2026-11-05T12:05:00Z", end_turn),
+        ("user", "2026-11-05T15:00:00Z", go),
+        ("assistant", "2026-11-05T15:04:00Z", end_turn),
+    ])).unwrap();
+    let t = 1_793_880_000_000;
+    {
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(&format!(
+            "CREATE TABLE children (session TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL,
+                start INTEGER NOT NULL, end INTEGER NOT NULL, suspect INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (session, id));
+            INSERT INTO children VALUES ('s', 'kid', 'implementer', {t}, {}, 0);
+            INSERT INTO children VALUES ('s', 'gone', 'reviewer', {t}, {}, 0);
+            PRAGMA user_version = 8;",
+            t + 4 * 3_600_000,
+            t + 600_000
+        ))
+        .unwrap();
+    }
+    let mut conn = history::open(&path).unwrap();
+    let report = history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    assert_eq!((report.sessions, report.children, report.bursts, report.waits, report.missing), (1, 1, 2, 1, 1));
+    let kid: Vec<_> = history::read(&conn, 0, i64::MAX)
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.id == "kid")
+        .map(|row| ((row.start - t) / 60_000, (row.end - t) / 60_000, row.label))
+        .collect();
+    assert_eq!(kid, [(0, 5, "implementer".to_string()), (180, 184, "implementer".to_string())]);
+    assert_eq!(legacy(&conn, "gone"), [true]);
+    let waits = history::read_stored(&conn, 0, i64::MAX).unwrap().tool_waits;
+    assert_eq!(waits.len(), 1);
+    assert_eq!((waits[0].writer.as_str(), (waits[0].start - t) / 60_000, (waits[0].end - t) / 60_000), ("", 1, 6));
+}
+
+#[test]
+fn should_change_nothing_when_rebuilding_twice() {
+    let path = db_path("rebuild-twice");
+    let projects = path.parent().unwrap().join("projects");
+    let project = projects.join("-tmp-project");
+    std::fs::create_dir_all(project.join("s/subagents")).unwrap();
+    let rows = jsonl(&[
+        ("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}"),
+        ("assistant", "2026-11-05T12:05:00Z", "{\"stop_reason\":\"end_turn\",\"content\":[]}"),
+    ]);
+    std::fs::write(project.join("s.jsonl"), &rows).unwrap();
+    std::fs::write(project.join("s/subagents/agent-kid.jsonl"), &rows).unwrap();
+    let t = 1_793_880_000_000;
+    let mut conn = history::open(&path).unwrap();
+    conn.execute("INSERT INTO children (session, id, label, start, end, legacy) VALUES ('s', 'kid', 'x', ?1, ?2, 1)", [t, t + 1_000_000]).unwrap();
+    history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    let once = history::read(&conn, 0, i64::MAX).unwrap();
+    let again = history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    assert_eq!(again.children, 0);
+    assert_eq!(history::read(&conn, 0, i64::MAX).unwrap(), once);
+}
+
+#[test]
+fn should_not_mark_a_registered_workflow_worker_as_legacy_when_migrating() {
+    let path = db_path("migrate-worker");
+    {
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(
+            "CREATE TABLE children (session TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL,
+                start INTEGER NOT NULL, end INTEGER NOT NULL, suspect INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (session, id));
+            CREATE TABLE workflow_workers (session TEXT NOT NULL, id TEXT NOT NULL, workflow TEXT NOT NULL,
+                description TEXT NOT NULL, phase TEXT NOT NULL, PRIMARY KEY (session, id));
+            INSERT INTO children VALUES ('s', 'worker', 'w', 100, 200, 0);
+            INSERT INTO children VALUES ('s', 'kid', 'k', 100, 200, 0);
+            INSERT INTO workflow_workers VALUES ('s', 'worker', 'wf_1', '', '');
+            PRAGMA user_version = 8;",
+        )
+        .unwrap();
+    }
+    let conn = history::open(&path).unwrap();
+    assert_eq!(legacy(&conn, "worker"), [false]);
+    assert_eq!(legacy(&conn, "kid"), [true]);
+}
+
+#[test]
+fn should_clear_legacy_without_rewriting_when_the_transcript_is_a_workflow_worker() {
+    let path = db_path("rebuild-worker");
+    let projects = path.parent().unwrap().join("projects");
+    let run = projects.join("-tmp-project/s/subagents/workflows/wf_1");
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::write(projects.join("-tmp-project/s.jsonl"), "").unwrap();
+    std::fs::write(run.join("agent-worker.jsonl"), jsonl(&[("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")])).unwrap();
+    let mut conn = history::open(&path).unwrap();
+    conn.execute("INSERT INTO children (session, id, label, start, end, legacy) VALUES ('s', 'worker', 'w', 100, 9000, 1)", []).unwrap();
+    let report = history::rebuild::rebuild(&mut conn, &projects, 10_000).unwrap();
+    assert_eq!((report.workers, report.missing), (1, 0));
+    assert_eq!(history::read(&conn, 0, i64::MAX).unwrap(), vec![child("s", "worker", "w", 100, 9000)]);
+    assert_eq!(legacy(&conn, "worker"), [false]);
+}

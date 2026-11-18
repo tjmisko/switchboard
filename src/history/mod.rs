@@ -1,5 +1,7 @@
 mod edges;
 #[cfg(feature = "history")]
+pub mod rebuild;
+#[cfg(feature = "history")]
 pub mod sqlite;
 
 use crate::{

@@ -1,0 +1,136 @@
+use crate::{
+    children::Closed,
+    model::bursts::{Entry, segment},
+    settled::{ClosedWait, Settled},
+    transcript::{agent_label, entries, lines},
+};
+use rusqlite::{Connection, params};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Report {
+    pub sessions: usize,
+    pub children: usize,
+    pub workers: usize,
+    pub bursts: usize,
+    pub waits: usize,
+    pub missing: usize,
+}
+
+fn index(projects: &Path) -> HashMap<String, PathBuf> {
+    let mut out = HashMap::new();
+    let Ok(dirs) = std::fs::read_dir(projects) else {
+        return out;
+    };
+    for project in dirs.filter_map(Result::ok).map(|entry| entry.path()) {
+        let Ok(files) = std::fs::read_dir(&project) else {
+            continue;
+        };
+        for file in files.filter_map(Result::ok).map(|entry| entry.path()) {
+            let Some(session) = file.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".jsonl")) else {
+                continue;
+            };
+            out.insert(session.to_owned(), project.clone());
+        }
+    }
+    out
+}
+
+fn workers(subagents: &Path) -> HashSet<String> {
+    let Ok(runs) = std::fs::read_dir(subagents.join("workflows")) else {
+        return HashSet::new();
+    };
+    runs.filter_map(Result::ok)
+        .flat_map(|run| crate::transcript::agent_transcripts(&run.path()))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+fn read(path: &Path) -> Vec<Entry> {
+    let mut found = Vec::new();
+    lines(path, 0, |value| found.extend(entries(&value)));
+    found
+}
+
+pub fn rebuild(conn: &mut Connection, projects: &Path, now: i64) -> rusqlite::Result<Report> {
+    let mut legacy: HashMap<String, Vec<String>> = HashMap::new();
+    let rows = conn
+        .prepare("SELECT DISTINCT session, id FROM children WHERE legacy = 1")?
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (session, id) in rows {
+        legacy.entry(session).or_default().push(id);
+    }
+    let mut sessions: HashSet<String> = conn
+        .prepare("SELECT DISTINCT session FROM runs WHERE session != ''")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    sessions.extend(legacy.keys().cloned());
+    let found = index(projects);
+    let mut report = Report::default();
+    let mut sessions: Vec<_> = sessions.into_iter().collect();
+    sessions.sort();
+    for session in sessions {
+        let Some(project) = found.get(&session) else {
+            continue;
+        };
+        report.sessions += 1;
+        let tool_waits = closed_waits(&read(&project.join(format!("{session}.jsonl"))), now, &session, "");
+        report.waits += tool_waits.len();
+        super::write_settled(conn, &Settled { tool_waits, ..Settled::default() })?;
+        let subagents = project.join(&session).join("subagents");
+        let in_workflows = workers(&subagents);
+        for id in legacy.get(&session).into_iter().flatten() {
+            let path = subagents.join(format!("agent-{id}.jsonl"));
+            if !path.exists() && in_workflows.contains(id) {
+                conn.execute("UPDATE children SET legacy = 0 WHERE session = ?1 AND id = ?2", params![session, id])?;
+                report.workers += 1;
+                continue;
+            }
+            let found = read(&path);
+            if found.is_empty() {
+                continue;
+            }
+            let label = agent_label(&subagents, id);
+            let out = segment(&found, now);
+            let last = out.last.unwrap_or_default();
+            let bursts: Vec<_> = out
+                .bursts
+                .iter()
+                .map(|burst| Closed {
+                    session: session.clone(),
+                    id: id.clone(),
+                    label: label.clone(),
+                    start: burst.start,
+                    end: burst.end.unwrap_or(last.max(burst.start)),
+                    suspect: false,
+                })
+                .collect();
+            let tool_waits = closed_waits(&found, now, &session, id);
+            report.children += 1;
+            report.bursts += bursts.len();
+            report.waits += tool_waits.len();
+            super::write(conn, &bursts)?;
+            if !bursts.is_empty() {
+                conn.execute("DELETE FROM children WHERE session = ?1 AND id = ?2 AND legacy = 1", params![session, id])?;
+            }
+            super::write_settled(conn, &Settled { tool_waits, ..Settled::default() })?;
+        }
+    }
+    let left: i64 = conn.query_row("SELECT count(*) FROM children WHERE legacy = 1", params![], |row| row.get(0))?;
+    report.missing = usize::try_from(left).unwrap_or(0);
+    Ok(report)
+}
+
+fn closed_waits(found: &[Entry], now: i64, session: &str, writer: &str) -> Vec<ClosedWait> {
+    segment(found, now)
+        .waits
+        .into_iter()
+        .filter_map(|wait| {
+            Some(ClosedWait { session: session.into(), writer: writer.into(), start: wait.start, end: wait.end? })
+        })
+        .collect()
+}
