@@ -521,3 +521,17 @@ fn should_ignore_background_tasks_when_the_event_is_not_a_run_end() {
         assert!(!h.background, "{event}");
     }
 }
+
+#[test]
+fn should_show_delegating_until_the_wake_up_turn_when_stop_lists_a_running_shell() {
+    use switchboard::model::spans::Spans;
+    let mut spans = Spans::default();
+    let start = parsed(json!({"session_id":"s"}), "UserPromptSubmit").unwrap();
+    spans.apply(&start, 1000);
+    spans.apply(&stop(shell()), 2000);
+    assert_eq!(spans.status(), Status::Delegating);
+    spans.apply(&start, 3000);
+    assert_eq!(spans.status(), Status::Working);
+    spans.apply(&stop(json!([])), 4000);
+    assert_eq!(spans.status(), Status::Idle);
+}

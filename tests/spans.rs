@@ -874,3 +874,114 @@ fn should_report_the_underlying_status_when_suspended_over_each_status() {
         assert_eq!(spans.status_underlying(), Status::from_u8(underlying));
     }
 }
+
+fn background_end() -> Hook {
+    Hook {
+        background: true,
+        ..plain(Action::RunEnd, "", None)
+    }
+}
+
+#[test]
+fn should_show_delegating_when_the_root_stops_with_a_running_background_shell() {
+    let mut spans = running();
+    spans.apply(&background_end(), 2000);
+    assert_eq!(spans.status(), Status::Delegating);
+    assert_eq!(spans.explain().deciding.unwrap().kind, "background");
+}
+
+#[test]
+fn should_show_idle_when_the_root_stops_without_background_work() {
+    let mut spans = running();
+    spans.apply(&plain(Action::RunEnd, "", None), 2000);
+    assert_eq!(spans.status(), Status::Idle);
+    assert!(spans.background.is_empty());
+}
+
+#[test]
+fn should_show_working_when_the_wake_up_turn_starts_after_a_background_stop() {
+    let mut spans = running();
+    spans.apply(&background_end(), 2000);
+    spans.apply(&plain(Action::RunStart, "", None), 3000);
+    assert_eq!(spans.status(), Status::Working);
+    spans.apply(&plain(Action::RunEnd, "", None), 4000);
+    assert_eq!(spans.status(), Status::Idle);
+    assert_eq!(
+        statuses(&mut spans, Some(5000)),
+        vec![(0, Some(1000), 0), (1000, Some(2000), 1), (2000, Some(3000), 4), (3000, Some(4000), 1), (4000, Some(5000), 2)]
+    );
+}
+
+#[test]
+fn should_show_idle_when_a_later_stop_reports_no_background_work() {
+    let mut spans = running();
+    spans.apply(&background_end(), 2000);
+    spans.apply(&plain(Action::RunEnd, "", None), 3000);
+    assert_eq!(spans.status(), Status::Idle);
+}
+
+#[test]
+fn should_keep_one_background_span_when_repeated_stops_report_background_work() {
+    let mut spans = running();
+    spans.apply(&background_end(), 2000);
+    spans.apply(&plain(Action::RunStart, "", None), 3000);
+    spans.apply(&background_end(), 4000);
+    spans.apply(&background_end(), 5000);
+    assert_eq!(spans.background.iter().filter(|s| s.end.is_none()).count(), 1);
+    assert_eq!(spans.status(), Status::Delegating);
+}
+
+#[test]
+fn should_show_working_when_a_root_tool_resumes_after_a_background_stop() {
+    let mut spans = running();
+    spans.apply(&background_end(), 2000);
+    let tool = Hook {
+        tool: Some("Bash".into()),
+        ..plain(Action::ToolStart, "", Some("call"))
+    };
+    spans.apply(&tool, 3000);
+    assert_eq!(spans.status(), Status::Working);
+    assert!(spans.background.iter().all(|s| s.end == Some(3000)));
+}
+
+#[test]
+fn should_ignore_the_background_flag_when_a_child_stops() {
+    let mut spans = running();
+    let child = Hook {
+        background: true,
+        ..plain(Action::RunEnd, "child", None)
+    };
+    spans.apply(&child, 2000);
+    assert!(spans.background.is_empty());
+    assert_eq!(spans.status(), Status::Working);
+}
+
+#[test]
+fn should_end_the_background_span_when_the_session_closes() {
+    let mut spans = running();
+    spans.apply(&background_end(), 2000);
+    spans.close(3000);
+    assert!(spans.background.iter().all(|s| s.end == Some(3000)));
+    assert_eq!(spans.status(), Status::Idle);
+}
+
+#[test]
+fn should_end_the_background_span_when_the_run_fails() {
+    let mut spans = running();
+    spans.apply(&background_end(), 2000);
+    let failed = Hook {
+        background: true,
+        ..plain(Action::RunFailed, "", None)
+    };
+    spans.apply(&failed, 3000);
+    assert_eq!(spans.status(), Status::Idle);
+    assert!(spans.background.iter().all(|s| s.end == Some(3000)));
+}
+
+#[test]
+fn should_keep_delegating_when_a_pane_claims_idle_during_background_work() {
+    let mut spans = running();
+    spans.apply(&background_end(), 2000);
+    spans.set_claim("herdr", Some(Status::Idle), 2500);
+    assert_eq!(spans.status(), Status::Delegating);
+}

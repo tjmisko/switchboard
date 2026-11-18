@@ -20,6 +20,7 @@ pub struct Spans {
     pub activity: Vec<Span>,
     pub attention: Vec<Span>,
     pub limits: Vec<Span>,
+    pub background: Vec<Span>,
     pub suspended: Vec<Span>,
     edges: HashMap<(String, bool, Option<String>), (i64, bool)>,
     stopped: HashMap<String, i64>,
@@ -84,7 +85,8 @@ impl Spans {
     }
 
     pub fn status_underlying(&self) -> Status {
-        let workflow = self.workflows.values().any(|run| run.end.is_none());
+        let workflow = self.workflows.values().any(|run| run.end.is_none())
+            || self.background.iter().any(|s| s.end.is_none());
         if let Some(run) = self.claimed.last().filter(|s| s.end.is_none() && (s.status != Status::Idle || !workflow)) {
             run.status
         } else if self.attention.iter().any(|s| s.end.is_none()) {
@@ -122,7 +124,8 @@ impl Spans {
         };
         let mut found: Vec<Evidence> = Vec::new();
         found.extend(open(&self.suspended, "suspended", Status::Suspended));
-        let workflow = self.workflows.values().any(|run| run.end.is_none());
+        let workflow = self.workflows.values().any(|run| run.end.is_none())
+            || self.background.iter().any(|s| s.end.is_none());
         if let Some(run) = self.claimed.last().filter(|s| s.end.is_none() && (s.status != Status::Idle || !workflow)) {
             found.push(Evidence {
                 kind: self.claim_source,
@@ -142,6 +145,7 @@ impl Spans {
         workflows.sort_by_key(|run| (&run.id, run.start));
         found.extend(workflows.into_iter().map(|run| Evidence { kind: "workflow", status: Status::Delegating,
             start: run.start, writer: run.id.clone(), correlation: None }));
+        found.extend(open(&self.background, "background", Status::Delegating));
         found.extend(open(&self.limits, "usage limit", Status::Limited));
         if self.idle {
             found.push(Evidence {
@@ -242,6 +246,7 @@ impl Spans {
             .iter_mut()
             .chain(self.attention.iter_mut())
             .chain(self.limits.iter_mut())
+            .chain(self.background.iter_mut())
             .chain(self.suspended.iter_mut())
         {
             if span.end.is_some() {
@@ -449,6 +454,7 @@ impl Spans {
                 }
                 if hook.action == Action::RunStart && hook.writer.is_empty() {
                     self.idle_hint = false;
+                    changed |= self.end_background(at);
                     // A new prompt supersedes any root dialog left open by Esc.
                     for span in self
                         .attention
@@ -487,6 +493,25 @@ impl Spans {
                     self.idle = true;
                     self.idle_hint = hook.hint;
                     self.idle_since = Some(self.idle_since.map_or(at, |old| old.min(at)));
+                    let waiting = self.background.iter().any(|s| s.end.is_none());
+                    let background = hook.background && hook.action == Action::RunEnd;
+                    if waiting != background {
+                        changed = true;
+                        if background {
+                            if self.background.len() >= 256 {
+                                self.background.remove(0);
+                            }
+                            self.background.push(Span {
+                                start: at,
+                                end: None,
+                                writer: String::new(),
+                                correlation: None,
+                                user_input: false,
+                            });
+                        } else {
+                            self.end_background(at);
+                        }
+                    }
                 }
                 if hook.correlation.is_none() {
                     self.stopped.insert(hook.writer.clone(), at);
@@ -531,7 +556,17 @@ impl Spans {
         for span in self.limits.iter_mut().filter(|s| s.end.is_none()) {
             span.end = Some(at.max(span.start));
         }
+        self.end_background(at);
         true
+    }
+
+    fn end_background(&mut self, at: i64) -> bool {
+        let mut changed = false;
+        for span in self.background.iter_mut().filter(|s| s.end.is_none()) {
+            span.end = Some(at.max(span.start));
+            changed = true;
+        }
+        changed
     }
 
     pub fn heartbeat(&mut self, writer: &str, at: i64) -> bool {
@@ -887,7 +922,7 @@ impl Spans {
             points.push(run.start.max(start));
             if let Some(at) = run.end { points.push(at.max(start)); }
         }
-        for span in self.limits.iter().chain(&self.suspended) {
+        for span in self.limits.iter().chain(&self.background).chain(&self.suspended) {
             points.push(span.start.max(start));
             if let Some(at) = span.end {
                 points.push(at.max(start));
@@ -908,7 +943,8 @@ impl Spans {
                 break;
             }
             let contains = |s: &&Span| s.start <= at && s.end.is_none_or(|end| end > at);
-            let workflow = self.workflows.values().any(|run| run.start <= at && run.end.is_none_or(|end| end > at));
+            let workflow = self.workflows.values().any(|run| run.start <= at && run.end.is_none_or(|end| end > at))
+                || self.background.iter().any(|s| contains(&s));
             let status = if self.suspended.iter().any(|s| contains(&s)) {
                 Status::Suspended
             } else if let Some(run) = self
