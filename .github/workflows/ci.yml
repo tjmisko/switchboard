@@ -25,7 +25,7 @@ jobs:
       - name: Install GNU coreutils
         run: |
           sudo apt-get update
-          sudo apt-get install -y --allow-remove-essential coreutils-from-gnu
+          sudo apt-get install -y --allow-remove-essential coreutils-from-gnu coreutils-from-uutils-
           ln -s "$(readlink -f /bin/sleep)" "$RUNNER_TEMP/renamed-sleep"
           "$RUNNER_TEMP/renamed-sleep" 0
       - run: cargo clippy --all-targets -- -D warnings
