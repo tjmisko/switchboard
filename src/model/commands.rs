@@ -40,7 +40,13 @@ pub fn category(command: &str) -> String {
 pub fn server(command: &str, added: &[String], never: &[String]) -> bool {
     let matches = |words: &[String], pattern: &str| {
         let pattern: Vec<&str> = pattern.split_whitespace().collect();
-        !pattern.is_empty() && words.len() >= pattern.len() && words.iter().zip(&pattern).all(|(word, wanted)| word == wanted)
+        if pattern.is_empty() || words.len() < pattern.len() {
+            return false;
+        }
+        let wanted_first = pattern[0].strip_prefix("./").unwrap_or(pattern[0]);
+        let first = words[0].strip_prefix("./").unwrap_or(&words[0]);
+        (first == wanted_first || basename(first) == wanted_first)
+            && words[1..].iter().zip(&pattern[1..]).all(|(word, wanted)| word == wanted)
     };
     segments(command).iter().any(|words| {
         let words = launched(words);
@@ -62,11 +68,7 @@ fn launched(words: &[String]) -> Vec<String> {
         };
         at += step;
     }
-    let mut out: Vec<String> = words[at..].iter().map(|word| word.trim_matches(['"', '\'', '(', ')']).to_owned()).collect();
-    if let Some(first) = out.first_mut() {
-        *first = basename(first).to_owned();
-    }
-    out
+    words[at..].iter().map(|word| word.trim_matches(['"', '\'', '(', ')']).to_owned()).collect()
 }
 
 fn segments(command: &str) -> Vec<Vec<String>> {
@@ -317,6 +319,27 @@ mod tests {
         assert!(server("make watch", &added, &[]));
         assert!(!server("zola build", &added, &[]));
         assert!(!is_server("zola serve"));
+    }
+
+    #[test]
+    fn should_detect_a_script_server_when_the_leading_dot_slash_differs() {
+        let added = vec!["./scripts/run.sh".to_owned()];
+        for command in [
+            "./scripts/run.sh", "scripts/run.sh", "./scripts/run.sh --port 3000", "cd ~/Projects/Widgets && ./scripts/run.sh",
+            "nohup ./scripts/run.sh &", "PORT=1 ./scripts/run.sh",
+        ] {
+            assert!(server(command, &added, &[]), "{command:?}");
+        }
+        let plain = vec!["scripts/run.sh".to_owned()];
+        assert!(server("./scripts/run.sh", &plain, &[]));
+    }
+
+    #[test]
+    fn should_not_detect_a_script_server_when_the_path_only_shares_a_string_prefix() {
+        let added = vec!["./scripts/run.sh".to_owned()];
+        for command in ["./scripts/run.sh.bak", "./scripts/runner.sh", "./scripts/run.sh2 --x", "./other/scripts/run.sh", "./run.sh", "echo ./scripts/run.sh"] {
+            assert!(!server(command, &added, &[]), "{command:?}");
+        }
     }
 
     #[test]
