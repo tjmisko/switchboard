@@ -66,6 +66,7 @@ fn hook(pid: i32, session: &str, writer: &str, action: Action, correlation: Opti
             label: None,
             tool: None,
             hint: false,
+            background: false,
         }),
     }
 }
@@ -496,6 +497,7 @@ fn plain(action: Action, writer: &str, call: Option<&str>) -> Hook {
         label: None,
         tool: None,
         hint: false,
+        background: false,
     }
 }
 

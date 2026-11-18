@@ -158,6 +158,9 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             if h.hint {
                 field(&mut out, 7, &[1])?;
             }
+            if h.background {
+                field(&mut out, 8, &[1])?;
+            }
         }
         EventKind::Tick
         | EventKind::Placement(_)
@@ -387,6 +390,11 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 Some([1]) => true,
                 Some(_) => return Err(invalid()),
             };
+            let background = match fields.get(&8) {
+                None => false,
+                Some([1]) => true,
+                Some(_) => return Err(invalid()),
+            };
             if writer.len() > 256
                 || correlation.as_ref().is_some_and(|s| s.len() > 256)
                 || label.as_ref().is_some_and(|s| s.len() > 256)
@@ -404,6 +412,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 label,
                 tool,
                 hint,
+                background,
             })
         }
         4 => {

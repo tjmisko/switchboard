@@ -138,6 +138,7 @@ fn hook(key: AgentKey, session: &str, action: Action, label: Option<String>, at:
             label,
             tool: None,
             hint: false,
+            background: false,
         }),
     }
 }

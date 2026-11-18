@@ -140,6 +140,7 @@ pub struct Hook {
     pub label: Option<String>,
     pub tool: Option<String>,
     pub hint: bool,
+    pub background: bool,
 }
 
 /// Block sighting: an outside observer saw a session blocked or not blocked.

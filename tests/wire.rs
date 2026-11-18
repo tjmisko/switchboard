@@ -38,6 +38,7 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             label: Some("test".into()),
             tool: None,
             hint: false,
+            background: false,
         }),
         EventKind::Hook(Hook {
             key: None,
@@ -49,6 +50,7 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             label: None,
             tool: Some("Bash".into()),
             hint: false,
+            background: false,
         }),
         EventKind::Tick,
     ];
@@ -84,6 +86,7 @@ fn hint_hook(hint: bool) -> Event {
             label: None,
             tool: None,
             hint,
+            background: false,
         }),
     }
 }
@@ -106,6 +109,42 @@ fn should_roundtrip_the_hint_flag_when_it_is_set() {
         panic!("not a hook");
     };
     assert!(h.hint);
+}
+
+fn background_hook(background: bool) -> Event {
+    let mut event = hint_hook(false);
+    if let EventKind::Hook(h) = &mut event.kind {
+        h.background = background;
+    }
+    event
+}
+
+#[test]
+fn should_roundtrip_the_background_flag_when_it_is_set() {
+    let bytes = wire::encode(&background_hook(true)).unwrap();
+    let EventKind::Hook(h) = wire::decode(&bytes).unwrap().kind else {
+        panic!("not a hook");
+    };
+    assert!(h.background);
+}
+
+#[test]
+fn should_leave_old_records_unchanged_when_background_is_not_set() {
+    let plain = wire::encode(&background_hook(false)).unwrap();
+    let flagged = wire::encode(&background_hook(true)).unwrap();
+    assert_eq!(flagged.len(), plain.len() + 4);
+    assert_eq!(&flagged[..plain.len()], &plain[..]);
+    let EventKind::Hook(old) = wire::decode(&plain).unwrap().kind else {
+        panic!("not a hook");
+    };
+    assert!(!old.background);
+}
+
+#[test]
+fn should_reject_the_record_when_the_background_tag_holds_another_value() {
+    let mut bytes = wire::encode(&background_hook(true)).unwrap();
+    *bytes.last_mut().unwrap() = 2;
+    assert!(wire::decode(&bytes).is_err());
 }
 
 #[test]

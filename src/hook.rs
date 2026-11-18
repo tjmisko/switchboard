@@ -59,6 +59,11 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         return None;
     }
     let tool = (!tool.is_empty()).then(|| tool.chars().take(64).collect());
+    let background = action == Action::RunEnd
+        && payload
+            .get("background_tasks")
+            .and_then(Value::as_array)
+            .is_some_and(|tasks| tasks.iter().any(Value::is_object));
     Some(Event {
         at,
         kind: EventKind::Hook(Hook {
@@ -71,6 +76,7 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
             label,
             tool,
             hint: false,
+            background,
         }),
     })
 }

@@ -52,6 +52,7 @@ fn hook(pid: Option<i32>, session: &str, action: Action, at: i64) -> Event {
             label: None,
             tool: None,
             hint: false,
+            background: false,
         }),
     }
 }

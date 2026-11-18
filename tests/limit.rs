@@ -18,6 +18,7 @@ fn top(action: Action) -> Hook {
         label: None,
         tool: None,
         hint: false,
+        background: false,
     }
 }
 

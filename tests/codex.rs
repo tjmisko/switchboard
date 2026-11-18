@@ -443,6 +443,7 @@ fn run_start(at: i64) -> Event {
             label: None,
             tool: None,
             hint: false,
+            background: false,
         }),
     }
 }

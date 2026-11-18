@@ -41,6 +41,7 @@ fn hook_from(pid: Option<i32>, writer: &str, session: &str, action: Action, at: 
             label: None,
             tool: None,
             hint: false,
+            background: false,
         }),
     }
 }

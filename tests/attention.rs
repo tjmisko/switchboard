@@ -107,6 +107,7 @@ fn prompt_hook(action: Action, correlation: Option<&str>, tool: &str, user_input
         label: None,
         tool: Some(tool.into()),
         hint: false,
+        background: false,
     }
 }
 

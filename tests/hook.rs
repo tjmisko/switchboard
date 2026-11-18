@@ -463,3 +463,61 @@ fn should_clear_nothing_when_a_denial_has_no_call_id() {
     spans.apply(&denied, 20);
     assert_eq!(spans.status(), Status::Permission);
 }
+
+fn stop(tasks: serde_json::Value) -> switchboard::model::events::Hook {
+    let mut payload = json!({"session_id":"s"});
+    if !tasks.is_null() {
+        payload["background_tasks"] = tasks;
+    }
+    let record = hook::parse(&payload, "Stop", None, 10).unwrap();
+    let decoded = switchboard::wire::decode(&switchboard::wire::encode(&record).unwrap()).unwrap();
+    match decoded.kind {
+        EventKind::Hook(h) => h,
+        _ => panic!("not a hook"),
+    }
+}
+
+fn shell() -> serde_json::Value {
+    json!([{"id":"bgrbeekgn", "type":"shell", "status":"running", "description":"cargo test", "command":"PRIVATE COMMAND"}])
+}
+
+#[test]
+fn should_mark_the_run_end_as_background_when_stop_lists_a_running_shell() {
+    let h = stop(shell());
+    assert_eq!(h.action, Action::RunEnd);
+    assert!(h.background);
+}
+
+#[test]
+fn should_not_send_the_shell_command_when_stop_lists_a_running_shell() {
+    let payload = json!({"session_id":"s", "background_tasks": shell()});
+    let record = hook::parse(&payload, "Stop", None, 10).unwrap();
+    let bytes = switchboard::wire::encode(&record).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
+}
+
+#[test]
+fn should_not_mark_background_when_stop_has_empty_or_absent_background_tasks() {
+    assert!(!stop(json!([])).background);
+    assert!(!stop(serde_json::Value::Null).background);
+}
+
+#[test]
+fn should_treat_background_tasks_as_absent_when_it_is_malformed() {
+    for tasks in [json!("shell"), json!(3), json!(true), json!({"id":"b1", "type":"shell"}), json!(["b1", 2, null, []])] {
+        let h = stop(tasks.clone());
+        assert_eq!(h.action, Action::RunEnd, "{tasks}");
+        assert!(!h.background, "{tasks}");
+    }
+}
+
+#[test]
+fn should_ignore_background_tasks_when_the_event_is_not_a_run_end() {
+    let payload = json!({"session_id":"s", "background_tasks": shell()});
+    for event in ["UserPromptSubmit", "SubagentStop", "PermissionRequest"] {
+        let Some(EventKind::Hook(h)) = hook::parse(&payload, event, None, 10).map(|e| e.kind) else {
+            panic!("{event} not a hook");
+        };
+        assert!(!h.background, "{event}");
+    }
+}

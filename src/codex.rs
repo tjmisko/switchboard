@@ -218,6 +218,7 @@ impl Observer {
                 label: None,
                 tool: None,
                 hint: false,
+                background: false,
             };
             let kind = match &observation {
                 Observation::TurnEnd { .. } => EventKind::Hook(hook(Action::RunEnd)),
