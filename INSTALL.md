@@ -9,6 +9,8 @@ Prefix defaults to `~/.local`. The base name is the `name=` line at the top of t
 
 ```
 $prefix/share/switchboard/releases/<ver>/{switchboard,switchboard-hook,libswitchboard-waybar.so,switchboard.lua,switchboard.ts}
+$prefix/share/switchboard/releases/<ver>/scripts/install-hooks.sh
+$prefix/share/switchboard/releases/<ver>/examples/{claude-hooks.json,codex-hooks.json}
 $prefix/share/switchboard/current -> releases/<ver>
 $prefix/bin/{switchboard,switchboard-hook} -> $prefix/share/switchboard/current/<bin>
 $prefix/lib/switchboard/libswitchboard-waybar.so -> $prefix/share/switchboard/current/libswitchboard-waybar.so
