@@ -45,7 +45,7 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
             background: false,
         }),
     });
-    let row = "{\"timestamp\":\"2026-11-05T12:00:00Z\",\"message\":{\"id\":\"m1\",\"model\":\"test\",\"usage\":{\"input_tokens\":10,\"output_tokens\":2},\"stop_reason\":null}}\n";
+    let row = "{\"type\":\"assistant\",\"timestamp\":\"2026-11-05T12:00:00Z\",\"message\":{\"id\":\"m1\",\"model\":\"test\",\"usage\":{\"input_tokens\":10,\"output_tokens\":2},\"stop_reason\":null}}\n";
     std::fs::write(project.join("session.jsonl"), row).unwrap();
     std::fs::write(
         children.join("agent-child.meta.json"),

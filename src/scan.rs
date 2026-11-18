@@ -5,7 +5,7 @@ use crate::{
     model::live::{LiveView, Target},
     model::agents::AgentKey,
     model::status::Status,
-    transcript::{agent_label, agent_transcripts, epoch, lines, raw_lines, safe_id, tool_results, usage},
+    transcript::{Writer, agent_label, agent_transcripts, entries, epoch, lines, raw_lines, safe_id, segment_events, tool_results, usage},
 };
 use serde_json::Value;
 use std::{
@@ -32,7 +32,16 @@ pub struct Scanner {
     codex_cursors: HashMap<PathBuf, u64>,
     codex_sessions: HashMap<AgentKey, String>,
     codex_paths: HashMap<String, PathBuf>,
+    segmented: HashMap<(AgentKey, PathBuf), Segmented>,
 }
+
+#[derive(Default)]
+struct Segmented {
+    entries: Vec<crate::model::bursts::Entry>,
+    emitted: crate::model::bursts::Segments,
+}
+
+const SEGMENT_ENTRY_LIMIT: usize = 50_000;
 
 const RUN_STALL_MS: i64 = 30 * 60_000;
 const RUN_HEARTBEAT_MS: i64 = 60_000;
@@ -317,6 +326,30 @@ impl Scanner {
         let end = lines(path, from, |value| values.push(value));
         self.cursors.insert(id, end);
         values
+    }
+
+    fn resegment(
+        &mut self,
+        path: &Path,
+        fresh: Vec<crate::model::bursts::Entry>,
+        writer: &Writer,
+        at: i64,
+    ) -> Vec<Event> {
+        let id = (writer.key, path.to_path_buf());
+        let state = self.segmented.entry(id).or_default();
+        let open = state.emitted.bursts.last().is_some_and(|burst| burst.end.is_none())
+            || state.emitted.waits.iter().any(|wait| wait.end.is_none());
+        if fresh.is_empty() && !open {
+            return Vec::new();
+        }
+        state.entries.extend(fresh);
+        if state.entries.len() > SEGMENT_ENTRY_LIMIT {
+            let excess = state.entries.len() - SEGMENT_ENTRY_LIMIT;
+            state.entries.drain(..excess);
+        }
+        let (next, events) = segment_events(&state.entries, &state.emitted, writer, at);
+        state.emitted = next;
+        events
     }
 
     fn wants_full_backfill(&self, session: &str, transcript: &Path, session_dir: &Path) -> bool {
@@ -607,6 +640,7 @@ impl Scanner {
                     self.remember_title(root.key, title);
                 }
             }
+            let mut fresh = Vec::new();
             for value in self.read_new(root.key, &transcript, first, &mut tracked) {
                 if let Some(title) = ai_title(&value, session) {
                     self.remember_title(root.key, title);
@@ -616,33 +650,17 @@ impl Scanner {
                     out.push(event);
                 }
                 out.extend(tool_results(&value, root.key, session, "", at));
+                fresh.extend(entries(&value));
             }
+            let writer = Writer { key: root.key, session, id: "", label: None };
+            out.extend(self.resegment(&transcript, fresh, &writer, at));
             let subagents = session_dir.join("subagents");
             for (id, data) in agent_transcripts(&subagents) {
                 let values = self.read_new(root.key, &data, first, &mut tracked);
-                let mut times = values.iter().filter_map(|v| epoch(&v["timestamp"]));
-                let Some(oldest) = times.next() else {
-                    continue;
-                };
-                let (start, last_activity) =
-                    times.fold((oldest, oldest), |(a, b), t| (a.min(t), b.max(t)));
-                let end = values
-                    .last()
-                    .and_then(|v| v["message"]["stop_reason"].as_str())
-                    .filter(|s| matches!(*s, "end_turn" | "stop_sequence"))
-                    .map(|_| last_activity);
-                out.push(Event {
-                    at,
-                    kind: EventKind::ChildObserved(ChildObservation {
-                        key: root.key,
-                        session: session.clone(),
-                        label: agent_label(&subagents, &id),
-                        id: id.clone(),
-                        start,
-                        last_activity,
-                        end,
-                    }),
-                });
+                let fresh: Vec<_> = values.iter().flat_map(entries).collect();
+                let label = agent_label(&subagents, &id);
+                let writer = Writer { key: root.key, session, id: &id, label: Some(&label) };
+                out.extend(self.resegment(&data, fresh, &writer, at));
                 for value in &values {
                     out.extend(tool_results(value, root.key, session, &id, at));
                     if let Some(event) = usage(value, root.key, session, &format!("{id}:"), at) {
@@ -730,6 +748,7 @@ impl Scanner {
         self.cursors.retain(|id, _| {
             tracked.contains(id) || (seen.contains(&id.0) && !resolved.contains(&id.0))
         });
+        self.segmented.retain(|id, _| self.cursors.contains_key(id));
         self.sessions.retain(|key, _| seen.contains(key));
         self.workers.retain(|(key, run, _), _| {
             seen.contains(key) && self.runs.contains_key(&(*key, run.clone()))

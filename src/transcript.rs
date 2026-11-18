@@ -95,6 +95,9 @@ fn marks(value: &Value) -> Vec<Value> {
         }
         _ => {}
     }
+    if out.is_empty() && epoch(&value["timestamp"]).is_some() {
+        out.push(json!(["seen"]));
+    }
     out
 }
 
@@ -143,6 +146,7 @@ pub fn entries(value: &Value) -> Vec<crate::model::bursts::Entry> {
                 },
                 "result" => Mark::ToolResult { id: text(mark, 1)?, background: text(mark, 2) },
                 "done" => Mark::TaskDone { task: text(mark, 1)? },
+                "seen" => Mark::Activity,
                 _ => return None,
             };
             Some(Entry { at, mark })
@@ -299,4 +303,57 @@ pub fn agent_label(dir: &Path, id: &str) -> String {
         .chars()
         .take(128)
         .collect()
+}
+
+pub struct Writer<'a> {
+    pub key: crate::model::agents::AgentKey,
+    pub session: &'a str,
+    pub id: &'a str,
+    pub label: Option<&'a str>,
+}
+
+pub fn segment_events(
+    entries: &[crate::model::bursts::Entry],
+    previous: &crate::model::bursts::Segments,
+    writer: &Writer,
+    now: i64,
+) -> (crate::model::bursts::Segments, Vec<Event>) {
+    use crate::model::events::{ChildObservation, ToolWait};
+    let next = crate::model::bursts::segment(entries, now);
+    let last = next.last.unwrap_or_default();
+    let mut out = Vec::new();
+    if let Some(label) = writer.label {
+        for burst in &next.bursts {
+            let open = burst.end.is_none();
+            let seen = previous.bursts.contains(burst);
+            if seen && !(open && next.last != previous.last) {
+                continue;
+            }
+            out.push(Event {
+                at: now,
+                kind: EventKind::ChildObserved(ChildObservation {
+                    key: writer.key,
+                    session: writer.session.into(),
+                    id: writer.id.into(),
+                    label: label.into(),
+                    start: burst.start,
+                    last_activity: burst.end.unwrap_or(last.max(burst.start)),
+                    end: burst.end,
+                }),
+            });
+        }
+    }
+    for wait in next.waits.iter().filter(|wait| !previous.waits.contains(wait)) {
+        out.push(Event {
+            at: now,
+            kind: EventKind::ToolWaitObserved(ToolWait {
+                key: writer.key,
+                session: writer.session.into(),
+                writer: writer.id.into(),
+                start: wait.start,
+                end: wait.end,
+            }),
+        });
+    }
+    (next, out)
 }

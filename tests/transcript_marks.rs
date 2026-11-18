@@ -94,12 +94,25 @@ fn should_not_mark_task_done_when_a_tool_result_mentions_a_task_id() {
 }
 
 #[test]
-fn should_mark_nothing_when_a_line_is_unrelated_or_has_no_timestamp() {
-    let got = read("noise", &[
-        json!({"type": "attachment", "timestamp": T, "attachment": {"type": "prompt_snapshot"}}),
+fn should_mark_nothing_when_a_line_has_no_timestamp() {
+    let got = read("untimed", &[
         json!({"type": "ai-title", "aiTitle": "x", "sessionId": "s"}),
         json!({"type": "assistant", "message": {"stop_reason": "end_turn"}}),
-        json!({"type": "user", "timestamp": T, "message": {"content": [{"type": "tool_result", "tool_use_id": "bad id!", "content": ""}]}}),
     ]);
     assert!(got.is_empty());
+}
+
+#[test]
+fn should_mark_only_activity_when_a_timestamped_line_is_unrelated_or_has_a_bad_tool_id() {
+    let got = read("noise", &[
+        json!({"type": "attachment", "timestamp": T, "attachment": {"type": "prompt_snapshot"}}),
+        json!({"type": "user", "timestamp": T, "message": {"content": [{"type": "tool_result", "tool_use_id": "bad id!", "content": ""}]}}),
+    ]);
+    assert_eq!(marks(&got), vec![Mark::Activity, Mark::Activity]);
+}
+
+#[test]
+fn should_mark_plain_activity_when_a_timestamped_line_carries_no_other_mark() {
+    let got = read("seen", &[json!({"type": "system", "timestamp": T, "subtype": "turn_duration"})]);
+    assert_eq!(marks(&got), vec![Mark::Activity]);
 }

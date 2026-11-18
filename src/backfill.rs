@@ -1,8 +1,9 @@
 use crate::{
     config,
+    model::bursts::Segments,
     model::events::{ChildObservation, Event, EventKind},
     process::ProcessKey,
-    transcript::{agent_label, agent_transcripts, epoch, lines, safe_id, usage},
+    transcript::{Writer, agent_label, agent_transcripts, entries, epoch, lines, safe_id, segment_events, usage},
     wire,
 };
 use std::{
@@ -136,11 +137,16 @@ fn root(request: &BackfillRequest, send: &mut impl FnMut(Event)) {
     let mut transcript = request.dir.clone().into_os_string();
     transcript.push(".jsonl");
     let at = now();
+    let mut found = Vec::new();
     lines(Path::new(&transcript), 0, |value| {
         if let Some(event) = usage(&value, request.key, &request.session, "", at) {
             send(event);
         }
+        found.extend(entries(&value));
     });
+    let writer = Writer { key: request.key.into(), session: &request.session, id: "", label: None };
+    let (_, events) = segment_events(&found, &Segments::default(), &writer, at);
+    events.into_iter().for_each(send);
 }
 
 fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
@@ -153,12 +159,16 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
         let at = now();
         let prefix = format!("{id}:");
         let mut span: Option<(i64, i64)> = None;
+        let mut found = Vec::new();
         lines(&path, 0, |value| {
             if let Some(time) = epoch(&value["timestamp"]) {
                 span = Some(span.map_or((time, time), |(a, b)| (a.min(time), b.max(time))));
             }
             if let Some(event) = usage(&value, request.key, &request.session, &prefix, at) {
                 send(event);
+            }
+            if run_id.is_none() {
+                found.extend(entries(&value));
             }
         });
         let Some((start, last_activity)) = span else {
@@ -181,10 +191,17 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
             send(Event { at, kind: EventKind::WorkerObserved { child, worker } });
             continue;
         }
-        send(Event {
-            at,
-            kind: EventKind::ChildObserved(child),
-        });
+        let label = child.label.clone();
+        let writer = Writer { key: request.key.into(), session: &request.session, id: &id, label: Some(&label) };
+        let (_, events) = segment_events(&found, &Segments::default(), &writer, at);
+        for event in events {
+            let EventKind::ChildObserved(burst) = event.kind else {
+                send(event);
+                continue;
+            };
+            let end = Some(burst.end.unwrap_or(burst.last_activity));
+            send(Event { at, kind: EventKind::ChildObserved(ChildObservation { end, ..burst }) });
+        }
     }
     if let (Some(id), Some((start, last))) = (run_id, bounds) {
         let snapshot = crate::workflows::snapshot(&request.dir, id);

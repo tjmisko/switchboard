@@ -16,7 +16,7 @@ const KEY: ProcessKey = ProcessKey {
 
 fn row(id: &str, time: &str) -> String {
     format!(
-        "{{\"timestamp\":\"{time}\",\"message\":{{\"id\":\"{id}\",\"model\":\"test\",\"usage\":{{\"input_tokens\":10,\"output_tokens\":2}},\"stop_reason\":\"end_turn\"}}}}\n"
+        "{{\"type\":\"assistant\",\"timestamp\":\"{time}\",\"message\":{{\"id\":\"{id}\",\"model\":\"test\",\"usage\":{{\"input_tokens\":10,\"output_tokens\":2}},\"stop_reason\":\"end_turn\"}}}}\n"
     )
 }
 
@@ -329,4 +329,42 @@ fn should_ignore_a_stale_backfill_record_when_a_live_child_has_newer_activity() 
     assert_eq!(spans.children["kid"].last_activity, 200);
     let span = spans.activity.iter().find(|s| s.writer == "kid").unwrap();
     assert_eq!(span.end, None);
+}
+
+fn typed(kind: &str, time: &str, body: &str) -> String {
+    format!("{{\"type\":\"{kind}\",\"timestamp\":\"{time}\",\"message\":{body}}}\n")
+}
+
+#[test]
+fn should_emit_one_closed_child_per_burst_when_a_subagent_was_resumed_hours_later() {
+    let tree = Tree::new("bursts");
+    let body = typed("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")
+        + &typed("assistant", "2026-11-05T12:05:00Z", "{\"stop_reason\":\"end_turn\",\"content\":[]}")
+        + &typed("user", "2026-11-05T15:00:00Z", "{\"content\":\"again\"}")
+        + &typed("assistant", "2026-11-05T15:04:00Z", "{\"stop_reason\":\"end_turn\",\"content\":[]}");
+    write(&tree.session.join("subagents/agent-a.jsonl"), &body);
+    let found: Vec<_> = children(&collect(&tree.request(None)))
+        .into_iter()
+        .filter(|c| c.id == "a")
+        .map(|c| (c.end.unwrap() - c.start) / 60_000)
+        .collect();
+    assert_eq!(found, [5, 4]);
+}
+
+#[test]
+fn should_emit_a_root_tool_wait_when_backfilling_a_long_bash_call() {
+    let tree = Tree::new("root-wait");
+    let body = typed("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")
+        + &typed("assistant", "2026-11-05T12:01:00Z", "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_a\",\"name\":\"Bash\",\"input\":{}}]}")
+        + &typed("user", "2026-11-05T12:09:00Z", "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_a\",\"content\":\"ok\"}]}")
+        + &typed("assistant", "2026-11-05T12:10:00Z", "{\"stop_reason\":\"end_turn\",\"content\":[]}");
+    write(&tree.root.join("-tmp-project/session.jsonl"), &body);
+    let waits: Vec<_> = collect(&tree.request(None))
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::ToolWaitObserved(w) => Some((w.writer, (w.end.unwrap() - w.start) / 60_000)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(waits, [(String::new(), 8)]);
 }

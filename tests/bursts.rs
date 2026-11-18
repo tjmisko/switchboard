@@ -257,3 +257,15 @@ fn should_return_nothing_when_there_are_no_entries() {
     let out = segment(&[], 10 * MIN);
     assert!(out.bursts.is_empty() && out.waits.is_empty());
 }
+
+#[test]
+fn should_extend_an_open_burst_when_an_unrecognized_line_arrives() {
+    let entries = [at(0, Mark::Inbound), at(5, Mark::Activity), at(9, Mark::Activity)];
+    assert_eq!(segment(&entries, 60 * MIN).bursts, vec![closed(0, 9)]);
+}
+
+#[test]
+fn should_not_start_a_burst_when_an_unrecognized_line_arrives_while_idle() {
+    let entries = [at(0, Mark::Inbound), at(1, Mark::TurnEnd), at(60, Mark::Activity), at(120, Mark::Inbound), at(121, Mark::TurnEnd)];
+    assert_eq!(segment(&entries, 600 * MIN).bursts, vec![closed(0, 1), closed(120, 121)]);
+}

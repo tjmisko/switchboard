@@ -14,6 +14,7 @@ pub enum Mark {
     ToolUse { id: String, bash: bool, last: bool },
     ToolResult { id: String, background: Option<String> },
     TaskDone { task: String },
+    Activity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +33,7 @@ pub struct Segment {
 pub struct Segments {
     pub bursts: Vec<Segment>,
     pub waits: Vec<Segment>,
+    pub last: Option<i64>,
 }
 
 #[derive(Default)]
@@ -70,12 +72,16 @@ pub fn segment(entries: &[Entry], now: i64) -> Segments {
             out.bursts.push(Segment { start, end: Some(state.last) });
             state.burst = None;
         }
+        if state.burst.is_none() && entry.mark == Mark::Activity {
+            continue;
+        }
         if state.burst.is_none() {
             state.burst = Some(entry.at);
             state.ended = false;
         }
         apply(&mut state, &mut out.waits, entry);
         state.last = state.last.max(entry.at);
+        out.last = Some(state.last);
     }
     let Some(start) = state.burst else {
         out.waits = union(out.waits);
@@ -132,6 +138,7 @@ fn apply(state: &mut State, waits: &mut Vec<Segment>, entry: &Entry) {
                 state.tasks.insert(task.clone(), entry.at);
             }
         }
+        Mark::Activity => {}
         Mark::TaskDone { task } => {
             state.ended = false;
             if let Some(start) = state.tasks.remove(task)
