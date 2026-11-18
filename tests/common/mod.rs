@@ -19,10 +19,11 @@ pub struct Tool {
     pub dir: PathBuf,
     pub comm: String,
     pub bin: PathBuf,
+    lead: Vec<String>,
 }
 
 impl Tool {
-    pub fn copy_of(source: &str) -> Tool {
+    pub fn copy_of(source: impl AsRef<Path>) -> Tool {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let comm = format!("sbp{}x{n}", std::process::id() % 1_000_000);
         assert!(comm.len() <= 15);
@@ -30,11 +31,15 @@ impl Tool {
         std::fs::create_dir_all(&dir).unwrap();
         let bin = dir.join(&comm);
         std::os::unix::fs::symlink(std::fs::canonicalize(source).unwrap(), &bin).unwrap();
-        Tool { dir, comm, bin }
+        Tool { dir, comm, bin, lead: Vec::new() }
     }
 
+    // python3 sleeping in-process: one pid whose comm stays the tool name. /bin/sleep can't
+    // be renamed when it is a multicall binary keyed on argv[0] (uutils, busybox).
     pub fn sleep() -> Tool {
-        Tool::copy_of("/bin/sleep")
+        let mut tool = Tool::copy_of(on_path("python3"));
+        tool.lead = ["-I", "-S", "-c", "import sys,time; time.sleep(float(sys.argv[1]))"].map(String::from).to_vec();
+        tool
     }
 
     pub fn sh() -> Tool {
@@ -44,6 +49,7 @@ impl Tool {
     pub fn setsid(&self, args: &[&str]) -> Child {
         let child = Command::new("setsid")
             .arg(&self.bin)
+            .args(&self.lead)
             .args(args)
             .env_clear()
             .stdin(Stdio::null())
@@ -60,6 +66,14 @@ impl Drop for Tool {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+fn on_path(name: &str) -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| panic!("{name} is not on PATH"))
 }
 
 pub fn wait_for_comm(pid: i32, comm: &str) {
@@ -84,6 +98,7 @@ impl Pty {
         let mut python = Command::new("python3")
             .args(["-I", "-c", SCRIPT])
             .arg(&tool.bin)
+            .args(&tool.lead)
             .args(args)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
