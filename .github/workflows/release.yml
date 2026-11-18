@@ -3,6 +3,8 @@ name: release
 on:
   push:
     tags: ["v*"]
+  # A dry run: builds every tarball and SHA256SUMS as workflow artifacts and publishes nothing.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,11 +20,14 @@ jobs:
       revision: ${{ steps.meta.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check the tag matches Cargo.toml
+      - name: Read the version, and check the tag matches it on a tag push
         id: meta
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
-          test "$GITHUB_REF_NAME" = "v$version" || { echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2; exit 1; }
+          test -n "$version"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            test "$GITHUB_REF_NAME" = "v$version" || { echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2; exit 1; }
+          fi
           echo "version=$version" >>"$GITHUB_OUTPUT"
           echo "revision=$(git rev-parse --short HEAD)" >>"$GITHUB_OUTPUT"
 
@@ -176,7 +181,15 @@ jobs:
           test "$(ls ./*.tar.gz | wc -l)" -eq 4
           sha256sum ./*.tar.gz | sed 's# \./# #' >SHA256SUMS
           cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
       - name: Publish
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
