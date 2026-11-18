@@ -287,7 +287,7 @@ test("labels the old writer-state model as unmerged rather than current", () => 
     "6 × 11", "66 cells, no defaults", "Two Divergent Cells", "Four Unimplemented Transitions",
   ]) assert.equal(text.includes(obsoleteClaim), false, obsoleteClaim);
   for (const current of [
-    "internal/agentgraph", "internal/provider/claude", "internal/provider/codex",
+    "src/model/status.rs", "src/hook.rs", "src/codex.rs",
   ]) assert.equal(text.includes(current), true, current);
 });
 

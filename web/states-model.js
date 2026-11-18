@@ -83,7 +83,7 @@ const PROVIDER_MACHINES = [
   {
     id: "claude",
     label: "Claude",
-    implementation: "internal/provider/claude.Observer · rootState",
+    implementation: "src/hook.rs · src/model/spans.rs",
     summary: "Hook edges mutate root runtime and one pending-prompt latch per writer; transcript and fanout scans reconcile those beliefs.",
     shape: "rootState = runtime × pending[writer] × overlays[child] × fanout × known/retained × priorSummary",
     regions: [
@@ -161,7 +161,7 @@ const PROVIDER_MACHINES = [
   {
     id: "codex",
     label: "Codex",
-    implementation: "internal/provider/codex graphState + codexHookRootState",
+    implementation: "src/codex.rs · src/codex/recovery.rs",
     summary: "A read-only app-server owns topology and base node fields; exact hooks add bounded root latches, approval timers, and child overlays where that feed is insufficient.",
     shape: "state = graphState(nodes[id]{baseRuntime,lifecycle,wait}) × hookRootState{session,retired,pending,approvals,overlays,queue}",
     regions: [
