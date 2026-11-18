@@ -37,7 +37,14 @@ const COMM_LEN: usize = 17;
 const NODEV: i32 = -1;
 const _: () = assert!(OFFSET_COMM + COMM_LEN <= OFFSET_PPID && OFFSET_TDEV + 4 <= KINFO_PROC_SIZE);
 
-fn field<T: Copy>(record: &[u8], offset: usize) -> T {
+// Private, so `field` reads only these integer types.
+trait Integer: Copy {}
+impl Integer for i8 {}
+impl Integer for i32 {}
+impl Integer for i64 {}
+impl Integer for u32 {}
+
+fn field<T: Integer>(record: &[u8], offset: usize) -> T {
     assert!(offset + std::mem::size_of::<T>() <= record.len());
     // SAFETY: the assert keeps the read inside `record` and the read is unaligned; every caller reads an
     // integer type, for which any bytes are valid.
@@ -76,11 +83,14 @@ fn parse_record(record: &[u8]) -> Option<Stat> {
 
 fn sysctl_bytes(mib: &mut [c_int], buf: Option<&mut Vec<u8>>, len: &mut usize) -> io::Result<()> {
     let (ptr, newp) = match buf {
-        Some(buf) => (buf.as_mut_ptr().cast::<c_void>(), std::ptr::null_mut()),
+        Some(buf) => {
+            *len = (*len).min(buf.len());
+            (buf.as_mut_ptr().cast::<c_void>(), std::ptr::null_mut())
+        }
         None => (std::ptr::null_mut(), std::ptr::null_mut()),
     };
-    // SAFETY: `mib` holds the `mib.len()` ints passed; `ptr` is null or `buf`'s storage, which both callers
-    // size to at least `*len` bytes.
+    // SAFETY: `mib` holds the `mib.len()` ints passed; `ptr` is null or `buf`'s storage, and `*len` was
+    // clamped above to `buf.len()`, so the kernel writes at most that many bytes.
     let result = unsafe { libc::sysctl(mib.as_mut_ptr(), mib.len() as u32, ptr, len, newp, 0) };
     if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
