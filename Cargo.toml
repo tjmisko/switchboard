@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Discovery, keyboard navigation and a local timeline for coding-agent sessions"
 repository = "https://github.com/tjmisko/switchboard"
+license = "MIT OR Apache-2.0"
 default-run = "switchboard"
 
 [features]

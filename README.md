@@ -357,3 +357,9 @@ to 128 per session; live publication contains at most 256 roots and reports an
 `omitted` count. Text fields are bounded. Artifact files over 64 MiB are skipped;
 changed files are read again, without persisted cursors. These limits keep the
 first implementation bounded and can be revised after measurement.
+
+## License
+
+Licensed under either of [Apache License 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT), at your option. The web icons are from
+Bootstrap Icons; see [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
