@@ -154,3 +154,83 @@ fn should_attribute_a_subagent_tool_wait_to_the_subagent_when_it_runs_bash() {
     let events = scanner.scan(&f.dir, &f.view.targets, ms(5));
     assert_eq!(waits(&events), vec![("kid".to_string(), ms(1), Some(ms(4)))]);
 }
+
+fn backgrounded(minutes: i64, id: &str, task: &str) -> serde_json::Value {
+    json!({"type": "user", "timestamp": stamp(minutes), "message": {"content": [
+        {"type": "tool_result", "tool_use_id": id, "content": "started"}]},
+        "toolUseResult": {"backgroundTaskId": task}})
+}
+
+fn closed_children(events: &[Event]) -> Vec<(i64, i64)> {
+    children(events).into_iter().filter_map(|(start, end)| Some((start, end?))).collect()
+}
+
+fn closed_waits(events: &[Event]) -> Vec<(i64, i64)> {
+    waits(events).into_iter().filter_map(|(_, start, end)| Some((start, end?))).collect()
+}
+
+#[test]
+fn should_give_the_same_events_when_entries_are_compacted_between_passes_as_when_read_at_once() {
+    let rows: Vec<Vec<serde_json::Value>> = (0..8)
+        .map(|n| {
+            let base = n * 40;
+            vec![
+                inbound(base),
+                bash(base + 1, &format!("toolu_{n}")),
+                result(base + 5, &format!("toolu_{n}")),
+                end_turn(base + 6),
+            ]
+        })
+        .collect();
+    let compacted = fixture("compacted");
+    let mut scanner = Scanner::default();
+    assert!(scanner.scan(&compacted.dir, &compacted.view.targets, ms(0)).is_empty());
+    let mut events = Vec::new();
+    for (n, chunk) in rows.iter().enumerate() {
+        for row in chunk {
+            append(&compacted.child, std::slice::from_ref(row));
+            events.extend(scanner.scan(&compacted.dir, &compacted.view.targets, ms(n as i64 * 40 + 6)));
+        }
+        events.extend(scanner.scan(&compacted.dir, &compacted.view.targets, ms(n as i64 * 40 + 30)));
+    }
+    events.extend(scanner.scan(&compacted.dir, &compacted.view.targets, ms(400)));
+
+    let whole = fixture("whole");
+    let mut once = Scanner::default();
+    assert!(once.scan(&whole.dir, &whole.view.targets, ms(0)).is_empty());
+    for chunk in &rows {
+        append(&whole.child, chunk);
+    }
+    let all = once.scan(&whole.dir, &whole.view.targets, ms(400));
+
+    let mut expected_children = closed_children(&all);
+    let mut expected_waits = closed_waits(&all);
+    let mut seen_children = closed_children(&events);
+    let mut seen_waits = closed_waits(&events);
+    expected_children.sort();
+    expected_waits.sort();
+    seen_children.sort();
+    seen_waits.sort();
+    assert_eq!(expected_children.len(), 8);
+    assert_eq!(expected_waits.len(), 8);
+    assert_eq!(seen_children, expected_children);
+    assert_eq!(seen_waits, expected_waits);
+}
+
+#[test]
+fn should_close_a_background_wait_when_a_late_task_done_arrives_after_compaction() {
+    let f = fixture("late-done");
+    let mut scanner = Scanner::default();
+    assert!(scanner.scan(&f.dir, &f.view.targets, ms(0)).is_empty());
+    append(&f.child, &[inbound(0), bash(1, "toolu_a"), backgrounded(2, "toolu_a", "bg1"), end_turn(3)]);
+    scanner.scan(&f.dir, &f.view.targets, ms(3));
+    append(&f.child, &[inbound(100), model(101), end_turn(102)]);
+    scanner.scan(&f.dir, &f.view.targets, ms(102));
+    append(&f.child, &[inbound(200), model(201), end_turn(202)]);
+    scanner.scan(&f.dir, &f.view.targets, ms(203));
+    let done = json!({"type": "user", "timestamp": stamp(90), "message": {"content":
+        "<task-notification><task-id>bg1</task-id><status>completed</status></task-notification>"}});
+    append(&f.child, &[done]);
+    let events = scanner.scan(&f.dir, &f.view.targets, ms(210));
+    assert!(closed_waits(&events).contains(&(ms(1), ms(90))), "{:?}", waits(&events));
+}

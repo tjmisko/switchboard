@@ -61,6 +61,23 @@ impl State {
 }
 
 pub fn segment(entries: &[Entry], now: i64) -> Segments {
+    run(entries, now).0
+}
+
+pub fn keep_from(entries: &[Entry], now: i64) -> Option<i64> {
+    let (segments, state) = run(entries, now);
+    let newest = segments.bursts.last()?.start;
+    let burst_start = |at: i64| {
+        let index = segments.bursts.partition_point(|burst| burst.start <= at);
+        segments.bursts[index.saturating_sub(1)].start
+    };
+    let pending_calls = state.calls.values().map(|(start, _)| *start);
+    let pending_tasks = state.tasks.values().copied();
+    let oldest_pending = pending_calls.chain(pending_tasks).map(burst_start).min();
+    Some(oldest_pending.map_or(newest, |start| start.min(newest)))
+}
+
+fn run(entries: &[Entry], now: i64) -> (Segments, State) {
     let mut sorted: Vec<&Entry> = entries.iter().collect();
     sorted.sort_by_key(|entry| entry.at);
     let mut state = State::default();
@@ -85,12 +102,12 @@ pub fn segment(entries: &[Entry], now: i64) -> Segments {
     }
     let Some(start) = state.burst else {
         out.waits = union(out.waits);
-        return out;
+        return (out, state);
     };
     if state.idle_between(state.last, now) {
         out.bursts.push(Segment { start, end: Some(state.last) });
         out.waits = union(out.waits);
-        return out;
+        return (out, state);
     }
     out.bursts.push(Segment { start, end: None });
     let open_calls = state
@@ -109,7 +126,7 @@ pub fn segment(entries: &[Entry], now: i64) -> Segments {
         }
     }
     out.waits = union(out.waits);
-    out
+    (out, state)
 }
 
 fn apply(state: &mut State, waits: &mut Vec<Segment>, entry: &Entry) {

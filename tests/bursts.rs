@@ -285,3 +285,65 @@ fn should_not_wait_on_a_background_task_when_its_call_was_not_counted_as_bash() 
     assert!(out.waits.is_empty());
     assert_eq!(out.bursts, vec![closed(0, 2), closed(26, 27)]);
 }
+
+#[test]
+fn should_keep_only_the_current_burst_when_earlier_bursts_have_closed() {
+    use switchboard::model::bursts::keep_from;
+    let entries = vec![
+        at(0, Mark::Inbound),
+        at(5, Mark::TurnEnd),
+        at(60, Mark::Inbound),
+        at(65, Mark::TurnEnd),
+        at(200, Mark::Inbound),
+        at(201, Mark::Model),
+    ];
+    assert_eq!(keep_from(&entries, 202 * MIN), Some(200 * MIN));
+}
+
+#[test]
+fn should_keep_the_burst_of_a_pending_background_task_when_its_notification_has_not_arrived() {
+    use switchboard::model::bursts::keep_from;
+    let entries = vec![
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(2, backgrounded("a", "task")),
+        at(3, Mark::TurnEnd),
+        at(300, Mark::Inbound),
+        at(301, Mark::TurnEnd),
+    ];
+    assert_eq!(keep_from(&entries, 400 * MIN), Some(0));
+}
+
+#[test]
+fn should_keep_the_burst_of_a_pending_call_when_its_result_has_not_arrived() {
+    use switchboard::model::bursts::keep_from;
+    let entries = vec![
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(100, Mark::Inbound),
+        at(101, Mark::TurnEnd),
+        at(300, Mark::Inbound),
+    ];
+    assert_eq!(keep_from(&entries, 400 * MIN), Some(0));
+}
+
+#[test]
+fn should_release_everything_before_the_newest_burst_when_a_pending_task_completes() {
+    use switchboard::model::bursts::keep_from;
+    let entries = vec![
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(2, backgrounded("a", "task")),
+        at(3, Mark::TurnEnd),
+        at(300, Mark::Inbound),
+        at(301, done("task")),
+    ];
+    assert_eq!(keep_from(&entries, 302 * MIN), Some(300 * MIN));
+}
+
+#[test]
+fn should_return_none_when_there_are_no_entries_or_only_idle_activity() {
+    use switchboard::model::bursts::keep_from;
+    assert_eq!(keep_from(&[], 0), None);
+    assert_eq!(keep_from(&[at(1, Mark::Activity)], 5 * MIN), None);
+}

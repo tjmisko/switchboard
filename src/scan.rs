@@ -41,7 +41,7 @@ struct Segmented {
     emitted: crate::model::bursts::Segments,
 }
 
-const SEGMENT_ENTRY_LIMIT: usize = 50_000;
+const SEGMENT_ENTRY_LIMIT: usize = 500_000;
 
 const RUN_STALL_MS: i64 = 30 * 60_000;
 const RUN_HEARTBEAT_MS: i64 = 60_000;
@@ -349,6 +349,9 @@ impl Scanner {
         }
         let (next, events) = segment_events(&state.entries, &state.emitted, writer, at);
         state.emitted = next;
+        if let Some(watermark) = crate::model::bursts::keep_from(&state.entries, at) {
+            state.entries.retain(|entry| entry.at >= watermark);
+        }
         events
     }
 
