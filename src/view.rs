@@ -18,7 +18,6 @@ pub struct Window {
 }
 
 const STORED_SUSPECT_REASON: &str = "End time estimated from incomplete history";
-const OVERLONG_SUSPECT_REASON: &str = "Ran over 3 hours outside a workflow";
 
 const MAX_WINDOW_MS: i64 = 4 * 24 * 60 * 60 * 1000;
 
@@ -158,7 +157,7 @@ pub fn envelope(history: History, window: &Window) -> Value {
 }
 
 pub fn envelope_with(history: History, window: &Window, finished: &[Closed]) -> Value {
-    build(history, window, finished, &[], &[], &[])
+    build(history, window, finished, &[], &[], &[], &[])
 }
 
 pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Value {
@@ -194,7 +193,7 @@ pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Va
         activity: edges,
         focus: focus_edges,
     };
-    build(history, window, &stored.children, &stored.attention, &stored.workflows, &stored.workers)
+    build(history, window, &stored.children, &stored.attention, &stored.tool_waits, &stored.workflows, &stored.workers)
 }
 
 fn pid_id(agent: &Agent) -> String {
@@ -337,6 +336,47 @@ fn merge_stored(mut agents: Vec<Agent>, stored: &Stored) -> Vec<Agent> {
 
 type LaneRuns = (AgentKey, Vec<(i64, Option<i64>)>);
 
+fn wait_spans(
+    spans: &Spans,
+    stored: &[crate::settled::ClosedWait],
+    session: &str,
+    writer: &str,
+    window: &Window,
+) -> Vec<Value> {
+    let live = spans.tool_waits.iter().filter(|s| s.writer == writer).map(|s| (s.start, s.end));
+    let saved = stored
+        .iter()
+        .filter(|w| w.session == session && w.writer == writer)
+        .map(|w| (w.start, Some(w.end)));
+    let mut all: Vec<_> = live
+        .chain(saved)
+        .filter(|(start, end)| *start < window.end && end.is_none_or(|end| end > window.start))
+        .collect();
+    all.sort_by_key(|(start, _)| *start);
+    let mut merged: Vec<(i64, Option<i64>)> = Vec::new();
+    for (start, end) in all {
+        let Some(last) = merged.last_mut() else {
+            merged.push((start, end));
+            continue;
+        };
+        let Some(last_end) = last.1 else {
+            continue;
+        };
+        if start > last_end {
+            merged.push((start, end));
+            continue;
+        }
+        last.1 = end.map(|end| end.max(last_end));
+    }
+    merged
+        .into_iter()
+        .map(|(start, end)| {
+            let from = start.max(window.start);
+            json!([from - window.start, end.map(|end| end.min(window.end) - from)])
+        })
+        .collect()
+}
+
 fn episodes_of<'a>(agent: &'a Agent, current: &'a str) -> Vec<(&'a str, &'a Spans)> {
     agent
         .previous
@@ -389,6 +429,7 @@ fn build(
     window: &Window,
     finished: &[Closed],
     finished_attention: &[ClosedAttention],
+    finished_waits: &[crate::settled::ClosedWait],
     saved_workflows: &[crate::workflows::Run],
     saved_workers: &[crate::workflows::Worker],
 ) -> Value {
@@ -507,7 +548,6 @@ fn build(
                 json!({"model": model, "tokens": {"input": tokens[0], "output": tokens[1], "cache_read": tokens[2], "cache_create": tokens[3]}, "cost_usd": cost.map(|n| n as f64 / 1_000_000.)})).collect();
             sessions.insert(id.into(), json!({"name": agent.title, "usage": reports}));
             let mut children = Vec::new();
-            let workflow_worker = |child_id: &str| workers.contains_key(&(id.into(), child_id.into()));
             let mut ids: Vec<_> = spans.children.keys().collect();
             ids.sort();
             for id in ids {
@@ -549,14 +589,7 @@ fn build(
                 if activity.is_empty() && attention.is_empty() {
                     continue;
                 }
-                let overlong = spans.activity.iter().any(|s| {
-                    s.writer == *id && s.end.is_some_and(|end| crate::children::overlong(id, s.start, end))
-                }) && !workflow_worker(id);
-                let mut entry = json!({"id": id, "type": child.label, "activity": activity, "attention": attention, "suspect": child.placeholder || overlong});
-                if overlong {
-                    entry["suspect_reason"] = json!(OVERLONG_SUSPECT_REASON);
-                }
-                children.push(entry);
+                children.push(json!({"id": id, "type": child.label, "activity": activity, "attention": attention, "suspect": child.placeholder}));
                 agent_detail.insert(id.clone(), json!({"name": child.label}));
             }
             for record in finished
@@ -579,13 +612,9 @@ fn build(
                 ]);
                 let existing = children.iter_mut().find(|child| child["id"] == record.id.as_str());
                 let Some(existing) = existing else {
-                    let overlong = crate::children::overlong(&record.id, record.start, record.end)
-                        && !workers.contains_key(&(record.session.clone(), record.id.clone()));
-                    let mut child = json!({"id": record.id, "type": record.label, "activity": [bar], "attention": [], "suspect": record.suspect || overlong});
+                    let mut child = json!({"id": record.id, "type": record.label, "activity": [bar], "attention": [], "suspect": record.suspect});
                     if record.suspect {
                         child["suspect_reason"] = json!(STORED_SUSPECT_REASON);
-                    } else if overlong {
-                        child["suspect_reason"] = json!(OVERLONG_SUSPECT_REASON);
                     }
                     children.push(child);
                     agent_detail.insert(record.id.clone(), json!({"name": record.label}));
@@ -596,12 +625,7 @@ fn build(
                     continue;
                 }
                 activity.push(bar);
-                let overlong = crate::children::overlong(&record.id, record.start, record.end)
-                    && !workers.contains_key(&(record.session.clone(), record.id.clone()));
-                if overlong && existing["suspect"] == false {
-                    existing["suspect"] = json!(true);
-                    existing["suspect_reason"] = json!(OVERLONG_SUSPECT_REASON);
-                } else if existing["suspect"] == true && !record.suspect && !overlong {
+                if existing["suspect"] == true && !record.suspect {
                     existing["suspect"] = json!(false);
                     existing.as_object_mut().unwrap().remove("suspect_reason");
                 }
@@ -639,6 +663,8 @@ fn build(
             }
             children.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
             for child in &mut children {
+                let child_id = child["id"].as_str().unwrap_or_default().to_owned();
+                child["tool_waits"] = json!(wait_spans(spans, finished_waits, id, &child_id, window));
                 if let Some(worker) = child["id"].as_str().and_then(|child_id| workers.get(&(id.into(), child_id.into()))) {
                     child["workflow_id"] = json!(worker.workflow);
                     child["description"] = json!(worker.description);
@@ -659,7 +685,8 @@ fn build(
             let mut lane = json!({"id": id, "pid": agent.key().parts().0, "starttime": agent.key().parts().1,
                 "agent": agent.harness.name(), "source": "local", "project": agent.project,
                 "start": start - window.start, "end": end.map(|end| end - window.start),
-                "segments": segments, "children": children, "workflows": lane_workflows, "focus": focus, "suspect": false });
+                "segments": segments, "children": children, "workflows": lane_workflows, "focus": focus, "suspect": false,
+                "tool_waits": wait_spans(spans, finished_waits, id, "", window) });
             if let Some(status) = before {
                 lane["before"] = json!(status as u8);
             }

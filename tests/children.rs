@@ -338,18 +338,7 @@ fn should_clear_suspect_when_a_confirmed_stored_record_joins_a_suspect_in_memory
 }
 
 #[test]
-fn should_keep_suspect_when_an_overlong_in_memory_child_joins_a_suspect_stored_record() {
-    let window = day("2026-11-06");
-    let t = window.start;
-    let dir = store("keep-suspect", &[suspect_child("a", t + 1_000, t + 2_000)]);
-    let mut board = lane_board(t);
-    observe(&mut board, "a", t + 10_000, t + 20_000, Some(t + 10_000 + THREE_HOURS + 1));
-    let data = draw(&board, &window, &dir, t + 6_000);
-    assert_eq!(data["lanes"][0]["children"][0]["suspect"], true);
-}
-
-#[test]
-fn should_show_a_stored_child_as_suspect_with_the_overlong_reason_when_its_span_exceeds_three_hours() {
+fn should_not_mark_a_stored_child_suspect_when_its_span_exceeds_three_hours() {
     let window = day("2026-11-06");
     let t = window.start;
     let dir = store("overlong", &[
@@ -360,15 +349,15 @@ fn should_show_a_stored_child_as_suspect_with_the_overlong_reason_when_its_span_
     let data = draw(&lane_board(t), &window, &dir, t + 6_000);
     let kids = data["lanes"][0]["children"].as_array().unwrap();
     let find = |id: &str| kids.iter().find(|k| k["id"] == id).unwrap();
-    assert_eq!(find("a")["suspect"], true);
-    assert_eq!(find("a")["suspect_reason"], "Ran over 3 hours outside a workflow");
+    assert_eq!(find("a")["suspect"], false);
+    assert!(find("a").get("suspect_reason").is_none());
     assert_eq!(find("b")["suspect"], false);
     assert!(!kids.iter().any(|k| k["id"] == "wf_c"));
     assert_eq!(data["lanes"][0]["workflows"][0]["id"], "wf_c");
 }
 
 #[test]
-fn should_give_the_overlong_reason_when_an_in_memory_child_ran_over_three_hours() {
+fn should_not_mark_an_in_memory_child_suspect_when_it_ran_over_three_hours() {
     let window = day("2026-11-06");
     let t = window.start;
     let dir = temp("mem-overlong").join("absent.sqlite");
@@ -376,19 +365,8 @@ fn should_give_the_overlong_reason_when_an_in_memory_child_ran_over_three_hours(
     observe(&mut board, "a", t + 10_000, t + 20_000, Some(t + 10_000 + THREE_HOURS + 1));
     let data = draw(&board, &window, &dir, t + 6_000);
     let kid = &data["lanes"][0]["children"][0];
-    assert_eq!(kid["suspect"], true);
-    assert_eq!(kid["suspect_reason"], "Ran over 3 hours outside a workflow");
-}
-
-#[test]
-fn should_not_clear_suspect_when_an_overlong_confirmed_stored_record_joins_a_suspect_in_memory_child() {
-    let window = day("2026-11-06");
-    let t = window.start;
-    let dir = store("no-clear", &[child("a", t + 1_000, t + 1_000 + THREE_HOURS + 1)]);
-    let mut board = lane_board(t);
-    observe(&mut board, "a", t + 5 * THREE_HOURS, t + 5 * THREE_HOURS + 5_000, Some(t + 5 * THREE_HOURS + THREE_HOURS + 1));
-    let data = draw(&board, &window, &dir, t + 6_000);
-    assert_eq!(data["lanes"][0]["children"][0]["suspect"], true);
+    assert_eq!(kid["suspect"], false);
+    assert!(kid.get("suspect_reason").is_none());
 }
 
 fn tick(board: &mut Switchboard, at: i64) {
@@ -429,4 +407,68 @@ fn should_draw_every_stored_child_when_more_than_the_in_memory_cap_were_observed
     let data = draw(&board, &window, &dir, t + 300_000);
     let kids = data["lanes"][0]["children"].as_array().unwrap();
     assert_eq!(kids.len(), 200);
+}
+
+fn wait(writer: &str, start: i64, end: i64) -> switchboard::settled::ClosedWait {
+    switchboard::settled::ClosedWait { session: "session".into(), writer: writer.into(), start, end }
+}
+
+fn tool_wait(writer: &str, start: i64, end: Option<i64>) -> Event {
+    Event {
+        at: start,
+        kind: EventKind::ToolWaitObserved(switchboard::model::events::ToolWait {
+            key: process().process_key().into(),
+            session: "session".into(),
+            writer: writer.into(),
+            start,
+            end,
+        }),
+    }
+}
+
+#[test]
+fn should_draw_root_and_child_tool_waits_when_they_are_stored() {
+    let window = day("2026-11-06");
+    let t = window.start;
+    let stored = switchboard::stored::Stored {
+        children: vec![child("a", t + 1_000, t + 90_000)],
+        tool_waits: vec![wait("", t + 2_000, t + 40_000), wait("a", t + 5_000, t + 50_000)],
+        ..Default::default()
+    };
+    let data = switchboard::view::envelope_stored(history(&lane_board(t), t + 100_000), &window, &stored);
+    let lane = &data["lanes"][0];
+    assert_eq!(lane["tool_waits"], serde_json::json!([[2_000, 38_000]]));
+    assert_eq!(lane["children"][0]["tool_waits"], serde_json::json!([[5_000, 45_000]]));
+}
+
+#[test]
+fn should_merge_live_and_stored_waits_when_they_overlap() {
+    let window = day("2026-11-06");
+    let t = window.start;
+    let mut board = lane_board(t);
+    board.apply(tool_wait("", t + 30_000, None));
+    let stored = switchboard::stored::Stored { tool_waits: vec![wait("", t + 2_000, t + 40_000)], ..Default::default() };
+    let data = switchboard::view::envelope_stored(history(&board, t + 100_000), &window, &stored);
+    assert_eq!(data["lanes"][0]["tool_waits"], serde_json::json!([[2_000, null]]));
+}
+
+#[test]
+fn should_clip_a_wait_to_the_window_when_it_crosses_midnight() {
+    let window = day("2026-11-06");
+    let t = window.start;
+    let stored = switchboard::stored::Stored { tool_waits: vec![wait("", t - 10_000, t + 20_000)], ..Default::default() };
+    let data = switchboard::view::envelope_stored(history(&lane_board(t), t + 100_000), &window, &stored);
+    assert_eq!(data["lanes"][0]["tool_waits"], serde_json::json!([[0, 20_000]]));
+}
+
+#[test]
+fn should_draw_no_waits_when_none_belong_to_the_lane() {
+    let window = day("2026-11-06");
+    let t = window.start;
+    let stored = switchboard::stored::Stored {
+        tool_waits: vec![switchboard::settled::ClosedWait { session: "other".into(), ..wait("", t + 2_000, t + 40_000) }],
+        ..Default::default()
+    };
+    let data = switchboard::view::envelope_stored(history(&lane_board(t), t + 100_000), &window, &stored);
+    assert_eq!(data["lanes"][0]["tool_waits"], serde_json::json!([]));
 }
