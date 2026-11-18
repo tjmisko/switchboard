@@ -13,6 +13,7 @@ pub struct Stored {
     pub children: Vec<Closed>,
     pub attention: Vec<ClosedAttention>,
     pub tool_waits: Vec<ClosedWait>,
+    pub tool_calls: Vec<crate::model::events::ToolCall>,
     pub activity: Vec<(i64, bool)>,
     pub focus: Vec<(i64, Focus)>,
 }

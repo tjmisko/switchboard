@@ -818,3 +818,56 @@ fn should_replace_stored_tool_calls_with_those_from_root_and_subagent_transcript
     history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     assert_eq!(stored_calls(&conn), rows);
 }
+
+#[test]
+fn should_read_tool_calls_overlapping_the_window_when_reading_stored() {
+    let mut conn = history::open(&db_path("stored-calls")).unwrap();
+    history::write_calls(&mut conn, &[
+        tool_call("", "a", 100, 200, "before"),
+        tool_call("", "b", 150, 300, "inside"),
+        tool_call("kid", "c", 250, 900, "straddles"),
+        tool_call("", "d", 400, 500, "after"),
+    ]).unwrap();
+    let commands: Vec<_> = history::read_stored(&conn, 200, 400).unwrap().tool_calls.into_iter().map(|c| c.command).collect();
+    assert_eq!(commands, ["inside", "straddles"]);
+}
+
+#[test]
+fn should_read_wait_inputs_with_permission_projects_and_attention_when_history_has_them() {
+    let mut conn = history::open(&db_path("wait-inputs")).unwrap();
+    let key: switchboard::model::agents::AgentKey = switchboard::process::ProcessKey { pid: 7, starttime: 1, boot: 1 }.into();
+    let settled = switchboard::settled::Settled {
+        agents: vec![switchboard::settled::AgentRow {
+            key,
+            harness: "claude".into(),
+            project: "alpha".into(),
+            title: "t".into(),
+            session: Some("s".into()),
+            observed_at: 0,
+            ended_at: None,
+        }],
+        runs: vec![
+            switchboard::settled::RunRow { key, session: "s".into(), start: 100, end: 200, status: 1 },
+            switchboard::settled::RunRow { key, session: "s".into(), start: 200, end: 300, status: 3 },
+        ],
+        attention: vec![switchboard::settled::ClosedAttention {
+            session: "s".into(), id: "kid".into(), start: 250, end: 280, user_input: false, placeholder: false,
+        }],
+        ..Default::default()
+    };
+    history::write_settled(&mut conn, &settled).unwrap();
+    history::write_calls(&mut conn, &[tool_call("", "a", 150, 260, "x")]).unwrap();
+    let inputs = history::read_wait_inputs(&conn, 0, 1000).unwrap();
+    assert_eq!(inputs.calls.len(), 1);
+    assert_eq!(inputs.permission, [("s".to_string(), "".to_string(), 200, 300), ("s".to_string(), "kid".to_string(), 250, 280)]);
+    assert_eq!(inputs.projects.get("s").map(String::as_str), Some("alpha"));
+    let empty = history::read_wait_inputs(&conn, 5000, 6000).unwrap();
+    assert!(empty.calls.is_empty() && empty.permission.is_empty());
+}
+
+#[test]
+fn should_return_empty_wait_inputs_when_the_history_file_is_missing() {
+    let path = db_path("wait-inputs-missing");
+    let inputs = history::read_wait_inputs_file(&path, 0, 1000);
+    assert!(inputs.calls.is_empty());
+}

@@ -620,6 +620,106 @@ fn workflow_row(row: &rusqlite::Row) -> rusqlite::Result<crate::workflows::Run> 
         start: row.get(3)?, last_activity: row.get(4)?, end: row.get(5)?, status: row.get(6)?, updated_at: row.get(7)? })
 }
 
+fn call_row(row: &rusqlite::Row) -> rusqlite::Result<ToolCall> {
+    Ok(ToolCall {
+        session: row.get(0)?,
+        writer: row.get(1)?,
+        id: row.get(2)?,
+        start: row.get(3)?,
+        end: row.get(4)?,
+        command: row.get(5)?,
+        description: row.get(6)?,
+        category: row.get(7)?,
+    })
+}
+
+pub fn read_wait_inputs(
+    conn: &Connection,
+    window_start: i64,
+    window_end: i64,
+) -> rusqlite::Result<crate::waits::Inputs> {
+    let snapshot = conn.unchecked_transaction()?;
+    let conn = &snapshot;
+    let has_table = |table: &str| conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [table], |r| r.get::<_, i64>(0)).map(|n| n > 0);
+    if !has_table("tool_calls")? {
+        return Ok(crate::waits::Inputs::default());
+    }
+    let calls = conn
+        .prepare_cached(
+            "SELECT session, writer, id, start, end, command, description, category FROM tool_calls
+            WHERE start < ?2 AND end > ?1 ORDER BY start, session, writer, id",
+        )?
+        .query_map(params![window_start, window_end], call_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let permission = conn
+        .prepare_cached(
+            "SELECT session, '', start, end FROM runs
+            WHERE status = ?3 AND session != '' AND start < ?2 AND end > ?1",
+        )?
+        .query_map(
+            params![window_start, window_end, crate::model::status::Status::Permission as i64],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let attention = conn
+        .prepare_cached(
+            "SELECT session, id, start, end FROM child_attention WHERE start < ?2 AND end > ?1",
+        )?
+        .query_map(params![window_start, window_end], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut projects = HashMap::new();
+    let mut by_run = conn.prepare_cached(
+        "SELECT r.session, a.project FROM runs r JOIN agents a
+        ON a.pid = r.pid AND a.starttime = r.starttime AND a.boot = r.boot
+        WHERE r.session != '' AND r.start < ?2 AND r.end > ?1 ORDER BY r.start",
+    )?;
+    for row in by_run.query_map(params![window_start, window_end], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })? {
+        let (session, project) = row?;
+        projects.insert(session, project);
+    }
+    let mut by_agent = conn.prepare_cached(
+        "SELECT session, project FROM agents
+        WHERE session IS NOT NULL AND observed_at < ?2 AND coalesce(ended_at, ?2) > ?1",
+    )?;
+    for row in by_agent.query_map(params![window_start, window_end], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })? {
+        let (session, project) = row?;
+        projects.entry(session).or_insert(project);
+    }
+    Ok(crate::waits::Inputs {
+        calls,
+        permission: permission.into_iter().chain(attention).collect(),
+        projects,
+    })
+}
+
+pub fn read_wait_inputs_file(path: &Path, window_start: i64, window_end: i64) -> crate::waits::Inputs {
+    if !path.exists() {
+        return crate::waits::Inputs::default();
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = match Connection::open_with_flags(path, flags) {
+        Ok(conn) => conn,
+        Err(error) => {
+            eprintln!("switchboard: history unreadable: {error}");
+            return crate::waits::Inputs::default();
+        }
+    };
+    if let Err(error) = conn.busy_timeout(Duration::from_millis(250)) {
+        eprintln!("switchboard: history unreadable: {error}");
+        return crate::waits::Inputs::default();
+    }
+    read_wait_inputs(&conn, window_start, window_end).unwrap_or_else(|error| {
+        eprintln!("switchboard: history unreadable: {error}");
+        crate::waits::Inputs::default()
+    })
+}
+
 pub fn read_stored(
     conn: &Connection,
     window_start: i64,
@@ -721,6 +821,16 @@ pub fn read_stored(
     } else {
         Vec::new()
     };
+    let tool_calls = if has_table("tool_calls")? {
+        conn.prepare_cached(
+            "SELECT session, writer, id, start, end, command, description, category FROM tool_calls
+            WHERE start < ?2 AND end > ?1 ORDER BY start, session, writer, id",
+        )?
+        .query_map(params![window_start, window_end], call_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
     let edge = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?));
     let mut activity: Vec<(i64, bool)> = conn
         .prepare_cached(
@@ -770,6 +880,7 @@ pub fn read_stored(
         children: children.into_iter().filter(|c| !c.id.starts_with("wf_")).collect(),
         attention,
         tool_waits,
+        tool_calls,
         activity,
         focus,
     })

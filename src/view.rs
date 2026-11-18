@@ -20,10 +20,15 @@ pub struct Window {
 const STORED_SUSPECT_REASON: &str = "End time estimated from incomplete history";
 
 const MAX_WINDOW_MS: i64 = 4 * 24 * 60 * 60 * 1000;
+pub const MAX_WAITS_WINDOW_MS: i64 = 31 * 24 * 60 * 60 * 1000;
 
 impl Window {
     pub fn utc(start: i64, end: i64) -> Option<Self> {
-        if start < 0 || start >= end || end - start > MAX_WINDOW_MS {
+        Self::utc_within(start, end, MAX_WINDOW_MS)
+    }
+
+    pub fn utc_within(start: i64, end: i64, longest: i64) -> Option<Self> {
+        if start < 0 || start >= end || end - start > longest {
             return None;
         }
         Some(Self {
@@ -34,6 +39,14 @@ impl Window {
     }
 
     pub fn from_query(query: &str) -> Result<Self, &'static str> {
+        Self::from_query_within(query, MAX_WINDOW_MS, "window must be positive and at most 4 days")
+    }
+
+    pub fn from_query_within(
+        query: &str,
+        longest: i64,
+        too_long: &'static str,
+    ) -> Result<Self, &'static str> {
         let param = |name: &str| {
             query
                 .split('&')
@@ -50,7 +63,7 @@ impl Window {
         let (Ok(start), Ok(end)) = (start.parse(), end.parse()) else {
             return Err("start and end must be UTC milliseconds");
         };
-        Self::utc(start, end).ok_or("window must be positive and at most 4 days")
+        Self::utc_within(start, end, longest).ok_or(too_long)
     }
 
     pub fn local(day: &str) -> Option<Self> {
@@ -157,7 +170,7 @@ pub fn envelope(history: History, window: &Window) -> Value {
 }
 
 pub fn envelope_with(history: History, window: &Window, finished: &[Closed]) -> Value {
-    build(history, window, finished, &[], &[], &[], &[])
+    build(history, window, finished, &[], &[], &[], &[], &[])
 }
 
 pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Value {
@@ -193,7 +206,7 @@ pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Va
         activity: edges,
         focus: focus_edges,
     };
-    build(history, window, &stored.children, &stored.attention, &stored.tool_waits, &stored.workflows, &stored.workers)
+    build(history, window, &stored.children, &stored.attention, &stored.tool_waits, &stored.tool_calls, &stored.workflows, &stored.workers)
 }
 
 fn pid_id(agent: &Agent) -> String {
@@ -342,6 +355,7 @@ fn wait_spans(
     session: &str,
     writer: &str,
     window: &Window,
+    permission: &[(i64, Option<i64>)],
 ) -> Vec<Value> {
     let live = spans.tool_waits.iter().filter(|s| s.writer == writer).map(|s| (s.start, s.end));
     let saved = stored
@@ -368,11 +382,70 @@ fn wait_spans(
         }
         last.1 = end.map(|end| end.max(last_end));
     }
-    merged
+    subtract_spans(merged, permission)
         .into_iter()
         .map(|(start, end)| {
             let from = start.max(window.start);
             json!([from - window.start, end.map(|end| end.min(window.end) - from)])
+        })
+        .collect()
+}
+
+fn subtract_spans(
+    spans: Vec<(i64, Option<i64>)>,
+    holes: &[(i64, Option<i64>)],
+) -> Vec<(i64, Option<i64>)> {
+    let mut holes = holes.to_vec();
+    holes.sort_by_key(|(start, _)| *start);
+    let mut out = Vec::new();
+    for (start, end) in spans {
+        let mut cursor = start;
+        for (hole_start, hole_end) in &holes {
+            if end.is_some_and(|end| *hole_start >= end) {
+                break;
+            }
+            if hole_end.is_some_and(|hole_end| hole_end <= cursor) {
+                continue;
+            }
+            if *hole_start > cursor {
+                out.push((cursor, Some(*hole_start)));
+            }
+            let Some(hole_end) = hole_end else {
+                cursor = i64::MAX;
+                break;
+            };
+            cursor = cursor.max(*hole_end);
+        }
+        if cursor == i64::MAX {
+            continue;
+        }
+        if end.is_some_and(|end| cursor >= end) {
+            continue;
+        }
+        out.push((cursor, end));
+    }
+    out
+}
+
+fn call_spans(
+    calls: &[crate::model::events::ToolCall],
+    session: &str,
+    writer: &str,
+    window: &Window,
+) -> Vec<Value> {
+    calls
+        .iter()
+        .filter(|call| call.session == session && call.writer == writer)
+        .filter(|call| call.start < window.end && call.end > window.start)
+        .map(|call| {
+            let from = call.start.max(window.start);
+            json!([
+                from - window.start,
+                call.end.min(window.end) - from,
+                call.category,
+                call.command,
+                call.description
+            ])
         })
         .collect()
 }
@@ -424,12 +497,14 @@ fn owner(lanes: &[LaneRuns], at: i64) -> AgentKey {
         .unwrap()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build(
     history: History,
     window: &Window,
     finished: &[Closed],
     finished_attention: &[ClosedAttention],
     finished_waits: &[crate::settled::ClosedWait],
+    finished_calls: &[crate::model::events::ToolCall],
     saved_workflows: &[crate::workflows::Run],
     saved_workers: &[crate::workflows::Worker],
 ) -> Value {
@@ -664,7 +739,17 @@ fn build(
             children.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
             for child in &mut children {
                 let child_id = child["id"].as_str().unwrap_or_default().to_owned();
-                child["tool_waits"] = json!(wait_spans(spans, finished_waits, id, &child_id, window));
+                let held: Vec<(i64, Option<i64>)> = child["attention"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|span| {
+                        let offset = span[0].as_i64()?;
+                        Some((window.start + offset, span[1].as_i64().map(|length| window.start + offset + length)))
+                    })
+                    .collect();
+                child["tool_waits"] = json!(wait_spans(spans, finished_waits, id, &child_id, window, &held));
+                child["tool_calls"] = json!(call_spans(finished_calls, id, &child_id, window));
                 if let Some(worker) = child["id"].as_str().and_then(|child_id| workers.get(&(id.into(), child_id.into()))) {
                     child["workflow_id"] = json!(worker.workflow);
                     child["description"] = json!(worker.description);
@@ -682,11 +767,19 @@ fn build(
                 .into_iter()
                 .map(|(offset, length, _)| json!([offset, length]))
                 .collect();
+            let held: Vec<(i64, Option<i64>)> = spans
+                .settled
+                .iter()
+                .chain(&spans.hot)
+                .filter(|run| run.status == Status::Permission)
+                .map(|run| (run.start, run.end))
+                .collect();
             let mut lane = json!({"id": id, "pid": agent.key().parts().0, "starttime": agent.key().parts().1,
                 "agent": agent.harness.name(), "source": "local", "project": agent.project,
                 "start": start - window.start, "end": end.map(|end| end - window.start),
                 "segments": segments, "children": children, "workflows": lane_workflows, "focus": focus, "suspect": false,
-                "tool_waits": wait_spans(spans, finished_waits, id, "", window) });
+                "tool_waits": wait_spans(spans, finished_waits, id, "", window, &held),
+                "tool_calls": call_spans(finished_calls, id, "", window) });
             if let Some(status) = before {
                 lane["before"] = json!(status as u8);
             }

@@ -115,6 +115,34 @@ async fn connection(
             .map_err(io::Error::other)?
             .to_string()
             .into_bytes()
+    } else if let Some(query) = path.strip_prefix("/api/waits?") {
+        let window = match Window::from_query_within(
+            query,
+            view::MAX_WAITS_WINDOW_MS,
+            "window must be positive and at most 31 days",
+        ) {
+            Ok(window) => window,
+            Err(message) => {
+                return respond(
+                    &mut stream,
+                    "400 Bad Request",
+                    "text/plain",
+                    message.as_bytes(),
+                    "",
+                )
+                .await;
+            }
+        };
+        tokio::task::spawn_blocking(move || {
+            let inputs = crate::history::read_wait_inputs_file(
+                &crate::config::history_path(),
+                window.start,
+                window.end,
+            );
+            crate::waits::summarize(&window, &inputs).to_string().into_bytes()
+        })
+        .await
+        .map_err(io::Error::other)?
     } else if let Some(query) = path.strip_prefix("/api/timeline?") {
         let window = match Window::from_query(query) {
             Ok(window) => window,

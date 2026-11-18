@@ -38,6 +38,7 @@ pub mod terminal;
 pub mod transcript;
 pub mod utils;
 pub mod view;
+pub mod waits;
 pub mod waybar;
 #[cfg(feature = "dashboard")]
 pub mod web;
