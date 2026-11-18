@@ -104,6 +104,28 @@ class InstallHooksTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(os.readlink(ext / "switchboard.ts"), f"{self.home}/.local/share/switchboard/current/switchboard.ts")
 
+    def test_should_use_the_prefix_for_every_installed_path_when_switchboard_prefix_is_set(self):
+        prefix = self.base / "opt"
+        (prefix / "bin").mkdir(parents=True)
+        hook = prefix / "bin/switchboard-hook"
+        hook.write_text("#!/bin/sh\n")
+        hook.chmod(0o755)
+        current = prefix / "share/switchboard/current"
+        current.mkdir(parents=True)
+        (current / "switchboard.ts").write_text("// ext\n")
+        ext = self.base / "ext"
+        ext.mkdir()
+        result = self.run_script("pi", str(ext), SWITCHBOARD_PREFIX=str(prefix))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.readlink(ext / "switchboard.ts"), f"{current}/switchboard.ts")
+        target = self.settings()
+        result = self.run_script("claude", str(target), SWITCHBOARD_PREFIX=str(prefix))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(all(c.startswith(f"{hook} claude ") for c in self.commands(target)))
+        result = self.run_script("wezterm", SWITCHBOARD_PREFIX=str(prefix))
+        self.assertIn(f"dofile('{current}/switchboard.lua')", result.stdout)
+        self.assertIn(f"bin = '{prefix}/bin/switchboard'", result.stdout)
+
     def test_should_exit_1_and_create_no_link_when_pi_has_no_release(self):
         self.install_hook()
         ext = self.base / "ext"

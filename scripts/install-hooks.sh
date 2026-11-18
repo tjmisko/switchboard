@@ -6,14 +6,15 @@
 #   install-hooks.sh wezterm
 set -euo pipefail
 repo=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+prefix=${SWITCHBOARD_PREFIX:-$HOME/.local}
 if [ "${1:-}" = wezterm ]; then
   echo "add to wezterm.lua; this script does not edit it:"
-  echo "local switchboard = dofile('$HOME/.local/share/switchboard/current/switchboard.lua')"
-  echo "switchboard.setup { bin = '${SWITCHBOARD_BIN:-$HOME/.local/bin/switchboard}' }"
+  echo "local switchboard = dofile('$prefix/share/switchboard/current/switchboard.lua')"
+  echo "switchboard.setup { bin = '${SWITCHBOARD_BIN:-$prefix/bin/switchboard}' }"
   echo "then return switchboard.format_window_title(tab.active_pane.title, tab) from format-window-title"
   exit 0
 fi
-bin=${SWITCHBOARD_HOOK:-${SWITCHBOARD_HOOK_BIN:-$HOME/.local/bin/switchboard-hook}}
+bin=${SWITCHBOARD_HOOK:-${SWITCHBOARD_HOOK_BIN:-$prefix/bin/switchboard-hook}}
 [ -x "$bin" ] || { echo "missing $bin; run scripts/install" >&2; exit 1; }
 
 provider=${1:-}
@@ -22,7 +23,7 @@ claude) target=${2:-$HOME/.claude/settings.json} ;;
 codex) target=${2:-$HOME/.codex/hooks.json} ;;
 pi)
   dir=${2:-$HOME/.pi/agent/extensions}
-  ext=$HOME/.local/share/switchboard/current/switchboard.ts
+  ext=$prefix/share/switchboard/current/switchboard.ts
   [ -f "$ext" ] || { echo "missing $ext; run scripts/install" >&2; exit 1; }
   ln -sfn "$ext" "$dir/switchboard.ts"
   echo "linked $dir/switchboard.ts; run /reload in open Pi sessions"

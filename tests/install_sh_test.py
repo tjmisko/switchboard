@@ -383,7 +383,15 @@ class InstallShTest(unittest.TestCase):
         (self.home / ".claude").mkdir()
         result = self.run_script("--prefix", str(self.prefix))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"SWITCHBOARD_HOOK={self.prefix}/bin/switchboard-hook SWITCHBOARD_BIN={self.prefix}/bin/switchboard {self.prefix}/share/switchboard/current/scripts/install-hooks.sh claude", result.stdout)
+        self.assertIn(f"SWITCHBOARD_PREFIX={self.prefix} {self.prefix}/share/switchboard/current/scripts/install-hooks.sh claude", result.stdout)
+
+    @needs_flock
+    def test_should_link_pi_into_the_prefix_when_given_yes_and_a_non_default_prefix(self):
+        self.release()
+        (self.home / ".pi").mkdir()
+        result = self.run_script("--prefix", str(self.prefix), "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.readlink(self.home / ".pi/agent/extensions/switchboard.ts"), f"{self.prefix}/share/switchboard/current/switchboard.ts")
 
     @needs_flock
     @needs_jq

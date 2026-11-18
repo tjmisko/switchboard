@@ -187,14 +187,14 @@ hook() {
         ;;
     pi) mkdir -p "$2" ;;
     esac
-    SWITCHBOARD_HOOK=$prefix/bin/switchboard-hook SWITCHBOARD_BIN=$prefix/bin/switchboard bash "$script" "$1" "$2" </dev/null
+    SWITCHBOARD_PREFIX=$prefix bash "$script" "$1" "$2" </dev/null
 }
 
 offer_hooks() {
     script=$prefix/share/switchboard/current/scripts/install-hooks.sh
     run=$script
     if [ "$prefix" != "$HOME/.local" ]; then
-        run="SWITCHBOARD_HOOK=$prefix/bin/switchboard-hook SWITCHBOARD_BIN=$prefix/bin/switchboard $script"
+        run="SWITCHBOARD_PREFIX=$prefix $script"
     fi
     tty=0
     if [ "$hooks" = ask ] && (exec 3<>/dev/tty) 2>/dev/null; then
