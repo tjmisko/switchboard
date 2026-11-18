@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod env;
 mod scratch;
 pub use scratch::{scratch, scratch_dir, scratch_parent};
 
