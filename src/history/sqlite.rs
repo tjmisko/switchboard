@@ -100,6 +100,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             PRIMARY KEY (session, writer, id)
         );
         CREATE INDEX IF NOT EXISTS tool_calls_start ON tool_calls (start);
+        CREATE INDEX IF NOT EXISTS tool_calls_end ON tool_calls (end);
         CREATE INDEX IF NOT EXISTS tool_calls_category ON tool_calls (category);
         CREATE TABLE IF NOT EXISTS workflows (
             session TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL,

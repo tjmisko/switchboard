@@ -86,8 +86,12 @@ pub fn keep_from(entries: &[Entry], now: i64) -> Option<i64> {
         let index = segments.bursts.partition_point(|burst| burst.start <= at);
         segments.bursts[index.saturating_sub(1)].start
     };
-    let pending_calls = state.calls.values().map(|(start, _)| *start);
-    let pending_tasks = state.tasks.values().copied();
+    let pending_calls = state
+        .calls
+        .values()
+        .filter(|(start, bash)| *bash && now - start < CALL_LIMIT_MS)
+        .map(|(start, _)| *start);
+    let pending_tasks = state.tasks.values().copied().filter(|start| now - start < BACKGROUND_LIMIT_MS);
     let oldest_pending = pending_calls.chain(pending_tasks).map(burst_start).min();
     Some(oldest_pending.map_or(newest, |start| start.min(newest)))
 }

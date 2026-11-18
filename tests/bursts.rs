@@ -308,10 +308,10 @@ fn should_keep_the_burst_of_a_pending_background_task_when_its_notification_has_
         at(1, bash("a")),
         at(2, backgrounded("a", "task")),
         at(3, Mark::TurnEnd),
-        at(300, Mark::Inbound),
-        at(301, Mark::TurnEnd),
+        at(30, Mark::Inbound),
+        at(31, Mark::TurnEnd),
     ];
-    assert_eq!(keep_from(&entries, 400 * MIN), Some(0));
+    assert_eq!(keep_from(&entries, 60 * MIN), Some(0));
 }
 
 #[test]
@@ -320,11 +320,11 @@ fn should_keep_the_burst_of_a_pending_call_when_its_result_has_not_arrived() {
     let entries = vec![
         at(0, Mark::Inbound),
         at(1, bash("a")),
-        at(100, Mark::Inbound),
-        at(101, Mark::TurnEnd),
-        at(300, Mark::Inbound),
+        at(20, Mark::Inbound),
+        at(21, Mark::TurnEnd),
+        at(40, Mark::Inbound),
     ];
-    assert_eq!(keep_from(&entries, 400 * MIN), Some(0));
+    assert_eq!(keep_from(&entries, 50 * MIN), Some(0));
 }
 
 #[test]
@@ -451,4 +451,16 @@ fn should_report_an_open_call_under_its_own_id_when_a_background_task_is_still_r
 fn should_ignore_a_task_notification_when_no_call_started_that_task() {
     let entries = [at(0, Mark::Inbound), at(5, done("unknown")), at(6, Mark::TurnEnd)];
     assert!(segment(&entries, 600 * MIN).calls.is_empty());
+}
+
+#[test]
+fn should_release_a_burst_when_its_pending_call_is_not_bash() {
+    let entries = [at(0, Mark::Inbound), at(1, read("never")), at(2, Mark::TurnEnd), at(100, Mark::Inbound), at(101, Mark::TurnEnd)];
+    assert_eq!(switchboard::model::bursts::keep_from(&entries, 200 * MIN), Some(100 * MIN));
+}
+
+#[test]
+fn should_release_a_burst_when_its_bash_call_never_returned_within_an_hour() {
+    let entries = [at(0, Mark::Inbound), at(1, bash("lost")), at(100, Mark::Inbound), at(101, Mark::TurnEnd)];
+    assert_eq!(switchboard::model::bursts::keep_from(&entries, 200 * MIN), Some(100 * MIN));
 }

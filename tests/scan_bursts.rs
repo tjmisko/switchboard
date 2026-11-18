@@ -224,15 +224,15 @@ fn should_close_a_background_wait_when_a_late_task_done_arrives_after_compaction
     assert!(scanner.scan(&f.dir, &f.view.targets, ms(0)).is_empty());
     append(&f.child, &[inbound(0), bash(1, "toolu_a"), backgrounded(2, "toolu_a", "bg1"), end_turn(3)]);
     scanner.scan(&f.dir, &f.view.targets, ms(3));
-    append(&f.child, &[inbound(100), model(101), end_turn(102)]);
-    scanner.scan(&f.dir, &f.view.targets, ms(102));
-    append(&f.child, &[inbound(200), model(201), end_turn(202)]);
-    scanner.scan(&f.dir, &f.view.targets, ms(203));
-    let done = json!({"type": "user", "timestamp": stamp(90), "message": {"content":
+    append(&f.child, &[inbound(30), model(31), end_turn(32)]);
+    scanner.scan(&f.dir, &f.view.targets, ms(32));
+    append(&f.child, &[inbound(60), model(61), end_turn(62)]);
+    scanner.scan(&f.dir, &f.view.targets, ms(63));
+    let done = json!({"type": "user", "timestamp": stamp(50), "message": {"content":
         "<task-notification><task-id>bg1</task-id><status>completed</status></task-notification>"}});
     append(&f.child, &[done]);
-    let events = scanner.scan(&f.dir, &f.view.targets, ms(210));
-    assert!(closed_waits(&events).contains(&(ms(1), ms(90))), "{:?}", waits(&events));
+    let events = scanner.scan(&f.dir, &f.view.targets, ms(70));
+    assert!(closed_waits(&events).contains(&(ms(1), ms(50))), "{:?}", waits(&events));
 }
 
 fn bash_with(minutes: i64, id: &str, command: &str) -> serde_json::Value {
