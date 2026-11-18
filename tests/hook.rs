@@ -535,3 +535,23 @@ fn should_show_delegating_until_the_wake_up_turn_when_stop_lists_a_running_shell
     spans.apply(&stop(json!([])), 4000);
     assert_eq!(spans.status(), Status::Idle);
 }
+
+#[test]
+fn should_mark_background_when_a_task_is_pending_or_has_no_status() {
+    assert!(stop(json!([{"id":"b1", "type":"shell", "status":"pending"}])).background);
+    assert!(stop(json!([{"id":"b1", "type":"shell"}])).background);
+}
+
+#[test]
+fn should_not_mark_background_when_every_task_has_finished_or_an_unknown_status() {
+    for status in [json!("completed"), json!("failed"), json!("killed"), json!("Running"), json!(""), json!(1), json!(null)] {
+        let tasks = json!([{"id":"b1", "type":"shell", "status": status}]);
+        assert!(!stop(tasks.clone()).background, "{tasks}");
+    }
+}
+
+#[test]
+fn should_mark_background_when_one_task_still_runs_among_finished_ones() {
+    let tasks = json!([{"id":"b1", "status":"completed"}, {"id":"b2", "status":"running"}]);
+    assert!(stop(tasks).background);
+}

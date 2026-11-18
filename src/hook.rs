@@ -63,7 +63,7 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         && payload
             .get("background_tasks")
             .and_then(Value::as_array)
-            .is_some_and(|tasks| tasks.iter().any(Value::is_object));
+            .is_some_and(|tasks| tasks.iter().any(in_flight));
     Some(Event {
         at,
         kind: EventKind::Hook(Hook {
@@ -79,6 +79,16 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
             background,
         }),
     })
+}
+
+fn in_flight(task: &Value) -> bool {
+    let Some(task) = task.as_object() else {
+        return false;
+    };
+    match task.get("status") {
+        None => true,
+        Some(status) => matches!(status.as_str(), Some("running" | "pending")),
+    }
 }
 
 pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> Vec<Event> {
