@@ -111,7 +111,7 @@
   // laneProvider is the semantic agent-data provider shown by the dashboard.
   // lane.provider remains the adapter namespace used for merged ids and memory
   // joins; lane.agent wins only when it names a provider with a first-class
-  // adapter. Thus an Harbor lane whose agent is "opus" stays Harbor, while a
+  // adapter. Thus a custom provider lane whose agent is "opus" keeps its provider, while a
   // Codex lane arriving through a legacy provider="claude" config reads Codex.
   function laneProvider(lane) {
     if (!lane) return "";
@@ -1166,7 +1166,7 @@
   // Bytes are Pss + SwapPss; averages are TIME-WEIGHTED by the producer. The
   // agent/tree split is what matters: subagents have no PIDs, so `tree − agent`
   // is the only figure that captures what spawned work cost. Container
-  // providers (harbor) report the tree only — no agent split, because a
+  // providers report the tree only — no agent split, because a
   // container total has no meaningful inner boundary — so the agent-side
   // figures are ABSENT there rather than zero, and every accessor below keeps
   // absent distinguishable from zero all the way to the caller.
@@ -1708,7 +1708,7 @@
   // [midnight, next midnight) in epoch ms. The date arithmetic ABOVE is UTC
   // because it walks a calendar grid; this is the other job — locating a named
   // day on the wall clock — and it has to be local, because switchboard-ctl's
-  // --day is a local day (cmd/harbor-switchboard-ctl windowBounds) and the
+  // --day is a local day and the
   // window we draw must be the window we asked for. Built by handing day+1 to
   // the Date constructor rather than adding 24h, so the two DST days of the year
   // come out 23h and 25h wide, exactly like the data inside them. NaN bounds for

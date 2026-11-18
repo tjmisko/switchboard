@@ -104,7 +104,6 @@ function statusColor(s) {
 // the accent (a left-edge spine + a legend chip) is chosen.
 const PROVIDER_COLORS = {
   claude: "#c96442",  // terracotta
-  harbor: "#a371f7", // purple
   codex: "#3fb0ac",   // teal
 };
 function provColor(p) {
@@ -3484,7 +3483,7 @@ function opSegTipHTML(kind, s, e) {
 // memoryRowsHTML renders a memory readout as tooltip rows. Peak leads because
 // it is the figure that decides whether a machine survives; the average follows
 // as the dim qualifier. The spawned split only appears when the provider
-// actually reports one — a container total has no inner boundary, so an Harbor
+// actually reports one — a container total has no inner boundary, so a container
 // lane shows a single tree figure rather than a fabricated 0 for subagents.
 // Returns "" for no data, so a lane without sampling renders exactly as before.
 function memoryRowsHTML(mem) {
