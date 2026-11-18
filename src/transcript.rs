@@ -122,11 +122,122 @@ fn clip(text: &str, limit: usize) -> String {
 }
 
 fn redact(command: &str) -> String {
+    redact_url_credentials(&redact_headers(&redact_secret_flags(&redact_assignments(command))))
+}
+
+const SECRET_WORDS: [&str; 8] = ["token", "secret", "pass", "key", "authorization", "credential", "bearer", "cookie"];
+
+fn secret_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    SECRET_WORDS.iter().any(|word| lower.contains(word))
+}
+
+fn opens_word(chars: &[char], at: usize) -> bool {
+    at == 0 || chars[at - 1].is_whitespace() || matches!(chars[at - 1], '\'' | '"' | '(' | ';' | '&' | '|' | '`' | '{')
+}
+
+fn value_end(chars: &[char], from: usize) -> usize {
+    let Some(&first) = chars.get(from) else {
+        return from;
+    };
+    if first == '\'' || first == '"' {
+        return chars[from + 1..].iter().position(|c| *c == first).map_or(chars.len(), |n| from + n + 2);
+    }
+    chars[from..]
+        .iter()
+        .position(|c| c.is_whitespace() || matches!(c, '\'' | '"' | ';' | '&' | '|' | ')'))
+        .map_or(chars.len(), |n| from + n)
+}
+
+fn redact_secret_flags(command: &str) -> String {
     let chars: Vec<char> = command.chars().collect();
     let mut out = String::with_capacity(command.len());
     let mut at = 0;
     while at < chars.len() {
-        let word_start = at == 0 || chars[at - 1].is_whitespace();
+        let flag = chars[at] == '-' && chars.get(at + 1) == Some(&'-') && opens_word(&chars, at);
+        if !flag {
+            out.push(chars[at]);
+            at += 1;
+            continue;
+        }
+        let name_end = chars[at + 2..]
+            .iter()
+            .position(|c| !(c.is_ascii_alphanumeric() || *c == '_' || *c == '-'))
+            .map_or(chars.len(), |n| at + 2 + n);
+        let name: String = chars[at + 2..name_end].iter().collect();
+        if chars.get(name_end) != Some(&'=') || !secret_name(&name) {
+            out.extend(&chars[at..name_end]);
+            at = name_end;
+            continue;
+        }
+        out.extend(&chars[at..=name_end]);
+        out.push('…');
+        at = value_end(&chars, name_end + 1);
+    }
+    out
+}
+
+fn redact_headers(command: &str) -> String {
+    let chars: Vec<char> = command.chars().collect();
+    let lower: Vec<char> = command.to_lowercase().chars().collect();
+    if lower.len() != chars.len() {
+        return command.to_owned();
+    }
+    let starts = |at: usize, needle: &str| lower[at..].iter().take(needle.chars().count()).copied().eq(needle.chars());
+    let mut out = String::with_capacity(command.len());
+    let mut at = 0;
+    while at < chars.len() {
+        let header = starts(at, "authorization:");
+        let bearer = starts(at, "bearer ");
+        if !header && !bearer {
+            out.push(chars[at]);
+            at += 1;
+            continue;
+        }
+        let label_len = if header { 14 } else { 7 };
+        out.extend(&chars[at..at + label_len]);
+        out.push('…');
+        let rest = at + label_len;
+        at = if header {
+            chars[rest..].iter().position(|c| matches!(c, '\'' | '"' | '\n')).map_or(chars.len(), |n| rest + n)
+        } else {
+            value_end(&chars, rest)
+        };
+    }
+    out
+}
+
+fn redact_url_credentials(command: &str) -> String {
+    let chars: Vec<char> = command.chars().collect();
+    let mut out = String::with_capacity(command.len());
+    let mut at = 0;
+    while at < chars.len() {
+        out.push(chars[at]);
+        at += 1;
+        let scheme_end = at >= 3 && chars[at - 3..at] == [':', '/', '/'];
+        if !scheme_end {
+            continue;
+        }
+        let authority_end = chars[at..]
+            .iter()
+            .position(|c| c.is_whitespace() || matches!(c, '/' | '\'' | '"'))
+            .map_or(chars.len(), |n| at + n);
+        let Some(at_sign) = chars[at..authority_end].iter().rposition(|c| *c == '@') else {
+            continue;
+        };
+        out.push('…');
+        at += at_sign;
+    }
+    out
+}
+
+fn redact_assignments(command: &str) -> String {
+    let chars: Vec<char> = command.chars().collect();
+    let mut out = String::with_capacity(command.len());
+    let mut at = 0;
+    while at < chars.len() {
+        let word_start = opens_word(&chars, at);
+        let name_start = at;
         let name_end = chars[at..]
             .iter()
             .position(|c| !(c.is_ascii_alphanumeric() || *c == '_'))
@@ -134,7 +245,9 @@ fn redact(command: &str) -> String {
         let named = name_end > at
             && !chars[at].is_ascii_digit()
             && chars.get(name_end) == Some(&'=');
-        if !(word_start && named) {
+        let quoted_start = at > 0 && matches!(chars[at - 1], '\'' | '"');
+        let secret_in_quotes = !quoted_start || secret_name(&chars[at..name_end].iter().collect::<String>());
+        if !(word_start && named && secret_in_quotes) {
             out.push(chars[at]);
             at += 1;
             continue;
@@ -142,9 +255,13 @@ fn redact(command: &str) -> String {
         out.extend(&chars[at..=name_end]);
         out.push('…');
         at = name_end + 1;
+        let enclosing = name_start.checked_sub(1).and_then(|before| chars.get(before)).copied().filter(|c| matches!(c, '\'' | '"'));
         let mut quote = None;
         let mut depth = 0usize;
         while let Some(&c) = chars.get(at) {
+            if quote.is_none() && depth == 0 && (Some(c) == enclosing || matches!(c, ';' | ')')) {
+                break;
+            }
             match quote {
                 Some(open) => {
                     if c == open {

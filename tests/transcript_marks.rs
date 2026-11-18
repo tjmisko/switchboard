@@ -210,3 +210,43 @@ fn should_give_no_details_when_the_call_is_a_bare_sleep_or_not_bash() {
     ]}})]);
     assert!(got.is_empty());
 }
+
+fn redacted(name: &str, command: &str) -> String {
+    details_of(name, &[bash_row("toolu_a", json!({"command": command}))])[0].1.command.clone()
+}
+
+#[test]
+fn should_redact_assignments_when_they_sit_inside_quotes_or_after_separators() {
+    assert_eq!(redacted("q1", "bash -c \"API_TOKEN=abc123 ./run\""), "bash -c \"API_TOKEN=… ./run\"");
+    assert_eq!(redacted("q2", "ssh h 'KEY=x cmd'"), "ssh h 'KEY=… cmd'");
+    assert_eq!(redacted("q3", "ls;KEY=x cmd"), "ls;KEY=… cmd");
+    assert_eq!(redacted("q4", "(KEY=x cmd)"), "(KEY=… cmd)");
+    assert_eq!(redacted("q5", "echo \"A=b\" && ls"), "echo \"A=b\" && ls");
+    assert_eq!(redacted("q6", "echo \"MY_SECRET=b\" && ls"), "echo \"MY_SECRET=…\" && ls");
+}
+
+#[test]
+fn should_redact_secret_flag_values_when_the_flag_name_looks_secret() {
+    assert_eq!(redacted("f1", "tool --token=abc --password='a b' --api-key=zz run"), "tool --token=… --password=… --api-key=… run");
+    assert_eq!(redacted("f2", "git commit --author=me --release=1"), "git commit --author=me --release=1");
+}
+
+#[test]
+fn should_redact_authorization_headers_and_bearer_tokens_when_curl_sends_them() {
+    assert_eq!(redacted("h1", "curl -H \"Authorization: Bearer sk-abc\" https://x"), "curl -H \"Authorization:…\" https://x");
+    assert_eq!(redacted("h2", "curl -H 'authorization: token abc' x"), "curl -H 'authorization:…' x");
+    assert_eq!(redacted("h3", "echo Bearer sk-abc | wc"), "echo Bearer …| wc".replace("…|", "… |"));
+}
+
+#[test]
+fn should_strip_url_credentials_when_the_url_has_userinfo() {
+    assert_eq!(redacted("u1", "git clone https://user:tok@host/repo.git"), "git clone https://…@host/repo.git");
+    assert_eq!(redacted("u2", "curl https://host/a@b"), "curl https://host/a@b");
+}
+
+#[test]
+fn should_not_panic_when_redacting_odd_input() {
+    for command in ["--token=", "Bearer ", "authorization:", "://", "://@", "\"A=", "(A=", "İ Bearer x", "--", "--=x"] {
+        let _ = redacted("odd-redact", command);
+    }
+}
