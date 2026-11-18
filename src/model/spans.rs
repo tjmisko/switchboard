@@ -290,6 +290,7 @@ impl Spans {
     }
 
     fn apply_raw(&mut self, hook: &Hook, at: i64) -> bool {
+        self.pending.retain(|_, calls| !calls.is_empty());
         if hook.action == Action::RunLimited {
             let ended = Hook {
                 action: Action::RunFailed,
@@ -792,6 +793,10 @@ impl Spans {
     }
 
     fn expire_raw(&mut self, at: i64) -> bool {
+        self.pending.retain(|_, calls| {
+            calls.retain(|(_, _, started)| at.saturating_sub(*started) < 30 * 60_000);
+            !calls.is_empty()
+        });
         let mut changed = false;
         for run in self.workflows.values_mut().filter(|run| run.end.is_none()) {
             let stop = run.last_activity.saturating_add(120_000);
