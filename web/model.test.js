@@ -1353,7 +1353,7 @@ test("suspectTailMs should return null when there is no tail to draw", () => {
 });
 
 // clipSpanMs boundaries. These four cases are the contract shared with
-// clipToTrusted in internal/timeline/suspect.go — the Go merge and this model
+// the server-side clip — the server merge and this model
 // re-derive the same figures from the same envelope, so they have to agree on
 // every edge or a merged day silently disagrees with a single-provider one.
 test("clipSpanMs should drop a span that starts exactly at the cut", () => {
@@ -1577,7 +1577,7 @@ test("summaryHintText should sharpen the promise exactly as far as the digest al
 // token spend — digest.tokens as /api/summaries serves it
 // ---------------------------------------------------------------------------
 
-// A record in the shape internal/sessiondigest writes, with the real numbers
+// A session digest record, with the real numbers
 // from one dashboard session (236 responses across 413 records).
 function tokensFixture(overrides) {
   return Object.assign({
@@ -2682,8 +2682,8 @@ test("laneFlagKey should separate two lanes when one session produced both", () 
   assert.notEqual(laneFlagKey(real), laneFlagKey(ghost));
 });
 
-test("laneFlagKey should agree with the Go key when the lane is the known ghost", () => {
-  // Pinned against internal/flags.Key: the browser computes the key it POSTs and
+test("laneFlagKey should agree with the server key when the lane is the known ghost", () => {
+  // Pinned against the server's flag key: the browser computes the key it POSTs and
   // the server computes the key it files under, and a drift between them files a
   // flag nothing ever finds.
   const key = laneFlagKey({

@@ -6,7 +6,7 @@ for the daemon itself.
 
 Status (2026-11-18): the packages, the `setup` subcommand, the release pipeline
 and the update check are not built. Today's install is `scripts/install`; see
-`INSTALL.md`. Per-task status is in `IMPLEMENTATION_PLAN.md`.
+`INSTALL.md`.
 
 ## High-level plan
 

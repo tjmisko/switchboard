@@ -84,7 +84,7 @@ test("normalizes to deterministic root-first depth-first order", () => {
   assert.deepEqual(graph.children.map((n) => n.id), ["a", "grandchild", "b"]);
 });
 
-test("sorts Unicode siblings by Go string order rather than host locale", () => {
+test("sorts Unicode siblings by code point order rather than host locale", () => {
   const graph = normalizeGraph(observation([
     node("root"),
     node("astral", "root", "idle", "none", "running", { nickname: "𐀀" }),

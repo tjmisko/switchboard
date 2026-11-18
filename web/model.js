@@ -52,7 +52,7 @@
   // the bad half must not touch the good one, so the lane's own start is part of
   // the key.
   //
-  // This MUST agree with Go's flags.Key (internal/flags/record.go): the browser
+  // This MUST agree with the server's flag key: the browser
   // computes the key it POSTs and the key it looks a flag up by, and the server
   // computes the key it files under. The start is normalized to epoch
   // milliseconds because the same instant reaches the two sides spelled
@@ -949,7 +949,7 @@
       .sort((a, b) => b.ms - a.ms || a.project.localeCompare(b.project));
   }
 
-  // ---- plausibility post-check (producer side: internal/history/suspect.go) --
+  // ---- plausibility post-check (producer side: src/view.rs) --
   // A lane nothing ever closed is drawn out to the window bound, so its tail is
   // synthesized rather than observed. The producer flags it instead of truncating
   // it — the operator has to be able to see that something was flagged — and
@@ -972,7 +972,7 @@
   // This is the SINGLE clip used by every client-side re-derivation of agent time
   // (laneActiveMs, workIntervalsMs, projectHoursMs, and app.js's operator lane),
   // so they cannot drift apart from each other or from the producer. It is the
-  // twin of clipToTrusted in internal/timeline/suspect.go and agrees with it on
+  // twin of the server-side clip and agrees with it on
   // every boundary: a span starting exactly at the cut yields nothing, one ending
   // exactly at the cut is kept whole, and a zero-length or inverted span yields
   // nothing whether or not a cut applies.
@@ -1565,7 +1565,7 @@
   // A record is {main, sidechain?, byModel?}, each bucket carrying raw counts:
   // inputFresh (the UNCACHED REMAINDER of the prompt, not the prompt),
   // cacheCreation, cacheRead, output, peakTurnInput, responses. The components
-  // are raw on purpose — see TokenCounts in internal/sessiondigest/tokens.go —
+  // are raw on purpose,
   // so forming the two figures a reader wants is this layer's job.
   // -------------------------------------------------------------------------
 

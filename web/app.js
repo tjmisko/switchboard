@@ -38,8 +38,8 @@ const OP_OCCUPIED_COLOR = "#8c4a4c";  // muted dusty red — occupied (attending
 
 // OP: the operator-model tunables. These are judgement calls about how YOU work,
 // not facts about the data, so they are served by /api/settings from a file you
-// own (see settings.go and the README's Settings section) and merged over these
-// fallbacks at boot. The literals here MUST match Go's DefaultSettings(), so a
+// own (see dashboard_settings in src/config.rs and the README's Settings section) and merged over these
+// fallbacks at boot. The literals here MUST match the defaults in dashboard_settings(), so a
 // dashboard whose settings fetch fails behaves exactly like an unconfigured one.
 const OP = {
   awayAfterMs: 5 * 60 * 1000, // focused but untouched this long ⇒ you're away
