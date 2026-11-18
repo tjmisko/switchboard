@@ -3,7 +3,7 @@ use rustix::process::{Pid, PidfdFlags, Signal};
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::mem::MaybeUninit;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use tokio::io::unix::AsyncFd;
 
@@ -98,6 +98,30 @@ pub fn pidfd_open(pid: i32) -> io::Result<OwnedFd> {
 
 pub fn pidfd_send_signal(fd: &OwnedFd, signal: Signal) -> io::Result<()> {
     Ok(rustix::process::pidfd_send_signal(fd, signal)?)
+}
+
+// Sends libc's SIGRTMIN + offset. rustix's Signal must not carry libc real-time signals.
+pub fn pidfd_send_rt_signal(fd: &OwnedFd, offset: i32) -> io::Result<()> {
+    let signal = libc::SIGRTMIN().checked_add(offset).filter(|signal| offset >= 0 && *signal <= libc::SIGRTMAX());
+    let Some(signal) = signal else {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "real-time signal offset out of range"));
+    };
+    // SAFETY: pidfd_send_signal(2) takes a pidfd, a signal number, a siginfo pointer and flags. `fd`
+    // is borrowed for the call, the signal is in libc's SIGRTMIN..=SIGRTMAX, and a null siginfo with
+    // zero flags asks the kernel to fill it in as for kill(2).
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            fd.as_raw_fd(),
+            signal,
+            std::ptr::null::<libc::siginfo_t>(),
+            0 as libc::c_uint,
+        )
+    };
+    if result == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Watch a process for exit; the returned fd is readable once it has exited.

@@ -226,10 +226,8 @@ mod publisher {
                 if !no_launch {
                     for (index, pending) in dirty.iter_mut().enumerate() {
                         if *pending {
-                            // SAFETY: 35..=44 are valid non-zero signal numbers; the signal is only sent to waybar,
-                            // never raised, blocked or handled in this process.
-                            let signal = unsafe { Signal::from_raw_unchecked(35 + index as i32) };
-                            if sys::linux::pidfd_send_signal(&fd, signal).is_ok() {
+                            // Waybar's `signal: N` is SIGRTMIN+N; slot i uses N = i + 1.
+                            if sys::linux::pidfd_send_rt_signal(&fd, index as i32 + 1).is_ok() {
                                 *pending = false;
                             }
                         }
