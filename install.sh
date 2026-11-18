@@ -84,7 +84,7 @@ download() {
 
 install_linux() {
     [ -x "$dir/scripts/install" ] || die "archive has no scripts/install"
-    bash "$dir/scripts/install" --from "$dir" --revision "$revision" --no-module "$@" </dev/null
+    bash "$dir/scripts/install" --from "$dir" --revision "$revision" --no-module --no-next "$@" </dev/null
 }
 
 install_macos() {

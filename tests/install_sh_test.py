@@ -290,6 +290,7 @@ class InstallShTest(unittest.TestCase):
         self.assertIn("systemctl --user enable --now switchboard.service", calls)
         self.assertNotIn("restart", calls)
         self.assertLess(calls.index("daemon-reload"), calls.index("enable --now"))
+        self.assertNotIn("next:", result.stdout)
 
     @needs_flock
     def test_should_restart_the_service_when_it_was_already_running(self):

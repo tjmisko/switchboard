@@ -218,6 +218,14 @@ done
             self.assertEqual((rel / name).read_bytes(), (REPO / "integrations" / src).read_bytes())
             self.assertEqual((rel / name).stat().st_mode & 0o777, 0o644)
 
+    def test_should_print_the_systemctl_hint_unless_given_no_next(self):
+        out = self.put("aaa")
+        self.assertIn("next:\n  systemctl --user daemon-reload\n", out.stdout)
+        out = self.put("bbb", flags=("--no-next",))
+        self.assertNotIn("next:", out.stdout)
+        self.assertNotIn("systemctl", out.stdout)
+        self.assertEqual(self.current(), "releases/0.1.0+bbb")
+
     def test_should_copy_install_hooks_and_its_examples_into_the_release_when_installing(self):
         self.put("aaa")
         rel = self.root / "releases/0.1.0+aaa"

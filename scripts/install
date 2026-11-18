@@ -15,6 +15,7 @@ revision=
 revision_set=0
 allow_dirty=0
 no_module=0
+no_next=0
 action=install
 
 usage() {
@@ -27,6 +28,7 @@ usage: scripts/install [options]
   --allow-dirty    permit tracked changes (revision gets -dirty-<stamp>)
   --keep N         previous releases to keep (default 3)
   --no-module      skip the waybar module
+  --no-next        skip the closing systemctl hint
   --rollback       flip to the most recently activated other release
   --status         show current, releases, links and the running exe
   -h, --help       this text
@@ -43,6 +45,7 @@ while (($#)); do
     --dry-run) dry=1 ;;
     --allow-dirty) allow_dirty=1 ;;
     --no-module) no_module=1 ;;
+    --no-next) no_next=1 ;;
     --rollback) action=rollback ;;
     --status) action=status ;;
     -h | --help) usage; exit 0 ;;
@@ -332,6 +335,7 @@ if ((${#paths[@]})); then
     fi
 fi
 
+((no_next)) && exit 0
 echo "next:"
 echo "  systemctl --user daemon-reload"
 echo "  systemctl --user restart $name.service $name-waybar.service"
