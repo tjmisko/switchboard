@@ -2,6 +2,8 @@ use crate::model::events::{Action, Background, ChildObservation, Hook};
 use crate::model::status::Status;
 use std::collections::{HashMap, HashSet};
 
+const SHELL_GRACE_MS: i64 = 60_000;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
     pub start: i64,
@@ -23,6 +25,7 @@ pub struct Spans {
     pub background: Vec<Span>,
     pub suspended: Vec<Span>,
     pub tool_waits: Vec<Span>,
+    now: i64,
     pub closed_waits: Vec<(String, i64, i64)>,
     edges: HashMap<(String, bool, Option<String>), (i64, bool)>,
     stopped: HashMap<String, i64>,
@@ -86,9 +89,17 @@ impl Spans {
         }
     }
 
+    fn background_counts(&self, span: &Span, at: i64) -> bool {
+        if span.correlation.as_deref() != Some("shell") {
+            return true;
+        }
+        at < span.start + SHELL_GRACE_MS
+            || self.tool_waits.iter().any(|w| w.start <= at && w.end.is_none_or(|end| end > at))
+    }
+
     pub fn status_underlying(&self) -> Status {
         let workflow = self.workflows.values().any(|run| run.end.is_none())
-            || self.background.iter().any(|s| s.end.is_none());
+            || self.background.iter().any(|s| s.end.is_none() && self.background_counts(s, self.now));
         if let Some(run) = self.claimed.last().filter(|s| s.end.is_none() && (s.status != Status::Idle || !workflow)) {
             run.status
         } else if self.attention.iter().any(|s| s.end.is_none()) {
@@ -127,7 +138,7 @@ impl Spans {
         let mut found: Vec<Evidence> = Vec::new();
         found.extend(open(&self.suspended, "suspended", Status::Suspended));
         let workflow = self.workflows.values().any(|run| run.end.is_none())
-            || self.background.iter().any(|s| s.end.is_none());
+            || self.background.iter().any(|s| s.end.is_none() && self.background_counts(s, self.now));
         if let Some(run) = self.claimed.last().filter(|s| s.end.is_none() && (s.status != Status::Idle || !workflow)) {
             found.push(Evidence {
                 kind: self.claim_source,
@@ -147,7 +158,8 @@ impl Spans {
         workflows.sort_by_key(|run| (&run.id, run.start));
         found.extend(workflows.into_iter().map(|run| Evidence { kind: "workflow", status: Status::Delegating,
             start: run.start, writer: run.id.clone(), correlation: None }));
-        found.extend(open(&self.background, "background", Status::Delegating));
+        let counting: Vec<Span> = self.background.iter().filter(|s| self.background_counts(s, self.now)).cloned().collect();
+        found.extend(open(&counting, "background", Status::Delegating));
         found.extend(open(&self.limits, "usage limit", Status::Limited));
         if self.idle {
             found.push(Evidence {
@@ -267,6 +279,7 @@ impl Spans {
     pub fn apply(&mut self, hook: &Hook, at: i64) -> bool {
         let before = self.open_children();
         let waiting = self.open_attention();
+        self.now = self.now.max(at);
         let changed = self.apply_raw(hook, at);
         self.record_closed(before);
         self.record_attention(waiting);
@@ -498,6 +511,11 @@ impl Spans {
                     self.idle_since = Some(self.idle_since.map_or(at, |old| old.min(at)));
                     let waiting = self.background.iter().any(|s| s.end.is_none());
                     let background = hook.background != Background::None && hook.action == Action::RunEnd;
+                    if waiting && hook.background == Background::Firm && hook.action == Action::RunEnd {
+                        for span in self.background.iter_mut().filter(|s| s.end.is_none()) {
+                            span.correlation = None;
+                        }
+                    }
                     if waiting != background {
                         changed = true;
                         if background {
@@ -508,7 +526,7 @@ impl Spans {
                                 start: at,
                                 end: None,
                                 writer: String::new(),
-                                correlation: None,
+                                correlation: (hook.background == Background::Shell).then(|| "shell".to_owned()),
                                 user_input: false,
                             });
                         } else {
@@ -903,7 +921,9 @@ impl Spans {
     pub fn expire(&mut self, at: i64) -> bool {
         let before = self.open_children();
         let waiting = self.open_attention();
-        let changed = self.expire_raw(at) | self.expire_waits(at);
+        let status = self.status_underlying();
+        self.now = self.now.max(at);
+        let changed = self.expire_raw(at) | self.expire_waits(at) | (status != self.status_underlying());
         self.record_closed(before);
         self.record_attention(waiting);
         changed
@@ -1016,6 +1036,18 @@ impl Spans {
                 points.push(at.max(start));
             }
         }
+        for span in self.background.iter().filter(|s| s.correlation.as_deref() == Some("shell")) {
+            let grace = span.start + SHELL_GRACE_MS;
+            if end.is_some() || grace <= self.now {
+                points.push(grace.max(start));
+            }
+            for wait in &self.tool_waits {
+                points.push(wait.start.max(start));
+                if let Some(at) = wait.end {
+                    points.push(at.max(start));
+                }
+            }
+        }
         points.sort_unstable();
         points.dedup();
         points.retain(|at| end.is_none_or(|end| *at <= end));
@@ -1026,7 +1058,7 @@ impl Spans {
             }
             let contains = |s: &&Span| s.start <= at && s.end.is_none_or(|end| end > at);
             let workflow = self.workflows.values().any(|run| run.start <= at && run.end.is_none_or(|end| end > at))
-                || self.background.iter().any(|s| contains(&s));
+                || self.background.iter().any(|s| contains(&s) && self.background_counts(s, at));
             let status = if self.suspended.iter().any(|s| contains(&s)) {
                 Status::Suspended
             } else if let Some(run) = self
