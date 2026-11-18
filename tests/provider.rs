@@ -733,7 +733,8 @@ fn should_not_bind_when_starttime_mismatches_the_pid_is_dead_foreign_or_invalid(
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(process::bind(aider(), pid, real, None, &[]).is_none());
-    assert!(process::bind(aider(), 1, starttime(1), None, &[]).is_none());
+    let foreign = common::foreign_process();
+    assert!(process::bind(aider(), foreign.pid, starttime(foreign.pid), None, &[]).is_none());
     for pid in [0, -1, i32::MIN, i32::MAX] {
         assert!(process::bind(aider(), pid, 1, None, &[]).is_none(), "{pid}");
     }

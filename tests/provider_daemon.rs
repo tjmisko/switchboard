@@ -257,8 +257,9 @@ fn should_bind_a_row_to_a_live_pid_and_end_it_when_the_process_dies() {
 fn should_fall_back_to_a_keyless_row_when_the_claimed_pid_is_foreign() {
     let daemon = Daemon::start("foreign");
     let mut start = run_start("foreign");
-    start["pid"] = json!(1);
-    start["starttime"] = json!(switchboard::process::key_for_pid(1).unwrap().starttime);
+    let foreign = common::foreign_process();
+    start["pid"] = json!(foreign.pid);
+    start["starttime"] = json!(switchboard::process::key_for_pid(foreign.pid).unwrap().starttime);
     daemon.send_json(start);
     daemon.wait_for(|| !daemon.targets().is_empty());
     assert!(daemon.targets()[0]["pid"].is_null());

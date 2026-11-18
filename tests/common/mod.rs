@@ -142,3 +142,28 @@ pub fn within(limit: Duration, mut ready: impl FnMut() -> bool) {
 pub fn path_of(dir: &Path, name: &str) -> PathBuf {
     dir.join(name)
 }
+
+/// A live process owned by another user: pid 1, unless the tests run as root, which owns pid 1
+/// in a container. Root starts one under another uid instead.
+pub struct Foreign {
+    pub pid: i32,
+    child: Option<Child>,
+}
+
+pub fn foreign_process() -> Foreign {
+    use std::os::unix::process::CommandExt;
+    if rustix::process::getuid().as_raw() != 0 {
+        return Foreign { pid: 1, child: None };
+    }
+    let child = Command::new("sleep").arg("60").uid(1).spawn().unwrap();
+    Foreign { pid: child.id() as i32, child: Some(child) }
+}
+
+impl Drop for Foreign {
+    fn drop(&mut self) {
+        if let Some(child) = self.child.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
