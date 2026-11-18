@@ -200,11 +200,16 @@ async fn connection(
 /// A page on another site can point its own name at 127.0.0.1 and read this server from a
 /// browser. Its requests carry that name in `Host`, so only loopback names are answered.
 pub fn local_host(host: &str) -> bool {
+    let port = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
     let name = match host.strip_prefix('[') {
-        Some(rest) => rest.split_once(']').map_or("", |(name, _)| name),
-        None => host.rsplit_once(':').map_or(host, |(name, port)| {
-            if port.bytes().all(|b| b.is_ascii_digit()) { name } else { host }
-        }),
+        Some(rest) => match rest.split_once(']') {
+            Some((name, tail)) if tail.is_empty() || tail.strip_prefix(':').is_some_and(port) => name,
+            _ => "",
+        },
+        None => match host.rsplit_once(':') {
+            Some((name, tail)) if port(tail) => name,
+            _ => host,
+        },
     };
     name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
