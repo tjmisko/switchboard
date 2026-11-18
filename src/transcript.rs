@@ -1,5 +1,5 @@
 use crate::{
-    model::events::{Event, EventKind, Usage},
+    model::events::{Action, Event, EventKind, Hook, Usage},
 };
 use serde_json::Value;
 use std::{
@@ -31,10 +31,50 @@ fn slim(value: Value) -> Value {
     if value["type"] == "ai-title" {
         return serde_json::json!({"aiTitle": value["aiTitle"], "sessionId": value["sessionId"]});
     }
-    serde_json::json!({"timestamp": value["timestamp"], "message": {
+    let results: Vec<_> = value["message"]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| value["type"] == "user" && block["type"] == "tool_result")
+        .filter_map(|block| block["tool_use_id"].as_str().filter(|id| safe_id(id)))
+        .collect();
+    serde_json::json!({"timestamp": value["timestamp"], "tool_results": results, "message": {
         "id": value["message"]["id"], "model": value["message"]["model"],
         "usage": value["message"]["usage"], "stop_reason": value["message"]["stop_reason"]
     }})
+}
+
+pub fn tool_results(
+    value: &Value,
+    key: impl Into<crate::model::agents::AgentKey>,
+    session: &str,
+    writer: &str,
+    at: i64,
+) -> Vec<Event> {
+    let Some(at) = epoch(&value["timestamp"]).filter(|time| *time >= 0 && *time <= at) else {
+        return Vec::new();
+    };
+    let key = key.into();
+    value["tool_results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str().filter(|id| safe_id(id)))
+        .map(|id| Event {
+            at,
+            kind: EventKind::Hook(Hook {
+                key: Some(key),
+                session: session.into(),
+                writer: writer.into(),
+                correlation: Some(id.into()),
+                action: Action::AttentionClear,
+                user_input: false,
+                label: None,
+                tool: None,
+                hint: false,
+            }),
+        })
+        .collect()
 }
 
 pub fn lines(path: &Path, from: u64, each: impl FnMut(Value)) -> u64 {

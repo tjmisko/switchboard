@@ -4,7 +4,7 @@ use crate::{
     harness::Harness,
     model::live::{LiveView, Target},
     model::agents::AgentKey,
-    transcript::{agent_label, agent_transcripts, epoch, lines, raw_lines, safe_id, usage},
+    transcript::{agent_label, agent_transcripts, epoch, lines, raw_lines, safe_id, tool_results, usage},
 };
 use serde_json::Value;
 use std::{
@@ -613,6 +613,7 @@ impl Scanner {
                 if let Some(event) = usage(&value, root.key, session, "", at) {
                     out.push(event);
                 }
+                out.extend(tool_results(&value, root.key, session, "", at));
             }
             let subagents = session_dir.join("subagents");
             for (id, data) in agent_transcripts(&subagents) {
@@ -641,6 +642,7 @@ impl Scanner {
                     }),
                 });
                 for value in &values {
+                    out.extend(tool_results(value, root.key, session, &id, at));
                     if let Some(event) = usage(value, root.key, session, &format!("{id}:"), at) {
                         out.push(event);
                     }
@@ -703,6 +705,7 @@ impl Scanner {
                         }
                     }
                     for value in values {
+                        out.extend(tool_results(&value, root.key, session, &id, at));
                         if let Some(event) = usage(&value, root.key, session, &format!("{id}:"), at)
                         {
                             out.push(event);
