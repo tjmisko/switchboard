@@ -116,3 +116,22 @@ fn should_mark_plain_activity_when_a_timestamped_line_carries_no_other_mark() {
     let got = read("seen", &[json!({"type": "system", "timestamp": T, "subtype": "turn_duration"})]);
     assert_eq!(marks(&got), vec![Mark::Activity]);
 }
+
+fn bash_use(command: &str) -> Vec<Mark> {
+    marks(&read(&format!("sleep-{}", command.len()), &[json!({"type": "assistant", "timestamp": T, "message": {"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "toolu_a", "name": "Bash", "input": {"command": command}}]}})]))
+}
+
+#[test]
+fn should_not_mark_a_bash_wait_when_the_command_is_only_a_sleep() {
+    for command in ["sleep 1500", "  sleep 30s ", "sleep 2m", "sleep 0.5"] {
+        assert_eq!(bash_use(command)[0], Mark::ToolUse { id: "toolu_a".into(), bash: false, last: false }, "{command}");
+    }
+}
+
+#[test]
+fn should_mark_a_bash_wait_when_a_sleep_is_part_of_a_longer_command() {
+    for command in ["sleep 60 && cargo test", "cargo nextest run", "sleep", "sleep 5ms", "sleepy 10"] {
+        assert_eq!(bash_use(command)[0], Mark::ToolUse { id: "toolu_a".into(), bash: true, last: false }, "{command}");
+    }
+}

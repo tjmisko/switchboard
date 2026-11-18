@@ -56,7 +56,7 @@ fn marks(value: &Value) -> Vec<Value> {
                     continue;
                 };
                 let kind = match block["name"].as_str() {
-                    Some("Bash") => "bash",
+                    Some("Bash") if !timer(block["input"]["command"].as_str().unwrap_or_default()) => "bash",
                     Some("SubagentHandback") => "last",
                     _ => "",
                 };
@@ -99,6 +99,15 @@ fn marks(value: &Value) -> Vec<Value> {
         out.push(json!(["seen"]));
     }
     out
+}
+
+fn timer(command: &str) -> bool {
+    let Some(rest) = command.trim().strip_prefix("sleep ") else {
+        return false;
+    };
+    let rest = rest.trim();
+    let number = rest.trim_end_matches(['s', 'm', 'h']);
+    !number.is_empty() && number.parse::<f64>().is_ok() && rest.len() - number.len() <= 1
 }
 
 fn background_task<'a>(value: &'a Value, block: &'a Value) -> Option<&'a str> {

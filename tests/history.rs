@@ -626,3 +626,41 @@ fn should_clear_legacy_without_rewriting_when_the_transcript_is_a_workflow_worke
     assert_eq!(history::read(&conn, 0, i64::MAX).unwrap(), vec![child("s", "worker", "w", 100, 9000)]);
     assert_eq!(legacy(&conn, "worker"), [false]);
 }
+
+#[test]
+fn should_replace_stored_tool_waits_and_purge_journaled_ones_when_rebuilding() {
+    let path = db_path("rebuild-waits");
+    let projects = path.parent().unwrap().join("projects");
+    let project = projects.join("-tmp-project");
+    std::fs::create_dir_all(project.join("s/subagents")).unwrap();
+    std::fs::write(project.join("s.jsonl"), jsonl(&[
+        ("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}"),
+        ("assistant", "2026-11-05T12:01:00Z", "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_s\",\"name\":\"Bash\",\"input\":{\"command\":\"sleep 1500\"}}]}"),
+        ("user", "2026-11-05T12:26:00Z", "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_s\",\"content\":\"\"}]}"),
+        ("assistant", "2026-11-05T12:27:00Z", "{\"stop_reason\":\"end_turn\",\"content\":[]}"),
+    ])).unwrap();
+    std::fs::write(project.join("s/subagents/agent-kid.jsonl"), jsonl(&[
+        ("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}"),
+        ("assistant", "2026-11-05T12:01:00Z", "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_b\",\"name\":\"Bash\",\"input\":{\"command\":\"cargo test\"}}]}"),
+        ("user", "2026-11-05T12:09:00Z", "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_b\",\"content\":\"ok\"}]}"),
+        ("assistant", "2026-11-05T12:10:00Z", "{\"stop_reason\":\"end_turn\",\"content\":[]}"),
+    ])).unwrap();
+    let t = 1_793_880_000_000;
+    let mut conn = history::open(&path).unwrap();
+    let stale = switchboard::settled::Settled {
+        tool_waits: vec![switchboard::settled::ClosedWait { session: "s".into(), writer: "".into(), start: t + 60_000, end: t + 1_560_000 }],
+        ..Default::default()
+    };
+    history::write_settled(&mut conn, &stale).unwrap();
+    conn.execute("INSERT INTO events (at, kind, key, bytes) VALUES (1, 14, NULL, x'00')", []).unwrap();
+    history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    let waits: Vec<_> = history::read_stored(&conn, 0, i64::MAX)
+        .unwrap()
+        .tool_waits
+        .into_iter()
+        .map(|w| (w.writer, (w.start - t) / 60_000, (w.end - t) / 60_000))
+        .collect();
+    assert_eq!(waits, [("kid".to_string(), 1, 9)]);
+    let journaled: i64 = conn.query_row("SELECT count(*) FROM events WHERE kind = 14", [], |row| row.get(0)).unwrap();
+    assert_eq!(journaled, 0);
+}

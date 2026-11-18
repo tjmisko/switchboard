@@ -10,6 +10,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const TOOL_WAIT_KIND: u8 = 14;
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Report {
     pub sessions: usize,
@@ -69,8 +71,14 @@ pub fn rebuild(conn: &mut Connection, projects: &Path, now: i64) -> rusqlite::Re
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     sessions.extend(legacy.keys().cloned());
+    let waited: Vec<String> = conn
+        .prepare("SELECT DISTINCT session FROM tool_waits")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    sessions.extend(waited);
     let found = index(projects);
     let mut report = Report::default();
+    conn.execute("DELETE FROM events WHERE kind = ?1", params![TOOL_WAIT_KIND])?;
     let mut sessions: Vec<_> = sessions.into_iter().collect();
     sessions.sort();
     for session in sessions {
@@ -78,10 +86,14 @@ pub fn rebuild(conn: &mut Connection, projects: &Path, now: i64) -> rusqlite::Re
             continue;
         };
         report.sessions += 1;
-        let tool_waits = closed_waits(&read(&project.join(format!("{session}.jsonl"))), now, &session, "");
+        conn.execute("DELETE FROM tool_waits WHERE session = ?1", params![session])?;
+        let mut tool_waits = closed_waits(&read(&project.join(format!("{session}.jsonl"))), now, &session, "");
+        let subagents = project.join(&session).join("subagents");
+        for (id, path) in crate::transcript::agent_transcripts(&subagents) {
+            tool_waits.extend(closed_waits(&read(&path), now, &session, &id));
+        }
         report.waits += tool_waits.len();
         super::write_settled(conn, &Settled { tool_waits, ..Settled::default() })?;
-        let subagents = project.join(&session).join("subagents");
         let in_workflows = workers(&subagents);
         for id in legacy.get(&session).into_iter().flatten() {
             let path = subagents.join(format!("agent-{id}.jsonl"));
@@ -109,15 +121,12 @@ pub fn rebuild(conn: &mut Connection, projects: &Path, now: i64) -> rusqlite::Re
                     suspect: false,
                 })
                 .collect();
-            let tool_waits = closed_waits(&found, now, &session, id);
             report.children += 1;
             report.bursts += bursts.len();
-            report.waits += tool_waits.len();
             super::write(conn, &bursts)?;
             if !bursts.is_empty() {
                 conn.execute("DELETE FROM children WHERE session = ?1 AND id = ?2 AND legacy = 1", params![session, id])?;
             }
-            super::write_settled(conn, &Settled { tool_waits, ..Settled::default() })?;
         }
     }
     let left: i64 = conn.query_row("SELECT count(*) FROM children WHERE legacy = 1", params![], |row| row.get(0))?;
