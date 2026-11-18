@@ -750,7 +750,7 @@ function renderSkeleton() {
 }
 
 function renderSessionsSkeleton() {
-  while (el.svg.childNodes.length > 1) el.svg.removeChild(el.svg.lastChild);
+  for (const node of [...el.svg.childNodes]) if (node.nodeName !== "defs") node.remove();
   clearGutter(); // the frozen column is the outgoing day's, and it lives elsewhere now
   const n = ghostRowCount();
   const rowH = GEO.PAD_TOP + GEO.NAME_H + GEO.BAR_H + GEO.PAD_BOTTOM + GEO.GAP;
@@ -1885,7 +1885,7 @@ function addGutter(node) { (gutterLayer || el.svg).appendChild(node); }
 // and returns the layer every addGutter() call posts into.
 function openGutter(H) {
   const svg = el.gutterSvg;
-  while (svg.childNodes.length > 1) svg.removeChild(svg.lastChild);
+  for (const node of [...svg.childNodes]) if (node.nodeName !== "defs") node.remove();
   const W = GEO.GUTTER + GUTTER_SHADOW_W;
   svg.setAttribute("width", W);
   svg.setAttribute("height", H);
@@ -1914,7 +1914,7 @@ function closeGutter(H) {
 function clearGutter() {
   gutterLayer = null;
   const svg = el.gutterSvg;
-  while (svg.childNodes.length > 1) svg.removeChild(svg.lastChild);
+  for (const node of [...svg.childNodes]) if (node.nodeName !== "defs") node.remove();
   svg.setAttribute("height", 0);
   svg.style.height = "0px";
   syncGutterFreeze();
@@ -2114,7 +2114,7 @@ function addSplitBand(cls, y, height, W, bind) {
 function renderTimeline(data) {
   const lanes = renderableLanes(data.lanes);
   // keep <defs> (first child), drop the rest
-  while (el.svg.childNodes.length > 1) el.svg.removeChild(el.svg.lastChild);
+  for (const node of [...el.svg.childNodes]) if (node.nodeName !== "defs") node.remove();
   gutterLayer = null;
   hideTip();
 
