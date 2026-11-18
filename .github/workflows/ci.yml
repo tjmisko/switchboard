@@ -32,3 +32,4 @@ jobs:
           node-version: 22
       - run: node --test web/*.test.js
       - run: python3 -m unittest tests/install_hooks_test.py
+      - run: python3 -m unittest tests/install_sh_test.py
