@@ -392,7 +392,7 @@ pub fn tool_results(
                 label: None,
                 tool: None,
                 hint: false,
-                background: false,
+                background: Default::default(),
             }),
         })
         .collect()

@@ -77,7 +77,7 @@ fn hook(pid: Option<i32>, session: &str, writer: &str, action: Action, correlati
             label: None,
             tool: None,
             hint: false,
-            background: false,
+            background: Default::default(),
         }),
     }
 }
@@ -437,7 +437,7 @@ fn me_hook(session: &str, action: Action, at: i64) -> Event {
             label: None,
             tool: None,
             hint: false,
-            background: false,
+            background: Default::default(),
         }),
     }
 }

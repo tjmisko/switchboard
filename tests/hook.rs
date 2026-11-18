@@ -485,7 +485,7 @@ fn shell() -> serde_json::Value {
 fn should_mark_the_run_end_as_background_when_stop_lists_a_running_shell() {
     let h = stop(shell());
     assert_eq!(h.action, Action::RunEnd);
-    assert!(h.background);
+    assert_eq!(h.background, switchboard::model::events::Background::Firm);
 }
 
 #[test]
@@ -498,8 +498,8 @@ fn should_not_send_the_shell_command_when_stop_lists_a_running_shell() {
 
 #[test]
 fn should_not_mark_background_when_stop_has_empty_or_absent_background_tasks() {
-    assert!(!stop(json!([])).background);
-    assert!(!stop(serde_json::Value::Null).background);
+    assert_eq!(stop(json!([])).background, switchboard::model::events::Background::None);
+    assert_eq!(stop(serde_json::Value::Null).background, switchboard::model::events::Background::None);
 }
 
 #[test]
@@ -507,7 +507,7 @@ fn should_treat_background_tasks_as_absent_when_it_is_malformed() {
     for tasks in [json!("shell"), json!(3), json!(true), json!({"id":"b1", "type":"shell"}), json!(["b1", 2, null, []])] {
         let h = stop(tasks.clone());
         assert_eq!(h.action, Action::RunEnd, "{tasks}");
-        assert!(!h.background, "{tasks}");
+        assert_eq!(h.background, switchboard::model::events::Background::None, "{tasks}");
     }
 }
 
@@ -518,7 +518,7 @@ fn should_ignore_background_tasks_when_the_event_is_not_a_run_end() {
         let Some(EventKind::Hook(h)) = hook::parse(&payload, event, None, 10).map(|e| e.kind) else {
             panic!("{event} not a hook");
         };
-        assert!(!h.background, "{event}");
+        assert_eq!(h.background, switchboard::model::events::Background::None, "{event}");
     }
 }
 
@@ -538,20 +538,20 @@ fn should_show_delegating_until_the_wake_up_turn_when_stop_lists_a_running_shell
 
 #[test]
 fn should_mark_background_when_a_task_is_pending_or_has_no_status() {
-    assert!(stop(json!([{"id":"b1", "type":"shell", "status":"pending"}])).background);
-    assert!(stop(json!([{"id":"b1", "type":"shell"}])).background);
+    assert_eq!(stop(json!([{"id":"b1", "type":"shell", "status":"pending"}])).background, switchboard::model::events::Background::Firm);
+    assert_eq!(stop(json!([{"id":"b1", "type":"shell"}])).background, switchboard::model::events::Background::Firm);
 }
 
 #[test]
 fn should_not_mark_background_when_every_task_has_finished_or_an_unknown_status() {
     for status in [json!("completed"), json!("failed"), json!("killed"), json!("Running"), json!(""), json!(1), json!(null)] {
         let tasks = json!([{"id":"b1", "type":"shell", "status": status}]);
-        assert!(!stop(tasks.clone()).background, "{tasks}");
+        assert_eq!(stop(tasks.clone()).background, switchboard::model::events::Background::None, "{tasks}");
     }
 }
 
 #[test]
 fn should_mark_background_when_one_task_still_runs_among_finished_ones() {
     let tasks = json!([{"id":"b1", "status":"completed"}, {"id":"b2", "status":"running"}]);
-    assert!(stop(tasks).background);
+    assert_eq!(stop(tasks).background, switchboard::model::events::Background::Firm);
 }

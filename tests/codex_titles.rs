@@ -30,7 +30,7 @@ fn hook(action: Action, id: Option<&str>, at: i64) -> Event {
             label: None,
             tool: Some("exec_command".into()),
             hint: false,
-            background: false,
+            background: Default::default(),
         }),
     }
 }

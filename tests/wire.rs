@@ -38,7 +38,7 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             label: Some("test".into()),
             tool: None,
             hint: false,
-            background: false,
+            background: Default::default(),
         }),
         EventKind::Hook(Hook {
             key: None,
@@ -50,7 +50,7 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             label: None,
             tool: Some("Bash".into()),
             hint: false,
-            background: false,
+            background: Default::default(),
         }),
         EventKind::Tick,
     ];
@@ -86,7 +86,7 @@ fn hint_hook(hint: bool) -> Event {
             label: None,
             tool: None,
             hint,
-            background: false,
+            background: Default::default(),
         }),
     }
 }
@@ -114,7 +114,7 @@ fn should_roundtrip_the_hint_flag_when_it_is_set() {
 fn background_hook(background: bool) -> Event {
     let mut event = hint_hook(false);
     if let EventKind::Hook(h) = &mut event.kind {
-        h.background = background;
+        h.background = if background { switchboard::model::events::Background::Firm } else { Default::default() };
     }
     event
 }
@@ -125,7 +125,7 @@ fn should_roundtrip_the_background_flag_when_it_is_set() {
     let EventKind::Hook(h) = wire::decode(&bytes).unwrap().kind else {
         panic!("not a hook");
     };
-    assert!(h.background);
+    assert_eq!(h.background, switchboard::model::events::Background::Firm);
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn should_leave_old_records_unchanged_when_background_is_not_set() {
     let EventKind::Hook(old) = wire::decode(&plain).unwrap().kind else {
         panic!("not a hook");
     };
-    assert!(!old.background);
+    assert_eq!(old.background, Default::default());
 }
 
 #[test]

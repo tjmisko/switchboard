@@ -31,7 +31,7 @@ fn hook(writer: &str, action: Action, correlation: Option<&str>) -> Hook {
         label: None,
         tool: None,
         hint: false,
-        background: false,
+        background: Default::default(),
     }
 }
 

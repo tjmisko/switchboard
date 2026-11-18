@@ -166,7 +166,7 @@ fn codex_event(value: &Value, key: AgentKey, session: &str, at: i64) -> Option<E
             label: None,
             tool: None,
             hint: false,
-            background: false,
+            background: Default::default(),
         }),
     })
 }

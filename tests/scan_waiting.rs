@@ -23,7 +23,7 @@ fn hook(key: switchboard::process::ProcessKey, action: Action, at: i64) -> Event
             label: None,
             tool: None,
             hint: false,
-            background: false,
+            background: Default::default(),
         }),
     }
 }

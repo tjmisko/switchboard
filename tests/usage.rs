@@ -192,7 +192,7 @@ fn lane_board(session: &str, at: i64) -> Switchboard {
             label: None,
             tool: None,
             hint: false,
-            background: false,
+            background: Default::default(),
         }),
     });
     board

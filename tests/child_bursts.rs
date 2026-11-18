@@ -41,7 +41,7 @@ fn tool_hook(at_writer: &str) -> Hook {
         label: None,
         tool: Some("Bash".into()),
         hint: false,
-        background: false,
+        background: Default::default(),
     }
 }
 

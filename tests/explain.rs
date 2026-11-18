@@ -20,7 +20,7 @@ fn hook(writer: &str, action: Action, call: Option<&str>) -> Hook {
         label: None,
         tool: None,
         hint: false,
-        background: false,
+        background: Default::default(),
     }
 }
 

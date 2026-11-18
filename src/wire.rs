@@ -1,7 +1,7 @@
 use crate::model::status::Status;
 use crate::{
     model::agents::AgentKey,
-    model::events::{Action, ChildObservation, Event, EventKind, Hook, ToolCall, ToolWait, Usage},
+    model::events::{Action, Background, ChildObservation, Event, EventKind, Hook, ToolCall, ToolWait, Usage},
     harness::Harness,
     process::Process,
 };
@@ -161,8 +161,10 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             if h.hint {
                 field(&mut out, 7, &[1])?;
             }
-            if h.background {
-                field(&mut out, 8, &[1])?;
+            match h.background {
+                Background::None => {}
+                Background::Firm => field(&mut out, 8, &[1])?,
+                Background::Shell => field(&mut out, 8, &[2])?,
             }
         }
         EventKind::Tick
@@ -414,8 +416,8 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 Some(_) => return Err(invalid()),
             };
             let background = match fields.get(&8) {
-                None => false,
-                Some([1]) => true,
+                None => Background::None,
+                Some([1]) => Background::Firm,
                 Some(_) => return Err(invalid()),
             };
             if writer.len() > 256

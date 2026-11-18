@@ -105,7 +105,7 @@ pub fn hint_events(
                 label: None,
                 tool: None,
                 hint: true,
-                background: false,
+                background: Default::default(),
             }),
         };
         found.push((location, event));

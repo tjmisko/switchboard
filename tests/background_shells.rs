@@ -49,7 +49,7 @@ fn hook(action: Action, background: bool, at: i64) -> Event {
             label: None,
             tool: None,
             hint: false,
-            background,
+            background: if background { switchboard::model::events::Background::Firm } else { Default::default() },
         }),
     }
 }

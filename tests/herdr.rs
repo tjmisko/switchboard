@@ -561,7 +561,7 @@ fn working_hook(at: i64, session: &str) -> Event {
             label: None,
             tool: None,
             hint: false,
-            background: false,
+            background: Default::default(),
         }),
     }
 }

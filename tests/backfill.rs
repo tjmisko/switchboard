@@ -313,7 +313,7 @@ fn should_keep_a_child_in_the_working_set_while_it_has_an_open_attention_span() 
         label: None,
         tool: None,
         hint: false,
-        background: false,
+        background: Default::default(),
     };
     assert!(spans.apply(&raise, 30));
     spans.expire(1_000_000);

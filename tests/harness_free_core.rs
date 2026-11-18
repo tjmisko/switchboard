@@ -40,7 +40,7 @@ fn hook(pid: Option<i32>, session: &str, action: Action, correlation: Option<&st
             label: None,
             tool: None,
             hint: false,
-            background: false,
+            background: Default::default(),
         }),
     }
 }

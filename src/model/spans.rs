@@ -1,4 +1,4 @@
-use crate::model::events::{Action, ChildObservation, Hook};
+use crate::model::events::{Action, Background, ChildObservation, Hook};
 use crate::model::status::Status;
 use std::collections::{HashMap, HashSet};
 
@@ -497,7 +497,7 @@ impl Spans {
                     self.idle_hint = hook.hint;
                     self.idle_since = Some(self.idle_since.map_or(at, |old| old.min(at)));
                     let waiting = self.background.iter().any(|s| s.end.is_none());
-                    let background = hook.background && hook.action == Action::RunEnd;
+                    let background = hook.background != Background::None && hook.action == Action::RunEnd;
                     if waiting != background {
                         changed = true;
                         if background {

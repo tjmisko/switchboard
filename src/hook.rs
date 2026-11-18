@@ -1,6 +1,6 @@
 use crate::{
     model::agents::AgentKey,
-    model::events::{Action, Event, EventKind, Hook, Usage},
+    model::events::{Action, Background, Event, EventKind, Hook, Usage},
     harness::{Custom, Harness},
     process::{self, ProcessKey},
     wire,
@@ -59,11 +59,12 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         return None;
     }
     let tool = (!tool.is_empty()).then(|| tool.chars().take(64).collect());
-    let background = action == Action::RunEnd
+    let in_flight = action == Action::RunEnd
         && payload
             .get("background_tasks")
             .and_then(Value::as_array)
             .is_some_and(|tasks| tasks.iter().any(in_flight));
+    let background = if in_flight { Background::Firm } else { Background::None };
     Some(Event {
         at,
         kind: EventKind::Hook(Hook {
