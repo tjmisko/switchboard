@@ -61,6 +61,7 @@ fn should_match_the_slave_device_when_the_child_has_a_controlling_pty() {
 fn should_report_no_tty_when_the_child_started_a_new_session() {
     let mut command = Command::new("sleep");
     command.arg("30").stdin(Stdio::null());
+    // SAFETY: the hook only calls setsid, which is async-signal-safe, so it may run between fork and exec.
     unsafe {
         command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(Into::into));
     }
@@ -204,10 +205,12 @@ fn should_lower_only_the_calling_thread_when_lowering_priority() {
         sys::lower_thread_priority();
         #[cfg(target_os = "macos")]
         {
+            // SAFETY: this matches the declaration in <pthread/qos.h>.
             unsafe extern "C" {
                 fn pthread_get_qos_class_np(thread: libc::pthread_t, class: *mut u32, relative: *mut i32) -> i32;
             }
             let (mut class, mut relative) = (0u32, 0i32);
+            // SAFETY: `pthread_self` is the live calling thread and both out-pointers are local integers.
             let result = unsafe { pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut relative) };
             assert_eq!((result, class), (0, 0x11));
         }

@@ -8,6 +8,7 @@ use std::{
 static PATHS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static HOOK: Once = Once::new();
 
+// SAFETY: this matches the declaration in <stdlib.h>.
 unsafe extern "C" {
     fn atexit(callback: extern "C" fn()) -> i32;
 }
@@ -27,6 +28,7 @@ extern "C" fn remove_all() {
 pub fn scratch(name: impl AsRef<Path>) -> PathBuf {
     let path = std::env::temp_dir().join(name);
     HOOK.call_once(|| {
+        // SAFETY: `remove_all` takes no arguments and lives for the whole program; `HOOK` registers it once.
         unsafe { atexit(remove_all) };
     });
     let mut paths = match PATHS.lock() {

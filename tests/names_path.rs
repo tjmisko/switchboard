@@ -83,6 +83,7 @@ fn should_label_sessions_from_a_bare_name_rule_when_the_projects_file_has_one() 
 #[test]
 fn should_create_nothing_when_the_library_resolves_names() {
     let cfg = temp("library");
+    // SAFETY: the other tests here reach the environment only through std, which locks it against set_var.
     unsafe {
         std::env::set_var("HOME", &cfg);
         std::env::set_var("XDG_CONFIG_HOME", &cfg);

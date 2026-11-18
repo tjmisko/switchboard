@@ -24,6 +24,8 @@ struct HotKeyId {
 type EventHandler = extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
 
 #[link(name = "Carbon", kind = "framework")]
+// SAFETY: these match the Carbon Events headers; the `#[repr(C)]` structs mirror `EventTypeSpec` and
+// `EventHotKeyID`.
 unsafe extern "C" {
     fn GetApplicationEventTarget() -> EventTarget;
     fn InstallEventHandler(
@@ -157,6 +159,7 @@ mod tests {
         }
         // ctrl+alt+shift+cmd+F20, which nothing else uses
         let hotkey = register_hotkey(0, (256 | 512 | 2048 | 4096, 90)).unwrap();
+        // SAFETY: `hotkey` came from a successful RegisterEventHotKey and is unregistered once.
         assert_eq!(unsafe { UnregisterEventHotKey(hotkey) }, 0);
     }
 }

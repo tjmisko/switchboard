@@ -15,6 +15,7 @@ pub type ExitWatch = AsyncFd<OwnedFd>;
 
 const QOS_CLASS_UTILITY: u32 = 0x11;
 
+// SAFETY: these match the declarations in <pthread/qos.h> and <stdlib.h>.
 unsafe extern "C" {
     fn pthread_set_qos_class_self_np(class: u32, relative_priority: c_int) -> c_int;
 
@@ -38,6 +39,8 @@ const _: () = assert!(OFFSET_COMM + COMM_LEN <= OFFSET_PPID && OFFSET_TDEV + 4 <
 
 fn field<T: Copy>(record: &[u8], offset: usize) -> T {
     assert!(offset + std::mem::size_of::<T>() <= record.len());
+    // SAFETY: the assert keeps the read inside `record` and the read is unaligned; every caller reads an
+    // integer type, for which any bytes are valid.
     unsafe { record.as_ptr().add(offset).cast::<T>().read_unaligned() }
 }
 
@@ -76,6 +79,8 @@ fn sysctl_bytes(mib: &mut [c_int], buf: Option<&mut Vec<u8>>, len: &mut usize) -
         Some(buf) => (buf.as_mut_ptr().cast::<c_void>(), std::ptr::null_mut()),
         None => (std::ptr::null_mut(), std::ptr::null_mut()),
     };
+    // SAFETY: `mib` holds the `mib.len()` ints passed; `ptr` is null or `buf`'s storage, which both callers
+    // size to at least `*len` bytes.
     let result = unsafe { libc::sysctl(mib.as_mut_ptr(), mib.len() as u32, ptr, len, newp, 0) };
     if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
@@ -123,6 +128,7 @@ pub fn uid(pid: i32) -> Option<u32> {
 
 /// Every process of the current user, in one call.
 pub fn processes() -> Vec<Stat> {
+    // SAFETY: geteuid takes no arguments and cannot fail.
     let uid = unsafe { libc::geteuid() } as c_int;
     let Ok(records) = kinfo_procs(libc::KERN_PROC_UID, uid) else {
         return Vec::new();
@@ -131,14 +137,18 @@ pub fn processes() -> Vec<Stat> {
 }
 
 pub fn cwd(pid: i32) -> Option<PathBuf> {
+    // SAFETY: `proc_vnodepathinfo` is plain C data, for which all-zero bytes are valid.
     let mut info = unsafe { std::mem::zeroed::<libc::proc_vnodepathinfo>() };
     let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as c_int;
+    // SAFETY: `info` is writable for `size` bytes, the size passed.
     let read = unsafe {
         libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&raw mut info).cast::<c_void>(), size)
     };
     if read != size {
         return None;
     }
+    // SAFETY: `vip_path` is a 32x32 `c_char` array, so 1024 contiguous initialized bytes inside `info`,
+    // which outlives `path`.
     let path = unsafe { std::slice::from_raw_parts(info.pvi_cdir.vip_path.as_ptr().cast::<u8>(), 1024) };
     let end = path.iter().position(|b| *b == 0)?;
     (end > 0).then(|| PathBuf::from(OsStr::from_bytes(&path[..end])))
@@ -150,6 +160,7 @@ fn arg_max() -> usize {
         let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
         let mut value = 0 as c_int;
         let mut len = std::mem::size_of_val(&value);
+        // SAFETY: `mib` holds the 2 ints passed and `value` is writable for `len` bytes.
         let result = unsafe {
             libc::sysctl(mib.as_mut_ptr(), 2, (&raw mut value).cast(), &mut len, std::ptr::null_mut(), 0)
         };
@@ -168,6 +179,7 @@ fn with_procargs<T>(pid: i32, read: impl FnOnce(&[u8]) -> Option<T>) -> Option<T
         }
         let mut len = buf.len();
         let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+        // SAFETY: `mib` holds the 3 ints passed and `buf` is writable for `len` bytes, its full length.
         let result = unsafe {
             libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0)
         };
@@ -208,6 +220,7 @@ pub fn environ(pid: i32) -> Option<Vec<u8>> {
 pub(in crate::sys) fn read_boot_id() -> io::Result<String> {
     let mut buf = [0u8; 64];
     let mut len = buf.len();
+    // SAFETY: the name is a NUL-terminated literal and `buf` is writable for `len` bytes, its full length.
     let result = unsafe {
         libc::sysctlbyname(c"kern.bootsessionuuid".as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0)
     };
@@ -225,6 +238,7 @@ fn c_string(chars: &[c_char]) -> String {
 
 pub fn hostname() -> String {
     let mut buf = [0 as c_char; 256];
+    // SAFETY: `buf` is writable for `buf.len()` bytes; a missing terminator is forced below.
     if unsafe { libc::gethostname(buf.as_mut_ptr(), buf.len()) } != 0 {
         return String::new();
     }
@@ -237,6 +251,7 @@ pub fn tty_path(tty: i32) -> Option<PathBuf> {
         return None;
     }
     let mut buf = [0 as c_char; 64];
+    // SAFETY: `buf` is writable for the length passed, and `c_string` stops at its end if no NUL is written.
     let name = unsafe { devname_r(tty as libc::dev_t, libc::S_IFCHR, buf.as_mut_ptr(), buf.len() as c_int) };
     if name.is_null() {
         return None;
@@ -250,6 +265,7 @@ pub fn tty_path(tty: i32) -> Option<PathBuf> {
 /// Lower the calling thread to the utility QoS class. `PRIO_DARWIN_BG` throttles
 /// disk I/O so hard that importing a large log takes minutes, so it is not used.
 pub fn lower_thread_priority() {
+    // SAFETY: takes only integers and changes only the calling thread.
     let failed = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0) };
     if failed != 0 {
         eprintln!("switchboard: history writer priority unchanged: {}", io::Error::from_raw_os_error(failed));
@@ -272,10 +288,12 @@ pub fn wezterm_socket_dir() -> Option<PathBuf> {
 /// fd is readable once it has exited. None when the process is gone or no longer
 /// has `starttime`.
 pub fn watch_exit(pid: i32, starttime: u64) -> Option<ExitWatch> {
+    // SAFETY: kqueue takes no arguments; failure is -1, checked below.
     let kq = unsafe { libc::kqueue() };
     if kq < 0 {
         return None;
     }
+    // SAFETY: `kq` is a fresh fd from kqueue, checked non-negative, and nothing else owns it.
     let kq = unsafe { OwnedFd::from_raw_fd(kq) };
     let change = libc::kevent {
         ident: pid as libc::uintptr_t,
@@ -285,6 +303,7 @@ pub fn watch_exit(pid: i32, starttime: u64) -> Option<ExitWatch> {
         data: 0,
         udata: std::ptr::null_mut(),
     };
+    // SAFETY: `change` is one valid kevent read during the call; the event list is empty and the timeout null.
     let registered =
         unsafe { libc::kevent(kq.as_raw_fd(), &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
     if registered < 0 {

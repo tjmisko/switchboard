@@ -9,6 +9,8 @@ pub(crate) type Id = *mut c_void;
 
 #[link(name = "AppKit", kind = "framework")]
 #[link(name = "objc")]
+// SAFETY: these match <objc/runtime.h> and <objc/message.h>; `objc_msgSend` is only called through `send!`,
+// transmuted to the method's real signature.
 unsafe extern "C" {
     fn objc_getClass(name: *const c_char) -> Id;
     pub(crate) fn sel_registerName(name: *const c_char) -> Id;
@@ -40,20 +42,24 @@ pub(crate) const ACTIVATION_POLICY_PROHIBITED: isize = 2;
 pub(crate) const ACTIVATION_POLICY_ACCESSORY: isize = 1;
 
 pub(crate) unsafe fn class(name: &CStr) -> Id {
+    // SAFETY: `name` is a NUL-terminated C string valid for the call; an unknown class gives null.
     unsafe { objc_getClass(name.as_ptr()) }
 }
 
 pub(crate) unsafe fn shared_application() -> Id {
+    // SAFETY: sharedApplication takes no arguments and returns an object; both callers run on the main thread.
     unsafe { send!(Id; class(c"NSApplication"), "sharedApplication") }
 }
 
 /// An autoreleased NSString; NULs are dropped since the C string cannot carry them.
 pub(crate) unsafe fn ns_string(text: &str) -> Id {
     let text = std::ffi::CString::new(text.replace('\0', "")).unwrap_or_default();
+    // SAFETY: `text` is a NUL-terminated UTF-8 C string that outlives the call, and the NSString copies it.
     unsafe { send!(Id; class(c"NSString"), "stringWithUTF8String:", text.as_ptr() => *const c_char) }
 }
 
 pub(crate) unsafe fn release(object: Id) {
+    // SAFETY: every caller owns a reference to `object`, made by alloc/init, and gives it up here.
     unsafe { send!((); object, "release") }
 }
 
@@ -71,6 +77,7 @@ pub(crate) fn with_pool<T>(body: impl FnOnce() -> T) -> T {
 /// Set the activation policy and run AppKit's event loop on the calling thread, which
 /// must be the main thread. Returns when the application terminates.
 pub(crate) unsafe fn run_application(policy: isize) {
+    // SAFETY: both callers run on the main thread; setActivationPolicy: takes an NSInteger and returns a BOOL.
     unsafe {
         let app = shared_application();
         send!(i8; app, "setActivationPolicy:", policy => isize);

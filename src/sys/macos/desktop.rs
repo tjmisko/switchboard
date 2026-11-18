@@ -4,12 +4,14 @@ use super::cf::{self, CfRef};
 use std::io;
 
 #[link(name = "ApplicationServices", kind = "framework")]
+// SAFETY: these match the Process Manager headers; `[u32; 2]` has the layout of `ProcessSerialNumber`.
 unsafe extern "C" {
     fn GetProcessForPID(pid: i32, psn: *mut [u32; 2]) -> i32;
     fn SetFrontProcessWithOptions(psn: *const [u32; 2], options: u32) -> i32;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
+// SAFETY: these match the CoreGraphics headers; the statics are constants the framework sets before main.
 unsafe extern "C" {
     fn CGWindowListCopyWindowInfo(options: u32, window: u32) -> CfRef;
     static kCGWindowLayer: CfRef;
@@ -32,9 +34,11 @@ pub fn frontmost_pid() -> Option<i32> {
         return None;
     }
     let pid = cf::items(&list).find_map(|window| {
+        // SAFETY: `kCGWindowLayer` is a framework constant, never written after load.
         if window.is_null() || cf::int_value(window, unsafe { kCGWindowLayer }) != Some(0) {
             return None;
         }
+        // SAFETY: `kCGWindowOwnerPID` is a framework constant, never written after load.
         cf::int_value(window, unsafe { kCGWindowOwnerPID })
     });
     pid.filter(|pid| *pid > 0)

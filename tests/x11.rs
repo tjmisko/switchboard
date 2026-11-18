@@ -47,6 +47,7 @@ impl Display {
 
 impl Drop for Display {
     fn drop(&mut self) {
+        // SAFETY: the LOCK guard in this struct drops after this body, so LOCK is still held.
         unsafe {
             match &self.0 {
                 Some(value) => std::env::set_var("DISPLAY", value),

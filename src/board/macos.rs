@@ -28,6 +28,7 @@ struct Size {
 }
 
 #[link(name = "CoreText", kind = "framework")]
+// SAFETY: these match the CoreText headers; the statics are constants the framework sets before main.
 unsafe extern "C" {
     fn CTFontCreateUIFontForLanguage(kind: u32, size: f64, language: CfRef) -> CfRef;
     fn CTLineCreateWithAttributedString(text: CfRef) -> CfRef;
@@ -38,6 +39,7 @@ unsafe extern "C" {
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
+// SAFETY: these match the CoreGraphics headers; the static is a constant the framework sets before main.
 unsafe extern "C" {
     fn CGColorSpaceCreateWithName(name: CfRef) -> CfRef;
     fn CGColorSpaceRelease(space: CfRef);
@@ -90,6 +92,8 @@ const REFRESH_SECONDS: f64 = 0.25;
 
 /// A CTLine of `text` in the chip font, drawn in the context's fill color.
 unsafe fn text_line(text: &str) -> CfRef {
+    // SAFETY: created objects are held in `Owned` or retained by the dictionary and attributed string; the
+    // returned line follows the Create rule, so the caller must release it.
     unsafe {
         let font = cf::Owned(CTFontCreateUIFontForLanguage(FONT_SYSTEM, CHIP_FONT, std::ptr::null()));
         let attributes = cf::dictionary(
@@ -155,6 +159,8 @@ unsafe fn ns_image(image: &Image, scale: f64) -> Id {
     if image.width == 0 || image.height == 0 {
         return std::ptr::null_mut();
     }
+    // SAFETY: CFDataCreate copies `image.rgba`; each CG object is released once after the next one retains it,
+    // and the returned NSImage is owned by the caller.
     unsafe {
         let data = cf::Owned(cf::CFDataCreate(std::ptr::null(), image.rgba.as_ptr(), image.rgba.len() as isize));
         let provider = CGDataProviderCreateWithCFData(data.0);
@@ -348,6 +354,8 @@ fn show_menu() {
 
 /// The Objective-C class that receives clicks and menu choices, made once.
 unsafe fn make_target() -> io::Result<Id> {
+    // SAFETY: the class is checked for null before methods are added, and the `v@:@` encoding matches the
+    // `extern "C" fn(Id, Id, Id)` handlers.
     unsafe {
         let name = c"SwitchboardBoardTarget";
         let mut class = appkit::class(name);

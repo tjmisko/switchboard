@@ -6,6 +6,7 @@ use std::ffi::{CStr, c_char, c_void};
 pub(crate) type CfRef = *const c_void;
 
 #[link(name = "CoreFoundation", kind = "framework")]
+// SAFETY: these match the CoreFoundation headers; the statics are constants the framework sets before main.
 unsafe extern "C" {
     pub(crate) fn CFRelease(object: CfRef);
     fn CFGetTypeID(object: CfRef) -> usize;

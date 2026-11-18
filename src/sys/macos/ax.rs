@@ -7,6 +7,7 @@ use super::AxWindow;
 use std::io;
 
 #[link(name = "ApplicationServices", kind = "framework")]
+// SAFETY: these match the Accessibility headers; the static is a constant the framework sets before main.
 unsafe extern "C" {
     fn AXIsProcessTrustedWithOptions(options: CfRef) -> u8;
     fn AXUIElementCreateApplication(pid: i32) -> CfRef;
@@ -45,6 +46,7 @@ fn ax_application(pid: i32) -> io::Result<Owned> {
     TIMEOUT.call_once(|| {
         // SAFETY: Create rule; `Owned` releases it.
         let system = Owned(unsafe { AXUIElementCreateSystemWide() });
+        // SAFETY: `system` is owned until the end of this closure and the call only reads it.
         unsafe { AXUIElementSetMessagingTimeout(system.0, AX_TIMEOUT_SECONDS) };
     });
     // SAFETY: Create rule; `Owned` releases it.
