@@ -269,3 +269,19 @@ fn should_not_start_a_burst_when_an_unrecognized_line_arrives_while_idle() {
     let entries = [at(0, Mark::Inbound), at(1, Mark::TurnEnd), at(60, Mark::Activity), at(120, Mark::Inbound), at(121, Mark::TurnEnd)];
     assert_eq!(segment(&entries, 600 * MIN).bursts, vec![closed(0, 1), closed(120, 121)]);
 }
+
+#[test]
+fn should_not_wait_on_a_background_task_when_its_call_was_not_counted_as_bash() {
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, read("timer")),
+        at(1, backgrounded("timer", "t1")),
+        at(2, Mark::TurnEnd),
+        at(26, done("t1")),
+        at(26, Mark::Model),
+        at(27, Mark::TurnEnd),
+    ];
+    let out = segment(&entries, 600 * MIN);
+    assert!(out.waits.is_empty());
+    assert_eq!(out.bursts, vec![closed(0, 2), closed(26, 27)]);
+}

@@ -124,7 +124,9 @@ fn apply(state: &mut State, waits: &mut Vec<Segment>, entry: &Entry) {
             }
         }
         Mark::ToolResult { id, background } => {
-            if let Some((start, bash)) = state.calls.remove(id)
+            let call = state.calls.remove(id);
+            let bash = call.is_some_and(|(_, bash)| bash);
+            if let Some((start, _)) = call
                 && bash
                 && entry.at - start >= TOOL_WAIT_MIN_MS
             {
@@ -134,7 +136,7 @@ fn apply(state: &mut State, waits: &mut Vec<Segment>, entry: &Entry) {
                 state.finishing = None;
                 state.ended = true;
             }
-            if let Some(task) = background {
+            if let Some(task) = background.as_ref().filter(|_| bash) {
                 state.tasks.insert(task.clone(), entry.at);
             }
         }
