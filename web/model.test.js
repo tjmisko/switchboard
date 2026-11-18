@@ -2675,7 +2675,7 @@ test("laneFlagKey should separate two lanes when one session produced both", () 
   // The 2026-08-05 defect: session 0d0e0f10 emitted a real 19-second lane and a
   // ghost stretched to three hours. Flagging the ghost must not touch the real
   // one, so the lane's own start has to be part of the key.
-  const id = "0d0e0f10-44c5-4406-84a9-04abae0db150";
+  const id = "0d0e0f10-0000-4000-8000-000000000001";
   const real = { session_id: id, start: "2026-08-05T10:29:18.669751036-07:00" };
   const ghost = { session_id: id, start: "2026-08-05T10:29:37.438991459-07:00" };
   assert.equal(laneIdentity(real), laneIdentity(ghost), "precondition: one bar identity");
@@ -2687,10 +2687,10 @@ test("laneFlagKey should agree with the Go key when the lane is the known ghost"
   // the server computes the key it files under, and a drift between them files a
   // flag nothing ever finds.
   const key = laneFlagKey({
-    session_id: "0d0e0f10-44c5-4406-84a9-04abae0db150",
+    session_id: "0d0e0f10-0000-4000-8000-000000000001",
     start: "2026-08-05T10:29:37.438991459-07:00",
   });
-  assert.equal(key, "0d0e0f10-44c5-4406-84a9-04abae0db150__1785950977438");
+  assert.equal(key, "0d0e0f10-0000-4000-8000-000000000001__1785950977438");
 });
 
 test("laneFlagKey should collapse spellings when the same instant carries a different offset", () => {

@@ -6,7 +6,7 @@ use switchboard::{
     Harness, Process, Switchboard,
 };
 
-const SESSION: &str = "00000000-0230-4301-8e37-05ea9ad018a1";
+const SESSION: &str = "00000000-0000-4000-8000-0000000000c1";
 const WORKER: &str = "a75eb31e2df3d61db";
 const WORKFLOW: &str = "wf_485202e9-a31";
 const WORKER_START: i64 = 1794398793150;

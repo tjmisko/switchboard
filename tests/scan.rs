@@ -677,7 +677,7 @@ fn board_with_run(tag: &str) -> (std::path::PathBuf, Switchboard, switchboard::p
             end: None,
         }),
     });
-    for id in ["a6385268df932968b", "agent"] {
+    for id in ["a0123456789abcdef", "agent"] {
         board.apply(Event { at: 1_000, kind: EventKind::WorkerObserved {
             child: switchboard::model::events::ChildObservation { key: key.into(), session: "session".into(), id: id.into(),
                 label: "workflow-subagent".into(), start: 1_000, last_activity: 1_000, end: Some(1_000) },
@@ -695,7 +695,7 @@ fn tool_hook(key: switchboard::process::ProcessKey, writer: &str, at: i64) -> Ev
 #[test]
 fn should_keep_run_delegating_when_its_agents_send_tool_hooks() {
     let (dir, mut board, key) = board_with_run("hb-alive");
-    board.apply(tool_hook(key, "a6385268df932968b", 100_000));
+    board.apply(tool_hook(key, "a0123456789abcdef", 100_000));
     board.apply(Event {
         at: 200_000,
         kind: EventKind::Tick,

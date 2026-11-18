@@ -127,7 +127,7 @@ class InstallHooksTest(unittest.TestCase):
             text = (REPO / name).read_text()
             with self.subTest(file=name):
                 self.assertNotIn("target/release", text)
-                self.assertNotIn("/home/user", text)
+                self.assertNotIn("/home/", text)
 
 
 if __name__ == "__main__":
