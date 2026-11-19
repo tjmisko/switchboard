@@ -23,6 +23,7 @@ pub mod limit;
 pub mod model;
 pub mod names;
 pub mod nav;
+pub mod plan;
 pub mod present;
 pub mod pricing;
 pub mod process;

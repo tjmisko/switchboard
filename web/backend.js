@@ -131,7 +131,8 @@
         suspect_since: Number.isFinite(source.suspect_since) ? iso(t0 + source.suspect_since) : undefined,
         model: (detail.usage || []).length === 1 ? detail.usage[0].model : undefined,
         switchboard_usage: detail.usage || [], reported_cost_usd: reportedCost(detail.usage || []),
-        billed_cost: estimatedCost(detail.usage || [], "metered"), plan_cost: estimatedCost(detail.usage || [], "plan") });
+        billed_cost: estimatedCost(detail.usage || [], "metered"), plan_cost: estimatedCost(detail.usage || [], "plan"),
+        plan_share: detail.plan_share || null });
     }
     const activity = (data.activity || []).map(([offset, length, state]) => ({
       start: iso(t0 + offset), end: iso(endAt(offset, length)), state: state === 1 ? "active" : "idle",
@@ -202,7 +203,32 @@
     return unpriced.length ? `${base} · excludes ${unpriced.map((m) => m || "unknown model").join(", ")}` : base;
   }
 
-  const api = { adaptSwitchboardTimeline, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption, switchboardCapabilities: capabilities };
+  function resetIn(at, now) {
+    if (!Number.isFinite(at)) return "";
+    const minutes = Math.max(0, Math.round((at - now) / 60000));
+    const days = Math.floor(minutes / 1440), hours = Math.floor((minutes % 1440) / 60);
+    return days ? `${days}d ${hours}h` : hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+  }
+
+  // One line per plan limit: provider, label, percent used, time to reset.
+  function planLimitLines(totals, now) {
+    const limits = ((totals.plan || {}).limits) || [];
+    const name = { claude: "Claude", codex: "Codex" };
+    return limits.map((limit) => {
+      const reset = resetIn(limit.resets_at, now);
+      return { text: `${name[limit.provider] || limit.provider} ${limit.label} ${Math.round(limit.percent)}%${reset ? ` · resets in ${reset}` : ""}`,
+        high: limit.percent >= 80 };
+    });
+  }
+
+  // A session's share of each limit's rise, labelled from the day's limits.
+  function planShareLines(share, totals) {
+    const labels = new Map((((totals || {}).plan || {}).limits || []).map((limit) => [limit.id, limit.label]));
+    return Object.entries(share || {}).filter(([, points]) => points >= 0.05)
+      .map(([id, points]) => `${labels.get(id) || id} ${points.toFixed(1)} pts`);
+  }
+
+  const api = { adaptSwitchboardTimeline, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption, planLimitLines, planShareLines, switchboardCapabilities: capabilities };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
   Object.assign(root, api);
   const cache = new Map();
@@ -222,7 +248,8 @@
   root.renderSwitchboardCostCard = function (data) {
     const totals = data.totals || {};
     const figure = (amount, route) => `<div class="headline"><div class="hv">${Number.isFinite(amount) ? fmtUSD(amount) : "—"}</div><div class="hk">${escapeHTML(costCaption(totals, route))}</div></div>`;
-    document.getElementById("card-cost").innerHTML = `<div class="card-label">cost</div><div class="headline-row">${figure(totals.spend_usd, "metered")}${figure(totals.plan_usd, "plan")}</div>`;
+    const limits = planLimitLines(totals, Date.now()).map((line) => `<div class="plan-limit${line.high ? " high" : ""}">${escapeHTML(line.text)}</div>`).join("");
+    document.getElementById("card-cost").innerHTML = `<div class="card-label">cost</div><div class="headline-row">${figure(totals.spend_usd, "metered")}${figure(totals.plan_usd, "plan")}</div>${limits ? `<div class="plan-limits">${limits}</div>` : ""}`;
     document.getElementById("card-tokens").innerHTML = tokensBlockHTML(data.totals || {});
     attachFormulaTips(document.getElementById("card-tokens"));
   };
@@ -236,6 +263,8 @@
     const cost = (estimate) => fmtUSD(estimate.usd) + (estimate.partial ? " (partial)" : "");
     if (lane.billed_cost) figures.push(["Billed", cost(lane.billed_cost)]);
     if (lane.plan_cost) figures.push(["Plan usage (API price)", cost(lane.plan_cost)]);
+    const shares = planShareLines(lane.plan_share, data.totals);
+    if (shares.length) figures.push(["Plan share", shares.map(escapeHTML).join(" · ")]);
     if (tokens) {
       figures.push(["Tokens", `${fmtTokens(tokens.output)} out · ${fmtTokens(tokens.billedInput)} in`]);
       figures.push(["Cache", `${fmtTokens(tokens.cacheRead)} read · ${fmtTokens(tokens.cacheCreation)} written`]);

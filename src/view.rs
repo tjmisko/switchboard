@@ -171,14 +171,20 @@ pub fn envelope(history: History, window: &Window) -> Value {
 }
 
 pub fn envelope_with(history: History, window: &Window, finished: &[Closed]) -> Value {
-    build(history, window, finished, &[], &[], &[], &[], &[], None)
+    build(history, window, finished, &[], &[], &[], &[], &[], None, &[])
 }
 
 pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Value {
-    envelope_priced(history, window, stored, None)
+    envelope_priced(history, window, stored, None, &[])
 }
 
-pub fn envelope_priced(history: History, window: &Window, stored: &Stored, prices: Option<&Catalog>) -> Value {
+pub fn envelope_priced(
+    history: History,
+    window: &Window,
+    stored: &Stored,
+    prices: Option<&Catalog>,
+    plan: &[crate::plan::Sample],
+) -> Value {
     let History {
         version,
         generated_at,
@@ -211,7 +217,7 @@ pub fn envelope_priced(history: History, window: &Window, stored: &Stored, price
         activity: edges,
         focus: focus_edges,
     };
-    build(history, window, &stored.children, &stored.attention, &stored.tool_waits, &stored.tool_calls, &stored.workflows, &stored.workers, prices)
+    build(history, window, &stored.children, &stored.attention, &stored.tool_waits, &stored.tool_calls, &stored.workflows, &stored.workers, prices, plan)
 }
 
 fn pid_id(agent: &Agent) -> String {
@@ -537,6 +543,7 @@ fn build(
     saved_workflows: &[crate::workflows::Run],
     saved_workers: &[crate::workflows::Worker],
     prices: Option<&Catalog>,
+    plan: &[crate::plan::Sample],
 ) -> Value {
     let mut workflows: std::collections::BTreeMap<(String, String), crate::workflows::Run> = saved_workflows.iter()
         .map(|run| ((run.session.clone(), run.id.clone()), run.clone())).collect();
@@ -591,6 +598,7 @@ fn build(
         String,
         std::collections::BTreeMap<String, ([u64; 4], Option<u64>, Option<u64>, Route)>,
     >::new();
+    let mut spends = Vec::new();
     for report in &history.usage {
         let harness = harness_of_key
             .get(&report.key)
@@ -606,6 +614,20 @@ fn build(
         let estimate = report
             .cost_micros
             .or_else(|| prices?.cost_micros(&report.model, report.tokens));
+        let provider = match harness {
+            Some(crate::Harness::Claude) => Some("claude"),
+            Some(crate::Harness::Codex) => Some("codex"),
+            _ => None,
+        };
+        if let Some(provider) = provider.filter(|_| route == Route::Plan) {
+            spends.push(crate::plan::Spend {
+                at: report.at,
+                provider,
+                model: &report.model,
+                session: &report.session,
+                weight: estimate.unwrap_or(0),
+            });
+        }
         match estimate {
             Some(n) => {
                 let sum = &mut routes[route as usize];
@@ -632,6 +654,11 @@ fn build(
         group.2 = group.2.zip(estimate).map(|(a, b)| a.saturating_add(b));
     }
     let usd = |micros: Option<u64>| micros.map(|n| n as f64 / 1_000_000.);
+    let shares = crate::plan::attribute(plan, &spends, window.start);
+    let limits: Vec<Value> = crate::plan::latest(plan, window.end)
+        .into_iter()
+        .map(|s| json!({"id": s.id(), "provider": s.provider, "label": s.label, "percent": s.percent, "resets_at": s.resets_at, "at": s.at}))
+        .collect();
     let routed = |(micros, priced, unpriced): (u64, usize, usize)| {
         (priced > 0 || unpriced == 0).then(|| micros as f64 / 1_000_000.)
     };
@@ -684,7 +711,7 @@ fn build(
             }
             let reports: Vec<_> = usage.get(id).into_iter().flat_map(|models| models.iter()).map(|(model,(tokens,cost,estimate,route))|
                 json!({"model": model, "tokens": {"input": tokens[0], "output": tokens[1], "cache_read": tokens[2], "cache_create": tokens[3]}, "cost_usd": usd(*cost), "estimated_usd": usd(*estimate), "route": route.name()})).collect();
-            sessions.insert(id.into(), json!({"name": agent.title, "usage": reports}));
+            sessions.insert(id.into(), json!({"name": agent.title, "usage": reports, "plan_share": shares.sessions.get(id)}));
             let mut children = Vec::new();
             let mut ids: Vec<_> = spans.children.keys().collect();
             ids.sort();
@@ -874,6 +901,7 @@ fn build(
         "lanes": lanes, "activity": activity_spans(&history.activity, window, history.generated_at), "focus_remote": focus_remote, "totals": {"tok_in": totals[0], "tok_out": totals[1], "tok_cache_read": totals[2], "tok_cache_create": totals[3], "cost_usd": usd(cost),
             "spend_usd": routed(routes[Route::Metered as usize]), "plan_usd": routed(routes[Route::Plan as usize]),
             "unpriced_models": {"plan": unpriced[Route::Plan as usize], "metered": unpriced[Route::Metered as usize]},
+            "plan": {"limits": limits, "unattributed": shares.unattributed},
             "prices_fetched_at": prices.map(|p| p.fetched_at)},
         "detail": {"sessions": sessions, "agents": agent_detail} })
 }

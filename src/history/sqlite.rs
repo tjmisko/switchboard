@@ -134,6 +134,17 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             PRIMARY KEY (session, message)
         );
         CREATE INDEX IF NOT EXISTS usage_at ON usage (at);
+        CREATE TABLE IF NOT EXISTS plan_samples (
+            provider TEXT NOT NULL,
+            limit_key TEXT NOT NULL,
+            at INTEGER NOT NULL,
+            label TEXT NOT NULL,
+            model TEXT,
+            percent REAL NOT NULL,
+            resets_at INTEGER,
+            PRIMARY KEY (provider, limit_key, at)
+        );
+        CREATE INDEX IF NOT EXISTS plan_samples_at ON plan_samples (at);
         CREATE TABLE IF NOT EXISTS agents (
             pid INTEGER NOT NULL,
             starttime INTEGER NOT NULL,
@@ -935,6 +946,55 @@ pub fn read_usage(
             })
         })?
         .collect()
+}
+
+pub fn write_plan(conn: &mut Connection, samples: &[crate::plan::Sample]) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    {
+        let mut insert = tx.prepare_cached(
+            "INSERT OR IGNORE INTO plan_samples (provider, limit_key, at, label, model, percent, resets_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?;
+        for s in samples {
+            insert.execute(params![s.provider, s.limit, s.at, s.label, s.model, s.percent, s.resets_at])?;
+        }
+    }
+    tx.commit()
+}
+
+pub fn read_plan(conn: &Connection, window_start: i64, window_end: i64) -> rusqlite::Result<Vec<crate::plan::Sample>> {
+    let mut select = conn.prepare_cached(
+        "SELECT provider, limit_key, at, label, model, percent, resets_at FROM plan_samples
+        WHERE at >= ?1 AND at < ?2 ORDER BY at",
+    )?;
+    select
+        .query_map(params![window_start, window_end], |row| {
+            Ok(crate::plan::Sample {
+                provider: row.get(0)?,
+                limit: row.get(1)?,
+                at: row.get(2)?,
+                label: row.get(3)?,
+                model: row.get(4)?,
+                percent: row.get(5)?,
+                resets_at: row.get(6)?,
+            })
+        })?
+        .collect()
+}
+
+pub fn read_plan_file(path: &Path, window_start: i64, window_end: i64) -> Vec<crate::plan::Sample> {
+    if !path.exists() {
+        return Vec::new();
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let Ok(conn) = Connection::open_with_flags(path, flags) else { return Vec::new() };
+    let _ = conn.busy_timeout(Duration::from_millis(250));
+    read_plan(&conn, window_start, window_end).unwrap_or_else(|error| {
+        if !error.to_string().contains("no such table") {
+            eprintln!("switchboard: plan history unreadable: {error}");
+        }
+        Vec::new()
+    })
 }
 
 pub fn read_usage_file(path: &Path, window_start: i64, window_end: i64) -> Vec<Usage> {

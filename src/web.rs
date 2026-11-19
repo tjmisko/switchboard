@@ -184,7 +184,12 @@ async fn connection(
                 window.start,
                 window.end,
             );
-            view::envelope_priced(history, &window, &stored, prices.as_deref())
+            let plan = crate::history::read_plan_file(
+                &crate::config::history_path(),
+                window.start - PLAN_LOOKBACK_MS,
+                window.end,
+            );
+            view::envelope_priced(history, &window, &stored, prices.as_deref(), &plan)
                 .to_string()
                 .into_bytes()
         })
@@ -232,6 +237,7 @@ async fn connection(
     respond(&mut stream, "200 OK", "application/json", &bytes, &extra).await
 }
 
+const PLAN_LOOKBACK_MS: i64 = 24 * 60 * 60 * 1000;
 const PRICES_STALE_MS: i64 = 6 * 60 * 60 * 1000;
 const PRICES_RETRY_MS: i64 = 10 * 60 * 1000;
 

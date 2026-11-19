@@ -298,7 +298,7 @@ fn priced(window: &Window, harness: Option<Harness>, usage: Vec<Usage>) -> serde
         activity: Vec::new(),
         focus: Vec::new(),
     };
-    switchboard::view::envelope_priced(history, window, &Default::default(), Some(&prices))
+    switchboard::view::envelope_priced(history, window, &Default::default(), Some(&prices), &[])
 }
 
 fn opus(message: &str, at: i64, output: u64) -> Usage {
@@ -375,4 +375,41 @@ fn should_leave_a_route_empty_when_none_of_its_usage_has_a_price() {
     assert_eq!(data["totals"]["spend_usd"], 0.0);
     assert!(data["totals"]["prices_fetched_at"].is_null());
     assert_eq!(data["totals"]["unpriced_models"]["plan"], serde_json::json!(["test"]));
+}
+
+#[test]
+fn should_give_each_session_its_share_of_a_plan_limit_and_list_the_latest_limits() {
+    let window = window();
+    let plan = |at: i64, percent: f64| switchboard::plan::Sample {
+        provider: "claude".into(), limit: "weekly_all".into(), label: "Weekly".into(), model: None,
+        at, percent, resets_at: Some(9),
+    };
+    let samples = [plan(1_400_000, 50.0), plan(1_600_000, 52.0)];
+    let history = History {
+        version: 1,
+        generated_at: window.start + 10_000,
+        agents: lane_board("s", window.start).agents().cloned().collect(),
+        usage: vec![opus("a", 1_500_000, 50_000)],
+        activity: Vec::new(),
+        focus: Vec::new(),
+    };
+    let data = switchboard::view::envelope_priced(history, &window, &Default::default(), None, &samples);
+    assert!(data["detail"]["sessions"]["s"]["plan_share"].is_null());
+    assert_eq!(data["totals"]["plan"]["unattributed"]["claude:weekly_all"], 2.0);
+    let prices = switchboard::pricing::Catalog::parse(
+        &serde_json::json!({"data": [{"id": "anthropic/claude-opus-5.5", "pricing": {"prompt": "0.000004", "completion": "0.00002"}}]}), 1).unwrap();
+    let history = History {
+        version: 1,
+        generated_at: window.start + 10_000,
+        agents: lane_board("s", window.start).agents().cloned().collect(),
+        usage: vec![opus("a", 1_500_000, 50_000)],
+        activity: Vec::new(),
+        focus: Vec::new(),
+    };
+    let data = switchboard::view::envelope_priced(history, &window, &Default::default(), Some(&prices), &samples);
+    assert_eq!(data["detail"]["sessions"]["s"]["plan_share"]["claude:weekly_all"], 2.0);
+    let limits = &data["totals"]["plan"]["limits"];
+    assert_eq!(limits.as_array().unwrap().len(), 1);
+    assert_eq!(limits[0]["percent"], 52.0);
+    assert_eq!(limits[0]["label"], "Weekly");
 }

@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { adaptSwitchboardTimeline, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption } = require("./backend.js");
+const { adaptSwitchboardTimeline, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption, planLimitLines, planShareLines } = require("./backend.js");
 const { buildBars, workIntervalsMs, concurrencyProfile } = require("./model.js");
 
 function fixture() {
@@ -339,4 +339,27 @@ test("the cost caption names the route and any unpriced models in it", () => {
   assert.equal(costCaption(totals, "plan"), "plan usage at API prices · excludes mystery, unknown model");
   assert.equal(costCaption({}, "plan"), "plan usage at API prices · no price list yet");
   assert.equal(costCaption({}, "metered"), "billed per token");
+});
+
+test("plan limits read as provider, label, percent and time to reset", () => {
+  const now = Date.parse("2026-11-19T00:00:00Z");
+  const totals = { plan: { limits: [
+    { id: "claude:weekly_all", provider: "claude", label: "Weekly", percent: 57, resets_at: now + (6 * 24 + 4) * 3600e3 },
+    { id: "claude:weekly_scoped:fable", provider: "claude", label: "Weekly · Fable", percent: 86.4, resets_at: now + 90 * 60e3 },
+    { id: "codex:window_300m", provider: "codex", label: "5-hour", percent: 12, resets_at: null },
+    { id: "x:y", provider: "other", label: "Odd", percent: 80, resets_at: now - 5 }] } };
+  assert.deepEqual(planLimitLines(totals, now), [
+    { text: "Claude Weekly 57% · resets in 6d 4h", high: false },
+    { text: "Claude Weekly · Fable 86% · resets in 1h 30m", high: true },
+    { text: "Codex 5-hour 12%", high: false },
+    { text: "other Odd 80% · resets in 0m", high: true }]);
+  assert.deepEqual(planLimitLines({}, now), []);
+});
+
+test("a session's plan share is labelled from the day's limits and drops specks", () => {
+  const totals = { plan: { limits: [{ id: "claude:weekly_all", label: "Weekly" }] } };
+  assert.deepEqual(planShareLines({ "claude:weekly_all": 3.25, "claude:gone": 1, "claude:tiny": 0.01 }, totals),
+    ["Weekly 3.3 pts", "claude:gone 1.0 pts"]);
+  assert.deepEqual(planShareLines(null, totals), []);
+  assert.deepEqual(planShareLines({ "claude:weekly_all": 2 }, undefined), ["claude:weekly_all 2.0 pts"]);
 });
