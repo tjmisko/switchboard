@@ -8,14 +8,14 @@ Linux and macOS agent discovery, keyboard navigation, and a local timeline.
 curl -fsSL https://raw.githubusercontent.com/tjmisko/switchboard/main/install.sh | sh
 ```
 
-This installs the latest release under `~/.local` (see `INSTALL.md`) and starts
-the daemon: a systemd user service on Linux, LaunchAgents on macOS. It then
+The same command works on Linux and macOS. It installs the latest release under
+`~/.local` (see `INSTALL.md`), starts the daemon (a systemd user service on
+Linux, LaunchAgents on macOS) and checks that the new version is running. It then
 asks before adding hooks to each agent config it finds. Without a terminal to
 ask on, it changes nothing and prints the commands. `sh -s -- --yes` or
 `--no-hooks` answers for you. Set `SWITCHBOARD_VERSION` for another release.
 
-From source, in a checkout: `scripts/install` on Linux, or
-`cargo install --path .` on macOS (see macOS below).
+From source, in a checkout, on either platform: `scripts/install --restart`.
 
 `scripts/fleet` builds and installs one revision (default `origin/main`) on
 this machine and every host in the federation hosts file, over ssh. Each host
@@ -70,8 +70,8 @@ WezTerm and Terminal.app; no window manager is needed. The runtime directory def
 `~/Library/Caches/switchboard` unless `SWITCHBOARD_RUNTIME_DIR` or
 `XDG_RUNTIME_DIR` is set.
 
-Install with `cargo install --path .`, then run the daemon and the menu-bar
-board under launchd. `scripts/install-launchd.sh` writes both LaunchAgents from
+`install.sh` and `scripts/install --restart` run the daemon and the menu-bar
+board under launchd. They call `scripts/install-launchd.sh`, which writes both LaunchAgents from
 `examples/` with the installed binary's path and loads them; `--uninstall`
 removes them. Both run through `switchboard-launch` (see Accessibility below), which
 the script builds into `~/Library/Application Support/switchboard/` from
@@ -79,13 +79,11 @@ the script builds into `~/Library/Application Support/switchboard/` from
 and both load only in the Aqua session, which raising and hotkeys need:
 
 ```sh
-cargo install --path .
-scripts/install-launchd.sh
+scripts/install --restart
 ```
 
-Install hooks with
-`SWITCHBOARD_HOOK_BIN=~/.cargo/bin/switchboard-hook scripts/install-hooks.sh claude`;
-without the variable the hooks point at `~/.local/bin/switchboard-hook`. For WezTerm, run
+Install hooks with `scripts/install-hooks.sh claude`; the hooks point at
+`~/.local/bin/switchboard-hook`. For WezTerm, run
 `scripts/install-hooks.sh wezterm` and add the Lua it prints to `wezterm.lua`.
 Open `http://127.0.0.1:8788` for the dashboard. `switchboard watch` is the terminal
 UI.
