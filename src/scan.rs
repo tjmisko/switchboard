@@ -33,6 +33,7 @@ pub struct Scanner {
     codex_sessions: HashMap<AgentKey, String>,
     codex_paths: HashMap<String, PathBuf>,
     segmented: HashMap<(AgentKey, PathBuf), Segmented>,
+    task_calls: HashMap<AgentKey, HashMap<String, String>>,
 }
 
 #[derive(Default)]
@@ -672,7 +673,7 @@ impl Scanner {
                     out.push(event);
                 }
                 out.extend(tool_results(&value, root.key, session, "", at));
-                out.extend(task_events(&value, root.key, session, at));
+                out.extend(task_events(&value, root.key, session, at, self.task_calls.entry(root.key).or_default()));
                 fresh.extend(entries(&value));
                 fresh_details.extend(call_details(&value));
             }
@@ -775,6 +776,7 @@ impl Scanner {
         });
         self.segmented.retain(|id, _| self.cursors.contains_key(id));
         self.sessions.retain(|key, _| seen.contains(key));
+        self.task_calls.retain(|key, _| seen.contains(key));
         self.workers.retain(|(key, run, _), _| {
             seen.contains(key) && self.runs.contains_key(&(*key, run.clone()))
         });

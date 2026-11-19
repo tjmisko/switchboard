@@ -1,6 +1,7 @@
 mod common;
 
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use switchboard::{
     Harness, Process, Switchboard,
     model::agents::AgentKey,
@@ -21,7 +22,7 @@ fn key() -> AgentKey {
 }
 
 fn raw(row: &Value) -> Vec<Event> {
-    task_events(row, key(), "s", NOW)
+    task_events(row, key(), "s", NOW, &mut HashMap::new())
 }
 
 fn slimmed(name: &str, rows: &[Value]) -> Vec<Event> {
@@ -29,7 +30,8 @@ fn slimmed(name: &str, rows: &[Value]) -> Vec<Event> {
     let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
     std::fs::write(&path, text).unwrap();
     let mut out = Vec::new();
-    lines(&path, 0, |value| out.extend(task_events(&value, key(), "s", NOW)));
+    let mut calls = HashMap::new();
+    lines(&path, 0, |value| out.extend(task_events(&value, key(), "s", NOW, &mut calls)));
     out
 }
 
@@ -121,6 +123,31 @@ fn should_emit_task_started_for_a_server_command_when_marks_would_drop_its_task_
     let mut details = Vec::new();
     lines(&path, 0, |value| details.extend(call_details(&value)));
     assert!(details.is_empty());
+}
+
+#[test]
+fn should_take_the_command_from_the_preceding_assistant_tool_use_when_the_result_line_has_none() {
+    let assistant = json!({"type": "assistant", "timestamp": T, "message": {"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "toolu_b", "name": "Bash", "input": {"command": " cargo build --release ", "run_in_background": true}}]}});
+    let result = json!({"type": "user", "timestamp": T,
+        "toolUseResult": {"backgroundTaskId": "bbuild"},
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_b", "content": "Command running in background with ID: bbuild"}]}});
+    let sleeper = json!({"type": "assistant", "timestamp": T, "message": {"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "toolu_t", "name": "Bash", "input": {"command": "sleep 300"}}]}});
+    let timer = json!({"type": "user", "timestamp": T,
+        "toolUseResult": {"backgroundTaskId": "bsleep"},
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_t", "content": "x"}]}});
+    let tasks = started(&slimmed("two-line", &[assistant.clone(), result.clone(), sleeper, timer]));
+    let found: Vec<_> = tasks.iter().map(|task| (task.id.clone(), task.command.as_deref())).collect();
+    assert_eq!(
+        found,
+        vec![(TaskId::Harness("bbuild".into()), Some("cargo build --release")), (TaskId::Harness("bsleep".into()), Some("sleep 300"))]
+    );
+    let mut calls = HashMap::new();
+    assert!(task_events(&assistant, key(), "s", NOW, &mut calls).is_empty());
+    let direct = started(&task_events(&result, key(), "s", NOW, &mut calls));
+    assert_eq!(direct[0].command.as_deref(), Some("cargo build --release"));
+    assert!(calls.is_empty());
 }
 
 #[test]

@@ -343,11 +343,11 @@ fn background_task<'a>(value: &'a Value, block: &'a Value) -> Option<&'a str> {
 fn task_marks(value: &Value) -> Vec<Value> {
     use serde_json::json;
     let mut out: Vec<Value> = Vec::new();
-    let mut start = |id: &str, kind: &str, command: Option<String>| {
+    let mut start = |id: &str, kind: &str, command: Option<String>, call: Option<&str>| {
         if out.iter().any(|mark| mark[0] == "start" && mark[1] == id) {
             return;
         }
-        out.push(json!(["start", id, kind, command]));
+        out.push(json!(["start", id, kind, command, call]));
     };
     let content = &value["message"]["content"];
     let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
@@ -359,11 +359,11 @@ fn task_marks(value: &Value) -> Vec<Value> {
             if let Some(id) = result["agentId"].as_str().filter(|id| safe_id(id))
                 && (result["isAsync"] == true || launched)
             {
-                start(id, "agent", None);
+                start(id, "agent", None, None);
             } else if let Some(id) = result["taskId"].as_str().filter(|id| safe_id(id))
                 && (launched || result["taskType"] == "local_workflow")
             {
-                start(id, "agent", None);
+                start(id, "agent", None, None);
             }
             inbound.extend(content.as_str());
             for block in blocks {
@@ -377,14 +377,26 @@ fn task_marks(value: &Value) -> Vec<Value> {
                 let Some(id) = background_task(value, block) else {
                     continue;
                 };
-                let command = block["tool_use_id"].as_str().and_then(|call| {
+                let call = block["tool_use_id"].as_str().filter(|call| safe_id(call));
+                let command = call.and_then(|call| {
                     blocks
                         .iter()
                         .find(|used| used["type"] == "tool_use" && used["id"] == call)
                         .and_then(|used| used["input"]["command"].as_str())
                         .map(task_command)
                 });
-                start(id, "process", command);
+                start(id, "process", command, call);
+            }
+        }
+        Some("assistant") => {
+            for block in blocks.iter().filter(|block| block["type"] == "tool_use") {
+                let Some(call) = block["id"].as_str().filter(|call| safe_id(call)) else {
+                    continue;
+                };
+                let Some(command) = block["input"]["command"].as_str() else {
+                    continue;
+                };
+                out.push(json!(["call", call, task_command(command)]));
             }
         }
         Some("attachment") if value["attachment"]["type"] == "queued_command" => {
@@ -404,7 +416,15 @@ fn task_marks(value: &Value) -> Vec<Value> {
     out
 }
 
-pub fn task_events(value: &Value, key: impl Into<crate::model::agents::AgentKey>, session: &str, at: i64) -> Vec<Event> {
+const TASK_CALLS_KEPT: usize = 256;
+
+pub fn task_events(
+    value: &Value,
+    key: impl Into<crate::model::agents::AgentKey>,
+    session: &str,
+    at: i64,
+    calls: &mut std::collections::HashMap<String, String>,
+) -> Vec<Event> {
     use crate::model::events::TaskDeclared;
     use crate::model::tasks::{EndReason, TaskId, TaskKind};
     let Some(at) = epoch(&value["timestamp"]).filter(|time| *time >= 0 && *time <= at) else {
@@ -418,6 +438,14 @@ pub fn task_events(value: &Value, key: impl Into<crate::model::agents::AgentKey>
     marks
         .iter()
         .filter_map(|mark| {
+            if mark[0] == "call" {
+                let call = mark[1].as_str().filter(|call| safe_id(call))?;
+                if calls.len() >= TASK_CALLS_KEPT {
+                    calls.clear();
+                }
+                calls.insert(call.to_owned(), mark[2].as_str()?.to_owned());
+                return None;
+            }
             let id = TaskId::Harness(mark[1].as_str().filter(|id| safe_id(id))?.to_owned());
             let kind = match mark[0].as_str()? {
                 "end" => {
@@ -432,7 +460,10 @@ pub fn task_events(value: &Value, key: impl Into<crate::model::agents::AgentKey>
                 session: session.into(),
                 id,
                 kind,
-                command: mark[3].as_str().map(str::to_owned),
+                command: mark[3]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| calls.remove(mark[4].as_str()?)),
                 role: None,
                 start: at,
             }))
