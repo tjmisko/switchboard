@@ -194,23 +194,34 @@ async fn store(agents: Vec<Agent>) -> tokio::sync::mpsc::Sender<Query> {
 }
 
 #[tokio::test]
+async fn should_use_the_classifier_it_is_given_when_explaining_tasks() {
+    common::default_config();
+    let mut agent = agent(Harness::Claude);
+    between_turns_with(&mut agent.spans, "npm run dev");
+    let tx = store(vec![agent]).await;
+    let work = Classifier { server: Vec::new(), work: vec!["npm run dev".into()] };
+    let text = explain::run(&tx, "--tasks 42", &work).await;
+    assert!(text.contains("role Work by Override"), "{text}");
+}
+
+#[tokio::test]
 async fn should_keep_explain_pid_output_unchanged_when_tasks_is_absent() {
     common::default_config();
     let tx = store(vec![agent(Harness::Claude)]).await;
-    let plain = explain::run(&tx, "42").await;
+    let plain = explain::run(&tx, "42", &Classifier::default()).await;
     assert_eq!(plain, explain::report(&agent(Harness::Claude), 0));
     assert!(!plain.contains("candidate:"), "{plain}");
-    let tasks = explain::run(&tx, "--tasks 42").await;
+    let tasks = explain::run(&tx, "--tasks 42", &Classifier::default()).await;
     assert!(tasks.starts_with("pid 42 claude demo "), "{tasks}");
     assert!(tasks.contains("candidate: Idle decided by no open task\n"), "{tasks}");
-    assert_eq!(explain::run(&tx, " --tasks  42 ").await, tasks);
-    assert_eq!(explain::run(&tx, "--tasks 7").await, "error: no session with pid 7\n");
+    assert_eq!(explain::run(&tx, " --tasks  42 ", &Classifier::default()).await, tasks);
+    assert_eq!(explain::run(&tx, "--tasks 7", &Classifier::default()).await, "error: no session with pid 7\n");
 }
 
 #[tokio::test]
 async fn should_print_the_usage_error_when_the_argument_is_not_a_pid() {
     let tx = store(Vec::new()).await;
     for bad in ["", "abc", "--tasks", "--tasks abc", "--task 42", "42 --tasks", "--tasks 1 2", "--tasks --tasks 1"] {
-        assert_eq!(explain::run(&tx, bad).await, "error: usage: explain [--tasks] PID\n", "{bad:?}");
+        assert_eq!(explain::run(&tx, bad, &Classifier::default()).await, "error: usage: explain [--tasks] PID\n", "{bad:?}");
     }
 }

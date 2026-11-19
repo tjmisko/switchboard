@@ -1,3 +1,4 @@
+use switchboard::model::tasks::Classifier;
 use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process,
@@ -198,26 +199,26 @@ async fn should_answer_through_the_store_when_the_pid_exists() {
         focus: Vec::new(),
     };
     let tx = store(Some(history)).await;
-    assert!(explain::run(&tx, "42").await.starts_with("pid 42 "));
-    assert_eq!(explain::run(&tx, " 42 ").await.lines().count(), 4);
-    assert_eq!(explain::run(&tx, "7").await, "error: no session with pid 7\n");
+    assert!(explain::run(&tx, "42", &Classifier::default()).await.starts_with("pid 42 "));
+    assert_eq!(explain::run(&tx, " 42 ", &Classifier::default()).await.lines().count(), 4);
+    assert_eq!(explain::run(&tx, "7", &Classifier::default()).await, "error: no session with pid 7\n");
 }
 
 #[tokio::test]
 async fn should_reject_the_request_when_the_pid_is_not_a_number() {
     let tx = store(None).await;
     for bad in ["", "abc", "-", "1 2", "99999999999999"] {
-        assert_eq!(explain::run(&tx, bad).await, "error: usage: explain [--tasks] PID\n");
+        assert_eq!(explain::run(&tx, bad, &Classifier::default()).await, "error: usage: explain [--tasks] PID\n");
     }
 }
 
 #[tokio::test]
 async fn should_fail_cleanly_when_the_store_is_gone() {
     let tx = store(None).await;
-    assert_eq!(explain::run(&tx, "1").await, "error: store unavailable\n");
+    assert_eq!(explain::run(&tx, "1", &Classifier::default()).await, "error: store unavailable\n");
     let (closed, rx) = tokio::sync::mpsc::channel::<Query>(1);
     drop(rx);
-    assert_eq!(explain::run(&closed, "1").await, "error: store unavailable\n");
+    assert_eq!(explain::run(&closed, "1", &Classifier::default()).await, "error: store unavailable\n");
 }
 
 #[test]

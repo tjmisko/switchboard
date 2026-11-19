@@ -248,6 +248,8 @@ async fn spawn_readers(
     let (focused, focus) = watch::channel(None);
     let (focus_edge, edges) = watch::channel(Focus::None);
     tokio::spawn(record_focus(edges, events.downgrade()));
+    let patterns = config::server_patterns().unwrap_or_default();
+    let classifier = switchboard::model::tasks::Classifier { server: patterns.server, work: patterns.work };
     tokio::spawn(nav::serve(
         commands,
         live.clone(),
@@ -259,6 +261,7 @@ async fn spawn_readers(
         events.downgrade(),
         queries.clone(),
         link.clone(),
+        Arc::new(classifier),
     ));
     tokio::spawn(feed::publish_with(
         live.clone(),

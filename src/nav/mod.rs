@@ -520,6 +520,7 @@ async fn accept(
     listener: UnixListener,
     tx: mpsc::Sender<Request>,
     queries: mpsc::Sender<crate::model::ingest::Query>,
+    classifier: Arc<crate::model::tasks::Classifier>,
 ) {
     loop {
         let Ok((stream, _)) = listener.accept().await else {
@@ -527,6 +528,7 @@ async fn accept(
         };
         let tx = tx.clone();
         let queries = queries.clone();
+        let classifier = classifier.clone();
         tokio::spawn(async move {
             let (reader, mut writer) = stream.into_split();
             let mut line = String::new();
@@ -539,7 +541,7 @@ async fn accept(
             }
             if let Some(argument) = line.trim().strip_prefix("explain ") {
                 let _ = writer
-                    .write_all(crate::explain::run(&queries, argument).await.as_bytes())
+                    .write_all(crate::explain::run(&queries, argument, &classifier).await.as_bytes())
                     .await;
                 return;
             }
@@ -587,11 +589,12 @@ pub async fn serve(
     events: mpsc::WeakSender<crate::model::events::Event>,
     queries: mpsc::Sender<crate::model::ingest::Query>,
     link: Link,
+    classifier: Arc<crate::model::tasks::Classifier>,
 ) {
     let Publish { focused, focus_edge, samples } = publish;
     let (desktop_tx, desktop) = watch::channel(None::<Wm>);
     let (tx, mut rx) = mpsc::channel::<Request>(256);
-    tokio::spawn(accept(listener, tx, queries));
+    tokio::spawn(accept(listener, tx, queries, classifier));
     let (maps_tx, mut maps_rx) = watch::channel(Arc::new(Map {
         sampled: Instant::now(),
         routes: HashMap::new(),

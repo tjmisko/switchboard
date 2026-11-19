@@ -179,12 +179,7 @@ fn tasks_section(spans: &Spans, wakes: bool, classifier: &Classifier, now: i64) 
     out
 }
 
-fn classifier() -> Classifier {
-    let patterns = crate::config::server_patterns().unwrap_or_default();
-    Classifier { server: patterns.server, work: patterns.work }
-}
-
-pub async fn run(queries: &mpsc::Sender<Query>, argument: &str) -> String {
+pub async fn run(queries: &mpsc::Sender<Query>, argument: &str, classifier: &Classifier) -> String {
     let words: Vec<&str> = argument.split_whitespace().collect();
     let (tasks, pid) = match words.as_slice() {
         ["--tasks", pid] => (true, *pid),
@@ -207,7 +202,7 @@ pub async fn run(queries: &mpsc::Sender<Query>, argument: &str) -> String {
         return "error: store unavailable\n".into();
     };
     match pick(&history, pid) {
-        Some(agent) if tasks => report_tasks(agent, &classifier(), chrono::Utc::now().timestamp_millis()),
+        Some(agent) if tasks => report_tasks(agent, classifier, chrono::Utc::now().timestamp_millis()),
         Some(agent) => report(agent, chrono::Utc::now().timestamp_millis()),
         None => format!("error: no session with pid {pid}\n"),
     }

@@ -314,7 +314,7 @@ fn daemon_with_link(rt: &tokio::runtime::Runtime, session: &Session, agents: &[&
     let (focus_edge, _edges) = watch::channel(switchboard::model::events::Focus::None);
     let (samples, _samples_rx) = watch::channel(Arc::new(nav::PaneSample::empty()));
     let publish = nav::Publish { focused: focused_tx, focus_edge, samples };
-    rt.spawn(nav::serve(listener, views_rx, publish, events.downgrade(), queries, link));
+    rt.spawn(nav::serve(listener, views_rx, publish, events.downgrade(), queries, link, Default::default()));
     Daemon {
         socket,
         focused,
