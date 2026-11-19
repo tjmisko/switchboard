@@ -72,6 +72,18 @@ pub enum Candidate {
     Idle,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Decided {
+    Asking,
+    Turn,
+    Agent(TaskId),
+    Work(TaskId, Signal),
+    Timer(TaskId),
+    NoWake(TaskId),
+    NoWork,
+    NoTasks,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Classifier {
     pub server: Vec<String>,
@@ -365,27 +377,32 @@ impl Tasks {
         (Role::Work, Signal::Default)
     }
 
-    pub fn status_candidate(&self, asking: bool, wakes: bool, classifier: &Classifier) -> (Candidate, Option<TaskId>) {
+    pub fn status_candidate(&self, asking: bool, wakes: bool, classifier: &Classifier) -> (Candidate, Decided) {
         if asking {
-            return (Candidate::Attention, None);
+            return (Candidate::Attention, Decided::Asking);
         }
         if self.in_turn {
-            return (Candidate::Working, None);
+            return (Candidate::Working, Decided::Turn);
         }
-        let mut open = self.tasks.iter().filter(|task| task.end.is_none());
+        let mut open = self.tasks.iter().filter(|task| task.end.is_none()).peekable();
+        if open.peek().is_none() {
+            return (Candidate::Idle, Decided::NoTasks);
+        }
         if let Some(task) = open.clone().find(|task| task.kind == TaskKind::Agent) {
-            return (Candidate::Delegating, Some(task.id.clone()));
+            return (Candidate::Delegating, Decided::Agent(task.id.clone()));
         }
-        if !wakes {
-            return (Candidate::Idle, None);
-        }
-        let waiting = open.find(|task| {
-            task.kind == TaskKind::Timer
-                || (task.kind == TaskKind::Process && self.role(task, classifier).0 == Role::Work)
+        let waiting = open.find_map(|task| match task.kind {
+            TaskKind::Timer => Some(Decided::Timer(task.id.clone())),
+            TaskKind::Process => match self.role(task, classifier) {
+                (Role::Work, signal) => Some(Decided::Work(task.id.clone(), signal)),
+                (Role::Service, _) => None,
+            },
+            TaskKind::Agent | TaskKind::External => None,
         });
         match waiting {
-            Some(task) => (Candidate::Waiting, Some(task.id.clone())),
-            None => (Candidate::Idle, None),
+            None => (Candidate::Idle, Decided::NoWork),
+            Some(Decided::Work(id, _) | Decided::Timer(id)) if !wakes => (Candidate::Idle, Decided::NoWake(id)),
+            Some(decided) => (Candidate::Waiting, decided),
         }
     }
 

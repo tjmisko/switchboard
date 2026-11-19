@@ -3,7 +3,7 @@ use crate::{
     model::ingest::Query,
     model::status::Status,
     model::spans::{Evidence, Spans},
-    model::tasks::{Classifier, TaskId},
+    model::tasks::{Classifier, Decided, TaskId},
     view::{History, Window},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -129,9 +129,18 @@ fn tasks_section(spans: &Spans, wakes: bool, classifier: &Classifier, now: i64) 
     let printable = |text: &str| text.replace(|c: char| c.is_control(), " ");
     let tasks = &spans.tasks;
     let asking = spans.explain().status == Status::Permission;
-    let (candidate, deciding) = tasks.status_candidate(asking, wakes, classifier);
-    let deciding = deciding.as_ref().map_or("turn state".into(), task_id);
-    let mut out = format!("candidate: {candidate:?} decided by {deciding}\n");
+    let (candidate, decided) = tasks.status_candidate(asking, wakes, classifier);
+    let decided = match decided {
+        Decided::Asking => "asking".into(),
+        Decided::Turn => "turn".into(),
+        Decided::Agent(id) => format!("agent task {}", task_id(&id)),
+        Decided::Work(id, signal) => format!("work task {}, role by {signal:?}", task_id(&id)),
+        Decided::Timer(id) => format!("timer task {}", task_id(&id)),
+        Decided::NoWake(id) => format!("harness does not wake, work task {}", task_id(&id)),
+        Decided::NoWork => "no open work task".into(),
+        Decided::NoTasks => "no open task".into(),
+    };
+    let mut out = format!("candidate: {candidate:?} decided by {decided}\n");
     for task in tasks.tasks() {
         let pid = task.pid.map_or(String::new(), |key| format!(" pid {}", key.pid));
         let state = match task.end {

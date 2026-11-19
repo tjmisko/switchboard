@@ -82,7 +82,7 @@ fn should_print_the_same_header_as_explain_when_explaining_tasks() {
     let tasks = explain::report_tasks(&agent, &Classifier::default(), 10);
     let header: Vec<_> = report.lines().take(2).collect();
     assert_eq!(tasks.lines().take(2).collect::<Vec<_>>(), header);
-    assert_eq!(tasks.lines().nth(2), Some("candidate: Idle decided by turn state"));
+    assert_eq!(tasks.lines().nth(2), Some("candidate: Idle decided by no open task"));
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn should_print_service_by_listening_when_the_bound_process_listens() {
     agent.spans.apply(&hook(Action::RunEnd), 2000);
     let text = explain::report_tasks(&agent, &Classifier::default(), 4000);
     assert!(text.contains("  b1 Process Both pid 100 open 2s  role Service by Listening  \"./serve-it\"\n"), "{text}");
-    assert!(text.contains("candidate: Idle decided by turn state\n"), "{text}");
+    assert!(text.contains("candidate: Idle decided by no open work task\n"), "{text}");
     assert!(!text.contains("observed:"), "{text}");
 }
 
@@ -114,7 +114,7 @@ fn should_print_candidate_waiting_when_a_claude_session_has_an_open_work_task_be
     let mut agent = agent(Harness::Claude);
     between_turns_with(&mut agent.spans, "cargo build");
     let text = explain::report_tasks(&agent, &Classifier::default(), 4000);
-    assert!(text.contains("candidate: Waiting decided by b1\n"), "{text}");
+    assert!(text.contains("candidate: Waiting decided by work task b1, role by Default\n"), "{text}");
     assert!(text.contains("  b1 Process Declared open 2s  role Work by Default  \"cargo build\"\n"), "{text}");
 }
 
@@ -124,7 +124,7 @@ fn should_print_candidate_idle_when_a_pi_session_has_an_open_work_task_between_t
     between_turns_with(&mut agent.spans, "cargo build");
     let text = explain::report_tasks(&agent, &Classifier::default(), 4000);
     assert!(text.starts_with("pid 42 pi "), "{text}");
-    assert!(text.contains("candidate: Idle decided by turn state\n"), "{text}");
+    assert!(text.contains("candidate: Idle decided by harness does not wake, work task b1\n"), "{text}");
     assert!(text.contains("role Work by Default"), "{text}");
 }
 
@@ -133,7 +133,7 @@ fn should_print_candidate_working_when_a_turn_is_open() {
     let mut agent = agent(Harness::Claude);
     agent.spans.apply(&hook(Action::RunStart), 1000);
     let text = explain::report_tasks(&agent, &Classifier::default(), 4000);
-    assert!(text.contains("candidate: Working decided by turn state\n"), "{text}");
+    assert!(text.contains("candidate: Working decided by turn\n"), "{text}");
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn should_list_a_previous_session_when_it_has_tasks() {
     agent.previous.push(("old".into(), old));
     agent.previous.push(("empty".into(), Spans::default()));
     let text = explain::report_tasks(&agent, &Classifier::default(), 5000);
-    assert!(text.contains("previous session: old\ncandidate: Idle decided by turn state\n  b1 Process Declared ended OwnerGone 2s ago"), "{text}");
+    assert!(text.contains("previous session: old\ncandidate: Idle decided by no open task\n  b1 Process Declared ended OwnerGone 2s ago"), "{text}");
     assert!(!text.contains("previous session: empty"), "{text}");
 }
 
@@ -202,7 +202,7 @@ async fn should_keep_explain_pid_output_unchanged_when_tasks_is_absent() {
     assert!(!plain.contains("candidate:"), "{plain}");
     let tasks = explain::run(&tx, "--tasks 42").await;
     assert!(tasks.starts_with("pid 42 claude demo "), "{tasks}");
-    assert!(tasks.contains("candidate: Idle decided by turn state\n"), "{tasks}");
+    assert!(tasks.contains("candidate: Idle decided by no open task\n"), "{tasks}");
     assert_eq!(explain::run(&tx, " --tasks  42 ").await, tasks);
     assert_eq!(explain::run(&tx, "--tasks 7").await, "error: no session with pid 7\n");
 }

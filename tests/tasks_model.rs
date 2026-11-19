@@ -2,7 +2,7 @@ mod common;
 
 use switchboard::model::events::{Action, Descendant, Event, EventKind, Hook, TaskDeclared, TreeDiff};
 use switchboard::model::tasks::{
-    Candidate, Classifier, EndReason, Origin, ProcessOrigin, Role, Signal, TASK_EXPIRE_MS, Task, TaskId, TaskKind, Tasks,
+    Candidate, Classifier, Decided, EndReason, Origin, ProcessOrigin, Role, Signal, TASK_EXPIRE_MS, Task, TaskId, TaskKind, Tasks,
 };
 use switchboard::{Harness, Process, Switchboard, process::ProcessKey};
 
@@ -351,7 +351,7 @@ fn should_start_a_fresh_turn_when_a_prompt_follows_a_pane_title_hint_and_a_stop_
     let fresh = tasks.task(&TaskId::Process(key(11))).unwrap();
     assert_eq!(fresh.turn, 5_000);
     assert_eq!(fresh.turns_after, 0);
-    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Some(TaskId::Process(key(11)))));
+    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Decided::Work(TaskId::Process(key(11)), Signal::Default)));
 }
 
 #[test]
@@ -573,7 +573,7 @@ fn should_keep_a_running_work_task_when_the_session_wakes_itself_after_another_t
     tasks.turn_ended(3_500, false);
     assert_eq!(task(&tasks, "test").turns_after, 0);
     assert_eq!(tasks.role(task(&tasks, "test"), &none()), (Role::Work, Signal::Default));
-    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Some(id("test"))));
+    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Decided::Work(id("test"), Signal::Default)));
 }
 
 #[test]
@@ -618,13 +618,13 @@ fn should_give_the_declared_role_when_an_external_task_declares_one() {
 fn should_return_working_when_the_session_is_in_a_turn() {
     let mut tasks = in_turn(1_000);
     tasks.declared(&declared("a", TaskKind::Agent, None, None, 1_000));
-    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Working, None));
+    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Working, Decided::Turn));
 }
 
 #[test]
 fn should_return_attention_when_asking_during_a_turn() {
     let tasks = in_turn(1_000);
-    assert_eq!(tasks.status_candidate(true, true, &none()), (Candidate::Attention, None));
+    assert_eq!(tasks.status_candidate(true, true, &none()), (Candidate::Attention, Decided::Asking));
 }
 
 #[test]
@@ -632,7 +632,7 @@ fn should_return_attention_when_asking_between_turns() {
     let mut tasks = in_turn(1_000);
     tasks.declared(&declared("a", TaskKind::Agent, None, None, 1_000));
     tasks.turn_ended(2_000, false);
-    assert_eq!(tasks.status_candidate(true, true, &none()), (Candidate::Attention, None));
+    assert_eq!(tasks.status_candidate(true, true, &none()), (Candidate::Attention, Decided::Asking));
 }
 
 #[test]
@@ -641,9 +641,11 @@ fn should_return_delegating_when_an_agent_task_is_open_between_turns() {
     tasks.declared(&bash("p", "cargo test", 1_000));
     tasks.declared(&declared("a", TaskKind::Agent, None, None, 1_000));
     tasks.turn_ended(2_000, false);
-    assert_eq!(tasks.status_candidate(false, false, &none()), (Candidate::Delegating, Some(id("a"))));
+    assert_eq!(tasks.status_candidate(false, false, &none()), (Candidate::Delegating, Decided::Agent(id("a"))));
     tasks.ended(&id("a"), EndReason::Exited, 3_000);
-    assert_eq!(tasks.status_candidate(false, false, &none()), (Candidate::Idle, None));
+    assert_eq!(tasks.status_candidate(false, false, &none()), (Candidate::Idle, Decided::NoWake(id("p"))));
+    tasks.ended(&id("p"), EndReason::Exited, 3_000);
+    assert_eq!(tasks.status_candidate(false, false, &none()), (Candidate::Idle, Decided::NoTasks));
 }
 
 #[test]
@@ -651,7 +653,7 @@ fn should_return_waiting_when_a_work_process_task_is_open_and_the_harness_wakes(
     let mut tasks = in_turn(1_000);
     tasks.declared(&bash("p", "cargo test", 1_000));
     tasks.turn_ended(2_000, false);
-    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Some(id("p"))));
+    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Decided::Work(id("p"), Signal::Default)));
 }
 
 #[test]
@@ -661,7 +663,7 @@ fn should_return_waiting_when_a_timer_task_is_open_and_the_harness_wakes() {
     tasks.turn_ended(2_000, false);
     tasks.turn_started(3_000);
     tasks.turn_ended(4_000, false);
-    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Some(id("t"))));
+    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Decided::Timer(id("t"))));
 }
 
 #[test]
@@ -669,7 +671,7 @@ fn should_return_idle_when_a_work_task_is_open_and_the_harness_does_not_wake() {
     let mut tasks = in_turn(1_000);
     tasks.declared(&bash("p", "cargo test", 1_000));
     tasks.turn_ended(2_000, false);
-    assert_eq!(tasks.status_candidate(false, false, &none()), (Candidate::Idle, None));
+    assert_eq!(tasks.status_candidate(false, false, &none()), (Candidate::Idle, Decided::NoWake(id("p"))));
 }
 
 #[test]
@@ -678,7 +680,7 @@ fn should_return_idle_when_only_service_tasks_are_open() {
     tasks.declared(&bash("dev", "npm run dev", 1_000));
     tasks.declared(&declared("m", TaskKind::Process, Some("watch"), Some(Role::Service), 1_000));
     tasks.turn_ended(2_000, false);
-    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Idle, None));
+    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Idle, Decided::NoWork));
 }
 
 const AGENT: i32 = 42;
