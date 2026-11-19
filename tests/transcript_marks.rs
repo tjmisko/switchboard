@@ -118,7 +118,9 @@ fn should_mark_plain_activity_when_a_timestamped_line_carries_no_other_mark() {
 }
 
 fn bash_use(command: &str) -> Vec<Mark> {
-    marks(&read(&format!("sleep-{}", command.len()), &[json!({"type": "assistant", "timestamp": T, "message": {"stop_reason": "tool_use", "content": [
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    marks(&read(&format!("sleep-{n}"), &[json!({"type": "assistant", "timestamp": T, "message": {"stop_reason": "tool_use", "content": [
         {"type": "tool_use", "id": "toolu_a", "name": "Bash", "input": {"command": command}}]}})]))
 }
 
