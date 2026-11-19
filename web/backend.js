@@ -130,7 +130,8 @@
         labels: detail.name ? [detail.name] : [], subagents, focus, tool_waits: waitSpans(laneWaits), tool_calls: callSpans(source.tool_calls),
         suspect_since: Number.isFinite(source.suspect_since) ? iso(t0 + source.suspect_since) : undefined,
         model: (detail.usage || []).length === 1 ? detail.usage[0].model : undefined,
-        switchboard_usage: detail.usage || [], reported_cost_usd: reportedCost(detail.usage || []) });
+        switchboard_usage: detail.usage || [], reported_cost_usd: reportedCost(detail.usage || []),
+        estimated_cost: estimatedCost(detail.usage || []) });
     }
     const activity = (data.activity || []).map(([offset, length, state]) => ({
       start: iso(t0 + offset), end: iso(endAt(offset, length)), state: state === 1 ? "active" : "idle",
@@ -165,6 +166,13 @@
     return reports.reduce((total, report) => total + report.cost_usd, 0);
   }
 
+  // List-price estimate over the reports that have one; partial when some report has none.
+  function estimatedCost(reports) {
+    const priced = reports.filter((report) => Number.isFinite(report.estimated_usd));
+    if (!priced.length) return null;
+    return { usd: priced.reduce((total, report) => total + report.estimated_usd, 0), partial: priced.length < reports.length };
+  }
+
   function switchboardSessionSummary(data, lane, record) {
     if (!data || !data.switchboard) return null;
     const detail = ((data.detail || {}).sessions || {})[lane.session_id] || {};
@@ -186,7 +194,13 @@
     return out;
   }
 
-  const api = { adaptSwitchboardTimeline, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, switchboardCapabilities: capabilities };
+  function costCaption(totals) {
+    const unpriced = Array.isArray(totals.unpriced_models) ? totals.unpriced_models : [];
+    if (!Number.isFinite(totals.estimated_usd)) return totals.prices_fetched_at == null ? "no price list yet" : "no priced usage";
+    return unpriced.length ? `list price · excludes ${unpriced.map((m) => m || "unknown model").join(", ")}` : "OpenRouter list price";
+  }
+
+  const api = { adaptSwitchboardTimeline, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption, switchboardCapabilities: capabilities };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
   Object.assign(root, api);
   const cache = new Map();
@@ -204,8 +218,9 @@
   };
 
   root.renderSwitchboardCostCard = function (data) {
-    const amount = data.totals && data.totals.cost_usd;
-    document.getElementById("card-cost").innerHTML = `<div class="card-label">cost</div><div class="headline-row"><div class="headline"><div class="hv">${Number.isFinite(amount) ? fmtUSD(amount) : "—"}</div><div class="hk">provider-reported</div></div></div>`;
+    const totals = data.totals || {};
+    const amount = totals.estimated_usd;
+    document.getElementById("card-cost").innerHTML = `<div class="card-label">cost</div><div class="headline-row"><div class="headline"><div class="hv">${Number.isFinite(amount) ? fmtUSD(amount) : "—"}</div><div class="hk">${escapeHTML(costCaption(totals))}</div></div></div>`;
     document.getElementById("card-tokens").innerHTML = tokensBlockHTML(data.totals || {});
     attachFormulaTips(document.getElementById("card-tokens"));
   };
@@ -216,6 +231,7 @@
     const tokens = switchboardTokenTotals(summary);
     const figures = [];
     if (Number.isFinite(lane.reported_cost_usd)) figures.push(["Reported cost", fmtUSD(lane.reported_cost_usd)]);
+    if (lane.estimated_cost) figures.push(["List-price cost", fmtUSD(lane.estimated_cost.usd) + (lane.estimated_cost.partial ? " (partial)" : "")]);
     if (tokens) {
       figures.push(["Tokens", `${fmtTokens(tokens.output)} out · ${fmtTokens(tokens.billedInput)} in`]);
       figures.push(["Cache", `${fmtTokens(tokens.cacheRead)} read · ${fmtTokens(tokens.cacheCreation)} written`]);

@@ -1,6 +1,7 @@
 use crate::{
     model::ingest::Query,
     model::live::LiveView,
+    pricing::Catalog,
     view::{self, Window},
 };
 use std::{
@@ -21,6 +22,7 @@ pub async fn serve(
     views: watch::Receiver<Arc<LiveView>>,
 ) -> io::Result<()> {
     let limit = Arc::new(tokio::sync::Semaphore::new(16));
+    let prices = Prices::default();
     loop {
         let permit = limit
             .clone()
@@ -30,11 +32,14 @@ pub async fn serve(
         let (stream, _) = listener.accept().await?;
         let queries = queries.clone();
         let views = views.clone();
+        let prices = prices.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            let _ =
-                tokio::time::timeout(Duration::from_secs(10), connection(stream, queries, views))
-                    .await;
+            let _ = tokio::time::timeout(
+                Duration::from_secs(10),
+                connection(stream, queries, views, prices),
+            )
+            .await;
         });
     }
 }
@@ -43,6 +48,7 @@ async fn connection(
     mut stream: TcpStream,
     queries: mpsc::Sender<Query>,
     views: watch::Receiver<Arc<LiveView>>,
+    prices: Prices,
 ) -> io::Result<()> {
     let mut request = Vec::new();
     loop {
@@ -166,6 +172,7 @@ async fn connection(
             .await
             .map_err(io::Error::other)?;
         let mut history = response.await.map_err(io::Error::other)?;
+        let prices = prices.current();
         tokio::task::spawn_blocking(move || {
             history.usage = crate::history::read_usage_file(
                 &crate::config::history_path(),
@@ -177,7 +184,7 @@ async fn connection(
                 window.start,
                 window.end,
             );
-            view::envelope_stored(history, &window, &stored)
+            view::envelope_priced(history, &window, &stored, prices.as_deref())
                 .to_string()
                 .into_bytes()
         })
@@ -223,6 +230,104 @@ async fn connection(
         bytes
     };
     respond(&mut stream, "200 OK", "application/json", &bytes, &extra).await
+}
+
+const PRICES_STALE_MS: i64 = 6 * 60 * 60 * 1000;
+const PRICES_RETRY_MS: i64 = 10 * 60 * 1000;
+
+#[derive(Default)]
+struct PriceState {
+    catalog: Option<Arc<Catalog>>,
+    attempted_at: i64,
+    fetching: bool,
+}
+
+#[derive(Clone, Default)]
+struct Prices(Arc<std::sync::Mutex<PriceState>>);
+
+impl Prices {
+    fn current(&self) -> Option<Arc<Catalog>> {
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut state = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stale = state
+            .catalog
+            .as_ref()
+            .is_none_or(|catalog| now - catalog.fetched_at > PRICES_STALE_MS);
+        if stale && !state.fetching && now - state.attempted_at > PRICES_RETRY_MS {
+            state.fetching = true;
+            state.attempted_at = now;
+            tokio::spawn(self.clone().refresh(state.catalog.is_none()));
+        }
+        state.catalog.clone()
+    }
+
+    fn publish(&self, catalog: Option<Catalog>, done: bool) {
+        let mut state = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(catalog) = catalog {
+            state.catalog = Some(Arc::new(catalog));
+        }
+        if done {
+            state.fetching = false;
+        }
+    }
+
+    async fn refresh(self, cold: bool) {
+        let path = crate::config::state_dir().join("openrouter-models.json");
+        if cold {
+            let cached = path.clone();
+            let catalog = tokio::task::spawn_blocking(move || {
+                let modified = std::fs::metadata(&cached).ok()?.modified().ok()?;
+                let at = chrono::DateTime::<chrono::Utc>::from(modified).timestamp_millis();
+                let body = serde_json::from_slice(&std::fs::read(&cached).ok()?).ok()?;
+                Catalog::parse(&body, at)
+            })
+            .await
+            .ok()
+            .flatten();
+            let fresh = catalog.as_ref().is_some_and(|catalog| {
+                chrono::Utc::now().timestamp_millis() - catalog.fetched_at <= PRICES_STALE_MS
+            });
+            self.publish(catalog, fresh);
+            if fresh {
+                return;
+            }
+        }
+        let url = std::env::var("SWITCHBOARD_PRICES_URL")
+            .unwrap_or_else(|_| crate::pricing::OPENROUTER_MODELS.into());
+        if url.is_empty() {
+            return self.publish(None, true);
+        }
+        let output = tokio::process::Command::new("curl")
+            .args(["-sSfL", "--compressed", "--max-time", "30", "--max-filesize", "33554432", &url])
+            .kill_on_drop(true)
+            .output()
+            .await;
+        let body = match output {
+            Ok(output) if output.status.success() => output.stdout,
+            Ok(output) => {
+                eprintln!("switchboard: price fetch failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+                return self.publish(None, true);
+            }
+            Err(error) => {
+                eprintln!("switchboard: price fetch failed: curl: {error}");
+                return self.publish(None, true);
+            }
+        };
+        let now = chrono::Utc::now().timestamp_millis();
+        let catalog = serde_json::from_slice(&body)
+            .ok()
+            .and_then(|value| Catalog::parse(&value, now));
+        if catalog.is_none() {
+            eprintln!("switchboard: price fetch returned no usable prices");
+            return self.publish(None, true);
+        }
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = std::fs::create_dir_all(path.parent()?);
+            crate::config::atomic(&path, &body).ok()
+        })
+        .await;
+        self.publish(catalog, true);
+    }
 }
 
 /// A page on another site can point its own name at 127.0.0.1 and read this server from a

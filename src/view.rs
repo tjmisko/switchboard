@@ -5,6 +5,7 @@ use crate::{
     model::events::Focus,
     model::agents::AgentKey,
     model::spans::{Spans, StatusSpan},
+    pricing::Catalog,
     settled::{ClosedAttention, RunRow},
     stored::Stored,
 };
@@ -170,10 +171,14 @@ pub fn envelope(history: History, window: &Window) -> Value {
 }
 
 pub fn envelope_with(history: History, window: &Window, finished: &[Closed]) -> Value {
-    build(history, window, finished, &[], &[], &[], &[], &[])
+    build(history, window, finished, &[], &[], &[], &[], &[], None)
 }
 
 pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Value {
+    envelope_priced(history, window, stored, None)
+}
+
+pub fn envelope_priced(history: History, window: &Window, stored: &Stored, prices: Option<&Catalog>) -> Value {
     let History {
         version,
         generated_at,
@@ -206,7 +211,7 @@ pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Va
         activity: edges,
         focus: focus_edges,
     };
-    build(history, window, &stored.children, &stored.attention, &stored.tool_waits, &stored.tool_calls, &stored.workflows, &stored.workers)
+    build(history, window, &stored.children, &stored.attention, &stored.tool_waits, &stored.tool_calls, &stored.workflows, &stored.workers, prices)
 }
 
 fn pid_id(agent: &Agent) -> String {
@@ -507,6 +512,7 @@ fn build(
     finished_calls: &[crate::model::events::ToolCall],
     saved_workflows: &[crate::workflows::Run],
     saved_workers: &[crate::workflows::Worker],
+    prices: Option<&Catalog>,
 ) -> Value {
     let mut workflows: std::collections::BTreeMap<(String, String), crate::workflows::Run> = saved_workflows.iter()
         .map(|run| ((run.session.clone(), run.id.clone()), run.clone())).collect();
@@ -548,9 +554,12 @@ fn build(
     if history.usage.is_empty() {
         cost = None;
     }
+    let mut estimated = 0u64;
+    let mut priced = 0usize;
+    let mut unpriced = std::collections::BTreeSet::new();
     let mut usage = std::collections::BTreeMap::<
         String,
-        std::collections::BTreeMap<String, ([u64; 4], Option<u64>)>,
+        std::collections::BTreeMap<String, ([u64; 4], Option<u64>, Option<u64>)>,
     >::new();
     for report in &history.usage {
         for (sum, n) in totals.iter_mut().zip(report.tokens) {
@@ -559,11 +568,23 @@ fn build(
         cost = cost
             .zip(report.cost_micros)
             .map(|(a, b)| a.saturating_add(b));
+        let estimate = report
+            .cost_micros
+            .or_else(|| prices?.cost_micros(&report.model, report.tokens));
+        match estimate {
+            Some(n) => {
+                estimated = estimated.saturating_add(n);
+                priced += 1;
+            }
+            None => {
+                unpriced.insert(report.model.clone());
+            }
+        }
         let group = usage
             .entry(report.session.clone())
             .or_default()
             .entry(report.model.clone())
-            .or_insert(([0; 4], Some(0)));
+            .or_insert(([0; 4], Some(0), Some(0)));
         for (sum, n) in group.0.iter_mut().zip(report.tokens) {
             *sum = sum.saturating_add(n);
         }
@@ -571,7 +592,9 @@ fn build(
             .1
             .zip(report.cost_micros)
             .map(|(a, b)| a.saturating_add(b));
+        group.2 = group.2.zip(estimate).map(|(a, b)| a.saturating_add(b));
     }
+    let usd = |micros: Option<u64>| micros.map(|n| n as f64 / 1_000_000.);
     let mut session_lanes: std::collections::HashMap<String, Vec<LaneRuns>> = std::collections::HashMap::new();
     for agent in &history.agents {
         let lane_id = agent.session.clone().unwrap_or_else(|| pid_id(agent));
@@ -619,8 +642,8 @@ fn build(
                 }
                 segments.push(json!([dur, run.status as u8]));
             }
-            let reports: Vec<_> = usage.get(id).into_iter().flat_map(|models| models.iter()).map(|(model,(tokens,cost))|
-                json!({"model": model, "tokens": {"input": tokens[0], "output": tokens[1], "cache_read": tokens[2], "cache_create": tokens[3]}, "cost_usd": cost.map(|n| n as f64 / 1_000_000.)})).collect();
+            let reports: Vec<_> = usage.get(id).into_iter().flat_map(|models| models.iter()).map(|(model,(tokens,cost,estimate))|
+                json!({"model": model, "tokens": {"input": tokens[0], "output": tokens[1], "cache_read": tokens[2], "cache_create": tokens[3]}, "cost_usd": usd(*cost), "estimated_usd": usd(*estimate)})).collect();
             sessions.insert(id.into(), json!({"name": agent.title, "usage": reports}));
             let mut children = Vec::new();
             let mut ids: Vec<_> = spans.children.keys().collect();
@@ -808,6 +831,8 @@ fn build(
             "from": 0, "to": window.end - window.start, "sessions": sessions.len(),
             "by_status": {"0": by_status[0], "1": by_status[1], "2": by_status[2], "3": by_status[3], "4": by_status[4], "5": by_status[5], "6": by_status[6]},
             "attention_union": union, "attention_fanout": fanout, "suspect_lanes": 0, "suspect": 0 },
-        "lanes": lanes, "activity": activity_spans(&history.activity, window, history.generated_at), "focus_remote": focus_remote, "totals": {"tok_in": totals[0], "tok_out": totals[1], "tok_cache_read": totals[2], "tok_cache_create": totals[3], "cost_usd": cost.map(|n| n as f64 / 1_000_000.)},
+        "lanes": lanes, "activity": activity_spans(&history.activity, window, history.generated_at), "focus_remote": focus_remote, "totals": {"tok_in": totals[0], "tok_out": totals[1], "tok_cache_read": totals[2], "tok_cache_create": totals[3], "cost_usd": usd(cost),
+            "estimated_usd": (priced > 0).then(|| estimated as f64 / 1_000_000.), "unpriced_models": unpriced,
+            "prices_fetched_at": prices.map(|p| p.fetched_at)},
         "detail": {"sessions": sessions, "agents": agent_detail} })
 }

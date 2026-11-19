@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { adaptSwitchboardTimeline, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost } = require("./backend.js");
+const { adaptSwitchboardTimeline, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption } = require("./backend.js");
 const { buildBars, workIntervalsMs, concurrencyProfile } = require("./model.js");
 
 function fixture() {
@@ -315,4 +315,23 @@ test("an open tool call runs to the reader's now and malformed calls are dropped
 test("lanes without tool calls carry an empty list", () => {
   const data = adaptSwitchboardTimeline(fixture(), Date.parse("2026-11-05T00:00:04Z"));
   assert.deepEqual(data.lanes[0].tool_calls, []);
+});
+
+test("list-price estimates sum what is priced and say when a model was left out", () => {
+  assert.equal(estimatedCost([]), null);
+  assert.equal(estimatedCost([{ estimated_usd: null }]), null);
+  assert.deepEqual(estimatedCost([{ estimated_usd: 1.5 }, { estimated_usd: 0.5 }]), { usd: 2, partial: false });
+  assert.deepEqual(estimatedCost([{ estimated_usd: 1.5 }, { estimated_usd: null }]), { usd: 1.5, partial: true });
+  assert.deepEqual(estimatedCost([{ estimated_usd: 0 }]), { usd: 0, partial: false });
+  const raw = fixture();
+  raw.detail.sessions.root.usage[0].estimated_usd = 0.25;
+  assert.deepEqual(adaptSwitchboardTimeline(raw, raw.t0 + 4000).lanes[0].estimated_cost, { usd: 0.25, partial: false });
+});
+
+test("the cost caption names the price source and any unpriced models", () => {
+  assert.equal(costCaption({ estimated_usd: 2, unpriced_models: [] }), "OpenRouter list price");
+  assert.equal(costCaption({ estimated_usd: 2, unpriced_models: ["mystery", ""] }), "list price · excludes mystery, unknown model");
+  assert.equal(costCaption({ estimated_usd: null, prices_fetched_at: null }), "no price list yet");
+  assert.equal(costCaption({ estimated_usd: null, prices_fetched_at: 5 }), "no priced usage");
+  assert.equal(costCaption({}), "no price list yet");
 });
