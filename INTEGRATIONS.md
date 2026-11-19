@@ -67,7 +67,7 @@ Linux only.
 | Attention cycling by urgency layer | yes |
 | SSH federation (remote hosts, local pane binding) | yes |
 | User activity edges (`activity idle|active`, hypridle) | yes |
-| `explain` / `diagnose` | `explain PID`, `metrics` |
+| `explain` / `diagnose` | `explain [--tasks] PID`, `metrics` |
 | History / timeline | web dashboard |
 | Pricing cache, billing route | provider-reported cost only |
 | Project naming (`name` abbrev/full) | `projects.json` short/full |

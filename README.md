@@ -199,6 +199,8 @@ after replacement.
 
 `switchboard explain PID` prints the evidence that decided a session's status, how
 long ago it opened, and the open evidence that agreed or lost.
+`switchboard explain --tasks PID` lists the session's tasks, each with its role and
+the signal that decided it.
 
 `switchboard activity idle|active` records the operator's idle and active edges. The
 timeline returns them as `activity` spans. An active hold past two hours is
