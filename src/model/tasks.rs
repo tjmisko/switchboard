@@ -352,11 +352,11 @@ impl Tasks {
     }
 
     pub fn status_candidate(&self, asking: bool, wakes: bool, classifier: &Classifier) -> (Candidate, Option<TaskId>) {
-        if self.in_turn {
-            return (Candidate::Working, None);
-        }
         if asking {
             return (Candidate::Attention, None);
+        }
+        if self.in_turn {
+            return (Candidate::Working, None);
         }
         let mut open = self.tasks.iter().filter(|task| task.end.is_none());
         if let Some(task) = open.clone().find(|task| task.kind == TaskKind::Agent) {

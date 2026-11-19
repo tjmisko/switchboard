@@ -540,7 +540,13 @@ fn should_give_work_by_kind_when_the_task_is_an_agent_or_external() {
 fn should_return_working_when_the_session_is_in_a_turn() {
     let mut tasks = in_turn(1_000);
     tasks.declared(&declared("a", TaskKind::Agent, None, None, 1_000));
-    assert_eq!(tasks.status_candidate(true, true, &none()), (Candidate::Working, None));
+    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Working, None));
+}
+
+#[test]
+fn should_return_attention_when_asking_during_a_turn() {
+    let tasks = in_turn(1_000);
+    assert_eq!(tasks.status_candidate(true, true, &none()), (Candidate::Attention, None));
 }
 
 #[test]
