@@ -331,7 +331,7 @@ mod tests {
     fn should_detect_a_script_server_when_the_leading_dot_slash_differs() {
         let added = vec!["./scripts/run.sh".to_owned()];
         for command in [
-            "./scripts/run.sh", "scripts/run.sh", "./scripts/run.sh --port 3000", "cd ~/Projects/Widgets && ./scripts/run.sh",
+            "./scripts/run.sh", "scripts/run.sh", "./scripts/run.sh --port 3000", "cd ~/Projects/app && ./scripts/run.sh",
             "nohup ./scripts/run.sh &", "PORT=1 ./scripts/run.sh",
         ] {
             assert!(server(command, &added, &[]), "{command:?}");
