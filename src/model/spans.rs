@@ -577,7 +577,7 @@ impl Spans {
             correlation: None,
             user_input: false,
         });
-        self.tasks.turn_started(at);
+        self.tasks.turn_resumed(at);
         self.idle_hint = false;
         for span in self.limits.iter_mut().filter(|s| s.end.is_none()) {
             span.end = Some(at.max(span.start));

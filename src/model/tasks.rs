@@ -134,12 +134,23 @@ impl Tasks {
     }
 
     pub fn turn_started(&mut self, at: i64) {
+        self.start_turn(at, true);
+    }
+
+    pub fn turn_resumed(&mut self, at: i64) {
+        self.start_turn(at, false);
+    }
+
+    fn start_turn(&mut self, at: i64, prompted: bool) {
         if self.in_turn {
             return;
         }
         self.in_turn = true;
         self.turn_start = at;
         self.first_turn.get_or_insert(at);
+        if !prompted {
+            return;
+        }
         for task in self.tasks.iter_mut().filter(|task| task.end.is_none()) {
             task.turns_after = task.turns_after.saturating_add(1);
         }

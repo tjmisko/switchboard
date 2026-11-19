@@ -450,6 +450,35 @@ fn should_never_give_work_by_demotion_when_the_turn_count_grows() {
 }
 
 #[test]
+fn should_keep_a_running_work_task_when_the_session_wakes_itself_after_another_task_ends() {
+    let mut tasks = in_turn(1_000);
+    tasks.declared(&bash("build", "cargo build", 1_100));
+    tasks.declared(&bash("test", "cargo test", 1_200));
+    tasks.turn_ended(2_000, false);
+    tasks.ended(&id("build"), EndReason::Exited, 3_000);
+    tasks.turn_resumed(3_100);
+    tasks.turn_ended(3_500, false);
+    assert_eq!(task(&tasks, "test").turns_after, 0);
+    assert_eq!(tasks.role(task(&tasks, "test"), &none()), (Role::Work, Signal::Default));
+    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Some(id("test"))));
+}
+
+#[test]
+fn should_keep_a_running_work_task_when_a_background_notification_resumes_the_root_session() {
+    let mut board = board();
+    board.apply(hook(Action::RunStart, "s", 1_000));
+    board.apply(started("s", "a", 1_100));
+    board.apply(hook(Action::RunEnd, "s", 2_000));
+    let EventKind::Hook(resume) = hook(Action::AttentionClear, "s", 3_000).kind else {
+        unreachable!()
+    };
+    let resume = Hook { correlation: Some("toolu_1".into()), tool: Some("Bash".into()), ..resume };
+    board.apply(Event { at: 3_000, kind: EventKind::Hook(resume) });
+    assert!(tasks_of(&board).in_turn());
+    assert_eq!(task(tasks_of(&board), "a").turns_after, 0);
+}
+
+#[test]
 fn should_give_work_by_default_when_no_signal_decides() {
     let tasks = bound("cargo test", false);
     assert_eq!(tasks.role(task(&tasks, "b1"), &none()), (Role::Work, Signal::Default));
