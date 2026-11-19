@@ -101,12 +101,6 @@ pub struct Observed {
     pub listening: bool,
 }
 
-impl Observed {
-    fn owned(&self) -> bool {
-        matches!(self.origin, ProcessOrigin::Runner | ProcessOrigin::Tool)
-    }
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct Tasks {
     tasks: Vec<Task>,
@@ -180,7 +174,7 @@ impl Tasks {
             .observed
             .iter()
             .filter(|(key, process)| {
-                process.owned()
+                self.owned(process)
                     && process.start >= self.turn_start
                     && self.root(process)
                     && !self.tasks.iter().any(|task| task.pid == Some(**key))
@@ -375,11 +369,19 @@ impl Tasks {
         }
     }
 
+    fn owned(&self, process: &Observed) -> bool {
+        match process.origin {
+            ProcessOrigin::Runner | ProcessOrigin::Tool => true,
+            ProcessOrigin::Unknown => self.first_turn.is_some_and(|first| process.start >= first),
+            ProcessOrigin::Direct => false,
+        }
+    }
+
     fn root(&self, process: &Observed) -> bool {
         !self
             .observed
             .iter()
-            .any(|(key, parent)| key.pid == process.ppid && parent.owned())
+            .any(|(key, parent)| key.pid == process.ppid && self.owned(parent))
     }
 
     fn subtree_listens(&self, pid: ProcessKey) -> bool {
@@ -421,7 +423,7 @@ impl Tasks {
                 .observed
                 .iter()
                 .filter(|(key, process)| {
-                    process.owned()
+                    self.owned(process)
                         && process.command.as_deref() == Some(command)
                         && (low..=high).contains(&process.start)
                         && self.root(process)

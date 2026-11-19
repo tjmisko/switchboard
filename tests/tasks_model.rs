@@ -253,6 +253,34 @@ fn should_treat_an_unknown_origin_process_as_infrastructure_when_it_started_befo
 }
 
 #[test]
+fn should_make_a_task_when_an_unknown_origin_process_starts_in_a_turn_and_outlives_it() {
+    let mut tasks = Tasks::default();
+    tasks.observed(&diff(vec![process(10, HARNESS, 500, "mcp-server", ProcessOrigin::Unknown)], vec![]), 500);
+    tasks.turn_started(1_000);
+    tasks.observed(
+        &diff(
+            vec![
+                process(11, HARNESS, 1_500, "/bin/bash -lc cargo test", ProcessOrigin::Unknown),
+                process(12, 11, 1_600, "cargo test", ProcessOrigin::Unknown),
+            ],
+            vec![],
+        ),
+        1_600,
+    );
+    tasks.turn_ended(4_000, false);
+    let made: Vec<&TaskId> = tasks.tasks().iter().map(|task| &task.id).collect();
+    assert_eq!(made, vec![&TaskId::Process(key(11))]);
+}
+
+#[test]
+fn should_bind_a_declared_task_to_an_unknown_origin_process_started_in_the_turn() {
+    let mut tasks = in_turn(1_000);
+    tasks.observed(&diff(vec![process(10, HARNESS, 1_500, "npm test", ProcessOrigin::Unknown)], vec![]), 1_500);
+    tasks.declared(&bash("b1", "npm test", 1_600));
+    assert_eq!(task(&tasks, "b1").pid, Some(key(10)));
+}
+
+#[test]
 fn should_not_make_a_task_when_a_tool_process_ends_before_the_turn_ends() {
     let mut tasks = in_turn(1_000);
     tasks.observed(&diff(vec![process(10, HARNESS, 1_500, "cargo build", ProcessOrigin::Tool)], vec![]), 1_500);
