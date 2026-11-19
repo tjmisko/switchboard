@@ -32,6 +32,7 @@ pub struct Row {
     pub suspended: bool,
     pub stale: bool,
     pub focused: bool,
+    pub remote: bool,
     pub navigable: bool,
     pub pid: Option<i64>,
     pub observed_at: Option<i64>,
@@ -73,6 +74,7 @@ impl Row {
             suspended: row["suspended"] == true,
             stale: row["stale"] == true,
             focused: row["focused"] == true,
+            remote: row["remote"] == true,
             navigable: row["navigable"]
                 .as_bool()
                 .unwrap_or_else(|| row["tty"].as_i64().is_some_and(|tty| tty != 0)),
@@ -154,6 +156,7 @@ pub struct Cell {
     pub stale: bool,
     pub dim: bool,
     pub focused: bool,
+    pub remote: bool,
     pub navigable: bool,
     pub pid: Option<i64>,
     pub cwd: String,
@@ -196,6 +199,7 @@ fn cell(row: &Row, projects: &Projects, now: i64) -> Cell {
         stale: row.stale,
         dim: suspended || row.stale,
         focused: row.focused,
+        remote: row.remote,
         navigable: row.navigable,
         pid: row.pid,
         cwd: row.cwd.clone(),

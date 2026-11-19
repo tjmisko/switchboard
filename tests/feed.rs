@@ -9,7 +9,7 @@ async fn losing_focus_updates_does_not_stop_live_publication() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("live.json");
     let (views, receiver) = tokio::sync::watch::channel(Arc::new(LiveView::default()));
-    let (focused, focus_rx) = tokio::sync::watch::channel(None);
+    let (focused, focus_rx) = tokio::sync::watch::channel(switchboard::model::events::Focus::None);
     drop(focused);
     let task = tokio::spawn(feed::publish(receiver, focus_rx, path.clone()));
     views.send_replace(Arc::new(LiveView {

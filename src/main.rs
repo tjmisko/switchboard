@@ -245,8 +245,9 @@ async fn spawn_readers(
 ) -> io::Result<()> {
     #[cfg(not(feature = "dashboard"))]
     let _ = record;
-    let (focused, focus) = watch::channel(None);
+    let (focused, _) = watch::channel(None);
     let (focus_edge, edges) = watch::channel(Focus::None);
+    let focus = focus_edge.subscribe();
     tokio::spawn(record_focus(edges, events.downgrade()));
     let patterns = config::server_patterns().unwrap_or_default();
     let classifier = switchboard::model::tasks::Classifier { server: patterns.server, work: patterns.work };

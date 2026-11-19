@@ -1,4 +1,4 @@
-use crate::model::live::LiveView;
+use crate::model::{events::Focus, live::LiveView};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
@@ -19,7 +19,7 @@ pub fn capabilities() -> serde_json::Value {
 
 pub async fn publish(
     rx: watch::Receiver<Arc<LiveView>>,
-    focused: watch::Receiver<Option<crate::model::agents::AgentKey>>,
+    focused: watch::Receiver<Focus>,
     path: PathBuf,
 ) {
     publish_with(rx, focused, path, None).await
@@ -29,6 +29,7 @@ pub fn combine(
     json: &mut serde_json::Value,
     view: &LiveView,
     remote: &crate::federation::RemoteView,
+    focus: &Focus,
 ) {
     let version = json["version"].as_u64().unwrap_or(0) + remote.revision;
     json["version"] = version.into();
@@ -46,7 +47,11 @@ pub fn combine(
         .into_iter()
         .filter_map(|row| match row {
             crate::federation::Merged::Local(i, _) => locals.get_mut(i)?.take(),
-            crate::federation::Merged::Remote(r) => Some(r.json.clone()),
+            crate::federation::Merged::Remote(r) => {
+                let mut row = r.json.clone();
+                row["focused"] = matches!(focus, Focus::Remote(key) if *key == r.key).into();
+                Some(row)
+            }
         })
         .collect();
     json["targets"] = serde_json::Value::Array(merged);
@@ -54,7 +59,7 @@ pub fn combine(
 
 pub async fn publish_with(
     mut rx: watch::Receiver<Arc<LiveView>>,
-    mut focused: watch::Receiver<Option<crate::model::agents::AgentKey>>,
+    mut focused: watch::Receiver<Focus>,
     path: PathBuf,
     mut remote: Option<watch::Receiver<Arc<crate::federation::RemoteView>>>,
 ) {
@@ -64,9 +69,9 @@ pub async fn publish_with(
     loop {
         let view = rx.borrow_and_update().clone();
         let focus = if focus_open {
-            *focused.borrow_and_update()
+            focused.borrow_and_update().clone()
         } else {
-            None
+            Focus::None
         };
         let remote_view = remote.as_mut().map(|r| r.borrow_and_update().clone());
         let dest = path.clone();
@@ -84,10 +89,10 @@ pub async fn publish_with(
                 .iter_mut()
                 .zip(&view.targets)
             {
-                row["focused"] = (focus == Some(target.key)).into();
+                row["focused"] = (focus == Focus::Local(target.key)).into();
             }
             if let Some(remote_view) = remote_view {
-                combine(&mut json, &view, &remote_view);
+                combine(&mut json, &view, &remote_view, &focus);
             }
             std::fs::write(&tmp, json.to_string())?;
             std::fs::rename(tmp, dest)

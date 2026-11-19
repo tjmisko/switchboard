@@ -53,7 +53,7 @@ async fn should_read_back_every_field_the_daemon_writes_when_a_row_goes_through_
         targets: vec![target],
         omitted: 0,
     }));
-    let (_focus, focus_rx) = tokio::sync::watch::channel(Some(key.into()));
+    let (_focus, focus_rx) = tokio::sync::watch::channel(switchboard::model::events::Focus::Local(key.into()));
     let task = tokio::spawn(feed::publish(receiver, focus_rx, path.clone()));
     let read = tokio::time::timeout(Duration::from_secs(2), async {
         loop {

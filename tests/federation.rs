@@ -1,6 +1,6 @@
 use switchboard::{
     Harness,
-    model::events::Place,
+    model::events::{Focus, Place},
     federation::*,
     model::live::Target,
     process::ProcessKey,
@@ -523,7 +523,7 @@ fn should_interleave_remote_rows_into_the_published_targets_when_combining() {
     };
     let view = view_of(vec![target(1, Some(place(1, 10))), target(2, Some(place(1, 90)))]);
     let mut json = view.json();
-    switchboard::feed::combine(&mut json, &view, &remote);
+    switchboard::feed::combine(&mut json, &view, &remote, &Focus::None);
     let pids: Vec<i64> = json["targets"].as_array().unwrap().iter().map(|t| t["pid"].as_i64().unwrap()).collect();
     assert_eq!(pids, [1, 42, 2]);
     assert_eq!(json["version"], 13);
@@ -531,11 +531,63 @@ fn should_interleave_remote_rows_into_the_published_targets_when_combining() {
 }
 
 #[test]
+fn should_mark_only_the_focused_remote_row_when_combining_with_a_remote_focus() {
+    let hosts = hosts_with(vec![row(42, 100, 1), row(43, 100, 2)]);
+    let remote = RemoteView { revision: 1, rows: remote_rows(&hosts, &[]) };
+    let view = view_of(vec![target(1, None)]);
+    let focused = remote.rows.iter().find(|r| r.key.pid == 43).unwrap().key.clone();
+    let mut json = view.json();
+    switchboard::feed::combine(&mut json, &view, &remote, &Focus::Remote(focused));
+    let flag = |pid: i64| json["targets"].as_array().unwrap().iter().find(|t| t["pid"] == pid).unwrap()["focused"].clone();
+    assert_eq!(flag(43), true);
+    assert_eq!(flag(42), false);
+}
+
+#[test]
+fn should_not_mark_a_remote_row_focused_when_the_focus_is_local_or_none() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let remote = RemoteView { revision: 1, rows: remote_rows(&hosts, &[]) };
+    let view = view_of(vec![target(1, None)]);
+    let local = view.targets[0].key;
+    for focus in [Focus::None, Focus::Local(local)] {
+        let mut json = view.json();
+        switchboard::feed::combine(&mut json, &view, &remote, &focus);
+        let row = json["targets"].as_array().unwrap().iter().find(|t| t["pid"] == 42).unwrap().clone();
+        assert_eq!(row["focused"], false, "{focus:?}");
+    }
+}
+
+#[test]
+fn should_not_mark_a_remote_row_focused_when_the_focus_names_another_host() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let remote = RemoteView { revision: 1, rows: remote_rows(&hosts, &[]) };
+    let view = view_of(vec![]);
+    let mut other = remote.rows[0].key.clone();
+    other.host = "beta".into();
+    let mut json = view.json();
+    switchboard::feed::combine(&mut json, &view, &remote, &Focus::Remote(other));
+    assert_eq!(json["targets"][0]["focused"], false);
+}
+
+#[test]
+fn should_add_the_remote_class_when_a_waybar_row_is_remote() {
+    let hosts = hosts_with(vec![row(42, 100, 0)]);
+    let remote = RemoteView { revision: 1, rows: remote_rows(&hosts, &[]) };
+    let focused = remote.rows[0].key.clone();
+    let view = view_of(vec![]);
+    let mut json = view.json();
+    switchboard::feed::combine(&mut json, &view, &remote, &Focus::Remote(focused));
+    let cells = switchboard::present::cells(&switchboard::present::Feed::from_json(&json), &Default::default(), 0);
+    let slot: Value = serde_json::from_str(&switchboard::present::slots(&cells, 1400.)[0]).unwrap();
+    assert_eq!(slot["class"], json!(["unknown", "focused", "remote"]));
+}
+
+#[test]
 fn should_leave_published_rows_alone_when_no_host_is_configured() {
     let view = view_of(vec![target(1, None)]);
     let mut json = view.json();
     let before = json["targets"].clone();
-    switchboard::feed::combine(&mut json, &view, &RemoteView::default());
+    switchboard::feed::combine(&mut json, &view, &RemoteView::default(), &Focus::None);
     assert_eq!(json["targets"], before);
     assert_eq!(json["version"], 10);
 }

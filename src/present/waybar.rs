@@ -48,6 +48,9 @@ fn classes(cell: &Cell) -> Vec<&'static str> {
     if also_suspended(cell) {
         classes.push("suspended");
     }
+    if cell.remote {
+        classes.push("remote");
+    }
     classes
 }
 
