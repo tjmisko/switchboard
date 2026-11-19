@@ -42,8 +42,10 @@ class InstallTest(unittest.TestCase):
         shutil.copytree(REPO / "integrations", self.repo / "integrations")
         shutil.copy(REPO / "scripts/install-hooks.sh", self.repo / "scripts/install-hooks.sh")
         (self.repo / "examples").mkdir()
-        for name in ("claude-hooks.json", "codex-hooks.json"):
+        for name in ("claude-hooks.json", "codex-hooks.json", "switchboard.plist", "switchboard-ui.plist"):
             shutil.copy(REPO / "examples" / name, self.repo / "examples" / name)
+        for name in ("install-launchd.sh", "switchboard-launch.c"):
+            shutil.copy(REPO / "scripts" / name, self.repo / "scripts" / name)
         run("git", "init", "-q", cwd=self.repo)
         self.commit()
         self.stub("cargo", f'''
@@ -55,6 +57,13 @@ for b in switchboard switchboard-hook; do
 done
 ''')
         self.stub("systemctl", f'echo "systemctl $*" >> {self.log}\necho 0')
+
+    def darwin(self, running=None):
+        self.stub("uname", "echo Darwin")
+        for name in ("launchctl", "plutil", "codesign", "cc"):
+            self.stub(name, f'echo "{name} $*" >> {self.log}\n[ "$1" = print ] && exit 1\n[ "$1" = -o ] && touch "$2" && chmod +x "$2"\nexit 0')
+        self.stub("pgrep", f'echo "pgrep $*" >> {self.log}\necho 4242')
+        self.stub("lsof", f'echo n{self.root}/releases/{running}/switchboard' if running else "exit 1")
 
     def stub(self, name, body):
         path = self.stubs / name
@@ -239,7 +248,7 @@ done
         src = self.source(self.full("bbb"))
         result = self.install("--from", str(src), "--revision", "bbb", check=False)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("missing hook file", result.stderr)
+        self.assertIn("missing release file", result.stderr)
         self.assertEqual(self.current(), "releases/0.1.0+aaa")
 
     def test_should_fail_and_keep_current_when_an_integration_file_is_missing(self):
@@ -448,6 +457,109 @@ done
         daemon = (self.prefix / "share/systemd/user/altboard.service").read_text()
         self.assertIn("WantedBy=default.target", daemon)
         self.assertIn(f"ExecStart={root}/current/altboard waybar serve", unit)
+
+    def test_should_copy_itself_into_the_release_when_installing(self):
+        self.put("aaa")
+        script = self.root / "releases/0.1.0+aaa/scripts/install"
+        self.assertEqual(script.read_bytes(), (self.repo / "scripts/install").read_bytes())
+        self.assertEqual(script.stat().st_mode & 0o777, 0o755)
+
+    def test_should_refuse_an_unsupported_os_before_writing_anything(self):
+        self.stub("uname", "echo FreeBSD")
+        result = self.install("--from", str(self.source(self.full("aaa"))), "--revision", "aaa", check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unsupported OS: FreeBSD", result.stderr)
+        self.assertEqual(snapshot(self.prefix), [])
+
+    def test_should_ship_the_launch_agent_files_and_write_no_units_when_on_darwin(self):
+        self.darwin()
+        result = self.put("aaa")
+        rel = self.root / "releases/0.1.0+aaa"
+        for name in ("scripts/install-launchd.sh", "scripts/switchboard-launch.c", "examples/switchboard.plist", "examples/switchboard-ui.plist"):
+            self.assertEqual((rel / name).read_bytes(), (self.repo / name).read_bytes(), name)
+        self.assertFalse((self.prefix / "share/systemd").exists())
+        self.assertFalse((self.prefix / "lib").exists())
+        self.assertIn(f"next:\n  bash {self.root}/current/scripts/install-launchd.sh {self.prefix}/bin/switchboard\n", result.stdout)
+        self.assertNotIn("systemctl", result.stdout + self.calls())
+
+    def test_should_ship_a_prebuilt_launcher_when_the_tree_has_one_on_darwin(self):
+        self.darwin()
+        launcher = self.repo / "scripts/switchboard-launch"
+        launcher.write_text("prebuilt\n")
+        launcher.chmod(0o755)
+        self.put("aaa")
+        shipped = self.root / "releases/0.1.0+aaa/scripts/switchboard-launch"
+        self.assertEqual(shipped.read_text(), "prebuilt\n")
+        self.assertEqual(shipped.stat().st_mode & 0o777, 0o755)
+
+    def test_should_load_the_launch_agents_and_report_the_running_release_when_restarting_on_darwin(self):
+        self.darwin(running="0.1.0+aaa")
+        result = self.put("aaa", flags=("--restart",))
+        self.assertIn("running: 0.1.0+aaa", result.stdout)
+        self.assertNotIn("next:", result.stdout)
+        plist = (self.home / "Library/LaunchAgents/com.switchboard.daemon.plist").read_text()
+        self.assertIn(f"<string>{self.prefix}/bin/switchboard</string>", plist)
+        self.assertIn("launchctl bootstrap", self.calls())
+        self.assertIn(f"pgrep -u {os.getuid()} -f ^{self.prefix}/bin/switchboard$", self.calls())
+
+    def test_should_fail_when_restarting_and_the_old_release_keeps_running_on_darwin(self):
+        self.darwin(running="0.1.0+old")
+        src = self.source(self.full("aaa"))
+        env = self.env() | {"SWITCHBOARD_RESTART_TIMEOUT": "1"}
+        result = run(str(self.repo / "scripts/install"), "--prefix", str(self.prefix), "--from", str(src), "--revision", "aaa", "--restart", cwd=self.repo, env=env, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"the daemon runs {self.root}/releases/0.1.0+old/switchboard, expected 0.1.0+aaa", result.stderr)
+        self.assertEqual(self.current(), "releases/0.1.0+aaa")
+
+    def test_should_restart_the_rolled_back_release_when_given_restart(self):
+        self.darwin(running="0.1.0+aaa")
+        self.put("aaa")
+        self.put("bbb")
+        result = self.install("--rollback", "--restart")
+        self.assertEqual(self.current(), "releases/0.1.0+aaa")
+        self.assertIn("running: 0.1.0+aaa", result.stdout)
+
+    def test_should_report_the_running_release_when_status_on_darwin(self):
+        self.darwin(running="0.1.0+aaa")
+        self.put("aaa")
+        result = self.install("--status")
+        self.assertIn(f"running: {self.root}/releases/0.1.0+aaa/switchboard", result.stdout)
+
+    def test_should_reload_enable_and_restart_through_systemd_when_restarting_on_linux(self):
+        env = self.env() | {"SWITCHBOARD_RESTART_TIMEOUT": "0"}
+        src = self.source(self.full("aaa"))
+        result = run(str(self.repo / "scripts/install"), "--from", str(src), "--revision", "aaa", "--restart", cwd=self.repo, env=env, check=False)
+        calls = self.calls()
+        for call in ("systemctl --user daemon-reload", "systemctl --user enable --quiet switchboard.service", "systemctl --user restart switchboard.service"):
+            self.assertIn(call, calls)
+        # The stub reports MainPID 0, so nothing new is running.
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("the daemon runs nothing, expected 0.1.0+aaa", result.stderr)
+
+    def test_should_skip_the_restart_and_warn_when_the_prefix_is_off_systemds_path(self):
+        result = self.put("aaa", flags=("--restart",))
+        self.assertIn("is not on systemd's search path; not restarting", result.stderr)
+        self.assertNotIn("systemctl", self.calls())
+
+    def test_should_lock_with_a_directory_when_flock_is_missing(self):
+        tools = self.base / "tools"
+        tools.mkdir()
+        for tool in ("bash", "sh", "git", "mkdir", "rmdir", "ln", "mv", "rm", "install", "ls", "sed", "head", "grep", "basename",
+                     "dirname", "readlink", "mktemp", "touch", "cat", "date", "cp", "chmod", "env", "sleep", "python3", "uname"):
+            os.symlink(shutil.which(tool), tools / tool)
+        env = self.env() | {"PATH": f"{self.stubs}:{tools}"}
+        src = self.source(self.full("aaa"))
+        args = (str(self.repo / "scripts/install"), "--prefix", str(self.prefix), "--from", str(src), "--revision", "aaa")
+        self.root.mkdir(parents=True)
+        (self.root / ".lock.d").mkdir()
+        held = run(*args, cwd=self.repo, env=env, check=False)
+        self.assertNotEqual(held.returncode, 0)
+        self.assertIn("another install is running", held.stderr)
+        self.assertFalse((self.root / "current").exists())
+        (self.root / ".lock.d").rmdir()
+        run(*args, cwd=self.repo, env=env)
+        self.assertEqual(self.current(), "releases/0.1.0+aaa")
+        self.assertFalse((self.root / ".lock.d").exists())
 
 
 if __name__ == "__main__":

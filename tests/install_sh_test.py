@@ -54,6 +54,11 @@ class InstallShTest(unittest.TestCase):
     def platform(self, os_name, arch):
         self.stub("uname", f'case "$1" in -s) echo {os_name} ;; -m) echo {arch} ;; *) echo {os_name} ;; esac')
 
+    # The launchd daemon, as scripts/install --restart finds it.
+    def daemon_runs(self, version=FULL):
+        self.stub("pgrep", "echo 4242")
+        self.stub("lsof", f'echo p4242; echo n{self.local}/share/switchboard/releases/{version}/switchboard')
+
     def systemd(self, bus):
         self.stub("systemctl", f'echo "systemctl $*" >> {self.log}\ncase "$*" in *show-environment*) exit {0 if bus else 1} ;; *is-active*) exit 3 ;; esac\nexit 0')
 
@@ -70,7 +75,7 @@ class InstallShTest(unittest.TestCase):
             shutil.copy(REPO / "scripts/install", root / "scripts/install")
             shutil.copytree(REPO / "systemd", root / "systemd")
         else:
-            for name in ("install-launchd.sh", "switchboard-launch.c"):
+            for name in ("install", "install-launchd.sh", "switchboard-launch.c"):
                 shutil.copy(REPO / "scripts" / name, root / "scripts" / name)
             launcher = root / "scripts/switchboard-launch"
             launcher.write_text("prebuilt launcher\n")
@@ -417,6 +422,7 @@ class InstallShTest(unittest.TestCase):
                 shutil.rmtree(self.home, ignore_errors=True)
                 self.home.mkdir()
                 self.platform("Darwin", arch)
+                self.daemon_runs()
                 self.release(target=target)
                 result = self.run_script("--no-hooks")
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -433,11 +439,13 @@ class InstallShTest(unittest.TestCase):
                 self.assertIn("launchctl bootstrap", self.calls())
                 self.assertNotIn("cc ", self.calls())
                 self.assertNotIn("systemctl", self.calls())
+                self.assertIn(f"running: {FULL}", result.stdout)
                 self.assertIn(f"  {self.installed_hooks()} claude", result.stdout)
                 self.assertEqual(self.leftovers(), [])
 
     def test_should_keep_three_previous_releases_when_installing_on_darwin(self):
         self.platform("Darwin", "arm64")
+        self.daemon_runs()
         self.release(target="aarch64-apple-darwin")
         releases = self.local / "share/switchboard/releases"
         releases.mkdir(parents=True)
@@ -452,13 +460,22 @@ class InstallShTest(unittest.TestCase):
         self.assertIn(f"pruned: {old[0]}", result.stdout)
         self.assertIn(f"pruned: {old[1]}", result.stdout)
 
-    def test_should_refuse_linux_only_flags_when_on_darwin(self):
+    def test_should_forward_flags_to_scripts_install_when_on_darwin(self):
         self.platform("Darwin", "arm64")
         self.release(target="aarch64-apple-darwin")
-        result = self.run_script("--keep", "2")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("unsupported flag on macOS: --keep", result.stderr)
+        result = self.run_script("--no-hooks", "--dry-run", "--keep", "2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("would: prune to 2 previous releases", result.stdout)
+        self.assertIn(f"would: restart the daemon and wait for {FULL}", result.stdout)
         self.assertFalse(self.local.exists())
+
+    def test_should_fail_when_the_new_release_is_not_running_after_install_on_darwin(self):
+        self.platform("Darwin", "arm64")
+        self.daemon_runs("0.0.1+old")
+        self.release(target="aarch64-apple-darwin")
+        result = self.run_script("--no-hooks", SWITCHBOARD_RESTART_TIMEOUT="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"expected {FULL}", result.stderr)
 
 
 if __name__ == "__main__":

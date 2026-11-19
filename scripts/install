@@ -16,7 +16,9 @@ revision_set=0
 allow_dirty=0
 no_module=0
 no_next=0
+restart=0
 action=install
+os=$(uname -s)
 
 usage() {
     cat <<USAGE
@@ -28,7 +30,8 @@ usage: scripts/install [options]
   --allow-dirty    permit tracked changes (revision gets -dirty-<stamp>)
   --keep N         previous releases to keep (default 3)
   --no-module      skip the waybar module
-  --no-next        skip the closing systemctl hint
+  --no-next        skip the closing restart hint
+  --restart        restart the daemon and wait until the new release runs
   --rollback       flip to the most recently activated other release
   --status         show current, releases, links and the running exe
   -h, --help       this text
@@ -46,6 +49,7 @@ while (($#)); do
     --allow-dirty) allow_dirty=1 ;;
     --no-module) no_module=1 ;;
     --no-next) no_next=1 ;;
+    --restart) restart=1 ;;
     --rollback) action=rollback ;;
     --status) action=status ;;
     -h | --help) usage; exit 0 ;;
@@ -64,6 +68,10 @@ while (($#)); do
     shift
 done
 
+case $os in
+Linux | Darwin) ;;
+*) die "unsupported OS: $os" ;;
+esac
 [[ $prefix =~ ^[A-Za-z0-9._/+-]+$ ]] || bad "bad --prefix: $prefix"
 [[ $prefix == /* ]] || prefix=$PWD/$prefix
 [[ $keep =~ ^[0-9]+$ ]] || bad "bad --keep: $keep"
@@ -83,8 +91,12 @@ units=("$name.service" "$name-waybar.service")
 templates=(daemon.service waybar.service)
 vre='^[0-9]+\.[0-9]+\.[0-9]+\+[0-9A-Za-z.-]+$'
 stage=
+lockdir=
 
-cleanup() { [[ -z $stage ]] || rm -r -- "$stage"; }
+cleanup() {
+    [[ -z $stage ]] || rm -r -- "$stage"
+    [[ -z $lockdir ]] || rmdir -- "$lockdir"
+}
 trap cleanup EXIT
 
 current_version() {
@@ -106,8 +118,14 @@ other_releases() {
 
 lock() {
     mkdir -p "$root/releases"
-    exec 9>"$root/.lock"
-    flock -n 9 || die "another install is running"
+    if command -v flock >/dev/null 2>&1; then
+        exec 9>"$root/.lock"
+        flock -n 9 || die "another install is running"
+        return 0
+    fi
+    # macOS has no flock(1).
+    mkdir "$root/.lock.d" 2>/dev/null || die "another install is running, or a crashed one left $root/.lock.d"
+    lockdir=$root/.lock.d
 }
 
 smoke() {
@@ -138,12 +156,17 @@ flip() {
     fi
     act touch "$root/releases/$ver"
     act ln -sfn "releases/$ver" "$root/.current.new"
-    act mv -T "$root/.current.new" "$root/current"
+    if mv --version >/dev/null 2>&1; then
+        act mv -T "$root/.current.new" "$root/current"
+    else
+        act mv -fh "$root/.current.new" "$root/current"
+    fi
     echo "current: $ver"
 }
 
 unit_shadows() {
     local cfg=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user u
+    [[ $os == Linux ]] || return 0
     for u in "${units[@]}"; do
         [[ -e $cfg/$u || -L $cfg/$u ]] || continue
         echo "$cfg/$u overrides the installed unit ($(grep -m1 '^ExecStart=' "$cfg/$u" 2>/dev/null || echo 'no ExecStart'))"
@@ -170,12 +193,55 @@ status() {
         fi
     done
     unit_shadows | sed 's/^/shadow: /'
-    pid=$(systemctl --user show -p MainPID --value "$name.service" 2>/dev/null || echo 0)
-    if [[ ${pid:-0} =~ ^[0-9]+$ && $pid -gt 0 ]] && exe=$(readlink "/proc/$pid/exe" 2>/dev/null); then
-        echo "running: $exe"
-    else
-        echo "running: not running"
-    fi
+    exe=$(running_exe)
+    echo "running: ${exe:-not running}"
+}
+
+running_exe() {
+    local pid
+    case $os in
+    Linux)
+        pid=$(systemctl --user show -p MainPID --value "$name.service" 2>/dev/null || echo 0)
+        [[ ${pid:-0} =~ ^[0-9]+$ && $pid -gt 0 ]] || return 0
+        readlink "/proc/$pid/exe" 2>/dev/null || true
+        ;;
+    Darwin)
+        pid=$(pgrep -u "$(id -u)" -f "^$bindir/$name\$" 2>/dev/null | head -n1 || true)
+        [[ -n $pid ]] || return 0
+        lsof -a -p "$pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -n1
+        ;;
+    esac
+}
+
+restart_daemon() {
+    local want exe='' i
+    case $os in
+    Linux)
+        if [[ $prefix != "$HOME/.local" ]]; then
+            warn "$unitdir is not on systemd's search path; not restarting"
+            return 0
+        fi
+        systemctl --user daemon-reload
+        systemctl --user enable --quiet "$name.service"
+        systemctl --user restart "$name.service"
+        if systemctl --user is-active --quiet "$name-waybar.service"; then
+            systemctl --user restart "$name-waybar.service"
+        fi
+        ;;
+    Darwin)
+        bash "$root/current/scripts/install-launchd.sh" "$bindir/$name" </dev/null
+        ;;
+    esac
+    want=$(current_version)
+    for ((i = 0; i < ${SWITCHBOARD_RESTART_TIMEOUT:-10} * 2; i++)); do
+        exe=$(running_exe)
+        if [[ $exe == */releases/$want/$name ]]; then
+            echo "running: $want"
+            return 0
+        fi
+        sleep 0.5
+    done
+    die "the daemon runs ${exe:-nothing}, expected $want"
 }
 
 rollback() {
@@ -190,6 +256,8 @@ rollback() {
     [[ -n $target ]] || die "no previous release to roll back to"
     smoke "$root/releases/$target" "$target"
     flip "$target"
+    ((restart)) && restart_daemon
+    return 0
 }
 
 case $action in
@@ -211,6 +279,7 @@ ver=$cargo_version+$revision
 
 want_module=1
 ((no_module)) && want_module=0
+[[ $os == Darwin ]] && want_module=0
 if ((want_module)) && [[ -z $from ]]; then
     command -v waybar >/dev/null 2>&1 || want_module=0
 fi
@@ -220,7 +289,7 @@ for l in "${bins[@]/#/$bindir/}" "$libdir/$module"; do
     [[ -e $l && ! -L $l ]] && die "$l is a regular file; move it away first"
 done
 for u in "${units[@]}"; do
-    [[ -L $unitdir/$u ]] && die "$unitdir/$u is a symlink; remove it first"
+    [[ $os == Linux && -L $unitdir/$u ]] && die "$unitdir/$u is a symlink; remove it first"
 done
 
 relsrc=
@@ -234,11 +303,14 @@ if ((dry)); then
     [[ -d $root/releases/$ver ]] || echo "would: copy switchboard.lua switchboard.ts into the release"
     [[ -d $root/releases/$ver ]] || echo "would: copy scripts/install-hooks.sh and its examples into the release"
     echo "would: smoke test $ver"
-    echo "would: write units to $unitdir"
+    if [[ $os == Linux ]]; then
+        echo "would: write units to $unitdir"
+    fi
     echo "would: link ${bins[*]} in $bindir"
     echo "would: link $module in $libdir"
     echo "would: flip $root/current to releases/$ver"
     echo "would: prune to $keep previous releases"
+    ((restart)) && echo "would: restart the daemon and wait for $ver"
     exit 0
 fi
 
@@ -265,11 +337,18 @@ if [[ ! -d $rel ]]; then
         [[ -f $repo/integrations/$f ]] || die "missing integration: $repo/integrations/$f"
         install -m644 "$repo/integrations/$f" "$stage/${f#*/}"
     done
-    for f in scripts/install-hooks.sh examples/claude-hooks.json examples/codex-hooks.json; do
-        [[ -f $repo/$f ]] || die "missing hook file: $repo/$f"
+    files=(scripts/install scripts/install-hooks.sh examples/claude-hooks.json examples/codex-hooks.json)
+    if [[ $os == Darwin ]]; then
+        files+=(scripts/install-launchd.sh scripts/switchboard-launch.c examples/switchboard.plist examples/switchboard-ui.plist)
+        # A release archive ships a prebuilt launcher; a checkout builds one.
+        [[ -f $repo/scripts/switchboard-launch ]] && files+=(scripts/switchboard-launch)
+    fi
+    for f in "${files[@]}"; do
+        [[ -f $repo/$f ]] || die "missing release file: $repo/$f"
         mode=644
-        [[ $f == *.sh ]] && mode=755
-        install -D -m$mode "$repo/$f" "$stage/$f"
+        [[ -x $repo/$f ]] && mode=755
+        mkdir -p "$(dirname "$stage/$f")"
+        install -m$mode "$repo/$f" "$stage/$f"
     done
     if ((want_module)); then
         if [[ -n $from ]]; then
@@ -279,14 +358,16 @@ if [[ ! -d $rel ]]; then
         fi
     fi
     smoke "$stage" "$ver"
-    mv -T "$stage" "$rel"
+    mv "$stage" "$rel"
     stage=
 else
     smoke "$rel" "$ver"
 fi
 
-mkdir -p "$unitdir" "$bindir"
+mkdir -p "$bindir"
 for i in 0 1; do
+    [[ $os == Linux ]] || break
+    mkdir -p "$unitdir"
     t=$(<"$repo/systemd/${templates[i]}")
     t=${t//@NAME@/$name}
     t=${t//@CURRENT@/$root/current}
@@ -335,7 +416,15 @@ if ((${#paths[@]})); then
     fi
 fi
 
+if ((restart)); then
+    restart_daemon
+    exit 0
+fi
 ((no_next)) && exit 0
 echo "next:"
-echo "  systemctl --user daemon-reload"
-echo "  systemctl --user restart $name.service $name-waybar.service"
+if [[ $os == Darwin ]]; then
+    echo "  bash $root/current/scripts/install-launchd.sh $bindir/$name"
+else
+    echo "  systemctl --user daemon-reload"
+    echo "  systemctl --user restart $name.service $name-waybar.service"
+fi

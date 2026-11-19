@@ -2,8 +2,8 @@
 # Download a switchboard release, install it, start the daemon and offer to install hooks.
 # Usage: curl -fsSL https://raw.githubusercontent.com/tjmisko/switchboard/main/install.sh | sh
 # Flags go after `sh -s --`. --yes installs hooks for every detected harness without asking,
-# --no-hooks skips them (SWITCHBOARD_HOOKS=yes|no does the same). On Linux every other flag
-# goes to scripts/install, e.g. --prefix DIR or --dry-run; macOS takes --prefix and --dry-run.
+# --no-hooks skips them (SWITCHBOARD_HOOKS=yes|no does the same). Every other flag
+# goes to scripts/install, e.g. --prefix DIR or --dry-run.
 # SWITCHBOARD_VERSION picks a release (default latest). SWITCHBOARD_REPO and
 # SWITCHBOARD_DOWNLOAD_URL override where it comes from.
 set -eu
@@ -88,52 +88,8 @@ install_linux() {
 }
 
 install_macos() {
-    prev=
-    for arg do
-        case $prev:$arg in
-        --prefix:* | *:--prefix | *:--dry-run) ;;
-        *) die "unsupported flag on macOS: $arg" ;;
-        esac
-        prev=$arg
-    done
-    cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$dir/Cargo.toml" | head -n1)
-    ver=$cargo_version+$revision
-    root=$prefix/share/switchboard
-    rel=$root/releases/$ver
-    if [ "$dry" = 1 ]; then
-        echo "would: install $ver under $root"
-        echo "would: link switchboard switchboard-hook in $prefix/bin"
-        echo "would: run $rel/scripts/install-launchd.sh $prefix/bin/switchboard"
-        return 0
-    fi
-    for b in switchboard switchboard-hook; do
-        out=$("$dir/$b" --version </dev/null) || die "$b --version failed"
-        [ "$out" = "$b $ver" ] || die "$b reports '$out', expected '$b $ver'"
-    done
-    mkdir -p "$root/releases" "$prefix/bin"
-    if [ ! -d "$rel" ]; then
-        rm -rf "$rel.new"
-        mkdir "$rel.new"
-        cp "$dir/switchboard" "$dir/switchboard-hook" "$dir/integrations/wezterm/switchboard.lua" "$dir/integrations/pi/switchboard.ts" "$rel.new/"
-        cp -R "$dir/scripts" "$dir/examples" "$rel.new/"
-        mv "$rel.new" "$rel"
-    fi
-    touch "$rel"
-    rm -f "$root/current"
-    ln -s "releases/$ver" "$root/current"
-    for b in switchboard switchboard-hook; do
-        ln -sfn "$root/current/$b" "$prefix/bin/$b"
-    done
-    echo "current: $ver"
-    # Keep the three most recently activated other releases, like scripts/install.
-    # ls -t gives the order; the version pattern filters the names.
-    # shellcheck disable=SC2010
-    ls -1t "$root/releases" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\+[0-9A-Za-z.-]+$' | grep -vxF "$ver" | tail -n +4 |
-        while IFS= read -r r; do
-            rm -rf "${root:?}/releases/$r"
-            echo "pruned: $r"
-        done
-    bash "$rel/scripts/install-launchd.sh" "$prefix/bin/switchboard" </dev/null
+    [ -x "$dir/scripts/install" ] || die "archive has no scripts/install"
+    bash "$dir/scripts/install" --from "$dir" --revision "$revision" --no-next --restart "$@" </dev/null
 }
 
 enable_service() {

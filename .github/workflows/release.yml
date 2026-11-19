@@ -144,14 +144,14 @@ jobs:
             done
           fi
 
-      # install.sh copies this tree into a release and runs scripts/install-launchd.sh from it.
+      # install.sh runs scripts/install --from this tree.
       - name: Package
         run: |
           name=switchboard-$TARGET
           dir=dist/$name
           mkdir -p "$dir/scripts" "$dir/examples" "$dir/integrations/wezterm" "$dir/integrations/pi"
           cp target/$TARGET/release/switchboard target/$TARGET/release/switchboard-hook "$dir/"
-          cp switchboard-launch scripts/install-launchd.sh scripts/install-hooks.sh scripts/switchboard-launch.c "$dir/scripts/"
+          cp switchboard-launch scripts/install scripts/install-launchd.sh scripts/install-hooks.sh scripts/switchboard-launch.c "$dir/scripts/"
           cp examples/switchboard.plist examples/switchboard-ui.plist examples/claude-hooks.json examples/codex-hooks.json "$dir/examples/"
           cp integrations/wezterm/switchboard.lua "$dir/integrations/wezterm/"
           cp integrations/pi/switchboard.ts "$dir/integrations/pi/"
