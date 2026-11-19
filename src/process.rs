@@ -232,12 +232,48 @@ pub fn is_shell(comm: &str) -> bool {
     SHELLS.contains(&comm)
 }
 
-pub fn shell_parents(stats: &[sys::Stat], shell: impl Fn(&str) -> bool) -> HashSet<i32> {
+pub fn shell_parents(stats: &[sys::Stat], shell: impl Fn(&sys::Stat) -> bool) -> HashSet<i32> {
     stats
         .iter()
-        .filter(|s| !matches!(s.state, ProcState::Zombie | ProcState::Dead) && shell(&s.comm))
+        .filter(|s| !matches!(s.state, ProcState::Zombie | ProcState::Dead) && shell(s))
         .map(|s| s.ppid)
         .collect()
+}
+
+pub fn shell_command(args: &[String]) -> Option<String> {
+    let at = args.iter().position(|arg| arg == "-c")?;
+    let script = args.get(at + 1)?;
+    let Some((_, rest)) = script.split_once("eval ") else {
+        return Some(script.clone());
+    };
+    Some(shell_word(rest))
+}
+
+fn shell_word(text: &str) -> String {
+    let mut word = String::new();
+    let mut chars = text.trim_start().chars();
+    while let Some(c) = chars.next() {
+        match c {
+            c if c.is_whitespace() => break,
+            '\'' => word.extend(chars.by_ref().take_while(|c| *c != '\'')),
+            '"' => {
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => break,
+                        '\\' => word.extend(chars.next()),
+                        c => word.push(c),
+                    }
+                }
+            }
+            '\\' => word.extend(chars.next()),
+            c => word.push(c),
+        }
+    }
+    word
+}
+
+pub fn serving(pid: i32) -> bool {
+    sys::cmdline(pid).and_then(|args| shell_command(&args)).is_some_and(|command| crate::transcript::server(&command))
 }
 
 pub fn shells_gone(
@@ -356,9 +392,15 @@ pub async fn poll_processes(
                     stopped.remove(&key);
                     if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() { return; }
                 }
+                let delegating: HashSet<i32> = published
+                    .targets
+                    .iter()
+                    .filter(|t| t.harness == Harness::Claude && t.status == Status::Delegating)
+                    .filter_map(|t| t.key.process().map(|key| key.pid))
+                    .collect();
                 let Ok((Some(processes), parents)) = tokio::task::spawn_blocking(move || {
                     let stats = sys::processes();
-                    let parents = shell_parents(&stats, is_shell);
+                    let parents = shell_parents(&stats, |s| is_shell(&s.comm) && !(delegating.contains(&s.ppid) && serving(s.pid)));
                     (scan_harnesses_in(stats, customs), parents)
                 }).await else { continue };
                 for key in shells_gone(&published.targets, &parents, &mut shells_sent) {

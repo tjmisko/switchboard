@@ -81,7 +81,7 @@ fn shell(tool: &Tool) -> Child {
 
 fn poll(board: &mut Switchboard, tool: &Tool, sent: &mut HashMap<ProcessKey, i64>, at: i64) -> usize {
     let view = LiveView::new(board, 1, at);
-    let parents = process::shell_parents(&sys::processes(), |comm| comm == tool.comm);
+    let parents = process::shell_parents(&sys::processes(), |s| s.comm == tool.comm);
     let gone = process::shells_gone(&view.targets, &parents, sent);
     for key in &gone {
         board.apply(Event { at, kind: EventKind::ShellsGone(*key) });
@@ -177,7 +177,7 @@ fn should_not_count_a_zombie_shell_when_finding_shell_parents() {
     common::within(std::time::Duration::from_secs(5), || {
         sys::stat(pid).ok().flatten().is_some_and(|s| s.state == sys::ProcState::Zombie)
     });
-    let parents = process::shell_parents(&sys::processes(), |comm| comm == tool.comm);
+    let parents = process::shell_parents(&sys::processes(), |s| s.comm == tool.comm);
     assert!(!parents.contains(&(std::process::id() as i32)));
     child.wait().unwrap();
 }
