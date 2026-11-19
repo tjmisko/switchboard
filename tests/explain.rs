@@ -207,7 +207,7 @@ async fn should_answer_through_the_store_when_the_pid_exists() {
 async fn should_reject_the_request_when_the_pid_is_not_a_number() {
     let tx = store(None).await;
     for bad in ["", "abc", "-", "1 2", "99999999999999"] {
-        assert_eq!(explain::run(&tx, bad).await, "error: usage: explain PID\n");
+        assert_eq!(explain::run(&tx, bad).await, "error: usage: explain [--tasks] PID\n");
     }
 }
 
