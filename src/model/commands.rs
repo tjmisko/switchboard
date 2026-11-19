@@ -42,22 +42,39 @@ pub fn category(command: &str) -> String {
 }
 
 pub fn server(command: &str, added: &[String], never: &[String]) -> bool {
-    let matches = |words: &[String], pattern: &str| {
-        let pattern: Vec<&str> = pattern.split_whitespace().collect();
-        if pattern.is_empty() || words.len() < pattern.len() {
-            return false;
-        }
-        let wanted_first = pattern[0].strip_prefix("./").unwrap_or(pattern[0]);
-        let first = words[0].strip_prefix("./").unwrap_or(&words[0]);
-        (first == wanted_first || basename(first) == wanted_first)
-            && words[1..].iter().zip(&pattern[1..]).all(|(word, wanted)| word == wanted)
-    };
     segments(command).iter().any(|words| {
         let words = launched(words);
         let mut listed = SERVERS.iter().copied().chain(added.iter().map(String::as_str));
         let mut blocked = NOT_SERVERS.iter().copied().chain(never.iter().map(String::as_str));
         listed.any(|pattern| matches(&words, pattern)) && !blocked.any(|pattern| matches(&words, pattern))
     })
+}
+
+pub fn listed(command: &str, patterns: &[String]) -> bool {
+    segments(command).iter().any(|words| {
+        let words = launched(words);
+        patterns.iter().any(|pattern| matches(&words, pattern))
+    })
+}
+
+pub fn timer(command: &str) -> bool {
+    let Some(rest) = command.trim().strip_prefix("sleep ") else {
+        return false;
+    };
+    let rest = rest.trim();
+    let number = rest.trim_end_matches(['s', 'm', 'h']);
+    !number.is_empty() && number.parse::<f64>().is_ok() && rest.len() - number.len() <= 1
+}
+
+fn matches(words: &[String], pattern: &str) -> bool {
+    let pattern: Vec<&str> = pattern.split_whitespace().collect();
+    if pattern.is_empty() || words.len() < pattern.len() {
+        return false;
+    }
+    let wanted_first = pattern[0].strip_prefix("./").unwrap_or(pattern[0]);
+    let first = words[0].strip_prefix("./").unwrap_or(&words[0]);
+    (first == wanted_first || basename(first) == wanted_first)
+        && words[1..].iter().zip(&pattern[1..]).all(|(word, wanted)| word == wanted)
 }
 
 fn launched(words: &[String]) -> Vec<String> {
@@ -190,7 +207,7 @@ fn classify(words: &[String]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{category, server};
+    use super::{category, listed, server, timer};
 
     fn is_server(command: &str) -> bool {
         server(command, &[], &[])
@@ -356,5 +373,25 @@ mod tests {
         assert!(server("npm run dev", &[String::new(), "   ".into()], &[]));
         assert!(!server("npm test", &[String::new(), "   ".into()], &[]));
         assert!(server("npm run dev", &[], &[String::new(), "  ".into()]));
+    }
+
+    #[test]
+    fn should_match_only_the_given_patterns_when_checking_a_listed_command() {
+        let patterns = vec!["make serve".to_owned(), "./scripts/run.sh".to_owned()];
+        assert!(listed("make serve --port 1", &patterns));
+        assert!(listed("cd x && scripts/run.sh", &patterns));
+        assert!(!listed("npm run dev", &patterns));
+        assert!(!listed("vite", &[]));
+        assert!(!listed("make serve", &[String::new(), "  ".into()]));
+    }
+
+    #[test]
+    fn should_detect_a_timer_when_the_command_is_a_plain_sleep() {
+        for command in ["sleep 5", " sleep 1.5 ", "sleep 10m", "sleep 2h"] {
+            assert!(timer(command), "{command:?}");
+        }
+        for command in ["sleep", "sleep x", "sleep 5 && ls", "sleep 5ms", "sleep -5x", "ls"] {
+            assert!(!timer(command), "{command:?}");
+        }
     }
 }

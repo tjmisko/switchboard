@@ -316,12 +316,11 @@ pub(crate) fn server(command: &str) -> bool {
 }
 
 pub(crate) fn timer(command: &str) -> bool {
-    let Some(rest) = command.trim().strip_prefix("sleep ") else {
-        return false;
-    };
-    let rest = rest.trim();
-    let number = rest.trim_end_matches(['s', 'm', 'h']);
-    !number.is_empty() && number.parse::<f64>().is_ok() && rest.len() - number.len() <= 1
+    crate::model::commands::timer(command)
+}
+
+pub fn task_command(raw: &str) -> String {
+    clip(&redact(raw.trim()), COMMAND_CHARS)
 }
 
 fn background_task<'a>(value: &'a Value, block: &'a Value) -> Option<&'a str> {
