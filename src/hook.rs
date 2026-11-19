@@ -129,7 +129,7 @@ pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64)
         events.push(end);
     }
     let declared = events.first().and_then(|first| match &first.kind {
-        EventKind::Hook(hook) => Some((hook.key, hook.session.clone(), hook.action == Action::RunEnd)),
+        EventKind::Hook(hook) => Some((hook.key, hook.session.clone(), hook.action == Action::RunEnd && hook.writer.is_empty())),
         _ => None,
     });
     let Some((key, session, run_end)) = declared else {

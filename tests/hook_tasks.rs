@@ -163,6 +163,17 @@ fn should_emit_a_task_snapshot_of_only_running_and_pending_entries_when_stop_car
 }
 
 #[test]
+fn should_not_emit_a_task_snapshot_when_the_run_end_comes_from_a_subagent() {
+    let payload = json!({
+        "session_id": "s",
+        "agent_id": "agent-1",
+        "background_tasks": [{"id":"b1", "type":"shell", "status":"running", "command":"sleep 30"}],
+    });
+    assert!(snapshots(&parse_all(&payload, "RunEnd")).is_empty());
+    assert!(snapshots(&parse_all(&payload, "Stop")).is_empty());
+}
+
+#[test]
 fn should_cap_the_task_snapshot_when_stop_lists_more_tasks_than_the_wire_allows() {
     let tasks: Vec<Value> = (0..200).map(|i| json!({"id":format!("b{i}"), "type":"shell", "status":"running"})).collect();
     let snapshots = snapshots(&stop(Value::Array(tasks)));
