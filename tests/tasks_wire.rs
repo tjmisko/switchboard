@@ -24,7 +24,7 @@ fn descendant(pid: i32, origin: ProcessOrigin, command: Option<&str>, listening:
 }
 
 fn tree(started: Vec<Descendant>) -> TreeDiff {
-    TreeDiff { harness: key(AGENT), full: true, started, ended: vec![key(60), key(61)], listening: vec![key(50)] }
+    TreeDiff { harness: key(AGENT), full: true, more: false, started, ended: vec![key(60), key(61)], listening: vec![key(50)] }
 }
 
 fn round_trip(kind: EventKind) -> EventKind {
@@ -69,9 +69,12 @@ fn should_round_trip_each_of_kinds_16_to_19_through_wire_encode_and_decode() {
     ]);
     let EventKind::ProcessTreeObserved(back) = round_trip(EventKind::ProcessTreeObserved(diff.clone())) else { panic!() };
     assert_eq!(back, diff);
-    let bare = TreeDiff { full: false, started: vec![], ended: vec![], listening: vec![], ..diff };
+    let bare = TreeDiff { full: false, more: false, started: vec![], ended: vec![], listening: vec![], ..diff };
     let EventKind::ProcessTreeObserved(back) = round_trip(EventKind::ProcessTreeObserved(bare.clone())) else { panic!() };
     assert_eq!(back, bare);
+    let chunked = TreeDiff { more: true, ..bare };
+    let EventKind::ProcessTreeObserved(back) = round_trip(EventKind::ProcessTreeObserved(chunked.clone())) else { panic!() };
+    assert_eq!(back, chunked);
 }
 
 #[test]

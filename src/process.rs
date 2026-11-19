@@ -507,7 +507,8 @@ fn chunk(
     for index in 0..count {
         diffs.push(TreeDiff {
             harness,
-            full: full && index == 0,
+            full,
+            more: index + 1 < count,
             started: started.by_ref().take(TREE_CHUNK).collect(),
             ended: ended.by_ref().take(TREE_CHUNK).collect(),
             listening: listening.by_ref().take(TREE_CHUNK).collect(),

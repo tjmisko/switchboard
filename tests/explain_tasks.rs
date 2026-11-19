@@ -65,7 +65,7 @@ fn descendant(pid: i32, start: i64, command: &str, origin: ProcessOrigin, listen
 }
 
 fn observe(spans: &mut Spans, started: Vec<Descendant>, at: i64) {
-    let diff = TreeDiff { harness: pk(42), full: false, started, ended: Vec::new(), listening: Vec::new() };
+    let diff = TreeDiff { harness: pk(42), full: false, more: false, started, ended: Vec::new(), listening: Vec::new() };
     spans.tasks.observed(&diff, at);
 }
 

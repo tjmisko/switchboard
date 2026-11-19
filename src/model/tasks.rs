@@ -105,6 +105,7 @@ pub struct Observed {
 pub struct Tasks {
     tasks: Vec<Task>,
     observed: HashMap<ProcessKey, Observed>,
+    full_seen: HashSet<ProcessKey>,
     in_turn: bool,
     swept: bool,
     turn_start: i64,
@@ -130,6 +131,7 @@ impl Tasks {
 
     pub fn adopt_tree(&mut self, from: &mut Tasks) {
         self.observed = std::mem::take(&mut from.observed);
+        self.full_seen = std::mem::take(&mut from.full_seen);
     }
 
     pub fn turn_started(&mut self, at: i64) {
@@ -257,9 +259,14 @@ impl Tasks {
 
     pub fn observed(&mut self, diff: &TreeDiff, at: i64) {
         let mut ended: HashSet<ProcessKey> = diff.ended.iter().copied().collect();
-        if diff.full {
-            let started: HashSet<ProcessKey> = diff.started.iter().map(|d| d.key).collect();
-            ended.extend(self.observed.keys().filter(|key| !started.contains(key)).copied());
+        if !diff.full {
+            self.full_seen.clear();
+        } else {
+            self.full_seen.extend(diff.started.iter().map(|d| d.key));
+            if !diff.more {
+                let seen = std::mem::take(&mut self.full_seen);
+                ended.extend(self.observed.keys().filter(|key| !seen.contains(key)).copied());
+            }
         }
         for descendant in &diff.started {
             if self.observed.len() >= OBSERVED_CAP && !self.observed.contains_key(&descendant.key) {

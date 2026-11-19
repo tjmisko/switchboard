@@ -349,7 +349,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 return Err(invalid());
             }
             key(&mut out, AgentKey::Process(diff.harness));
-            out.push(u8::from(diff.full));
+            out.push(u8::from(diff.full) | (u8::from(diff.more) << 1));
             let entries: Vec<Vec<u8>> = diff
                 .started
                 .iter()
@@ -951,7 +951,11 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
         }
         19 => {
             let harness = r.process_key()?;
-            let full = r.flag()?;
+            let bits = r.byte()?;
+            if bits > 3 {
+                return Err(invalid());
+            }
+            let (full, more) = (bits & 1 != 0, bits & 2 != 0);
             let fields = r.fields()?;
             let listed = entries(fields.get(&1).ok_or_else(invalid)?)?;
             if listed.len() > TREE_CHUNK {
@@ -960,7 +964,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let started = listed.into_iter().map(decode_descendant).collect::<io::Result<Vec<_>>>()?;
             let ended = decode_keys(fields.get(&2).ok_or_else(invalid)?)?;
             let listening = decode_keys(fields.get(&3).ok_or_else(invalid)?)?;
-            EventKind::ProcessTreeObserved(TreeDiff { harness, full, started, ended, listening })
+            EventKind::ProcessTreeObserved(TreeDiff { harness, full, more, started, ended, listening })
         }
         _ => return Err(invalid()),
     };

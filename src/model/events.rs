@@ -96,6 +96,7 @@ pub struct TaskDeclared {
 pub struct TreeDiff {
     pub harness: ProcessKey,
     pub full: bool,
+    pub more: bool,
     pub started: Vec<Descendant>,
     pub ended: Vec<ProcessKey>,
     pub listening: Vec<ProcessKey>,

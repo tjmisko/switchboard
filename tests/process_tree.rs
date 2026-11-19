@@ -353,6 +353,7 @@ fn should_split_started_entries_across_diffs_when_more_than_tree_chunk_appear_at
     let diffs = fake.observe(&mut trees, &h, &stats, NOW + 500);
     assert_eq!(diffs.len(), 3);
     assert!(diffs.iter().all(|d| d.started.len() <= TREE_CHUNK && !d.full));
+    assert_eq!(diffs.iter().map(|d| d.more).collect::<Vec<_>>(), vec![true, true, false]);
     assert_eq!(pids(&diffs).len(), count);
     for diff in &diffs {
         switchboard::wire::encode(&switchboard::model::events::Event {
@@ -361,6 +362,18 @@ fn should_split_started_entries_across_diffs_when_more_than_tree_chunk_appear_at
         })
         .unwrap();
     }
+}
+
+#[test]
+fn should_mark_every_chunk_full_and_all_but_the_last_as_more_when_a_first_observation_spans_chunks() {
+    let fake = claude_fake();
+    let mut stats = vec![harness_stat(100, "claude")];
+    for n in 0..TREE_CHUNK as i32 + 1 {
+        stats.push(stat(1000 + n, 100, 20 + n as u64, "w"));
+    }
+    let diffs = fake.observe(&mut Trees::default(), &[harness(100, Harness::Claude)], &stats, NOW);
+    let flags: Vec<(bool, bool)> = diffs.iter().map(|d| (d.full, d.more)).collect();
+    assert_eq!(flags, vec![(true, true), (true, false)]);
 }
 
 #[test]

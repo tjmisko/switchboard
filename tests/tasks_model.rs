@@ -37,7 +37,7 @@ fn process(pid: i32, ppid: i32, start: i64, command: &str, origin: ProcessOrigin
 }
 
 fn diff(started: Vec<Descendant>, ended: Vec<ProcessKey>) -> TreeDiff {
-    TreeDiff { harness: key(HARNESS), full: false, started, ended, listening: Vec::new() }
+    TreeDiff { harness: key(HARNESS), full: false, more: false, started, ended, listening: Vec::new() }
 }
 
 fn task<'a>(tasks: &'a Tasks, name: &str) -> &'a Task {
@@ -425,6 +425,7 @@ fn should_end_every_unseen_observed_process_when_a_full_diff_arrives() {
     let full = TreeDiff {
         harness: key(HARNESS),
         full: true,
+        more: false,
         started: vec![process(11, HARNESS, 1_100, "npm run dev", ProcessOrigin::Tool)],
         ended: vec![],
         listening: vec![],
@@ -433,6 +434,38 @@ fn should_end_every_unseen_observed_process_when_a_full_diff_arrives() {
     let left: Vec<ProcessKey> = tasks.observed_processes().map(|(k, _)| *k).collect();
     assert_eq!(left, vec![key(11)]);
     assert_eq!(task(&tasks, "b1").end, Some((7_000, EndReason::Exited)));
+}
+
+#[test]
+fn should_treat_the_chunks_of_a_full_diff_as_one_snapshot_when_the_tree_has_more_than_one_chunk() {
+    let mut tasks = in_turn(1_000);
+    tasks.observed(
+        &diff(
+            vec![
+                process(10, HARNESS, 1_100, "gone", ProcessOrigin::Tool),
+                process(200, HARNESS, 1_100, "cargo build", ProcessOrigin::Tool),
+            ],
+            vec![],
+        ),
+        1_100,
+    );
+    tasks.declared(&bash("b1", "cargo build", 1_200));
+    assert_eq!(task(&tasks, "b1").pid, Some(key(200)));
+    let mut descendants: Vec<Descendant> =
+        (0..64).map(|n| process(100 + n, HARNESS, 1_150, "rustc", ProcessOrigin::Tool)).collect();
+    let first = TreeDiff { full: true, more: true, ..diff(std::mem::take(&mut descendants), vec![]) };
+    tasks.observed(&first, 7_000);
+    assert_eq!(task(&tasks, "b1").end, None);
+    assert!(tasks.observed_processes().any(|(key, _)| key.pid == 10));
+    let last = TreeDiff {
+        full: true,
+        more: false,
+        ..diff(vec![process(200, HARNESS, 1_100, "cargo build", ProcessOrigin::Tool)], vec![])
+    };
+    tasks.observed(&last, 7_000);
+    assert_eq!(task(&tasks, "b1").end, None);
+    assert_eq!(tasks.observed_processes().count(), 65);
+    assert!(!tasks.observed_processes().any(|(key, _)| key.pid == 10));
 }
 
 fn bound(command: &str, listening: bool) -> Tasks {
@@ -731,6 +764,7 @@ fn should_keep_the_observed_processes_when_the_agent_rebinds_to_a_new_session() 
     let tree = TreeDiff {
         harness: agent_key(),
         full: true,
+        more: false,
         started: vec![process(50, AGENT, 1_100, "npm run dev", ProcessOrigin::Tool)],
         ended: vec![],
         listening: vec![],
@@ -742,7 +776,7 @@ fn should_keep_the_observed_processes_when_the_agent_rebinds_to_a_new_session() 
     assert_eq!(agent.session.as_deref(), Some("s2"));
     let kept: Vec<ProcessKey> = agent.spans.tasks.observed_processes().map(|(key, _)| *key).collect();
     assert_eq!(kept, vec![key(50)]);
-    let ended = TreeDiff { full: false, started: vec![], ended: vec![key(50)], listening: vec![], harness: agent_key() };
+    let ended = TreeDiff { full: false, more: false, started: vec![], ended: vec![key(50)], listening: vec![], harness: agent_key() };
     board.apply(Event { at: 6_000, kind: EventKind::ProcessTreeObserved(ended) });
     assert_eq!(tasks_of(&board).observed_processes().count(), 0);
 }
@@ -780,6 +814,7 @@ fn should_leave_spans_explain_and_status_underlying_unchanged_when_task_and_tree
             kind: EventKind::ProcessTreeObserved(TreeDiff {
                 harness: agent_key(),
                 full: false,
+                more: false,
                 started: vec![process(50, AGENT, 1_150, "cargo test", ProcessOrigin::Tool)],
                 ended: vec![],
                 listening: vec![],
