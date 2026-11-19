@@ -132,13 +132,23 @@ fn should_end_a_bound_task_as_exited_when_its_process_appears_in_a_diffs_ended_l
 }
 
 #[test]
-fn should_end_an_open_declared_task_as_withdrawn_when_a_snapshot_omits_it() {
+fn should_end_an_open_declared_task_as_withdrawn_when_a_snapshot_omits_it_after_an_earlier_snapshot_listed_it() {
     let mut tasks = in_turn(1_000);
     tasks.declared(&bash("a", "x", 1_100));
     tasks.declared(&bash("b", "y", 1_100));
+    tasks.snapshot(&[bash("a", "x", 1_100), bash("b", "y", 1_100)], 1_500);
     tasks.snapshot(&[bash("b", "y", 1_100)], 2_000);
     assert_eq!(task(&tasks, "a").end, Some((2_000, EndReason::Withdrawn)));
     assert_eq!(task(&tasks, "b").end, None);
+}
+
+#[test]
+fn should_keep_a_declared_task_open_when_a_snapshot_omits_it_and_no_snapshot_ever_listed_it() {
+    let mut tasks = in_turn(1_000);
+    tasks.declared(&bash("a", "x", 1_100));
+    tasks.snapshot(&[bash("other-id", "x", 1_100)], 2_000);
+    assert_eq!(task(&tasks, "a").end, None);
+    assert_eq!(task(&tasks, "other-id").end, None);
 }
 
 #[test]
@@ -854,7 +864,7 @@ fn should_leave_spans_explain_and_status_underlying_unchanged_when_task_and_tree
     assert_eq!(first(&plain).status_underlying(), first(&with_tasks).status_underlying());
     assert_eq!(first(&plain).settled, first(&with_tasks).settled);
     assert_eq!(first(&plain).hot, first(&with_tasks).hot);
-    assert_eq!(first(&with_tasks).tasks.status_candidate(false, true, &none()).0, Candidate::Idle);
+    assert_eq!(first(&with_tasks).tasks.status_candidate(false, true, &none()).0, Candidate::Delegating);
 }
 
 #[test]

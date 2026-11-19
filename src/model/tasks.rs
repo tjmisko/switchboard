@@ -90,6 +90,7 @@ pub struct Task {
     pub role: Option<Role>,
     pub turn: i64,
     pub turns_after: u32,
+    pub listed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -200,6 +201,7 @@ impl Tasks {
                 role: None,
                 turn: self.turn_start,
                 turns_after: 0,
+                listed: false,
             });
         }
     }
@@ -232,6 +234,7 @@ impl Tasks {
             role: declared.role,
             turn,
             turns_after: 0,
+            listed: false,
         });
         self.bind();
     }
@@ -245,7 +248,7 @@ impl Tasks {
     }
 
     pub fn snapshot(&mut self, listed: &[TaskDeclared], at: i64) {
-        for task in self.tasks.iter_mut().filter(|task| task.end.is_none() && task.origin != Origin::Observed) {
+        for task in self.tasks.iter_mut().filter(|task| task.end.is_none() && task.listed) {
             if listed.iter().any(|declared| declared.id == task.id) {
                 continue;
             }
@@ -253,6 +256,9 @@ impl Tasks {
         }
         for declared in listed {
             self.declared(declared);
+            if let Some(task) = self.tasks.iter_mut().find(|task| task.id == declared.id) {
+                task.listed = true;
+            }
         }
         self.trim();
     }
