@@ -12,11 +12,21 @@ use serde_json::json;
 mod common;
 use common::{Pty, Tool, temp};
 
+fn parse(payload: &serde_json::Value, event: &str, key: Option<ProcessKey>, at: i64) -> Option<switchboard::model::events::Event> {
+    common::default_config();
+    hook::parse(payload, event, key, at)
+}
+
+fn parse_all(payload: &serde_json::Value, event: &str, key: Option<ProcessKey>, at: i64) -> Vec<switchboard::model::events::Event> {
+    common::default_config();
+    hook::parse_all(payload, event, key, at)
+}
+
 #[test]
 fn whitelist_provider_payload_and_keep_call_ownership() {
     let payload = json!({"session_id":"test", "agent_id":"child", "tool_name":"AskUserQuestion", "tool_use_id":"call",
         "prompt":"PRIVATE PROMPT", "tool_input":{"secret":"PRIVATE INPUT"}, "tool_response":"PRIVATE RESPONSE"});
-    let record = hook::parse(&payload, "PreToolUse", None, 10).unwrap();
+    let record = parse(&payload, "PreToolUse", None, 10).unwrap();
     let bytes = switchboard::wire::encode(&record).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
     let EventKind::Hook(h) = record.kind else {
@@ -26,11 +36,12 @@ fn whitelist_provider_payload_and_keep_call_ownership() {
     assert_eq!(h.writer, "child");
     assert_eq!(h.correlation.as_deref(), Some("call"));
     assert!(h.user_input);
-    assert!(hook::parse(&payload, "Unrecognized", None, 10).is_none());
+    assert!(parse(&payload, "Unrecognized", None, 10).is_none());
 }
 
 #[test]
 fn emitter_drains_large_input_and_stays_silent_without_a_daemon() {
+    common::default_config();
     use std::{
         io::Write,
         process::{Command, Stdio},
@@ -60,7 +71,7 @@ fn emitter_drains_large_input_and_stays_silent_without_a_daemon() {
 }
 
 fn parsed(payload: serde_json::Value, event: &str) -> Option<switchboard::model::events::Hook> {
-    match hook::parse(&payload, event, None, 10)?.kind {
+    match parse(&payload, event, None, 10)?.kind {
         EventKind::Hook(h) => Some(h),
         _ => None,
     }
@@ -145,14 +156,14 @@ fn should_clear_a_permission_red_when_the_call_fails() {
     use switchboard::model::spans::Spans;
     let payload =
         json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1", "is_interrupt":false});
-    let hooks = hooks_of(hook::parse_all(&payload, "PostToolUseFailure", None, 30));
+    let hooks = hooks_of(parse_all(&payload, "PostToolUseFailure", None, 30));
     assert_eq!(hooks.len(), 1);
     assert_eq!(hooks[0].action, Action::AttentionClear);
     assert_eq!(hooks[0].correlation.as_deref(), Some("c1"));
     let pre = json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1"});
     let mut spans = Spans::default();
     let mut feed = |event: &str, payload: &serde_json::Value, at| {
-        for h in hooks_of(hook::parse_all(payload, event, None, at)) {
+        for h in hooks_of(parse_all(payload, event, None, at)) {
             spans.apply(&h, at);
         }
     };
@@ -168,14 +179,14 @@ fn should_end_the_run_when_a_tool_is_interrupted() {
     let pre = json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1"});
     let fail =
         json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c1", "is_interrupt":true});
-    let hooks = hooks_of(hook::parse_all(&fail, "PostToolUseFailure", None, 30));
+    let hooks = hooks_of(parse_all(&fail, "PostToolUseFailure", None, 30));
     let actions: Vec<_> = hooks.iter().map(|h| h.action.clone()).collect();
     assert_eq!(actions, vec![Action::AttentionClear, Action::RunEnd]);
     assert_eq!(hooks[1].correlation, None);
     assert_eq!(hooks[1].writer, "");
     let mut spans = Spans::default();
     let mut feed = |event: &str, payload: &serde_json::Value, at| {
-        for h in hooks_of(hook::parse_all(payload, event, None, at)) {
+        for h in hooks_of(parse_all(payload, event, None, at)) {
             spans.apply(&h, at);
         }
     };
@@ -187,7 +198,7 @@ fn should_end_the_run_when_a_tool_is_interrupted() {
     assert!(spans.attention.iter().all(|s| s.end.is_some()));
     assert_eq!(spans.status(), Status::Idle);
     let sub = json!({"session_id":"s", "agent_id":"a1", "tool_use_id":"c2", "is_interrupt":true});
-    let hooks = hooks_of(hook::parse_all(&sub, "PostToolUseFailure", None, 40));
+    let hooks = hooks_of(parse_all(&sub, "PostToolUseFailure", None, 40));
     assert_eq!(hooks[1].action, Action::RunEnd);
     assert_eq!(hooks[1].correlation, None);
     assert_eq!(hooks[1].writer, "");
@@ -469,7 +480,7 @@ fn stop(tasks: serde_json::Value) -> switchboard::model::events::Hook {
     if !tasks.is_null() {
         payload["background_tasks"] = tasks;
     }
-    let record = hook::parse(&payload, "Stop", None, 10).unwrap();
+    let record = parse(&payload, "Stop", None, 10).unwrap();
     let decoded = switchboard::wire::decode(&switchboard::wire::encode(&record).unwrap()).unwrap();
     match decoded.kind {
         EventKind::Hook(h) => h,
@@ -491,7 +502,7 @@ fn should_mark_the_run_end_as_background_when_stop_lists_a_running_shell() {
 #[test]
 fn should_not_send_the_shell_command_when_stop_lists_a_running_shell() {
     let payload = json!({"session_id":"s", "background_tasks": shell()});
-    let record = hook::parse(&payload, "Stop", None, 10).unwrap();
+    let record = parse(&payload, "Stop", None, 10).unwrap();
     let bytes = switchboard::wire::encode(&record).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
 }
@@ -515,7 +526,7 @@ fn should_treat_background_tasks_as_absent_when_it_is_malformed() {
 fn should_ignore_background_tasks_when_the_event_is_not_a_run_end() {
     let payload = json!({"session_id":"s", "background_tasks": shell()});
     for event in ["UserPromptSubmit", "SubagentStop", "PermissionRequest"] {
-        let Some(EventKind::Hook(h)) = hook::parse(&payload, event, None, 10).map(|e| e.kind) else {
+        let Some(EventKind::Hook(h)) = parse(&payload, event, None, 10).map(|e| e.kind) else {
             panic!("{event} not a hook");
         };
         assert_eq!(h.background, switchboard::model::events::Background::None, "{event}");
@@ -645,7 +656,7 @@ fn should_mark_shell_when_stop_has_the_2026_11_18_shape() {
 #[test]
 fn should_not_send_a_sleep_or_teammate_command_when_stop_lists_them() {
     let payload = json!({"session_id":"s", "background_tasks": [running_shell("PRIVATE SLEEP"), {"type":"teammate", "status":"running", "command":"PRIVATE TEAM"}]});
-    let record = hook::parse(&payload, "Stop", None, 10).unwrap();
+    let record = parse(&payload, "Stop", None, 10).unwrap();
     let bytes = switchboard::wire::encode(&record).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
 }

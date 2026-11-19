@@ -13,6 +13,18 @@ mod scratch;
 pub use scratch::{scratch, scratch_dir, scratch_parent};
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
+static DEFAULT_CONFIG: std::sync::Once = std::sync::Once::new();
+
+// Points SWITCHBOARD_CONFIG at an empty file so a test never reads the user's config.
+pub fn default_config() {
+    DEFAULT_CONFIG.call_once(|| {
+        let path = scratch(format!("switchboard-default-{}.config", std::process::id()));
+        std::fs::write(&path, "").unwrap();
+        // SAFETY: Once holds every other caller until this returns, and the binary reads
+        // the environment only through std, which serializes with set_var.
+        unsafe { std::env::set_var("SWITCHBOARD_CONFIG", &path) };
+    });
+}
 
 const SCRIPT: &str = "import os,pty,sys\npid,fd=pty.fork()\nif pid==0:\n    os.execv(sys.argv[1],sys.argv[1:])\nprint(pid,flush=True)\nos.waitpid(pid,0)\n";
 

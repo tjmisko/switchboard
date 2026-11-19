@@ -18,6 +18,7 @@ fn me() -> ProcessKey {
 }
 
 fn board() -> Switchboard {
+    common::default_config();
     let key = me();
     let mut board = Switchboard::new();
     board.apply(Event {
