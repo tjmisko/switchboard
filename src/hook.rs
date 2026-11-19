@@ -1,8 +1,10 @@
 use crate::{
     model::agents::AgentKey,
-    model::events::{Action, Background, Event, EventKind, Hook, Usage},
+    model::events::{Action, Background, Event, EventKind, Hook, TaskDeclared, Usage},
+    model::tasks::{Role, TaskId, TaskKind},
     harness::{Custom, Harness},
     process::{self, ProcessKey},
+    transcript::{safe_id, task_command},
     wire,
 };
 use serde_json::Value;
@@ -126,7 +128,83 @@ pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64)
         }
         events.push(end);
     }
+    let declared = events.first().and_then(|first| match &first.kind {
+        EventKind::Hook(hook) => Some((hook.key, hook.session.clone(), hook.action == Action::RunEnd)),
+        _ => None,
+    });
+    let Some((key, session, run_end)) = declared else {
+        return events;
+    };
+    if event == "PostToolUse"
+        && let Some(task) = started(payload, key, &session, at)
+    {
+        events.push(Event { at, kind: EventKind::TaskStarted(task) });
+    }
+    if run_end
+        && let Some(tasks) = payload.get("background_tasks").and_then(Value::as_array)
+    {
+        let tasks = tasks
+            .iter()
+            .filter(|task| in_flight(task))
+            .filter_map(|task| listed(task, key, &session, at))
+            .take(wire::SNAPSHOT_CAP)
+            .collect();
+        events.push(Event { at, kind: EventKind::TaskSnapshot { key, session, tasks } });
+    }
     events
+}
+
+fn started(payload: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Option<TaskDeclared> {
+    let response = payload.get("tool_response")?;
+    let text = |name: &str| response.get(name).and_then(Value::as_str);
+    let launched = text("status") == Some("async_launched");
+    let (id, kind, command, role) = if let Some(id) = text("backgroundTaskId") {
+        let command = payload["tool_input"]["command"].as_str().map(task_command);
+        let monitor = payload.get("tool_name").and_then(Value::as_str) == Some("Monitor");
+        (id, TaskKind::Process, command, monitor.then_some(Role::Service))
+    } else {
+        let workflow = text("taskType") == Some("local_workflow");
+        let id = text("agentId")
+            .filter(|_| launched)
+            .or_else(|| text("taskId").filter(|_| launched || workflow))?;
+        (id, TaskKind::Agent, None, None)
+    };
+    if !safe_id(id) {
+        return None;
+    }
+    Some(TaskDeclared {
+        key,
+        session: session.to_owned(),
+        id: TaskId::Harness(id.to_owned()),
+        kind,
+        command,
+        role,
+        start: at,
+    })
+}
+
+fn listed(task: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Option<TaskDeclared> {
+    let id = task.get("id").and_then(Value::as_str).filter(|id| safe_id(id))?;
+    let (kind, role) = match task.get("type").and_then(Value::as_str)? {
+        "shell" => (TaskKind::Process, None),
+        "subagent" | "workflow" | "teammate" | "cloud session" => (TaskKind::Agent, None),
+        "monitor" => (TaskKind::External, Some(Role::Service)),
+        "MCP task" => (TaskKind::External, None),
+        _ => return None,
+    };
+    let command = match kind {
+        TaskKind::Process => task.get("command").and_then(Value::as_str).map(task_command),
+        _ => None,
+    };
+    Some(TaskDeclared {
+        key,
+        session: session.to_owned(),
+        id: TaskId::Harness(id.to_owned()),
+        kind,
+        command,
+        role,
+        start: at,
+    })
 }
 
 fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> Option<Event> {
