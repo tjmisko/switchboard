@@ -112,6 +112,7 @@ pub struct Tasks {
     tasks: Vec<Task>,
     observed: HashMap<ProcessKey, Observed>,
     in_turn: bool,
+    swept: bool,
     turn_start: i64,
     first_turn: Option<i64>,
 }
@@ -142,10 +143,14 @@ impl Tasks {
     }
 
     fn start_turn(&mut self, at: i64, prompted: bool) {
-        if self.in_turn {
+        if self.in_turn && !prompted {
             return;
         }
+        if !self.swept {
+            self.close_turn();
+        }
         self.in_turn = true;
+        self.swept = false;
         self.turn_start = at;
         self.first_turn.get_or_insert(at);
         if !prompted {
@@ -157,10 +162,16 @@ impl Tasks {
     }
 
     pub fn turn_ended(&mut self, _at: i64, hint: bool) {
+        self.in_turn = false;
         if hint {
             return;
         }
+        self.close_turn();
+    }
+
+    fn close_turn(&mut self) {
         self.in_turn = false;
+        self.swept = true;
         self.bind();
         if self.first_turn.is_none() {
             return;

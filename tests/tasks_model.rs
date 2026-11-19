@@ -288,12 +288,54 @@ fn should_not_make_a_task_when_a_process_started_before_the_turn() {
 }
 
 #[test]
-fn should_not_make_a_task_when_the_turn_end_is_a_pane_title_hint() {
+fn should_end_the_turn_without_making_a_task_when_the_turn_end_is_a_pane_title_hint() {
     let mut tasks = in_turn(1_000);
     tasks.observed(&diff(vec![process(10, HARNESS, 1_500, "npm run dev", ProcessOrigin::Tool)], vec![]), 1_500);
     tasks.turn_ended(4_000, true);
     assert!(tasks.tasks().is_empty());
+    assert!(!tasks.in_turn());
+}
+
+#[test]
+fn should_start_a_fresh_turn_when_a_prompt_follows_a_pane_title_hint_and_a_stop_ends_it() {
+    let mut tasks = in_turn(1_000);
+    tasks.observed(&diff(vec![process(10, HARNESS, 1_500, "npm run dev", ProcessOrigin::Tool)], vec![]), 1_500);
+    tasks.declared(&bash("old", "cargo test", 1_600));
+    tasks.turn_ended(4_000, true);
+    assert_eq!(tasks.status_candidate(false, true, &none()).0, Candidate::Waiting);
+    tasks.turn_started(5_000);
     assert!(tasks.in_turn());
+    assert_eq!(task(&tasks, "old").turns_after, 1);
+    let interrupted = tasks.task(&TaskId::Process(key(10))).unwrap();
+    assert_eq!(interrupted.turn, 1_000);
+    tasks.observed(&diff(vec![process(11, HARNESS, 5_500, "cargo build", ProcessOrigin::Tool)], vec![]), 5_500);
+    tasks.turn_ended(6_000, false);
+    let fresh = tasks.task(&TaskId::Process(key(11))).unwrap();
+    assert_eq!(fresh.turn, 5_000);
+    assert_eq!(fresh.turns_after, 0);
+    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Some(TaskId::Process(key(11)))));
+}
+
+#[test]
+fn should_close_the_previous_turn_when_a_prompt_arrives_and_its_end_never_did() {
+    let mut tasks = in_turn(1_000);
+    tasks.observed(&diff(vec![process(10, HARNESS, 1_500, "cargo test", ProcessOrigin::Tool)], vec![]), 1_500);
+    tasks.turn_started(5_000);
+    let missed = tasks.task(&TaskId::Process(key(10))).unwrap();
+    assert_eq!((missed.turn, missed.turns_after), (1_000, 1));
+    tasks.observed(&diff(vec![process(11, HARNESS, 5_500, "cargo build", ProcessOrigin::Tool)], vec![]), 5_500);
+    tasks.turn_ended(6_000, false);
+    assert_eq!(tasks.task(&TaskId::Process(key(11))).unwrap().turn, 5_000);
+    assert!(!tasks.in_turn());
+}
+
+#[test]
+fn should_keep_the_turn_open_when_a_self_wake_arrives_during_a_turn() {
+    let mut tasks = in_turn(1_000);
+    tasks.observed(&diff(vec![process(10, HARNESS, 1_500, "cargo test", ProcessOrigin::Tool)], vec![]), 1_500);
+    tasks.turn_resumed(2_000);
+    assert!(tasks.in_turn());
+    assert!(tasks.tasks().is_empty());
 }
 
 #[test]
@@ -442,7 +484,7 @@ fn should_never_give_work_by_demotion_when_the_turn_count_grows() {
     for turn in 0..6 {
         tasks.turn_ended(2_000 + turn * 1_000, false);
         tasks.turn_started(2_500 + turn * 1_000);
-        tasks.turn_started(2_600 + turn * 1_000);
+        tasks.turn_resumed(2_600 + turn * 1_000);
         let role = tasks.role(task(&tasks, "b1"), &none());
         assert_eq!(role, (Role::Service, Signal::Demoted), "turn {turn}");
     }
