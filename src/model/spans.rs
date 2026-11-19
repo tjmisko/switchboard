@@ -242,6 +242,7 @@ impl Spans {
 
     pub fn rotate(&mut self, at: i64) -> Spans {
         let mut old = std::mem::take(self);
+        self.tasks.adopt_tree(&mut old.tasks);
         old.close_session(at);
         self.suspended
             .extend(old.suspended.pop_if(|s| s.end.is_none()));

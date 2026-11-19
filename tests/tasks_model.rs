@@ -725,6 +725,29 @@ fn should_end_the_old_sessions_tasks_as_owner_gone_when_the_agent_rebinds_to_a_n
 }
 
 #[test]
+fn should_keep_the_observed_processes_when_the_agent_rebinds_to_a_new_session() {
+    let mut board = board();
+    board.apply(hook(Action::RunStart, "s1", 1_000));
+    let tree = TreeDiff {
+        harness: agent_key(),
+        full: true,
+        started: vec![process(50, AGENT, 1_100, "npm run dev", ProcessOrigin::Tool)],
+        ended: vec![],
+        listening: vec![],
+    };
+    board.apply(Event { at: 1_100, kind: EventKind::ProcessTreeObserved(tree) });
+    board.apply(hook(Action::RunEnd, "s1", 1_500));
+    board.apply(hook(Action::RunStart, "s2", 5_000));
+    let agent = board.agents().next().unwrap();
+    assert_eq!(agent.session.as_deref(), Some("s2"));
+    let kept: Vec<ProcessKey> = agent.spans.tasks.observed_processes().map(|(key, _)| *key).collect();
+    assert_eq!(kept, vec![key(50)]);
+    let ended = TreeDiff { full: false, started: vec![], ended: vec![key(50)], listening: vec![], harness: agent_key() };
+    board.apply(Event { at: 6_000, kind: EventKind::ProcessTreeObserved(ended) });
+    assert_eq!(tasks_of(&board).observed_processes().count(), 0);
+}
+
+#[test]
 fn should_track_turns_when_root_hooks_start_and_end_runs() {
     let mut board = board();
     board.apply(hook(Action::RunStart, "s", 1_000));

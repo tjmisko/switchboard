@@ -128,6 +128,10 @@ impl Tasks {
         self.observed.iter()
     }
 
+    pub fn adopt_tree(&mut self, from: &mut Tasks) {
+        self.observed = std::mem::take(&mut from.observed);
+    }
+
     pub fn turn_started(&mut self, at: i64) {
         self.start_turn(at, true);
     }
