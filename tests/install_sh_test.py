@@ -59,8 +59,11 @@ class InstallShTest(unittest.TestCase):
         self.stub("pgrep", "echo 4242")
         self.stub("lsof", f'echo p4242; echo n{self.local}/share/switchboard/releases/{version}/switchboard')
 
-    def systemd(self, bus):
-        self.stub("systemctl", f'echo "systemctl $*" >> {self.log}\ncase "$*" in *show-environment*) exit {0 if bus else 1} ;; *is-active*) exit 3 ;; esac\nexit 0')
+    # MainPID 4242 runs the installed release, as scripts/install --restart reads it.
+    def systemd(self, bus, active=False):
+        self.stub("systemctl", f'echo "systemctl $*" >> {self.log}\ncase "$*" in *show-environment*) exit {0 if bus else 1} ;; *is-active*) exit {0 if active else 3} ;; *MainPID*) echo 4242 ;; esac\nexit 0')
+        real = shutil.which("readlink")
+        self.stub("readlink", f'case "$1" in /proc/4242/exe) echo {self.local}/share/switchboard/releases/{FULL}/switchboard ;; *) exec {real} "$@" ;; esac')
 
     def tree(self, target):
         root = self.base / "build" / f"switchboard-{target}"
@@ -169,7 +172,7 @@ class InstallShTest(unittest.TestCase):
         self.assertTrue((self.prefix / "share/systemd/user/switchboard.service").is_file())
         self.assertTrue(os.access(self.prefix / "share/switchboard/current/scripts/install-hooks.sh", os.X_OK))
         self.assertFalse((self.prefix / "lib/switchboard").exists())
-        self.assertNotIn("warning", result.stderr)
+        self.assertNotIn("may dangle", result.stderr)
         self.assertEqual(self.leftovers(), [])
 
     @needs_flock
@@ -296,11 +299,21 @@ class InstallShTest(unittest.TestCase):
         self.assertNotIn("restart", calls)
         self.assertLess(calls.index("daemon-reload"), calls.index("enable --now"))
         self.assertNotIn("next:", result.stdout)
+        self.assertIn(f"running: {FULL}", result.stdout)
+
+    @needs_flock
+    def test_should_fail_when_the_service_does_not_run_the_new_release(self):
+        self.release()
+        real = shutil.which("readlink")
+        self.stub("readlink", f'case "$1" in /proc/*) echo /old/releases/0.0.1+old/switchboard ;; *) exec {real} "$@" ;; esac')
+        result = self.run_script("--no-hooks", SWITCHBOARD_RESTART_TIMEOUT="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"expected {FULL}", result.stderr)
 
     @needs_flock
     def test_should_restart_the_service_when_it_was_already_running(self):
         self.release()
-        self.stub("systemctl", f'echo "systemctl $*" >> {self.log}\nexit 0')
+        self.systemd(bus=True, active=True)
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("systemctl --user restart switchboard.service", self.calls())

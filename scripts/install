@@ -214,17 +214,26 @@ running_exe() {
 }
 
 restart_daemon() {
-    local want exe='' i
+    local want exe='' i active=0 cmd="systemctl --user daemon-reload && systemctl --user enable --now $name.service"
     case $os in
     Linux)
         if [[ $prefix != "$HOME/.local" ]]; then
-            warn "$unitdir is not on systemd's search path; not restarting"
+            warn "$unitdir is not on systemd's search path; link the unit there and run: $cmd"
             return 0
         fi
-        systemctl --user daemon-reload
-        systemctl --user enable --quiet "$name.service"
-        systemctl --user restart "$name.service"
-        if systemctl --user is-active --quiet "$name-waybar.service"; then
+        if ! command -v systemctl >/dev/null 2>&1; then
+            warn "no systemctl; start $bindir/$name yourself"
+            return 0
+        fi
+        if ! systemctl --user show-environment >/dev/null 2>&1 </dev/null; then
+            warn "no systemd user session; later run: $cmd"
+            return 0
+        fi
+        systemctl --user is-active --quiet "$name.service" </dev/null && active=1
+        systemctl --user daemon-reload </dev/null
+        systemctl --user enable --now "$name.service" </dev/null
+        ((active)) && systemctl --user restart "$name.service" </dev/null
+        if systemctl --user is-active --quiet "$name-waybar.service" </dev/null; then
             systemctl --user restart "$name-waybar.service"
         fi
         ;;

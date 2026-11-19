@@ -530,7 +530,7 @@ done
         src = self.source(self.full("aaa"))
         result = run(str(self.repo / "scripts/install"), "--from", str(src), "--revision", "aaa", "--restart", cwd=self.repo, env=env, check=False)
         calls = self.calls()
-        for call in ("systemctl --user daemon-reload", "systemctl --user enable --quiet switchboard.service", "systemctl --user restart switchboard.service"):
+        for call in ("systemctl --user daemon-reload", "systemctl --user enable --now switchboard.service", "systemctl --user restart switchboard.service"):
             self.assertIn(call, calls)
         # The stub reports MainPID 0, so nothing new is running.
         self.assertEqual(result.returncode, 1)
@@ -538,7 +538,7 @@ done
 
     def test_should_skip_the_restart_and_warn_when_the_prefix_is_off_systemds_path(self):
         result = self.put("aaa", flags=("--restart",))
-        self.assertIn("is not on systemd's search path; not restarting", result.stderr)
+        self.assertIn("is not on systemd's search path; link the unit there and run:", result.stderr)
         self.assertNotIn("systemctl", self.calls())
 
     def test_should_lock_with_a_directory_when_flock_is_missing(self):

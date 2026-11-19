@@ -49,9 +49,6 @@ download() {
     need curl
     need tar
     need bash
-    if [ "$os" = Linux ]; then
-        need flock
-    fi
     if command -v sha256sum >/dev/null 2>&1; then
         sha256() { sha256sum "$1" | cut -d' ' -f1; }
     elif command -v shasum >/dev/null 2>&1; then
@@ -82,42 +79,9 @@ download() {
     revision=$(cat "$dir/REVISION")
 }
 
-install_linux() {
+install_release() {
     [ -x "$dir/scripts/install" ] || die "archive has no scripts/install"
-    bash "$dir/scripts/install" --from "$dir" --revision "$revision" --no-module --no-next "$@" </dev/null
-}
-
-install_macos() {
-    [ -x "$dir/scripts/install" ] || die "archive has no scripts/install"
-    bash "$dir/scripts/install" --from "$dir" --revision "$revision" --no-next --restart "$@" </dev/null
-}
-
-enable_service() {
-    cmd="systemctl --user daemon-reload && systemctl --user enable --now switchboard.service"
-    if [ "$prefix" != "$HOME/.local" ]; then
-        note "$prefix/share/systemd/user is not on systemd's search path; link the unit there and run: $cmd"
-        return 0
-    fi
-    if ! command -v systemctl >/dev/null 2>&1; then
-        note "no systemctl; start $prefix/bin/switchboard yourself"
-        return 0
-    fi
-    if ! systemctl --user show-environment >/dev/null 2>&1 </dev/null; then
-        note "no systemd user session; later run: $cmd"
-        return 0
-    fi
-    active=0
-    if systemctl --user is-active --quiet switchboard.service </dev/null; then
-        active=1
-    fi
-    if ! systemctl --user daemon-reload </dev/null || ! systemctl --user enable --now switchboard.service </dev/null; then
-        note "could not enable switchboard.service; run: $cmd"
-        return 0
-    fi
-    if [ "$active" = 1 ]; then
-        systemctl --user restart switchboard.service </dev/null || note "could not restart switchboard.service"
-    fi
-    echo "install.sh: switchboard.service is enabled and running"
+    bash "$dir/scripts/install" --from "$dir" --revision "$revision" --no-module --no-next --restart "$@" </dev/null
 }
 
 ask() {
@@ -233,15 +197,9 @@ main() {
 
     detect
     download
-    case $os in
-    Linux) install_linux "$@" ;;
-    Darwin) install_macos "$@" ;;
-    esac
+    install_release "$@"
     if [ "$dry" = 1 ]; then
         return 0
-    fi
-    if [ "$os" = Linux ]; then
-        enable_service
     fi
     offer_hooks
 }

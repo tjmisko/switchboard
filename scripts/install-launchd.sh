@@ -27,7 +27,7 @@ if [ "${1:-}" = --uninstall ]; then
 fi
 
 bin=${1:-$(command -v switchboard || true)}
-[ -x "$bin" ] || { echo "no switchboard binary; run cargo install --path . or pass its path" >&2; exit 1; }
+[ -x "$bin" ] || { echo "no switchboard binary; run scripts/install or pass its path" >&2; exit 1; }
 mkdir -p "$agents"
 # launchd runs a small launcher that holds the privacy grants (see the comment in
 # switchboard-launch.c). It is rebuilt only when its source changes, so a rebuilt switchboard
