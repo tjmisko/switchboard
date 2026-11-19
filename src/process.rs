@@ -446,7 +446,10 @@ impl Tree {
                 seen.origin
             } else {
                 let args = cmdline(stat.pid);
-                if !self.deferred.contains(&key) && args.is_some() && args == self.argv {
+                let stale = parent.is_none()
+                    && harness.harness.has_tool_runner()
+                    && args.as_ref().and_then(|args| args.first()).is_some_and(|arg0| !named(arg0, &stat.comm));
+                if !self.deferred.contains(&key) && args.is_some() && (args == self.argv || stale) {
                     deferred.insert(key);
                     continue;
                 }
@@ -484,6 +487,11 @@ impl Tree {
         fresh.sort_by_key(|d| (d.start, d.key.pid));
         Walked { harness: harness.process_key(), started: fresh, ended, recheck }
     }
+}
+
+fn named(arg0: &str, comm: &str) -> bool {
+    let name = arg0.rsplit('/').next().unwrap_or(arg0).as_bytes();
+    name.get(..15).unwrap_or(name) == comm.as_bytes()
 }
 
 fn origin_of(harness: Harness, parent: Option<ProcessOrigin>, comm: &str, args: &[String]) -> (ProcessOrigin, Option<String>) {

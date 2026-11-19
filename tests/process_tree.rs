@@ -149,6 +149,29 @@ fn should_mark_a_direct_child_runner_with_the_unwrapped_command_when_its_argv_ca
 }
 
 #[test]
+fn should_defer_a_direct_child_one_tick_when_its_comm_was_read_before_it_exec_ed_the_runner() {
+    let fake = Fake::with(&[(100, words("claude")), (101, claude_shell("npm run dev"))]);
+    let mut trees = Trees::default();
+    let h = [harness(100, Harness::Claude)];
+    let before_exec = [harness_stat(100, "claude"), stat(101, 100, 20, "claude")];
+    assert!(pids(&fake.observe(&mut trees, &h, &before_exec, NOW)).is_empty());
+    let after_exec = [harness_stat(100, "claude"), stat(101, 100, 20, "bash")];
+    let diffs = fake.observe(&mut trees, &h, &after_exec, NOW + 500);
+    assert_eq!(find(&diffs, 101).origin, ProcessOrigin::Runner);
+}
+
+#[test]
+fn should_decide_a_direct_child_on_the_second_tick_when_its_comm_never_matches_argv0() {
+    let fake = Fake::with(&[(100, words("claude")), (101, words("/usr/bin/python3 /home/u/bin/lsp-helper"))]);
+    let mut trees = Trees::default();
+    let h = [harness(100, Harness::Claude)];
+    let stats = [harness_stat(100, "claude"), stat(101, 100, 20, "lsp-helper")];
+    assert!(pids(&fake.observe(&mut trees, &h, &stats, NOW)).is_empty());
+    let diffs = fake.observe(&mut trees, &h, &stats, NOW + 500);
+    assert_eq!(find(&diffs, 101).origin, ProcessOrigin::Direct);
+}
+
+#[test]
 fn should_unwrap_the_eval_argument_when_the_command_contains_escaped_single_quotes() {
     let args = claude_shell("echo 'a b' && grep -r 'x' .");
     assert_eq!(Harness::Claude.tool_runner("bash", &args).as_deref(), Some("echo 'a b' && grep -r 'x' ."));
