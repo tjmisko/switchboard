@@ -306,6 +306,7 @@ pub fn shells_gone(
 }
 
 const LISTEN_RECHECK_MS: i64 = 10_000;
+const LISTEN_SLOW_MS: i64 = 5_000;
 
 #[derive(Default)]
 pub struct Trees {
@@ -324,6 +325,7 @@ struct Seen {
     origin: ProcessOrigin,
     listening: bool,
     recheck_until: i64,
+    checked: i64,
 }
 
 struct Walked {
@@ -382,18 +384,20 @@ impl Trees {
                         origin: descendant.origin,
                         listening: descendant.listening,
                         recheck_until: descendant.start.saturating_add(LISTEN_RECHECK_MS),
+                        checked: now,
                     },
                 );
             }
             let mut now_listening = Vec::new();
             for key in walk.recheck {
-                if !bound.contains(&key.pid) {
-                    continue;
-                }
+                let listens = bound.contains(&key.pid);
                 if let Some(seen) = tree.seen.get_mut(&key) {
-                    seen.listening = true;
+                    seen.checked = now;
+                    seen.listening = listens;
                 }
-                now_listening.push(key);
+                if listens {
+                    now_listening.push(key);
+                }
             }
             let full = !tree.observed;
             tree.observed = true;
@@ -470,7 +474,11 @@ impl Tree {
         let recheck = self
             .seen
             .iter()
-            .filter(|(_, seen)| !seen.listening && now < seen.recheck_until)
+            .filter(|(_, seen)| {
+                !seen.listening
+                    && (now < seen.recheck_until
+                        || (seen.origin != ProcessOrigin::Direct && now >= seen.checked.saturating_add(LISTEN_SLOW_MS)))
+            })
             .map(|(key, _)| *key)
             .collect();
         fresh.sort_by_key(|d| (d.start, d.key.pid));

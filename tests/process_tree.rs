@@ -324,6 +324,27 @@ fn should_stop_rechecking_listening_when_a_key_is_older_than_ten_seconds() {
 }
 
 #[test]
+fn should_keep_rechecking_a_tool_process_for_listening_every_five_seconds_after_the_first_ten() {
+    let fake = Fake::with(&[(100, words("claude --resume")), (101, claude_shell("npm run dev"))]);
+    let mut trees = Trees::default();
+    let h = [harness(100, Harness::Claude)];
+    let start = NOW as u64;
+    let stats = [harness_stat(100, "claude"), stat(101, 100, start, "bash")];
+    assert_eq!(find(&fake.observe(&mut trees, &h, &stats, NOW), 101).origin, ProcessOrigin::Runner);
+    fake.asked.borrow_mut().clear();
+    assert!(fake.observe(&mut trees, &h, &stats, NOW + 10_500).is_empty());
+    assert_eq!(fake.asked.borrow().len(), 1);
+    assert!(fake.observe(&mut trees, &h, &stats, NOW + 12_000).is_empty());
+    assert_eq!(fake.asked.borrow().len(), 1);
+    fake.listeners.borrow_mut().insert(101);
+    let bound = fake.observe(&mut trees, &h, &stats, NOW + 16_000);
+    assert_eq!(bound.len(), 1);
+    assert_eq!(bound[0].listening, vec![key(101, start)]);
+    assert!(fake.observe(&mut trees, &h, &stats, NOW + 30_000).is_empty());
+    assert_eq!(fake.asked.borrow().len(), 2);
+}
+
+#[test]
 fn should_batch_the_listening_call_once_per_tick_over_new_and_recheck_keys() {
     let fake = Fake::with(&[(100, words("claude")), (200, words("claude"))]);
     let mut trees = Trees::default();
