@@ -162,10 +162,8 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
         .map(String::as_str);
     match harness {
         Harness::Claude => {
-            if args.iter().any(|arg| matches!(arg.as_str(), "-p" | "--print")) {
-                return false;
-            }
-            !matches!(first, Some("mcp" | "doctor" | "update" | "install" | "daemon"))
+            args.iter().any(|arg| matches!(arg.as_str(), "-p" | "--print"))
+                || !matches!(first, Some("mcp" | "doctor" | "update" | "install" | "daemon"))
         }
         Harness::Codex => !matches!(
             first,

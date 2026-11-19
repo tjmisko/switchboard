@@ -5,9 +5,21 @@ fn argv(args: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn should_skip_claude_print_mode() {
-    assert!(!interactive(Harness::Claude, &argv(&["claude", "-p", "hi"])));
-    assert!(!interactive(Harness::Claude, &argv(&["claude", "--print", "hi"])));
+fn should_keep_claude_print_mode() {
+    assert!(interactive(Harness::Claude, &argv(&["claude", "-p", "hi"])));
+    assert!(interactive(Harness::Claude, &argv(&["claude", "--print", "hi"])));
+    assert!(interactive(Harness::Claude, &argv(&["claude", "--model", "x", "-p"])));
+}
+
+#[test]
+fn should_keep_claude_print_mode_when_the_prompt_names_a_subcommand() {
+    assert!(interactive(Harness::Claude, &argv(&["claude", "-p", "doctor"])));
+    assert!(interactive(Harness::Claude, &argv(&["claude", "mcp", "--print"])));
+}
+
+#[test]
+fn should_skip_claude_print_mode_when_a_daemon_flag_is_present() {
+    assert!(!interactive(Harness::Claude, &argv(&["claude", "-p", "hi", "--daemon"])));
 }
 
 #[test]
