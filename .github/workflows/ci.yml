@@ -35,3 +35,4 @@ jobs:
       - run: python3 -m unittest tests/install_sh_test.py
       - run: python3 -m unittest tests/install_launchd_test.py
       - run: python3 -m unittest tests/install_test.py
+      - run: python3 -m unittest tests/fleet_test.py

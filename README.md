@@ -17,6 +17,10 @@ ask on, it changes nothing and prints the commands. `sh -s -- --yes` or
 From source, in a checkout: `scripts/install` on Linux, or
 `cargo install --path .` on macOS (see macOS below).
 
+`scripts/fleet` builds and installs one revision (default `origin/main`) on
+this machine and every host in the federation hosts file, over ssh. Each host
+needs a checkout at `~/Projects/switchboard`. `--status` shows what each runs.
+
 | Platform | Release | Desktop |
 |---|---|---|
 | Linux x86_64 and aarch64, glibc 2.17+ | yes | Hyprland, sway / i3, X11 |

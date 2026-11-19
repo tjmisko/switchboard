@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# Deploy one switchboard revision to this machine and every federated host.
+#   scripts/fleet [--rev REV] [--dry-run] [--force] [HOST...]
+#   scripts/fleet --status [HOST...]
+#   scripts/fleet --hosts
+# Without HOST: local, then each host in the federation hosts file. REV defaults to origin/main.
+set -euo pipefail
+repo=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
+
+die() { echo "fleet: $*" >&2; exit 1; }
+
+rev=origin/main
+mode=deploy
+force=0
+hosts=()
+while (($#)); do
+    case $1 in
+    --rev) [[ $# -ge 2 ]] || die "--rev needs a value"; rev=$2; shift ;;
+    --dry-run) mode=dry ;;
+    --force) force=1 ;;
+    --status) mode=status ;;
+    --hosts) mode=hosts ;;
+    -h | --help) sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -*) die "unknown flag: $1" ;;
+    *) hosts+=("$1") ;;
+    esac
+    shift
+done
+
+hosts_file=${SWITCHBOARD_HOSTS:-${XDG_CONFIG_HOME:-$HOME/.config}/switchboard/hosts}
+valid='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+
+# Same rules as federation::parse_hosts.
+fleet_hosts() {
+    local line name me seen
+    me=$(hostname -s 2>/dev/null || hostname)
+    seen=" local $me "
+    echo local
+    [[ -f $hosts_file ]] || return 0
+    while IFS= read -r line || [[ -n $line ]]; do
+        name=${line%%#*}
+        name=${name//[[:space:]]/}
+        [[ $name =~ $valid ]] || continue
+        [[ $seen == *" $name "* ]] && continue
+        seen+="$name "
+        echo "$name"
+    done <"$hosts_file"
+}
+
+if ((${#hosts[@]} == 0)); then
+    mapfile -t hosts < <(fleet_hosts)
+fi
+for h in "${hosts[@]}"; do
+    [[ $h =~ $valid ]] || die "bad host: $h"
+done
+if [[ $mode == hosts ]]; then
+    printf '%s\n' "${hosts[@]}"
+    exit 0
+fi
+
+sha=- short=-
+if [[ $mode != status ]]; then
+    git -C "$repo" fetch -q origin
+    sha=$(git -C "$repo" rev-parse --verify -q "$rev^{commit}") || die "unknown revision: $rev"
+    short=$(git -C "$repo" rev-parse --short=7 "$sha")
+    echo "fleet: $rev is $short"
+fi
+
+# Runs on each host, sent over ssh with its helpers.
+host_fail() { echo "error: $*" >&2; exit 1; }
+
+host_running() {
+    local pid exe
+    case $(uname -s) in
+    Linux)
+        pid=$(systemctl --user show -p MainPID --value switchboard.service 2>/dev/null || echo 0)
+        [[ ${pid:-0} =~ ^[1-9][0-9]*$ ]] || return 0
+        exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || return 0
+        ;;
+    Darwin)
+        pid=$(launchctl print "gui/$(id -u)/com.switchboard.daemon" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9]*\)$/\1/p' | head -n1)
+        [[ -n $pid ]] || return 0
+        # launchd's pid is the launcher; the daemon is its child.
+        pid=$(pgrep -P "$pid" -x switchboard | head -n1)
+        [[ -n $pid ]] || return 0
+        exe=$(lsof -a -p "$pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -n1)
+        ;;
+    esac
+    [[ $exe == */releases/*/switchboard ]] || return 0
+    basename "$(dirname "$exe")"
+}
+
+# The release layout install.sh uses on macOS.
+host_macos_release() {
+    local tree=$1 ver=$2 root=$HOME/.local/share/switchboard rel r
+    rel=$root/releases/$ver
+    mkdir -p "$root/releases" "$HOME/.local/bin"
+    if [[ ! -d $rel ]]; then
+        rm -rf "$rel.new"
+        mkdir "$rel.new"
+        cp "$tree/target/release/switchboard" "$tree/target/release/switchboard-hook" \
+            "$tree/integrations/wezterm/switchboard.lua" "$tree/integrations/pi/switchboard.ts" "$rel.new/"
+        cp -R "$tree/scripts" "$tree/examples" "$rel.new/"
+        mv "$rel.new" "$rel"
+    fi
+    touch "$rel"
+    rm -f "$root/current"
+    ln -s "releases/$ver" "$root/current"
+    for b in switchboard switchboard-hook; do
+        ln -sfn "$root/current/$b" "$HOME/.local/bin/$b"
+    done
+    # shellcheck disable=SC2010
+    ls -1t "$root/releases" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\+[0-9A-Za-z.-]+$' | grep -vxF "$ver" | tail -n +4 |
+        while IFS= read -r r; do
+            rm -rf "${root:?}/releases/$r"
+            echo "pruned: $r"
+        done
+}
+
+host_deploy() {
+    local mode=$1 sha=$2 short=$3 force=$4
+    export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$HOME/.local/bin:$PATH"
+    local checkout=${SWITCHBOARD_CHECKOUT:-$HOME/Projects/switchboard}
+    local tree=$HOME/.worktrees/switchboard/fleet
+    local root=$HOME/.local/share/switchboard
+    local current running ver
+    current=$(readlink "$root/current" 2>/dev/null || true)
+    current=${current##*/}
+    running=$(host_running)
+    if [[ $mode == status ]]; then
+        echo "installed ${current:-none}, running ${running:-nothing}"
+        return 0
+    fi
+
+    [[ -d $checkout/.git ]] || host_fail "no checkout at $checkout"
+    git -C "$checkout" fetch -q origin
+    git -C "$checkout" cat-file -e "$sha^{commit}" 2>/dev/null || host_fail "$short is not in $checkout after fetch"
+    ver=$(git -C "$checkout" show "$sha:Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n1)+$short
+    if [[ $current == "$ver" && $running == "$ver" && $force == 0 ]]; then
+        echo "already running $ver"
+        return 0
+    fi
+    if [[ -d $tree ]] && [[ -n $(git -C "$tree" status --porcelain --untracked-files=no) ]]; then
+        host_fail "$tree has local changes"
+    fi
+    if [[ $mode == dry ]]; then
+        echo "would install $ver (installed ${current:-none}, running ${running:-nothing}) from $tree"
+        return 0
+    fi
+
+    if [[ -d $tree ]]; then
+        git -C "$tree" checkout -q --detach "$sha"
+    else
+        git -C "$checkout" worktree add -q --detach "$tree" "$sha"
+    fi
+    case $(uname -s) in
+    Linux)
+        "$tree/scripts/install" --revision "$short" --no-next
+        systemctl --user daemon-reload
+        systemctl --user restart switchboard.service
+        if systemctl --user is-active --quiet switchboard-waybar.service; then
+            systemctl --user restart switchboard-waybar.service
+        fi
+        ;;
+    Darwin)
+        (cd "$tree" && BUILD_REVISION=$short cargo build --release --locked --bins)
+        host_macos_release "$tree" "$ver"
+        bash "$root/current/scripts/install-launchd.sh" "$HOME/.local/bin/switchboard" </dev/null
+        ;;
+    *) host_fail "unsupported OS: $(uname -s)" ;;
+    esac
+
+    for _ in $(seq 20); do
+        running=$(host_running)
+        [[ $running == "$ver" ]] && break
+        sleep 0.5
+    done
+    [[ $running == "$ver" ]] || host_fail "running ${running:-nothing}, expected $ver"
+    echo "running $ver"
+}
+
+host_script() {
+    declare -f host_fail host_running host_macos_release host_deploy
+    echo 'set -euo pipefail'
+    echo 'host_deploy "$@"'
+}
+
+ok=() failed=()
+for host in "${hosts[@]}"; do
+    args=("$mode" "$sha" "$short" "$force")
+    if [[ $host == local ]]; then
+        run=(bash -s -- "${args[@]}")
+    else
+        run=(ssh -T -o BatchMode=yes -o ConnectTimeout=10 -- "$host" bash -s -- "${args[@]}")
+    fi
+    if host_script | "${run[@]}" 2>&1 | sed -u "s/^/[$host] /"; then
+        ok+=("$host")
+    else
+        failed+=("$host")
+    fi
+done
+
+echo "fleet: ok: ${ok[*]:-none}"
+if ((${#failed[@]})); then
+    echo "fleet: failed: ${failed[*]}" >&2
+    exit 1
+fi
