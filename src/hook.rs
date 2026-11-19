@@ -188,7 +188,7 @@ fn listed(task: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Option
     let (kind, role) = match task.get("type").and_then(Value::as_str)? {
         "shell" => (TaskKind::Process, None),
         "subagent" | "workflow" | "teammate" | "cloud session" => (TaskKind::Agent, None),
-        "monitor" => (TaskKind::External, Some(Role::Service)),
+        "monitor" => (TaskKind::Process, Some(Role::Service)),
         "MCP task" => (TaskKind::External, None),
         _ => return None,
     };

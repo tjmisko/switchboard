@@ -330,7 +330,7 @@ impl Tasks {
     }
 
     pub fn role(&self, task: &Task, classifier: &Classifier) -> (Role, Signal) {
-        if matches!(task.kind, TaskKind::Agent | TaskKind::External) {
+        if task.kind == TaskKind::Agent {
             return (Role::Work, Signal::Kind);
         }
         if let Some(command) = &task.command {
@@ -343,6 +343,9 @@ impl Tasks {
         }
         if let Some(role) = task.role {
             return (role, Signal::Declared);
+        }
+        if task.kind == TaskKind::External {
+            return (Role::Work, Signal::Kind);
         }
         if task.pid.is_some_and(|pid| self.subtree_listens(pid)) {
             return (Role::Service, Signal::Listening);

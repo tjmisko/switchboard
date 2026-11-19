@@ -155,7 +155,7 @@ fn should_emit_a_task_snapshot_of_only_running_and_pending_entries_when_stop_car
             (harness("w1"), TaskKind::Agent, None, None),
             (harness("t1"), TaskKind::Agent, None, None),
             (harness("c1"), TaskKind::Agent, None, None),
-            (harness("m1"), TaskKind::External, None, Some(Role::Service)),
+            (harness("m1"), TaskKind::Process, None, Some(Role::Service)),
             (harness("p1"), TaskKind::External, None, None),
         ]
     );

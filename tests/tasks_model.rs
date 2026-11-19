@@ -598,6 +598,13 @@ fn should_give_work_by_kind_when_the_task_is_an_agent_or_external() {
 }
 
 #[test]
+fn should_give_the_declared_role_when_an_external_task_declares_one() {
+    let mut tasks = in_turn(1_000);
+    tasks.declared(&declared("m", TaskKind::External, None, Some(Role::Service), 1_000));
+    assert_eq!(tasks.role(task(&tasks, "m"), &none()), (Role::Service, Signal::Declared));
+}
+
+#[test]
 fn should_return_working_when_the_session_is_in_a_turn() {
     let mut tasks = in_turn(1_000);
     tasks.declared(&declared("a", TaskKind::Agent, None, None, 1_000));
