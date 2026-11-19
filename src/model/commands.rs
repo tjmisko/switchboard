@@ -4,7 +4,7 @@ const SUBCOMMANDS: [&str; 9] = ["cargo", "npm", "npx", "pnpm", "git", "gh", "com
 
 const CATEGORY_CHARS: usize = 64;
 
-const SERVERS: [&str; 24] = [
+const SERVERS: [&str; 28] = [
     "npm run dev",
     "npm run start",
     "npm start",
@@ -17,8 +17,12 @@ const SERVERS: [&str; 24] = [
     "bun dev",
     "bun run dev",
     "astro dev",
+    "astro preview",
+    "remix dev",
     "vite",
     "next dev",
+    "webpack serve",
+    "nodemon",
     "flask run",
     "hugo server",
     "jekyll serve",
@@ -259,6 +263,7 @@ mod tests {
             "pnpm start", "yarn dev", "yarn start", "bun dev", "bun run dev", "astro dev", "astro dev --host", "vite", "vite dev",
             "vite serve", "vite --port 3000", "next dev", "flask run", "hugo server", "jekyll serve", "bundle exec jekyll serve",
             "python -m http.server 8000", "python3 -m http.server", "rails server", "rails s", "cargo watch -x test", "tail -f log.txt",
+            "astro preview", "vite preview", "webpack serve --mode development", "nodemon server.js", "nodemon", "remix dev",
         ] {
             assert!(is_server(command), "{command:?}");
         }
@@ -282,6 +287,7 @@ mod tests {
             "vite build", "vite build --mode x", "npm run build", "cargo test", "cargo build", "npm test", "npm run", "npm", "astro build",
             "next build", "flask --version", "tail log.txt", "cargo watching", "npm run development", "pnpm exec vitest", "npx playwright test",
             "echo npm run dev", "echo \"npm run dev\"", "git commit -m 'npm run dev'", "grep -r \"astro dev\" .",
+            "webpack", "webpack --mode production", "remix build", "astro check",
         ] {
             assert!(!is_server(command), "{command:?}");
         }
