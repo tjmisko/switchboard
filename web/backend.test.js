@@ -317,21 +317,26 @@ test("lanes without tool calls carry an empty list", () => {
   assert.deepEqual(data.lanes[0].tool_calls, []);
 });
 
-test("list-price estimates sum what is priced and say when a model was left out", () => {
-  assert.equal(estimatedCost([]), null);
-  assert.equal(estimatedCost([{ estimated_usd: null }]), null);
-  assert.deepEqual(estimatedCost([{ estimated_usd: 1.5 }, { estimated_usd: 0.5 }]), { usd: 2, partial: false });
-  assert.deepEqual(estimatedCost([{ estimated_usd: 1.5 }, { estimated_usd: null }]), { usd: 1.5, partial: true });
-  assert.deepEqual(estimatedCost([{ estimated_usd: 0 }]), { usd: 0, partial: false });
+test("cost estimates sum one route and say when a model in it was left out", () => {
+  const plan = (usd) => ({ route: "plan", estimated_usd: usd });
+  const metered = (usd) => ({ route: "metered", estimated_usd: usd });
+  assert.equal(estimatedCost([], "plan"), null);
+  assert.equal(estimatedCost([plan(null)], "plan"), null);
+  assert.equal(estimatedCost([plan(5)], "metered"), null);
+  assert.deepEqual(estimatedCost([plan(1.5), plan(0.5), metered(0.01)], "plan"), { usd: 2, partial: false });
+  assert.deepEqual(estimatedCost([plan(1.5), plan(null), metered(null)], "plan"), { usd: 1.5, partial: true });
+  assert.deepEqual(estimatedCost([metered(0)], "metered"), { usd: 0, partial: false });
   const raw = fixture();
-  raw.detail.sessions.root.usage[0].estimated_usd = 0.25;
-  assert.deepEqual(adaptSwitchboardTimeline(raw, raw.t0 + 4000).lanes[0].estimated_cost, { usd: 0.25, partial: false });
+  Object.assign(raw.detail.sessions.root.usage[0], metered(0.25));
+  const lane = adaptSwitchboardTimeline(raw, raw.t0 + 4000).lanes[0];
+  assert.deepEqual(lane.billed_cost, { usd: 0.25, partial: false });
+  assert.equal(lane.plan_cost, null);
 });
 
-test("the cost caption names the price source and any unpriced models", () => {
-  assert.equal(costCaption({ estimated_usd: 2, unpriced_models: [] }), "OpenRouter list price");
-  assert.equal(costCaption({ estimated_usd: 2, unpriced_models: ["mystery", ""] }), "list price · excludes mystery, unknown model");
-  assert.equal(costCaption({ estimated_usd: null, prices_fetched_at: null }), "no price list yet");
-  assert.equal(costCaption({ estimated_usd: null, prices_fetched_at: 5 }), "no priced usage");
-  assert.equal(costCaption({}), "no price list yet");
+test("the cost caption names the route and any unpriced models in it", () => {
+  const totals = { prices_fetched_at: 5, unpriced_models: { plan: ["mystery", ""], metered: [] } };
+  assert.equal(costCaption(totals, "metered"), "billed per token");
+  assert.equal(costCaption(totals, "plan"), "plan usage at API prices · excludes mystery, unknown model");
+  assert.equal(costCaption({}, "plan"), "plan usage at API prices · no price list yet");
+  assert.equal(costCaption({}, "metered"), "billed per token");
 });

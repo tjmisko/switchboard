@@ -175,10 +175,14 @@ fn should_hold_no_usage_in_the_board_and_leave_the_agent_unchanged_when_usage_is
 }
 
 fn lane_board(session: &str, at: i64) -> Switchboard {
+    lane_board_as(session, at, Harness::Claude)
+}
+
+fn lane_board_as(session: &str, at: i64, harness: Harness) -> Switchboard {
     let mut board = Switchboard::new();
     board.apply(Event {
         at,
-        kind: EventKind::ProcessDetect(process()),
+        kind: EventKind::ProcessDetect(Process { harness, ..process() }),
     });
     board.apply(Event {
         at: at + 1,
@@ -276,16 +280,20 @@ fn should_read_back_a_reported_agent_s_key_when_its_usage_round_trips_through_sq
     assert_eq!(history::read_usage(&conn, 0, 1000).unwrap(), vec![reported]);
 }
 
-fn priced(window: &Window, usage: Vec<Usage>) -> serde_json::Value {
+fn priced(window: &Window, harness: Option<Harness>, usage: Vec<Usage>) -> serde_json::Value {
     let prices = switchboard::pricing::Catalog::parse(
         &serde_json::json!({"data": [{"id": "anthropic/claude-opus-5.5", "pricing": {"prompt": "0.000004", "completion": "0.00002"}}]}),
         77,
     )
     .unwrap();
+    let agents = match harness {
+        Some(harness) => lane_board_as("s", window.start, harness).agents().cloned().collect(),
+        None => Vec::new(),
+    };
     let history = History {
         version: 1,
         generated_at: window.start + 10_000,
-        agents: lane_board("s", window.start).agents().cloned().collect(),
+        agents,
         usage,
         activity: Vec::new(),
         focus: Vec::new(),
@@ -297,45 +305,74 @@ fn opus(message: &str, at: i64, output: u64) -> Usage {
     Usage { model: "claude-opus-5-5".into(), ..report("s", message, at, output) }
 }
 
+fn window() -> Window {
+    Window::utc(1_000_000, 2_000_000).unwrap()
+}
+
 #[test]
-fn should_estimate_cost_from_list_prices_when_no_cost_was_reported() {
-    let window = Window::utc(1_000_000, 2_000_000).unwrap();
-    let data = priced(&window, vec![opus("a", 1_500_000, 100_000), opus("b", 1_500_001, 50_000)]);
+fn should_count_claude_code_usage_as_plan_usage_at_list_price_and_bill_nothing() {
+    let data = priced(&window(), Some(Harness::Claude), vec![opus("a", 1_500_000, 100_000), opus("b", 1_500_001, 50_000)]);
     // 20 input tokens at $4/M plus 150k output at $20/M
-    assert_eq!(data["totals"]["estimated_usd"], 3.00008);
+    assert_eq!(data["totals"]["plan_usd"], 3.00008);
+    assert_eq!(data["totals"]["spend_usd"], 0.0);
     assert!(data["totals"]["cost_usd"].is_null());
-    assert_eq!(data["totals"]["unpriced_models"], serde_json::json!([]));
     assert_eq!(data["totals"]["prices_fetched_at"], 77);
-    assert_eq!(data["detail"]["sessions"]["s"]["usage"][0]["estimated_usd"], 3.00008);
+    let report = &data["detail"]["sessions"]["s"]["usage"][0];
+    assert_eq!(report["estimated_usd"], 3.00008);
+    assert_eq!(report["route"], "plan");
 }
 
 #[test]
-fn should_prefer_the_reported_cost_when_a_harness_sent_one() {
-    let window = Window::utc(1_000_000, 2_000_000).unwrap();
+fn should_count_codex_usage_as_plan_usage() {
+    let data = priced(&window(), Some(Harness::Codex), vec![opus("a", 1_500_000, 50_000)]);
+    assert_eq!(data["totals"]["plan_usd"], 1.00004);
+    assert_eq!(data["totals"]["spend_usd"], 0.0);
+}
+
+#[test]
+fn should_bill_pi_usage_at_the_cost_pi_reported() {
     let reported = Usage { cost_micros: Some(1_234), ..opus("a", 1_500_000, 100_000) };
-    let data = priced(&window, vec![reported]);
-    assert_eq!(data["totals"]["estimated_usd"], 0.001234);
+    let data = priced(&window(), Some(Harness::Pi), vec![reported]);
+    assert_eq!(data["totals"]["spend_usd"], 0.001234);
+    assert_eq!(data["totals"]["plan_usd"], 0.0);
     assert_eq!(data["totals"]["cost_usd"], 0.001234);
+    assert_eq!(data["detail"]["sessions"]["s"]["usage"][0]["route"], "metered");
 }
 
 #[test]
-fn should_name_unpriced_models_and_sum_the_rest_when_some_models_have_no_price() {
-    let window = Window::utc(1_000_000, 2_000_000).unwrap();
-    let data = priced(&window, vec![opus("a", 1_500_000, 50_000), report("s", "b", 1_500_001, 7)]);
-    assert_eq!(data["totals"]["estimated_usd"], 1.00004);
-    assert_eq!(data["totals"]["unpriced_models"], serde_json::json!(["test"]));
+fn should_bill_pi_usage_at_list_price_when_pi_reported_no_cost() {
+    let data = priced(&window(), Some(Harness::Pi), vec![opus("a", 1_500_000, 50_000)]);
+    assert_eq!(data["totals"]["spend_usd"], 1.00004);
+    assert_eq!(data["totals"]["plan_usd"], 0.0);
+}
+
+#[test]
+fn should_route_by_reported_cost_when_the_session_has_no_known_agent() {
+    let reported = Usage { session: "gone".into(), cost_micros: Some(500), ..opus("a", 1_500_000, 10) };
+    let silent = Usage { session: "gone2".into(), ..opus("b", 1_500_000, 50_000) };
+    let data = priced(&window(), None, vec![reported, silent]);
+    assert_eq!(data["totals"]["spend_usd"], 0.0005);
+    assert_eq!(data["totals"]["plan_usd"], 1.00004);
+}
+
+#[test]
+fn should_name_unpriced_models_per_route_and_sum_the_rest() {
+    let data = priced(&window(), Some(Harness::Claude), vec![opus("a", 1_500_000, 50_000), report("s", "b", 1_500_001, 7)]);
+    assert_eq!(data["totals"]["plan_usd"], 1.00004);
+    assert_eq!(data["totals"]["unpriced_models"], serde_json::json!({"plan": ["test"], "metered": []}));
     let models = data["detail"]["sessions"]["s"]["usage"].as_array().unwrap();
     let unpriced = models.iter().find(|m| m["model"] == "test").unwrap();
     assert!(unpriced["estimated_usd"].is_null());
 }
 
 #[test]
-fn should_leave_the_estimate_empty_when_there_is_no_price_list() {
-    let window = Window::utc(1_000_000, 2_000_000).unwrap();
+fn should_leave_a_route_empty_when_none_of_its_usage_has_a_price() {
+    let window = window();
     let (path, mut conn) = store("unpriced");
     history::write_usage(&mut conn, &[(1, report("s", "in", 1_500_000, 7))]).unwrap();
     let data = draw(&lane_board("s", window.start), &window, &path);
-    assert!(data["totals"]["estimated_usd"].is_null());
+    assert!(data["totals"]["plan_usd"].is_null());
+    assert_eq!(data["totals"]["spend_usd"], 0.0);
     assert!(data["totals"]["prices_fetched_at"].is_null());
-    assert_eq!(data["totals"]["unpriced_models"], serde_json::json!(["test"]));
+    assert_eq!(data["totals"]["unpriced_models"]["plan"], serde_json::json!(["test"]));
 }

@@ -27,7 +27,6 @@ pub struct Catalog {
 const FIRST_PARTY: [&str; 2] = ["anthropic", "openai"];
 
 impl Catalog {
-    /// Reads OpenRouter's `/api/v1/models` body. Returns None when it holds no usable price.
     pub fn parse(body: &Value, fetched_at: i64) -> Option<Catalog> {
         let mut exact = HashMap::new();
         let mut short: HashMap<String, (bool, Option<Price>)> = HashMap::new();
@@ -57,8 +56,6 @@ impl Catalog {
         Some(Catalog { fetched_at, exact, short })
     }
 
-    /// Cost of one usage report at list price, in micro-dollars. `tokens` is input (uncached),
-    /// output, cache read, cache write. None when the model or a used bucket has no price.
     pub fn cost_micros(&self, model: &str, tokens: [u64; 4]) -> Option<u64> {
         if tokens == [0; 4] {
             return Some(0);
@@ -86,8 +83,6 @@ impl Catalog {
     }
 }
 
-/// Lookup key shared by local model names and OpenRouter ids: no vendor prefix, no date
-/// suffix, dots as dashes. `claude-opus-5-5` and `anthropic/claude-opus-5.5` meet here.
 pub fn key(model: &str) -> String {
     let name = model.rsplit('/').next().unwrap_or(model).to_ascii_lowercase();
     let name = match name.rsplit_once('-') {

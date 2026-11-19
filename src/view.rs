@@ -502,6 +502,30 @@ fn owner(lanes: &[LaneRuns], at: i64) -> AgentKey {
         .unwrap()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    Plan = 0,
+    Metered = 1,
+}
+
+impl Route {
+    fn name(self) -> &'static str {
+        match self {
+            Route::Plan => "plan",
+            Route::Metered => "metered",
+        }
+    }
+}
+
+pub fn route(harness: Option<crate::Harness>, reported_cost: bool) -> Route {
+    match harness {
+        Some(crate::Harness::Claude | crate::Harness::Codex) => Route::Plan,
+        Some(_) => Route::Metered,
+        None if reported_cost => Route::Metered,
+        None => Route::Plan,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build(
     history: History,
@@ -554,14 +578,25 @@ fn build(
     if history.usage.is_empty() {
         cost = None;
     }
-    let mut estimated = 0u64;
-    let mut priced = 0usize;
-    let mut unpriced = std::collections::BTreeSet::new();
+    let mut routes = [(0u64, 0usize, 0usize); 2];
+    let mut unpriced: [std::collections::BTreeSet<String>; 2] = Default::default();
+    let harness_of_key: std::collections::HashMap<AgentKey, crate::Harness> =
+        history.agents.iter().map(|agent| (agent.key(), agent.harness)).collect();
+    let harness_of_session: std::collections::HashMap<&str, crate::Harness> = history
+        .agents
+        .iter()
+        .filter_map(|agent| Some((agent.session.as_deref()?, agent.harness)))
+        .collect();
     let mut usage = std::collections::BTreeMap::<
         String,
-        std::collections::BTreeMap<String, ([u64; 4], Option<u64>, Option<u64>)>,
+        std::collections::BTreeMap<String, ([u64; 4], Option<u64>, Option<u64>, Route)>,
     >::new();
     for report in &history.usage {
+        let harness = harness_of_key
+            .get(&report.key)
+            .or_else(|| harness_of_session.get(report.session.as_str()))
+            .copied();
+        let route = route(harness, report.cost_micros.is_some());
         for (sum, n) in totals.iter_mut().zip(report.tokens) {
             *sum = sum.saturating_add(n);
         }
@@ -573,18 +608,20 @@ fn build(
             .or_else(|| prices?.cost_micros(&report.model, report.tokens));
         match estimate {
             Some(n) => {
-                estimated = estimated.saturating_add(n);
-                priced += 1;
+                let sum = &mut routes[route as usize];
+                sum.0 = sum.0.saturating_add(n);
+                sum.1 += 1;
             }
             None => {
-                unpriced.insert(report.model.clone());
+                routes[route as usize].2 += 1;
+                unpriced[route as usize].insert(report.model.clone());
             }
         }
         let group = usage
             .entry(report.session.clone())
             .or_default()
             .entry(report.model.clone())
-            .or_insert(([0; 4], Some(0), Some(0)));
+            .or_insert(([0; 4], Some(0), Some(0), route));
         for (sum, n) in group.0.iter_mut().zip(report.tokens) {
             *sum = sum.saturating_add(n);
         }
@@ -595,6 +632,9 @@ fn build(
         group.2 = group.2.zip(estimate).map(|(a, b)| a.saturating_add(b));
     }
     let usd = |micros: Option<u64>| micros.map(|n| n as f64 / 1_000_000.);
+    let routed = |(micros, priced, unpriced): (u64, usize, usize)| {
+        (priced > 0 || unpriced == 0).then(|| micros as f64 / 1_000_000.)
+    };
     let mut session_lanes: std::collections::HashMap<String, Vec<LaneRuns>> = std::collections::HashMap::new();
     for agent in &history.agents {
         let lane_id = agent.session.clone().unwrap_or_else(|| pid_id(agent));
@@ -642,8 +682,8 @@ fn build(
                 }
                 segments.push(json!([dur, run.status as u8]));
             }
-            let reports: Vec<_> = usage.get(id).into_iter().flat_map(|models| models.iter()).map(|(model,(tokens,cost,estimate))|
-                json!({"model": model, "tokens": {"input": tokens[0], "output": tokens[1], "cache_read": tokens[2], "cache_create": tokens[3]}, "cost_usd": usd(*cost), "estimated_usd": usd(*estimate)})).collect();
+            let reports: Vec<_> = usage.get(id).into_iter().flat_map(|models| models.iter()).map(|(model,(tokens,cost,estimate,route))|
+                json!({"model": model, "tokens": {"input": tokens[0], "output": tokens[1], "cache_read": tokens[2], "cache_create": tokens[3]}, "cost_usd": usd(*cost), "estimated_usd": usd(*estimate), "route": route.name()})).collect();
             sessions.insert(id.into(), json!({"name": agent.title, "usage": reports}));
             let mut children = Vec::new();
             let mut ids: Vec<_> = spans.children.keys().collect();
@@ -832,7 +872,8 @@ fn build(
             "by_status": {"0": by_status[0], "1": by_status[1], "2": by_status[2], "3": by_status[3], "4": by_status[4], "5": by_status[5], "6": by_status[6]},
             "attention_union": union, "attention_fanout": fanout, "suspect_lanes": 0, "suspect": 0 },
         "lanes": lanes, "activity": activity_spans(&history.activity, window, history.generated_at), "focus_remote": focus_remote, "totals": {"tok_in": totals[0], "tok_out": totals[1], "tok_cache_read": totals[2], "tok_cache_create": totals[3], "cost_usd": usd(cost),
-            "estimated_usd": (priced > 0).then(|| estimated as f64 / 1_000_000.), "unpriced_models": unpriced,
+            "spend_usd": routed(routes[Route::Metered as usize]), "plan_usd": routed(routes[Route::Plan as usize]),
+            "unpriced_models": {"plan": unpriced[Route::Plan as usize], "metered": unpriced[Route::Metered as usize]},
             "prices_fetched_at": prices.map(|p| p.fetched_at)},
         "detail": {"sessions": sessions, "agents": agent_detail} })
 }
