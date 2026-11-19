@@ -5,7 +5,7 @@ use crate::{
     model::live::{LiveView, Target},
     model::agents::AgentKey,
     model::status::Status,
-    transcript::{Writer, agent_label, agent_transcripts, call_details, call_events, entries, epoch, lines, raw_lines, safe_id, segment_events, tool_results, usage},
+    transcript::{Writer, agent_label, agent_transcripts, call_details, call_events, entries, epoch, lines, raw_lines, safe_id, segment_events, task_events, tool_results, usage},
 };
 use serde_json::Value;
 use std::{
@@ -672,6 +672,7 @@ impl Scanner {
                     out.push(event);
                 }
                 out.extend(tool_results(&value, root.key, session, "", at));
+                out.extend(task_events(&value, root.key, session, at));
                 fresh.extend(entries(&value));
                 fresh_details.extend(call_details(&value));
             }

@@ -39,7 +39,7 @@ fn slim(value: Value) -> Value {
         .filter(|block| value["type"] == "user" && block["type"] == "tool_result")
         .filter_map(|block| block["tool_use_id"].as_str().filter(|id| safe_id(id)))
         .collect();
-    serde_json::json!({"timestamp": value["timestamp"], "tool_results": results, "marks": marks(&value), "message": {
+    serde_json::json!({"timestamp": value["timestamp"], "tool_results": results, "marks": marks(&value), "task_marks": task_marks(&value), "message": {
         "id": value["message"]["id"], "model": value["message"]["model"],
         "usage": value["message"]["usage"], "stop_reason": value["message"]["stop_reason"]
     }})
@@ -338,6 +338,107 @@ fn background_task<'a>(value: &'a Value, block: &'a Value) -> Option<&'a str> {
         })?;
     let end = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
     Some(&rest[..end]).filter(|id| safe_id(id))
+}
+
+fn task_marks(value: &Value) -> Vec<Value> {
+    use serde_json::json;
+    let mut out: Vec<Value> = Vec::new();
+    let mut start = |id: &str, kind: &str, command: Option<String>| {
+        if out.iter().any(|mark| mark[0] == "start" && mark[1] == id) {
+            return;
+        }
+        out.push(json!(["start", id, kind, command]));
+    };
+    let content = &value["message"]["content"];
+    let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut inbound: Vec<&str> = Vec::new();
+    match value["type"].as_str() {
+        Some("user") => {
+            let result = &value["toolUseResult"];
+            let launched = result["status"] == "async_launched";
+            if let Some(id) = result["agentId"].as_str().filter(|id| safe_id(id))
+                && (result["isAsync"] == true || launched)
+            {
+                start(id, "agent", None);
+            } else if let Some(id) = result["taskId"].as_str().filter(|id| safe_id(id))
+                && (launched || result["taskType"] == "local_workflow")
+            {
+                start(id, "agent", None);
+            }
+            inbound.extend(content.as_str());
+            for block in blocks {
+                if block["type"] == "text" {
+                    inbound.extend(block["text"].as_str());
+                    continue;
+                }
+                if block["type"] != "tool_result" {
+                    continue;
+                }
+                let Some(id) = background_task(value, block) else {
+                    continue;
+                };
+                let command = block["tool_use_id"].as_str().and_then(|call| {
+                    blocks
+                        .iter()
+                        .find(|used| used["type"] == "tool_use" && used["id"] == call)
+                        .and_then(|used| used["input"]["command"].as_str())
+                        .map(task_command)
+                });
+                start(id, "process", command);
+            }
+        }
+        Some("attachment") if value["attachment"]["type"] == "queued_command" => {
+            inbound.extend(value["attachment"]["prompt"].as_str());
+        }
+        Some("queue-operation") if value["operation"] == "enqueue" => {
+            inbound.extend(value["content"].as_str());
+        }
+        _ => {}
+    }
+    for id in inbound.into_iter().filter_map(task_done) {
+        if out.iter().any(|mark| mark[0] == "end" && mark[1] == id) {
+            continue;
+        }
+        out.push(json!(["end", id]));
+    }
+    out
+}
+
+pub fn task_events(value: &Value, key: impl Into<crate::model::agents::AgentKey>, session: &str, at: i64) -> Vec<Event> {
+    use crate::model::events::TaskDeclared;
+    use crate::model::tasks::{EndReason, TaskId, TaskKind};
+    let Some(at) = epoch(&value["timestamp"]).filter(|time| *time >= 0 && *time <= at) else {
+        return Vec::new();
+    };
+    let key = Some(key.into());
+    let marks = match value.get("task_marks").and_then(Value::as_array) {
+        Some(marks) => marks.clone(),
+        None => task_marks(value),
+    };
+    marks
+        .iter()
+        .filter_map(|mark| {
+            let id = TaskId::Harness(mark[1].as_str().filter(|id| safe_id(id))?.to_owned());
+            let kind = match mark[0].as_str()? {
+                "end" => {
+                    return Some(EventKind::TaskEnded { key, session: session.into(), id, reason: EndReason::Exited });
+                }
+                "start" if mark[2] == "agent" => TaskKind::Agent,
+                "start" if mark[2] == "process" => TaskKind::Process,
+                _ => return None,
+            };
+            Some(EventKind::TaskStarted(TaskDeclared {
+                key,
+                session: session.into(),
+                id,
+                kind,
+                command: mark[3].as_str().map(str::to_owned),
+                role: None,
+                start: at,
+            }))
+        })
+        .map(|kind| Event { at, kind })
+        .collect()
 }
 
 fn task_done(text: &str) -> Option<&str> {
