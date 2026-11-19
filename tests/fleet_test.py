@@ -24,6 +24,10 @@ class FleetTest(unittest.TestCase):
         self.src = self.base / "src"
         (self.src / "scripts").mkdir(parents=True)
         shutil.copy(REPO / "scripts/fleet", self.src / "scripts/fleet")
+        # Stands in for scripts/install: logs its arguments.
+        install = self.src / "scripts/install"
+        install.write_text('#!/bin/sh\necho "install $*" >> "$HOME/install.log"\n')
+        install.chmod(0o755)
         (self.src / "Cargo.toml").write_text('[package]\nname = "switchboard"\nversion = "0.3.0"\n')
         self.git("init", "-q", str(self.src))
         self.git("-C", str(self.src), "add", ".")
@@ -97,7 +101,7 @@ class FleetTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"[local] would install 0.3.0+{self.short} (installed none, running nothing)", result.stdout)
         self.assertIn(f"[remote] would install 0.3.0+{self.short}", result.stdout)
-        self.assertFalse((self.home / ".worktrees/switchboard/fleet").exists())
+        self.assertFalse((self.home / f".worktrees/switchboard/deploy-{self.short}").exists())
 
     def test_should_keep_going_and_fail_when_one_host_is_unreachable(self):
         result = self.fleet("--dry-run", "down", "remote")
@@ -106,8 +110,42 @@ class FleetTest(unittest.TestCase):
         self.assertIn("fleet: ok: remote", result.stdout)
         self.assertIn("fleet: failed: down", result.stderr)
 
-    def test_should_refuse_to_deploy_when_the_build_tree_has_local_changes(self):
-        tree = self.home / ".worktrees/switchboard/fleet"
+    def installs(self):
+        log = self.home / "install.log"
+        return log.read_text().splitlines() if log.exists() else []
+
+    def test_should_install_and_restart_from_a_fresh_worktree_and_remove_it_when_deploying(self):
+        result = self.fleet("local")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.installs(), [f"install --revision {self.short} --no-next --restart"])
+        self.assertFalse((self.home / f".worktrees/switchboard/deploy-{self.short}").exists())
+        worktrees = self.git("-C", str(self.checkout), "worktree", "list", "--porcelain")
+        self.assertNotIn("deploy-", worktrees)
+
+    def test_should_remove_the_worktree_when_the_install_fails(self):
+        self.git("-C", str(self.src), "rm", "-q", "scripts/install")
+        failing = self.src / "scripts/install"
+        failing.write_text("#!/bin/sh\nexit 3\n")
+        failing.chmod(0o755)
+        self.git("-C", str(self.src), "add", "scripts/install")
+        self.git("-C", str(self.src), "commit", "-q", "-m", "failing install")
+        self.git("-C", str(self.src), "push", "-q", "origin", "main")
+        short = self.git("-C", str(self.src), "rev-parse", "--short=7", "HEAD").strip()
+        result = self.fleet("local")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("fleet: failed: local", result.stderr)
+        self.assertFalse((self.home / f".worktrees/switchboard/deploy-{short}").exists())
+
+    def test_should_deploy_when_a_cleanup_deleted_an_earlier_worktree_directory(self):
+        tree = self.home / f".worktrees/switchboard/deploy-{self.short}"
+        self.git("-C", str(self.checkout), "worktree", "add", "-q", "--detach", str(tree))
+        shutil.rmtree(tree)
+        result = self.fleet("local")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.installs()), 1)
+
+    def test_should_refuse_to_deploy_when_a_leftover_worktree_has_local_changes(self):
+        tree = self.home / f".worktrees/switchboard/deploy-{self.short}"
         self.git("-C", str(self.checkout), "worktree", "add", "-q", "--detach", str(tree))
         (tree / "Cargo.toml").write_text("changed\n")
         result = self.fleet("--dry-run", "local")
