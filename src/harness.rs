@@ -49,6 +49,7 @@ pub struct HarnessRules {
     pub binds_on_closing_hook: bool,
     pub takes_snapshots: bool,
     pub rescans_on_run_end: bool,
+    pub wakes: bool,
 }
 
 /// Harness: the program that runs an agent.
@@ -69,17 +70,38 @@ impl Harness {
                 binds_on_closing_hook: false,
                 takes_snapshots: true,
                 rescans_on_run_end: false,
+                wakes: false,
             },
             Harness::Claude => HarnessRules {
                 binds_on_closing_hook: true,
                 takes_snapshots: false,
                 rescans_on_run_end: true,
+                wakes: true,
             },
             Harness::Pi | Harness::External(_) => HarnessRules {
                 binds_on_closing_hook: true,
                 takes_snapshots: false,
                 rescans_on_run_end: false,
+                wakes: false,
             },
+        }
+    }
+
+    pub fn has_tool_runner(self) -> bool {
+        matches!(self, Harness::Claude | Harness::Pi)
+    }
+
+    pub fn tool_runner(self, comm: &str, args: &[String]) -> Option<String> {
+        if !SHELLS.contains(&comm) || args.get(1).map(String::as_str) != Some("-c") {
+            return None;
+        }
+        let script = args.get(2)?;
+        match self {
+            Harness::Claude if script.contains("shell-snapshots/snapshot-") => {
+                Some(crate::process::shell_command(args).unwrap_or_else(|| script.clone()))
+            }
+            Harness::Pi => Some(script.clone()),
+            _ => None,
         }
     }
 

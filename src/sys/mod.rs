@@ -16,8 +16,8 @@ use macos as os;
 
 use os::read_boot_id;
 pub use os::{
-    ExitWatch, cmdline, cwd, environ, hostname, lower_thread_priority, processes, runtime_base, stat, tty_path, uid,
-    watch_exit, wezterm_socket_dir,
+    ExitWatch, cmdline, cwd, environ, hostname, listening, lower_thread_priority, processes, runtime_base, started_ms, stat,
+    tty_path, uid, watch_exit, wezterm_socket_dir,
 };
 
 /// Process state with the Linux `/proc/PID/stat` letters, which are also the wire bytes.

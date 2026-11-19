@@ -294,6 +294,14 @@ pub fn wezterm_socket_dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share/wezterm"))
 }
 
+pub fn listening(_pids: &[i32]) -> std::collections::HashSet<i32> {
+    std::collections::HashSet::new()
+}
+
+pub fn started_ms(starttime: u64) -> Option<i64> {
+    i64::try_from(starttime / 1000).ok()
+}
+
 /// Watch a process for exit with a kqueue `EVFILT_PROC`/`NOTE_EXIT`; the returned
 /// fd is readable once it has exited. None when the process is gone or no longer
 /// has `starttime`.

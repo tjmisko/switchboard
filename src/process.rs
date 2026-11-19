@@ -1,7 +1,8 @@
 use crate::Harness;
 use crate::harness::Custom;
-use crate::model::events::{Event, EventKind};
+use crate::model::events::{Descendant, Event, EventKind, TreeDiff};
 use crate::model::status::Status;
+use crate::model::tasks::ProcessOrigin;
 use crate::sys::{self, ProcState};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -187,10 +188,10 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
 /// between the directory listing and the stat read. If
 /// the race condition is encountered, the processes is skipped.
 pub fn scan_harnesses(customs: &[Custom]) -> Option<Vec<Process>> {
-    scan_harnesses_in(sys::processes(), customs)
+    scan_harnesses_in(&sys::processes(), customs)
 }
 
-fn scan_harnesses_in(stats: Vec<sys::Stat>, customs: &[Custom]) -> Option<Vec<Process>> {
+fn scan_harnesses_in(stats: &[sys::Stat], customs: &[Custom]) -> Option<Vec<Process>> {
     let mut out = Vec::new();
     for stat in stats {
         let pid = stat.pid;
@@ -304,6 +305,216 @@ pub fn shells_gone(
     gone
 }
 
+const LISTEN_RECHECK_MS: i64 = 10_000;
+
+#[derive(Default)]
+pub struct Trees {
+    harnesses: HashMap<ProcessKey, Tree>,
+}
+
+#[derive(Default)]
+struct Tree {
+    observed: bool,
+    argv: Option<Vec<String>>,
+    seen: HashMap<ProcessKey, Seen>,
+    deferred: HashSet<ProcessKey>,
+}
+
+struct Seen {
+    origin: ProcessOrigin,
+    listening: bool,
+    recheck_until: i64,
+}
+
+struct Walked {
+    harness: ProcessKey,
+    started: Vec<Descendant>,
+    ended: Vec<ProcessKey>,
+    recheck: Vec<ProcessKey>,
+}
+
+impl Trees {
+    #[allow(clippy::too_many_arguments)]
+    pub fn observe(
+        &mut self,
+        harnesses: &[Process],
+        stats: &[sys::Stat],
+        boot: u128,
+        cmdline: impl Fn(i32) -> Option<Vec<String>>,
+        listening: impl Fn(&[i32]) -> HashSet<i32>,
+        started: impl Fn(u64) -> Option<i64>,
+        now: i64,
+    ) -> Vec<TreeDiff> {
+        let present: HashSet<ProcessKey> = harnesses.iter().map(Process::process_key).collect();
+        self.harnesses.retain(|key, _| present.contains(key));
+        let live: Vec<&sys::Stat> =
+            stats.iter().filter(|s| !matches!(s.state, ProcState::Zombie | ProcState::Dead)).collect();
+        let by_pid: HashMap<i32, &sys::Stat> = live.iter().map(|s| (s.pid, *s)).collect();
+        let mut children: HashMap<i32, Vec<&sys::Stat>> = HashMap::new();
+        for stat in &live {
+            children.entry(stat.ppid).or_default().push(stat);
+        }
+        let mut walked = Vec::new();
+        for harness in harnesses {
+            let key = harness.process_key();
+            let tree = self.harnesses.entry(key).or_default();
+            if !tree.observed && tree.argv.is_none() {
+                tree.argv = cmdline(harness.pid);
+            }
+            walked.push(tree.walk(harness, &by_pid, &children, boot, &cmdline, &started, now));
+        }
+        let mut asked: Vec<i32> = Vec::new();
+        for walk in &walked {
+            asked.extend(walk.started.iter().map(|d| d.key.pid));
+            asked.extend(walk.recheck.iter().map(|key| key.pid));
+        }
+        let bound = if asked.is_empty() { HashSet::new() } else { listening(&asked) };
+        let mut diffs = Vec::new();
+        for mut walk in walked {
+            let Some(tree) = self.harnesses.get_mut(&walk.harness) else {
+                continue;
+            };
+            for descendant in &mut walk.started {
+                descendant.listening = bound.contains(&descendant.key.pid);
+                tree.seen.insert(
+                    descendant.key,
+                    Seen {
+                        origin: descendant.origin,
+                        listening: descendant.listening,
+                        recheck_until: descendant.start.saturating_add(LISTEN_RECHECK_MS),
+                    },
+                );
+            }
+            let mut now_listening = Vec::new();
+            for key in walk.recheck {
+                if !bound.contains(&key.pid) {
+                    continue;
+                }
+                if let Some(seen) = tree.seen.get_mut(&key) {
+                    seen.listening = true;
+                }
+                now_listening.push(key);
+            }
+            let full = !tree.observed;
+            tree.observed = true;
+            if !full && walk.started.is_empty() && walk.ended.is_empty() && now_listening.is_empty() {
+                continue;
+            }
+            chunk(&mut diffs, walk.harness, full, walk.started, walk.ended, now_listening);
+        }
+        diffs
+    }
+}
+
+impl Tree {
+    #[allow(clippy::too_many_arguments)]
+    fn walk(
+        &mut self,
+        harness: &Process,
+        by_pid: &HashMap<i32, &sys::Stat>,
+        children: &HashMap<i32, Vec<&sys::Stat>>,
+        boot: u128,
+        cmdline: &impl Fn(i32) -> Option<Vec<String>>,
+        started: &impl Fn(u64) -> Option<i64>,
+        now: i64,
+    ) -> Walked {
+        let key_of = |stat: &sys::Stat| ProcessKey { pid: stat.pid, starttime: stat.starttime, boot };
+        let mut stack: Vec<(&sys::Stat, Option<ProcessOrigin>)> = Vec::new();
+        for key in self.seen.keys() {
+            if let Some(stat) = by_pid.get(&key.pid).filter(|stat| key_of(stat) == *key) {
+                stack.push((stat, None));
+            }
+        }
+        for stat in children.get(&harness.pid).into_iter().flatten() {
+            stack.push((stat, None));
+        }
+        let mut visited: HashSet<i32> = HashSet::from([harness.pid]);
+        let mut present: HashSet<ProcessKey> = HashSet::new();
+        let mut fresh = Vec::new();
+        let mut deferred = HashSet::new();
+        while let Some((stat, parent)) = stack.pop() {
+            if !visited.insert(stat.pid) {
+                continue;
+            }
+            let key = key_of(stat);
+            let origin = if let Some(seen) = self.seen.get(&key) {
+                present.insert(key);
+                seen.origin
+            } else {
+                let args = cmdline(stat.pid);
+                if !self.deferred.contains(&key) && args.is_some() && args == self.argv {
+                    deferred.insert(key);
+                    continue;
+                }
+                let args = args.unwrap_or_default();
+                let (origin, command) = origin_of(harness.harness, parent, &stat.comm, &args);
+                fresh.push(Descendant {
+                    key,
+                    ppid: stat.ppid,
+                    start: started(stat.starttime).unwrap_or(now),
+                    command,
+                    origin,
+                    listening: false,
+                });
+                origin
+            };
+            for child in children.get(&stat.pid).into_iter().flatten() {
+                stack.push((child, Some(origin)));
+            }
+        }
+        self.deferred = deferred;
+        let ended: Vec<ProcessKey> = self.seen.keys().filter(|key| !present.contains(key)).copied().collect();
+        for key in &ended {
+            self.seen.remove(key);
+        }
+        let recheck = self
+            .seen
+            .iter()
+            .filter(|(_, seen)| !seen.listening && now < seen.recheck_until)
+            .map(|(key, _)| *key)
+            .collect();
+        fresh.sort_by_key(|d| (d.start, d.key.pid));
+        Walked { harness: harness.process_key(), started: fresh, ended, recheck }
+    }
+}
+
+fn origin_of(harness: Harness, parent: Option<ProcessOrigin>, comm: &str, args: &[String]) -> (ProcessOrigin, Option<String>) {
+    let joined = Some(crate::transcript::task_command(&args.join(" "))).filter(|command| !command.is_empty());
+    match parent {
+        Some(ProcessOrigin::Runner | ProcessOrigin::Tool) => (ProcessOrigin::Tool, joined),
+        Some(origin) => (origin, joined),
+        None if !harness.has_tool_runner() => (ProcessOrigin::Unknown, joined),
+        None => match harness.tool_runner(comm, args) {
+            Some(command) => (ProcessOrigin::Runner, Some(crate::transcript::task_command(&command))),
+            None => (ProcessOrigin::Direct, joined),
+        },
+    }
+}
+
+fn chunk(
+    diffs: &mut Vec<TreeDiff>,
+    harness: ProcessKey,
+    full: bool,
+    started: Vec<Descendant>,
+    ended: Vec<ProcessKey>,
+    listening: Vec<ProcessKey>,
+) {
+    use crate::wire::TREE_CHUNK;
+    let count = [started.len(), ended.len(), listening.len()].into_iter().map(|n| n.div_ceil(TREE_CHUNK)).max().unwrap_or(0).max(1);
+    let mut started = started.into_iter();
+    let mut ended = ended.into_iter();
+    let mut listening = listening.into_iter();
+    for index in 0..count {
+        diffs.push(TreeDiff {
+            harness,
+            full: full && index == 0,
+            started: started.by_ref().take(TREE_CHUNK).collect(),
+            ended: ended.by_ref().take(TREE_CHUNK).collect(),
+            listening: listening.by_ref().take(TREE_CHUNK).collect(),
+        });
+    }
+}
+
 fn read_starttime(pid: i32) -> Option<u64> {
     sys::stat(pid).ok()?.map(|stat| stat.starttime)
 }
@@ -374,6 +585,7 @@ pub async fn poll_processes(
         }
     }
     let mut shells_sent: HashMap<ProcessKey, i64> = HashMap::new();
+    let mut trees = Trees::default();
     let mut tick = tokio::time::interval(Duration::from_millis(500));
 
     loop {
@@ -398,11 +610,20 @@ pub async fn poll_processes(
                     .filter(|t| t.harness == Harness::Claude && t.status == Status::Delegating)
                     .filter_map(|t| t.key.process().map(|key| key.pid))
                     .collect();
-                let Ok((Some(processes), parents)) = tokio::task::spawn_blocking(move || {
+                let mut taken = std::mem::take(&mut trees);
+                let Ok((scanned, parents, returned, diffs)) = tokio::task::spawn_blocking(move || {
                     let stats = sys::processes();
                     let parents = shell_parents(&stats, |s| is_shell(&s.comm) && !(delegating.contains(&s.ppid) && serving(s.pid)));
-                    (scan_harnesses_in(stats, customs), parents)
+                    let scanned = scan_harnesses_in(&stats, customs);
+                    let now = chrono::Utc::now().timestamp_millis();
+                    let diffs = scanned
+                        .as_deref()
+                        .map(|harnesses| taken.observe(harnesses, &stats, boot_id(), sys::cmdline, sys::listening, sys::started_ms, now))
+                        .unwrap_or_default();
+                    (scanned, parents, taken, diffs)
                 }).await else { continue };
+                trees = returned;
+                let Some(processes) = scanned else { continue };
                 for key in shells_gone(&published.targets, &parents, &mut shells_sent) {
                     if tx.send(Event::now(EventKind::ShellsGone(key))).await.is_err() {
                         return;
@@ -420,6 +641,11 @@ pub async fn poll_processes(
                     if let Some(pidfd) = pidfd { tokio::spawn(watch_death(key, pidfd, deaths_tx.clone())); }
 
                     if tx.send(Event::now(EventKind::ProcessDetect(p.clone()))).await.is_err() {
+                        return;
+                    }
+                }
+                for diff in diffs {
+                    if tx.send(Event::now(EventKind::ProcessTreeObserved(diff))).await.is_err() {
                         return;
                     }
                 }

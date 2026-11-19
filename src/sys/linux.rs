@@ -155,6 +155,49 @@ pub fn socket_inodes(pid: i32) -> HashSet<u64> {
         .collect()
 }
 
+pub fn listening(pids: &[i32]) -> HashSet<i32> {
+    let held: Vec<(i32, HashSet<u64>)> =
+        pids.iter().map(|pid| (*pid, socket_inodes(*pid))).filter(|(_, inodes)| !inodes.is_empty()).collect();
+    let Some((first, _)) = held.first() else {
+        return HashSet::new();
+    };
+    let table = |name: &str| {
+        std::fs::read_to_string(format!("/proc/{first}/net/{name}"))
+            .or_else(|_| std::fs::read_to_string(format!("/proc/net/{name}")))
+            .unwrap_or_default()
+    };
+    let listeners = listening_inodes(&table("tcp"), &table("tcp6"), &table("unix"));
+    held.into_iter()
+        .filter(|(_, inodes)| inodes.iter().any(|inode| listeners.contains(inode)))
+        .map(|(pid, _)| pid)
+        .collect()
+}
+
+pub fn listening_inodes(tcp: &str, tcp6: &str, unix: &str) -> HashSet<u64> {
+    let mut out: HashSet<u64> = parse_unix_listeners(unix).into_keys().collect();
+    for line in tcp.lines().skip(1).chain(tcp6.lines().skip(1)) {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.get(3) != Some(&"0A") {
+            continue;
+        }
+        if let Some(inode) = fields.get(9).and_then(|f| f.parse::<u64>().ok()) {
+            out.insert(inode);
+        }
+    }
+    out
+}
+
+pub fn started_ms(starttime: u64) -> Option<i64> {
+    static BOOT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    let boot = (*BOOT.get_or_init(|| procfs::boot_time_secs().ok()))?;
+    let ticks = procfs::ticks_per_second();
+    if ticks == 0 {
+        return None;
+    }
+    let since_boot = u128::from(starttime) * 1000 / u128::from(ticks);
+    i64::try_from(u128::from(boot) * 1000 + since_boot).ok()
+}
+
 /// Unconnected stream sockets a process holds, in table order. Abstract
 /// sockets keep their leading `@`.
 pub fn listening_unix_paths(pid: i32) -> Vec<PathBuf> {
