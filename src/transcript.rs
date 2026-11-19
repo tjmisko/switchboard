@@ -304,7 +304,7 @@ pub fn call_details(value: &Value) -> Vec<(String, CallDetail)> {
         .collect()
 }
 
-fn server(command: &str) -> bool {
+pub(crate) fn server(command: &str) -> bool {
     static PATTERNS: OnceLock<crate::config::ServerPatterns> = OnceLock::new();
     let patterns = PATTERNS.get_or_init(|| {
         crate::config::server_patterns().unwrap_or_else(|error| {

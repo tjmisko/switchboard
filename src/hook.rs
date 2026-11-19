@@ -96,7 +96,7 @@ fn kind(task: &Value) -> Background {
     match task.get("type").and_then(Value::as_str) {
         Some("subagent" | "workflow" | "monitor" | "MCP task" | "cloud session") => Background::Firm,
         Some("shell") => match task.get("command").and_then(Value::as_str) {
-            Some(command) if crate::transcript::timer(command) => Background::None,
+            Some(command) if crate::transcript::timer(command) || crate::transcript::server(command) => Background::None,
             _ => Background::Shell,
         },
         _ => Background::None,
