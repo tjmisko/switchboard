@@ -32,6 +32,10 @@ pub fn kept(kind: &EventKind) -> bool {
             | EventKind::WorkflowObserved { .. }
             | EventKind::WorkerObserved { .. }
             | EventKind::SessionSnapshot(_)
+            | EventKind::TaskStarted(_)
+            | EventKind::TaskEnded { .. }
+            | EventKind::TaskSnapshot { .. }
+            | EventKind::ProcessTreeObserved(_)
     )
 }
 

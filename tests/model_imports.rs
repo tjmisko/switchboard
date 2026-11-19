@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const EDGES: [&str; 7] = ["wm", "terminal", "nav", "history", "present", "codex", "claude"];
-const MODEL_FILES: [&str; 8] =
-    ["agents", "events", "ingest", "live", "location", "spans", "status", "switchboard"];
+const MODEL_FILES: [&str; 9] =
+    ["agents", "events", "ingest", "live", "location", "spans", "status", "switchboard", "tasks"];
 
 fn leading_ident(text: &str) -> &str {
     let end = text

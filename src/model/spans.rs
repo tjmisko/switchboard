@@ -42,6 +42,7 @@ pub struct Spans {
     pub closed: Vec<(String, String, i64, i64)>,
     pub closed_attention: Vec<(String, i64, i64, bool, bool)>,
     pub runs_sent: Vec<StatusSpan>,
+    pub tasks: crate::model::tasks::Tasks,
 }
 
 #[derive(Debug, Clone)]
@@ -228,6 +229,7 @@ impl Spans {
         let waiting = self.open_attention();
         self.close_waits(at);
         self.close_raw(at);
+        self.tasks.close(at);
         self.record_closed(before);
         self.record_attention(waiting);
     }
@@ -469,6 +471,7 @@ impl Spans {
                     }
                 }
                 if hook.action == Action::RunStart && hook.writer.is_empty() {
+                    self.tasks.turn_started(at);
                     self.idle_hint = false;
                     changed |= self.end_background(at);
                     // A new prompt supersedes any root dialog left open by Esc.
@@ -505,6 +508,7 @@ impl Spans {
                     }
                 }
                 if hook.writer.is_empty() {
+                    self.tasks.turn_ended(at, hook.hint);
                     changed |= !self.idle;
                     self.idle = true;
                     self.idle_hint = hook.hint;
@@ -573,6 +577,7 @@ impl Spans {
             correlation: None,
             user_input: false,
         });
+        self.tasks.turn_started(at);
         self.idle_hint = false;
         for span in self.limits.iter_mut().filter(|s| s.end.is_none()) {
             span.end = Some(at.max(span.start));

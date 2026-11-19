@@ -92,6 +92,10 @@ impl Switchboard {
             }
             EventKind::SessionStart { key: k, .. } => Some(*k),
             EventKind::Hook(h) => h.key.or_else(|| self.sessions.get(&h.session).copied()),
+            EventKind::TaskStarted(crate::model::events::TaskDeclared { key, session, .. })
+            | EventKind::TaskEnded { key, session, .. }
+            | EventKind::TaskSnapshot { key, session, .. } => key.or_else(|| self.sessions.get(session).copied()),
+            EventKind::ProcessTreeObserved(diff) => Some(AgentKey::Process(diff.harness)),
             EventKind::AttentionAnswered(a) => Some(a.key),
             EventKind::BlockSighting(t) => Some(t.key),
             EventKind::SessionSnapshot(s) => Some(s.key),
@@ -276,6 +280,7 @@ impl Switchboard {
                 let mut changed = false;
                 for agent in &mut self.agents {
                     changed |= agent.spans.expire(event.at);
+                    agent.spans.tasks.expire(event.at);
                     if self.deferred {
                         continue;
                     }
@@ -373,12 +378,46 @@ impl Switchboard {
                 }
                 changed
             }
+            EventKind::TaskStarted(declared) => {
+                if let Some(agent) = self.task_agent(declared.key, &declared.session) {
+                    agent.spans.tasks.declared(&declared);
+                }
+                false
+            }
+            EventKind::TaskEnded { key, session, id, reason } => {
+                if let Some(agent) = self.task_agent(key, &session) {
+                    agent.spans.tasks.ended(&id, reason, event.at);
+                }
+                false
+            }
+            EventKind::TaskSnapshot { key, session, tasks } => {
+                if let Some(agent) = self.task_agent(key, &session) {
+                    agent.spans.tasks.snapshot(&tasks, event.at);
+                }
+                false
+            }
+            EventKind::ProcessTreeObserved(diff) => {
+                let key = AgentKey::Process(diff.harness);
+                if let Some(agent) = self.agents.iter_mut().find(|a| a.key() == key && a.ended_at.is_none()) {
+                    agent.spans.tasks.observed(&diff, event.at);
+                }
+                false
+            }
             EventKind::Usage(_)
             | EventKind::ToolCallObserved(_)
             | EventKind::Provided(_)
             | EventKind::Activity { .. }
             | EventKind::Focus(_) => false,
         }
+    }
+
+    fn task_agent(&mut self, key: Option<AgentKey>, session: &str) -> Option<&mut Agent> {
+        let key = key
+            .filter(|key| self.agents.iter().any(|a| a.key() == *key && a.ended_at.is_none()))
+            .or_else(|| self.sessions.get(session).copied())?;
+        self.agents
+            .iter_mut()
+            .find(|a| a.key() == key && a.ended_at.is_none() && a.session.as_deref() == Some(session))
     }
 
     pub fn agents(&self) -> std::slice::Iter<'_, Agent> {
@@ -832,6 +871,17 @@ impl Switchboard {
                 })
                 .or_else(|| self.sessions.get(&h.session).copied())
                 .or(h.key),
+            EventKind::TaskStarted(crate::model::events::TaskDeclared { key, session, .. })
+            | EventKind::TaskEnded { key, session, .. }
+            | EventKind::TaskSnapshot { key, session, .. } => key
+                .filter(|key| {
+                    self.index
+                        .get(key)
+                        .is_some_and(|i| self.agents[*i].ended_at.is_none())
+                })
+                .or_else(|| self.sessions.get(session).copied())
+                .or(*key),
+            EventKind::ProcessTreeObserved(diff) => Some(AgentKey::Process(diff.harness)),
             _ => None,
         }
     }

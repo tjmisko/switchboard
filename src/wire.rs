@@ -1,9 +1,10 @@
 use crate::model::status::Status;
 use crate::{
     model::agents::AgentKey,
-    model::events::{Action, Background, ChildObservation, Event, EventKind, Hook, ToolCall, ToolWait, Usage},
+    model::events::{Action, Background, ChildObservation, Descendant, Event, EventKind, Hook, TaskDeclared, ToolCall, ToolWait, TreeDiff, Usage},
+    model::tasks::{EndReason, ProcessOrigin, Role, TaskId, TaskKind},
     harness::Harness,
-    process::Process,
+    process::{Process, ProcessKey},
 };
 use std::{
     io,
@@ -63,6 +64,74 @@ fn field(out: &mut Vec<u8>, tag: u8, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub const USAGE_KIND: u8 = 6;
+pub const TREE_CHUNK: usize = 64;
+pub const SNAPSHOT_CAP: usize = 64;
+
+fn optional_key(out: &mut Vec<u8>, k: Option<AgentKey>) {
+    out.push(u8::from(k.is_some()));
+    if let Some(k) = k {
+        key(out, k);
+    }
+}
+
+fn task_id(id: &TaskId) -> Vec<u8> {
+    match id {
+        TaskId::Harness(id) => [&[0], id.as_bytes()].concat(),
+        TaskId::Process(k) => [&[1][..], &AgentKey::Process(*k).to_bytes()].concat(),
+    }
+}
+
+fn declared(out: &mut Vec<u8>, d: &TaskDeclared) -> io::Result<()> {
+    out.push(match d.kind {
+        TaskKind::Agent => 0,
+        TaskKind::Process => 1,
+        TaskKind::Timer => 2,
+        TaskKind::External => 3,
+    });
+    out.push(match d.role {
+        None => 0,
+        Some(Role::Service) => 1,
+        Some(Role::Work) => 2,
+    });
+    out.extend(d.start.to_le_bytes());
+    field(out, 3, &task_id(&d.id))?;
+    if let Some(command) = &d.command {
+        field(out, 9, command.as_bytes())?;
+    }
+    Ok(())
+}
+
+fn descendant(out: &mut Vec<u8>, d: &Descendant) {
+    key(out, AgentKey::Process(d.key));
+    out.extend(d.ppid.to_le_bytes());
+    out.extend(d.start.to_le_bytes());
+    out.push(match d.origin {
+        ProcessOrigin::Runner => 0,
+        ProcessOrigin::Tool => 1,
+        ProcessOrigin::Direct => 2,
+        ProcessOrigin::Unknown => 3,
+    });
+    out.push(u8::from(d.listening));
+    out.push(u8::from(d.command.is_some()));
+    if let Some(command) = &d.command {
+        out.extend(command.as_bytes());
+    }
+}
+
+fn nested(out: &mut Vec<u8>, tag: u8, entries: &[Vec<u8>]) -> io::Result<()> {
+    let mut joined = Vec::new();
+    for entry in entries {
+        let len = u16::try_from(entry.len()).map_err(|_| invalid())?;
+        joined.extend(len.to_le_bytes());
+        joined.extend(entry);
+    }
+    field(out, tag, &joined)
+}
+
+fn keys(out: &mut Vec<u8>, tag: u8, keys: &[ProcessKey]) -> io::Result<()> {
+    let joined: Vec<u8> = keys.iter().flat_map(|k| AgentKey::Process(*k).to_bytes()).collect();
+    field(out, tag, &joined)
+}
 
 pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
     let kind = match event.kind {
@@ -82,6 +151,10 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::ShellsGone(_) => 13,
         EventKind::ToolWaitObserved(_) => 14,
         EventKind::ToolCallObserved(_) => 15,
+        EventKind::TaskStarted(_) => 16,
+        EventKind::TaskEnded { .. } => 17,
+        EventKind::TaskSnapshot { .. } => 18,
+        EventKind::ProcessTreeObserved(_) => 19,
         EventKind::BlockSighting(_) => return Err(invalid()),
         EventKind::Placement(_)
         | EventKind::Named { .. }
@@ -241,6 +314,55 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 field(&mut out, 3, previous.as_bytes())?;
             }
         }
+        EventKind::TaskStarted(d) => {
+            optional_key(&mut out, d.key);
+            declared(&mut out, d)?;
+            field(&mut out, 2, d.session.as_bytes())?;
+        }
+        EventKind::TaskEnded { key: k, session, id, reason } => {
+            optional_key(&mut out, *k);
+            out.push(match reason {
+                EndReason::Exited => 0,
+                EndReason::Withdrawn => 1,
+                EndReason::Expired => 2,
+                EndReason::OwnerGone => 3,
+            });
+            field(&mut out, 2, session.as_bytes())?;
+            field(&mut out, 3, &task_id(id))?;
+        }
+        EventKind::TaskSnapshot { key: k, session, tasks } => {
+            if tasks.len() > SNAPSHOT_CAP {
+                return Err(invalid());
+            }
+            optional_key(&mut out, *k);
+            field(&mut out, 2, session.as_bytes())?;
+            let mut entries = Vec::with_capacity(tasks.len());
+            for task in tasks {
+                let mut entry = Vec::new();
+                declared(&mut entry, task)?;
+                entries.push(entry);
+            }
+            nested(&mut out, 10, &entries)?;
+        }
+        EventKind::ProcessTreeObserved(diff) => {
+            if diff.started.len() > TREE_CHUNK || diff.ended.len() > TREE_CHUNK || diff.listening.len() > TREE_CHUNK {
+                return Err(invalid());
+            }
+            key(&mut out, AgentKey::Process(diff.harness));
+            out.push(u8::from(diff.full));
+            let entries: Vec<Vec<u8>> = diff
+                .started
+                .iter()
+                .map(|d| {
+                    let mut entry = Vec::new();
+                    descendant(&mut entry, d);
+                    entry
+                })
+                .collect();
+            nested(&mut out, 1, &entries)?;
+            keys(&mut out, 2, &diff.ended)?;
+            keys(&mut out, 3, &diff.listening)?;
+        }
         EventKind::Usage(u) => {
             key(&mut out, u.key);
             out.extend(u.at.to_le_bytes());
@@ -280,6 +402,26 @@ impl<'a> Reader<'a> {
         }
         Ok(key)
     }
+    fn optional_key(&mut self) -> io::Result<Option<AgentKey>> {
+        match self.byte()? {
+            0 => Ok(None),
+            1 => Ok(Some(self.key()?)),
+            _ => Err(invalid()),
+        }
+    }
+    fn process_key(&mut self) -> io::Result<ProcessKey> {
+        match self.key()? {
+            AgentKey::Process(k) => Ok(k),
+            AgentKey::Reported { .. } => Err(invalid()),
+        }
+    }
+    fn flag(&mut self) -> io::Result<bool> {
+        match self.byte()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(invalid()),
+        }
+    }
     fn fields(&mut self) -> io::Result<std::collections::HashMap<u8, &'a [u8]>> {
         let mut out = std::collections::HashMap::new();
         while !self.0.is_empty() {
@@ -304,6 +446,113 @@ fn text(fields: &std::collections::HashMap<u8, &[u8]>, tag: u8) -> io::Result<Op
                 .map_err(|_| invalid())
         })
         .transpose()
+}
+
+fn session(fields: &std::collections::HashMap<u8, &[u8]>) -> io::Result<String> {
+    text(fields, 2)?
+        .filter(|s| !s.is_empty() && s.len() <= 256)
+        .ok_or_else(invalid)
+}
+
+fn decode_task_id(bytes: &[u8]) -> io::Result<TaskId> {
+    match bytes.split_first() {
+        Some((0, id)) => {
+            let id = std::str::from_utf8(id).map_err(|_| invalid())?;
+            if id.is_empty() || id.len() > 256 {
+                return Err(invalid());
+            }
+            Ok(TaskId::Harness(id.to_owned()))
+        }
+        Some((1, rest)) => {
+            let mut r = Reader(rest);
+            let k = r.process_key()?;
+            if !r.0.is_empty() {
+                return Err(invalid());
+            }
+            Ok(TaskId::Process(k))
+        }
+        _ => Err(invalid()),
+    }
+}
+
+fn decode_declared(r: &mut Reader, key: Option<AgentKey>) -> io::Result<(TaskDeclared, Option<String>)> {
+    let kind = match r.byte()? {
+        0 => TaskKind::Agent,
+        1 => TaskKind::Process,
+        2 => TaskKind::Timer,
+        3 => TaskKind::External,
+        _ => return Err(invalid()),
+    };
+    let role = match r.byte()? {
+        0 => None,
+        1 => Some(Role::Service),
+        2 => Some(Role::Work),
+        _ => return Err(invalid()),
+    };
+    let start = i64::from_le_bytes(r.take()?);
+    let fields = r.fields()?;
+    let id = decode_task_id(fields.get(&3).ok_or_else(invalid)?)?;
+    let command = text(&fields, 9)?;
+    if start < 0 || command.as_ref().is_some_and(|c| c.len() > 2048) {
+        return Err(invalid());
+    }
+    let session = text(&fields, 2)?;
+    let declared = TaskDeclared { key, session: String::new(), id, kind, command, role, start };
+    Ok((declared, session))
+}
+
+fn entries(bytes: &[u8]) -> io::Result<Vec<&[u8]>> {
+    let mut r = Reader(bytes);
+    let mut out = Vec::new();
+    while !r.0.is_empty() {
+        let len = u16::from_le_bytes(r.take()?) as usize;
+        let entry = r.0.get(..len).ok_or_else(invalid)?;
+        r.0 = &r.0[len..];
+        out.push(entry);
+    }
+    Ok(out)
+}
+
+fn decode_keys(bytes: &[u8]) -> io::Result<Vec<ProcessKey>> {
+    if !bytes.len().is_multiple_of(28) || bytes.len() / 28 > TREE_CHUNK {
+        return Err(invalid());
+    }
+    let mut r = Reader(bytes);
+    let mut out = Vec::new();
+    while !r.0.is_empty() {
+        out.push(r.process_key()?);
+    }
+    Ok(out)
+}
+
+fn decode_descendant(bytes: &[u8]) -> io::Result<Descendant> {
+    let mut r = Reader(bytes);
+    let key = r.process_key()?;
+    let ppid = i32::from_le_bytes(r.take()?);
+    let start = i64::from_le_bytes(r.take()?);
+    let origin = match r.byte()? {
+        0 => ProcessOrigin::Runner,
+        1 => ProcessOrigin::Tool,
+        2 => ProcessOrigin::Direct,
+        3 => ProcessOrigin::Unknown,
+        _ => return Err(invalid()),
+    };
+    let listening = r.flag()?;
+    let command = if r.flag()? {
+        let command = std::str::from_utf8(r.0).map_err(|_| invalid())?;
+        if command.len() > 2048 {
+            return Err(invalid());
+        }
+        Some(command.to_owned())
+    } else if r.0.is_empty() {
+        None
+    } else {
+        return Err(invalid());
+    };
+    if start < 0 {
+        return Err(invalid());
+    }
+    Ok(Descendant { key, ppid, start, command, origin, listening })
 }
 
 pub fn decode(bytes: &[u8]) -> io::Result<Event> {
@@ -660,6 +909,58 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 start,
                 correlation,
             })
+        }
+        16 => {
+            let key = r.optional_key()?;
+            let (mut declared, session) = decode_declared(&mut r, key)?;
+            declared.session = session.filter(|s| !s.is_empty() && s.len() <= 256).ok_or_else(invalid)?;
+            EventKind::TaskStarted(declared)
+        }
+        17 => {
+            let key = r.optional_key()?;
+            let reason = match r.byte()? {
+                0 => EndReason::Exited,
+                1 => EndReason::Withdrawn,
+                2 => EndReason::Expired,
+                3 => EndReason::OwnerGone,
+                _ => return Err(invalid()),
+            };
+            let fields = r.fields()?;
+            let session = session(&fields)?;
+            let id = decode_task_id(fields.get(&3).ok_or_else(invalid)?)?;
+            EventKind::TaskEnded { key, session, id, reason }
+        }
+        18 => {
+            let key = r.optional_key()?;
+            let fields = r.fields()?;
+            let session = session(&fields)?;
+            let listed = entries(fields.get(&10).ok_or_else(invalid)?)?;
+            if listed.len() > SNAPSHOT_CAP {
+                return Err(invalid());
+            }
+            let mut tasks = Vec::with_capacity(listed.len());
+            for entry in listed {
+                let (mut declared, inner) = decode_declared(&mut Reader(entry), key)?;
+                if inner.is_some() {
+                    return Err(invalid());
+                }
+                declared.session.clone_from(&session);
+                tasks.push(declared);
+            }
+            EventKind::TaskSnapshot { key, session, tasks }
+        }
+        19 => {
+            let harness = r.process_key()?;
+            let full = r.flag()?;
+            let fields = r.fields()?;
+            let listed = entries(fields.get(&1).ok_or_else(invalid)?)?;
+            if listed.len() > TREE_CHUNK {
+                return Err(invalid());
+            }
+            let started = listed.into_iter().map(decode_descendant).collect::<io::Result<Vec<_>>>()?;
+            let ended = decode_keys(fields.get(&2).ok_or_else(invalid)?)?;
+            let listening = decode_keys(fields.get(&3).ok_or_else(invalid)?)?;
+            EventKind::ProcessTreeObserved(TreeDiff { harness, full, started, ended, listening })
         }
         _ => return Err(invalid()),
     };

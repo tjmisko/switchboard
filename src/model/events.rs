@@ -1,4 +1,5 @@
 use crate::model::agents::AgentKey;
+use crate::model::tasks::{EndReason, ProcessOrigin, Role, TaskId, TaskKind};
 use crate::process::{Process, ProcessKey};
 
 #[derive(Debug, Clone)]
@@ -65,6 +66,49 @@ pub enum EventKind {
     },
     Focus(Focus),
     Provided(Provided),
+    TaskStarted(TaskDeclared),
+    TaskEnded {
+        key: Option<AgentKey>,
+        session: String,
+        id: TaskId,
+        reason: EndReason,
+    },
+    TaskSnapshot {
+        key: Option<AgentKey>,
+        session: String,
+        tasks: Vec<TaskDeclared>,
+    },
+    ProcessTreeObserved(TreeDiff),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskDeclared {
+    pub key: Option<AgentKey>,
+    pub session: String,
+    pub id: TaskId,
+    pub kind: TaskKind,
+    pub command: Option<String>,
+    pub role: Option<Role>,
+    pub start: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TreeDiff {
+    pub harness: ProcessKey,
+    pub full: bool,
+    pub started: Vec<Descendant>,
+    pub ended: Vec<ProcessKey>,
+    pub listening: Vec<ProcessKey>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Descendant {
+    pub key: ProcessKey,
+    pub ppid: i32,
+    pub start: i64,
+    pub command: Option<String>,
+    pub origin: ProcessOrigin,
+    pub listening: bool,
 }
 
 #[derive(Debug, Clone)]
