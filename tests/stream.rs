@@ -100,3 +100,29 @@ fn should_write_a_single_line_when_the_title_contains_a_newline() {
     v["targets"][0]["title"] = "a\nb".into();
     assert!(!stream::snapshot_line(&v, "alpha").contains('\n'));
 }
+
+#[test]
+fn should_mark_only_local_rows_that_are_reattachable_when_marking_a_view() {
+    let mut view = json!({"targets": [
+        {"pid": 1, "starttime": 10},
+        {"pid": 2, "starttime": 20},
+        {"pid": 1, "starttime": 10, "remote": true},
+        {"pid": "x", "starttime": 10},
+        {"starttime": 10},
+    ]});
+    let mut asked = Vec::new();
+    stream::mark_reattach(&mut view, &mut |pid, starttime| {
+        asked.push((pid, starttime));
+        pid == 1
+    });
+    assert_eq!(asked, [(1, 10), (2, 20)]);
+    let marks: Vec<Value> = view["targets"].as_array().unwrap().iter().map(|t| t["reattach"].clone()).collect();
+    assert_eq!(marks, [json!(true), Value::Null, Value::Null, Value::Null, Value::Null]);
+}
+
+#[test]
+fn should_leave_the_view_alone_when_it_has_no_targets() {
+    let mut view = json!({"v": 2});
+    stream::mark_reattach(&mut view, &mut |_, _| true);
+    assert_eq!(view, json!({"v": 2}));
+}

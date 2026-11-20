@@ -2,9 +2,9 @@ use crate::{config, names, nav, present, utils, waybar};
 use std::io;
 
 #[cfg(target_os = "linux")]
-pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | bar [polybar] | watch | pick | stream | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | waybar serve]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | bar [polybar] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | waybar serve]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 #[cfg(target_os = "macos")]
-pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | bar [polybar] | watch | pick | stream | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | bar [polybar] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 
 pub async fn run(args: &[String]) -> io::Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -32,6 +32,8 @@ pub async fn run(args: &[String]) -> io::Result<()> {
         ["summarize", session] => crate::summary::cli(session).await,
         ["summarize", ..] => Err(io::Error::other("summarize SESSION")),
         ["stream"] => crate::stream::run().await,
+        ["attach", target] => crate::reattach::cli(target),
+        ["attach", ..] => Err(io::Error::other("attach SELECTOR")),
         ["watch"] => {
             utils::watch(config::feed_path(), std::time::Duration::from_millis(250)).await
         }

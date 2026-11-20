@@ -645,3 +645,32 @@ fn should_skip_a_suspended_remote_row_when_picking_attention() {
     assert_eq!(switchboard::nav::choose_any(&view, &remote, Some(&local_id(1)), "next", false), Some(remote_id(42)));
     assert_eq!(switchboard::nav::choose_any(&view, &remote, Some(&local_id(1)), "next", true), None);
 }
+
+#[test]
+fn should_keep_reattach_only_when_the_row_says_true() {
+    let mut yes = row(1, 1, 1);
+    yes["reattach"] = true.into();
+    let mut text = row(2, 1, 1);
+    text["reattach"] = "yes".into();
+    let Line::Snapshot { snapshot, .. } = line(1, vec![yes, text, row(3, 1, 1)]) else { panic!() };
+    let reattach: Vec<bool> = snapshot.rows.iter().map(|r| r.fields["reattach"] == true).collect();
+    assert_eq!(reattach, [true, false, false]);
+}
+
+#[test]
+fn should_bind_the_pane_when_the_value_names_the_host_alias() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let mut bindings = Bindings::default();
+    let alias = format!("alpha:boot:{BOOT}:pid:42:start:100");
+    let key = bindings.bind(&hosts, &alias, (7, 1, 3), 0).unwrap();
+    assert_eq!(key.host, "alpha");
+    assert_eq!(bindings.bound[&key], (7, 1, 3));
+}
+
+#[test]
+fn should_not_bind_through_an_alias_when_the_session_lives_on_another_host() {
+    let hosts = hosts_with(vec![row(42, 100, 1)]);
+    let mut bindings = Bindings::default();
+    let other = format!("beta:boot:{BOOT}:pid:42:start:100");
+    assert_eq!(bindings.bind(&hosts, &other, (7, 1, 3), 0), Err(BindError::UnknownSession));
+}

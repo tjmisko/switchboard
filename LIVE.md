@@ -52,6 +52,7 @@ A remote row has the same fields as a local one, plus:
 | `selector` | `host:HOST:boot:BOOT:pid:PID:start:STARTTIME`. Use it with `switchboard focus`. |
 | `stale` | True when the host's stream dropped or went quiet. |
 | `navigable` | True when the row is bound to a local WezTerm pane that is still listed. |
+| `reattach` | True when the agent runs inside tmux on the host, so `focus` can reattach it. |
 
 `tty` is `0` and `workspace` is the bound pane's workspace, or null. Rows from a
 host that stays stale for 5 minutes are dropped. `switchboard stream` never forwards
@@ -62,6 +63,22 @@ tmux needs `set -g allow-passthrough all` (tmux 3.3 or later; `on` only passes
 it while the pane is visible); switchboard does not set it. The agent must still have
 `SSH_CONNECTION` or `SSH_CLIENT`, which it gets only in a pane created after the
 session was created or last attached over ssh. Nested tmux is not supported.
+
+### Reattaching
+
+`focus` on a remote row that has no local pane but has `reattach` opens a terminal and
+runs `switchboard attach SELECTOR` in it. That binds the new pane to the row, then runs
+`ssh -t HOST ~/.local/bin/switchboard attach TAIL`, which attaches tmux to the agent's
+pane on the host. A client already attached stays attached. If the session has ended,
+the window says so and waits for Enter. A stale host is refused without a window.
+
+The terminal is the `terminal` line in the config file, a command prefix that the
+program and its arguments are appended to. The default is
+`wezterm cli spawn --new-window --`, which needs a running WezTerm.
+
+```
+terminal wezterm start --
+```
 
 ## Commands
 

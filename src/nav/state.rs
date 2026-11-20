@@ -10,6 +10,7 @@ use crate::{
     federation::{self, RemoteKey, RowId},
     model::live::LiveView,
     model::location::Location,
+    reattach::Unbound,
     remote::{Link, Msg},
     route::Route,
     model::status::Status,
@@ -365,7 +366,8 @@ impl Nav {
         self.selected = None;
         self.selected_remote = Some(key.clone());
         let remote = self.link.view.borrow().clone();
-        let pane = remote.rows.iter().find(|r| r.key == *key).and_then(|r| r.pane);
+        let row = remote.rows.iter().find(|r| r.key == *key);
+        let pane = row.and_then(|r| r.pane);
         let route = pane.and_then(|(gui, window, pane)| {
             let state = PaneState { gui, window, pane, focused: false };
             route_for_command(&self.map.routes, pane_tty(&self.map.routes, &state)?, self.map.sampled, Instant::now())
@@ -379,7 +381,15 @@ impl Nav {
             remote: Some(key.clone()),
         };
         match (pane, route) {
-            (None, _) => planned.work = Box::pin(async { Err(io::Error::other("remote session is not bound to a local pane")) }),
+            (None, _) => {
+                planned.work = match crate::reattach::unbound(row) {
+                    Unbound::Reattach => {
+                        let key = key.clone();
+                        Box::pin(async move { crate::reattach::spawn(crate::config::terminal()?, key).await })
+                    }
+                    Unbound::Refuse(reason) => Box::pin(async move { Err(io::Error::other(reason)) }),
+                }
+            }
             (_, None) => {}
             (_, Some(route)) => {
                 planned.address = Some(route.window.address.clone());

@@ -34,3 +34,22 @@ fn should_not_ask_the_system_when_xdg_is_set() {
     let dir = resolve_runtime_dir(None, os("/xdg"), || panic!("asked the system"));
     assert_eq!(dir, Some(PathBuf::from("/xdg/switchboard")));
 }
+
+#[test]
+fn should_default_to_a_new_wezterm_window_when_no_terminal_is_configured() {
+    let terminal = switchboard::config::resolve_terminal(None).unwrap();
+    assert_eq!(terminal, ["wezterm", "cli", "spawn", "--new-window", "--"]);
+    assert_eq!(switchboard::config::resolve_terminal(Some("terminal\n")).unwrap(), terminal);
+}
+
+#[test]
+fn should_split_the_configured_terminal_when_the_config_names_one() {
+    let terminal = switchboard::config::resolve_terminal(Some("terminal  foot  -e   # comment\n")).unwrap();
+    assert_eq!(terminal, ["foot", "-e"]);
+}
+
+#[test]
+fn should_refuse_the_config_when_the_terminal_is_set_twice() {
+    let error = switchboard::config::resolve_terminal(Some("terminal foot\nterminal kitty\n")).unwrap_err();
+    assert!(error.to_string().contains("terminal is set twice"), "{error}");
+}

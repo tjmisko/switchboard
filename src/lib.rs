@@ -28,6 +28,7 @@ pub mod present;
 pub mod pricing;
 pub mod process;
 pub mod provider;
+pub mod reattach;
 pub mod remote;
 pub mod route;
 pub mod scan;

@@ -171,6 +171,7 @@ fn parse_row(row: &Value) -> Option<Row> {
         "status_since": row["status_since"].as_i64().unwrap_or(0),
         "children": row["children"].as_u64().unwrap_or(0).min(10_000),
         "suspended": row["suspended"] == true,
+        "reattach": row["reattach"] == true,
     });
     Some(Row {
         boot,
@@ -291,6 +292,10 @@ impl Hosts {
             .map(|(name, _)| name.as_str())
     }
 
+    pub fn alias(&self, name: &str) -> Option<&str> {
+        self.hosts.get_key_value(name).map(|(name, _)| name.as_str())
+    }
+
     pub fn rows(&self) -> impl Iterator<Item = (RemoteKey, &Row)> {
         self.hosts.iter().flat_map(|(host, state)| {
             state.snapshot.iter().flat_map(move |snapshot| {
@@ -350,7 +355,7 @@ impl Bindings {
 
     fn try_bind(&mut self, hosts: &Hosts, value: &str, pane: PaneId) -> Result<RemoteKey, BindError> {
         let (hostname, tail) = value.split_once(':').ok_or(BindError::Malformed)?;
-        let host = hosts.host_for(hostname).ok_or(BindError::UnknownHost)?;
+        let host = hosts.host_for(hostname).or_else(|| hosts.alias(hostname)).ok_or(BindError::UnknownHost)?;
         let key = RemoteKey::from_tail(host, tail).ok_or(BindError::Malformed)?;
         match hosts.lifetime(host, &key.boot, key.pid) {
             None => return Err(BindError::UnknownSession),

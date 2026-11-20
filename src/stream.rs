@@ -1,6 +1,6 @@
 use crate::{config, present};
 use serde_json::{Value, json};
-use std::{io, time::Duration};
+use std::{collections::HashMap, io, time::Duration};
 use tokio::{
     io::{AsyncWrite, AsyncWriteExt},
     time::Instant,
@@ -47,8 +47,22 @@ pub fn heartbeat_line(hostname: &str, at: i64) -> String {
     json!({"v": 2, "heartbeat": true, "hostname": hostname, "generated_at": at}).to_string()
 }
 
+pub fn mark_reattach(view: &mut Value, reattachable: &mut impl FnMut(i64, u64) -> bool) {
+    let Some(targets) = view.get_mut("targets").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for target in targets.iter_mut().filter(|t| t["remote"] != true) {
+        let (Some(pid), Some(starttime)) = (target["pid"].as_i64(), target["starttime"].as_u64()) else {
+            continue;
+        };
+        if reattachable(pid, starttime) {
+            target["reattach"] = true.into();
+        }
+    }
+}
+
 pub async fn stream<W: AsyncWrite + Unpin>(
-    source: impl Fn() -> Option<Value>,
+    mut source: impl FnMut() -> Option<Value>,
     hostname: &str,
     mut out: W,
     poll: Duration,
@@ -80,5 +94,24 @@ pub async fn run() -> io::Result<()> {
     if read_live_view().is_none() {
         return Err(io::Error::other("switchboard daemon is not running"));
     }
-    stream(read_live_view, &hostname(), tokio::io::stdout(), POLL, HEARTBEAT).await
+    let mut known: HashMap<(i64, u64), bool> = HashMap::new();
+    let source = move || {
+        let mut view = read_live_view()?;
+        let mut seen = HashMap::new();
+        mark_reattach(&mut view, &mut |pid, starttime| {
+            let answer = *known.entry((pid, starttime)).or_insert_with(|| reattachable(pid, starttime));
+            seen.insert((pid, starttime), answer);
+            answer
+        });
+        known = seen;
+        Some(view)
+    };
+    stream(source, &hostname(), tokio::io::stdout(), POLL, HEARTBEAT).await
+}
+
+fn reattachable(pid: i64, starttime: u64) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    crate::reattach::reattachable(crate::process::ProcessKey { pid, starttime, boot: crate::process::boot_id() })
 }

@@ -151,6 +151,7 @@ struct Lines {
     record: Option<String>,
     listen: Option<String>,
     summarize: Option<String>,
+    terminal: Option<String>,
     server: Vec<String>,
     work: Vec<String>,
 }
@@ -183,6 +184,7 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             "record" => &mut lines.record,
             "listen" => &mut lines.listen,
             "summarize" => &mut lines.summarize,
+            "terminal" => &mut lines.terminal,
             _ => return Err(io::Error::other(format!("config line {number}: unknown key {key}"))),
         };
         if slot.is_some() {
@@ -269,6 +271,23 @@ pub fn resolve_summarize(file: Option<&str>, env: Option<&str>) -> io::Result<Op
     let command = env.map(str::to_owned).or(lines.summarize).unwrap_or_default();
     let command = command.trim();
     Ok((!command.is_empty() && command != "off").then(|| command.to_owned()))
+}
+
+pub const DEFAULT_TERMINAL: &str = "wezterm cli spawn --new-window --";
+
+pub fn resolve_terminal(file: Option<&str>) -> io::Result<Vec<String>> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    let command = lines.terminal.filter(|c| !c.is_empty()).unwrap_or_else(|| DEFAULT_TERMINAL.to_owned());
+    Ok(command.split_whitespace().map(str::to_owned).collect())
+}
+
+pub fn terminal() -> io::Result<Vec<String>> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_terminal(file.as_deref())
 }
 
 pub fn resolve_server_patterns(file: Option<&str>) -> io::Result<ServerPatterns> {
