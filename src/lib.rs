@@ -15,6 +15,7 @@ pub mod feed;
 pub mod harness;
 #[cfg(target_os = "linux")]
 pub mod herdr;
+pub mod herdr_app;
 pub mod history;
 pub mod hook;
 pub mod journal;

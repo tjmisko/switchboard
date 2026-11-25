@@ -64,6 +64,7 @@ pub enum Terminal {
     Tmux,
     #[cfg(target_os = "linux")]
     Herdr,
+    HerdrApp,
     /// macOS Terminal.app, driven over AppleScript.
     #[cfg(target_os = "macos")]
     AppleTerminal,
@@ -92,6 +93,11 @@ pub enum PaneHandle {
     #[cfg(target_os = "linux")]
     Herdr {
         socket: std::path::PathBuf,
+        pane: String,
+    },
+    HerdrApp {
+        socket: std::path::PathBuf,
+        terminal: String,
         pane: String,
     },
     /// The tab whose tty is `tty` in the Terminal.app window whose id is `window`.
@@ -270,6 +276,7 @@ impl Terminal {
         Terminal::Tmux,
         #[cfg(target_os = "linux")]
         Terminal::Herdr,
+        Terminal::HerdrApp,
         #[cfg(target_os = "macos")]
         Terminal::AppleTerminal,
     ];
@@ -287,6 +294,7 @@ impl Terminal {
             Terminal::Tmux => "tmux",
             #[cfg(target_os = "linux")]
             Terminal::Herdr => "herdr",
+            Terminal::HerdrApp => "herdr-app",
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => "appleterminal",
         }
@@ -303,6 +311,7 @@ impl Terminal {
             Terminal::Alacritty => &["alacritty"],
             #[cfg(target_os = "linux")]
             Terminal::Tmux | Terminal::Herdr => &[],
+            Terminal::HerdrApp => &["herdr-app"],
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => &["terminal"],
         }
@@ -328,6 +337,7 @@ impl Terminal {
             Terminal::Foot | Terminal::Alacritty => OnFailure::FailRefresh,
             #[cfg(target_os = "linux")]
             Terminal::Tmux | Terminal::Herdr => OnFailure::KeepLastGood,
+            Terminal::HerdrApp => OnFailure::KeepLastGood,
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => OnFailure::KeepLastGood,
         }
@@ -357,6 +367,7 @@ impl Terminal {
             Terminal::Tmux => found("tmux"),
             #[cfg(target_os = "linux")]
             Terminal::Herdr => found("herdr") && crate::herdr::running(),
+            Terminal::HerdrApp => crate::herdr_app::running(),
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => crate::apple_terminal::running().is_some(),
         }
@@ -379,6 +390,17 @@ impl Terminal {
         #[cfg(target_os = "linux")]
         if self == Terminal::Herdr {
             let scan = crate::herdr::scan().await?;
+            return Ok(Found {
+                panes: scan.panes,
+                status: scan
+                    .status
+                    .into_iter()
+                    .map(|(tty, status)| (Location::Tty(tty), Status::from_u8(status)))
+                    .collect(),
+            });
+        }
+        if self == Terminal::HerdrApp {
+            let scan = crate::herdr_app::scan().await?;
             return Ok(Found {
                 panes: scan.panes,
                 status: scan
@@ -419,6 +441,7 @@ impl Terminal {
             Terminal::Tmux => tmux_panes().await,
             #[cfg(target_os = "linux")]
             Terminal::Herdr => Ok(crate::herdr::scan().await?.panes),
+            Terminal::HerdrApp => Ok(crate::herdr_app::scan().await?.panes),
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => crate::apple_terminal::panes().await,
         }
@@ -478,6 +501,9 @@ impl Terminal {
             #[cfg(target_os = "linux")]
             (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
                 crate::herdr::focus(socket, pane).await
+            }
+            (Terminal::HerdrApp, PaneHandle::HerdrApp { socket, terminal, pane }) => {
+                crate::herdr_app::focus(socket, terminal, pane).await
             }
             #[cfg(target_os = "macos")]
             (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tty, .. }) => {
@@ -547,6 +573,9 @@ impl Terminal {
             #[cfg(target_os = "linux")]
             (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
                 crate::herdr::is_focused(socket, pane).await
+            }
+            (Terminal::HerdrApp, PaneHandle::HerdrApp { socket, pane, .. }) => {
+                crate::herdr_app::is_focused(socket, pane).await
             }
             #[cfg(target_os = "macos")]
             (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tty, .. }) => {
