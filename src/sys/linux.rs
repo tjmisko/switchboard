@@ -5,6 +5,7 @@ use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use tokio::io::unix::AsyncFd;
 
 pub type ExitWatch = AsyncFd<OwnedFd>;
@@ -38,11 +39,56 @@ fn pids() -> Vec<i32> {
     all.flatten().map(|p| p.pid).collect()
 }
 
+// A pid whose stat is reused between walks. Only processes without a tty that are
+// past their first seconds are reused, and every entry is read again on a full walk.
+struct Seen {
+    stat: Stat,
+    since: Instant,
+}
+
+struct Table {
+    seen: HashMap<i32, Seen>,
+    full_at: Option<Instant>,
+}
+
+static TABLE: std::sync::LazyLock<std::sync::Mutex<Table>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(Table { seen: HashMap::new(), full_at: None }));
+
+const YOUNG: Duration = Duration::from_secs(2);
+const FULL: Duration = Duration::from_secs(5);
+
 pub fn processes() -> Vec<Stat> {
-    let start = std::time::Instant::now();
-    let out: Vec<Stat> = pids().into_iter().filter_map(|pid| stat(pid).ok()?).collect();
+    let start = Instant::now();
+    let pids = pids();
+    let mut table = TABLE.lock().unwrap_or_else(|e| e.into_inner());
+    let full = table.full_at.is_none_or(|at| at.elapsed() >= FULL);
+    if full {
+        table.full_at = Some(start);
+    }
+    let mut seen = HashMap::with_capacity(pids.len());
+    let mut reads = 0;
+    for pid in pids {
+        let reuse = !full
+            && table
+                .seen
+                .get(&pid)
+                .is_some_and(|s| s.stat.tty == 0 && s.since.elapsed() >= YOUNG);
+        if reuse && let Some(old) = table.seen.remove(&pid) {
+            seen.insert(pid, old);
+            continue;
+        }
+        reads += 1;
+        let Ok(Some(stat)) = stat(pid) else { continue };
+        let since = match table.seen.remove(&pid) {
+            Some(old) if old.stat.starttime == stat.starttime => old.since,
+            _ => start,
+        };
+        seen.insert(pid, Seen { stat, since });
+    }
+    table.seen = seen;
+    let out: Vec<Stat> = table.seen.values().map(|s| s.stat.clone()).collect();
     crate::counters::add(&crate::counters::PROC_WALKS, 1);
-    crate::counters::add(&crate::counters::PROC_WALK_PIDS, out.len() as u64);
+    crate::counters::add(&crate::counters::PROC_WALK_PIDS, reads);
     crate::counters::since(&crate::counters::PROC_WALK_US, start);
     out
 }
