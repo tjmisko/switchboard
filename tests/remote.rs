@@ -166,7 +166,7 @@ fn should_keep_the_host_after_the_option_terminator_when_the_host_looks_like_an_
 fn hub() -> (mpsc::Sender<Msg>, watch::Receiver<Arc<switchboard::federation::RemoteView>>) {
     let (tx, rx) = mpsc::channel(16);
     let (out, view) = watch::channel(Arc::default());
-    tokio::spawn(remote::run(Hosts::new(&["alpha".to_owned()]), rx, out));
+    tokio::spawn(remote::run(Hosts::new(&["alpha".to_owned()]), true, rx, out));
     (tx, view)
 }
 

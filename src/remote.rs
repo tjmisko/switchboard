@@ -35,7 +35,8 @@ pub struct Link {
 pub fn start(hosts: Vec<String>) -> (Link, Vec<tokio::task::AbortHandle>) {
     let (hub, inbox) = mpsc::channel(HUB_QUEUE);
     let (out, view) = watch::channel(Arc::new(RemoteView::default()));
-    let mut handles = vec![tokio::spawn(run(Hosts::new(&hosts), inbox, out)).abort_handle()];
+    let ticking = !hosts.is_empty();
+    let mut handles = vec![tokio::spawn(run(Hosts::new(&hosts), ticking, inbox, out)).abort_handle()];
     for host in hosts {
         let hub = hub.clone();
         handles.push(tokio::spawn(subscribe(host.clone(), hub, move || ssh_command(&host))).abort_handle());
@@ -47,7 +48,7 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-pub async fn run(mut hosts: Hosts, mut inbox: mpsc::Receiver<Msg>, out: watch::Sender<Arc<RemoteView>>) {
+pub async fn run(mut hosts: Hosts, ticking: bool, mut inbox: mpsc::Receiver<Msg>, out: watch::Sender<Arc<RemoteView>>) {
     let mut bindings = Bindings::default();
     let mut panes = HashMap::new();
     let mut revision = 0;
@@ -70,7 +71,7 @@ pub async fn run(mut hosts: Hosts, mut inbox: mpsc::Receiver<Msg>, out: watch::S
                     Msg::Panes(map) => panes = map,
                 }
             }
-            _ = tick.tick() => {
+            _ = tick.tick(), if ticking => {
                 hosts.expire(now());
                 bindings.retry(&hosts, now());
             }
