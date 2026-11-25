@@ -262,8 +262,8 @@ pub fn topology(procs: &[HerdrProc], sockets: &[UnixSocket]) -> Vec<Server> {
 
 fn processes() -> Vec<HerdrProc> {
     use crate::sys;
-    sys::processes()
-        .into_iter()
+    sys::recent(sys::RECENT)
+        .iter()
         .filter(|stat| stat.comm == "herdr")
         .map(|stat| HerdrProc {
             pid: stat.pid,
@@ -275,7 +275,7 @@ fn processes() -> Vec<HerdrProc> {
 }
 
 pub fn running() -> bool {
-    crate::sys::processes().iter().any(|stat| stat.comm == "herdr")
+    crate::sys::recent(crate::sys::RECENT).iter().any(|stat| stat.comm == "herdr")
 }
 
 static TTYS: Mutex<Option<HashMap<(PathBuf, String), i32>>> = Mutex::new(None);

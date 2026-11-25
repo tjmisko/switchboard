@@ -122,8 +122,8 @@ pub fn terminal_id(environ: &[u8]) -> Option<String> {
 }
 
 pub fn app_pid() -> Option<i32> {
-    crate::sys::processes()
-        .into_iter()
+    crate::sys::recent(crate::sys::RECENT)
+        .iter()
         .find(|stat| stat.comm == "herdr-app")
         .map(|stat| stat.pid)
 }
@@ -133,7 +133,7 @@ pub fn running() -> bool {
 }
 
 fn ttys() -> HashMap<String, i32> {
-    let procs = crate::sys::processes();
+    let procs = crate::sys::recent(crate::sys::RECENT);
     let cores: Vec<i32> = procs
         .iter()
         .filter(|stat| stat.comm == "herdr-core")

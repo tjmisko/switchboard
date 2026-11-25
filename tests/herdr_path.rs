@@ -61,6 +61,7 @@ impl Sandbox {
             .unwrap();
         self.running.push(child);
         std::thread::sleep(Duration::from_millis(200));
+        switchboard::sys::processes();
     }
 }
 

@@ -16,9 +16,28 @@ use macos as os;
 
 use os::read_boot_id;
 pub use os::{
-    ExitWatch, cmdline, cwd, environ, hostname, listening, lower_thread_priority, processes, runtime_base, started_ms, stat,
+    ExitWatch, cmdline, cwd, environ, hostname, listening, lower_thread_priority, runtime_base, started_ms, stat,
     tty_path, uid, watch_exit, wezterm_socket_dir,
 };
+
+static LAST: std::sync::Mutex<Option<(std::time::Instant, std::sync::Arc<[Stat]>)>> = std::sync::Mutex::new(None);
+
+pub const RECENT: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub fn processes() -> std::sync::Arc<[Stat]> {
+    let stats: std::sync::Arc<[Stat]> = os::processes().into();
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), stats.clone()));
+    stats
+}
+
+pub fn recent(age: std::time::Duration) -> std::sync::Arc<[Stat]> {
+    if let Some((at, stats)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && at.elapsed() < age
+    {
+        return stats.clone();
+    }
+    processes()
+}
 
 /// Process state with the Linux `/proc/PID/stat` letters, which are also the wire bytes.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]

@@ -324,7 +324,7 @@ fn tmux_sockets() -> Vec<std::path::PathBuf> {
     };
     let listeners = parse_unix_listeners(&table);
     let mut out = Vec::new();
-    for stat in crate::sys::processes() {
+    for stat in crate::sys::recent(crate::sys::RECENT).iter() {
         if !stat.comm.starts_with("tmux") {
             continue;
         }
