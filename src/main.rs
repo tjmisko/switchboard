@@ -42,7 +42,10 @@ fn main() -> ExitCode {
         [keys] if keys == "keys" => switchboard::keys::run(),
         #[cfg(target_os = "macos")]
         [ui] if ui == "ui" => switchboard::board::run(),
-        _ => tokio::runtime::Runtime::new()
+        _ => tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
             .and_then(|runtime| runtime.block_on(serve(&args))),
     };
     match result {
