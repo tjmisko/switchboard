@@ -138,7 +138,7 @@ fn should_send_once_and_stay_delegating_when_a_child_agent_still_runs_after_the_
             label: "agent".into(),
             start: 15,
             last_activity: 15,
-            end: None,
+            end: None, blocking: false,
         }),
     });
     board.apply(hook(Action::RunEnd, true, 20));

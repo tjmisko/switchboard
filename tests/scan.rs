@@ -676,13 +676,13 @@ fn board_with_run(tag: &str) -> (std::path::PathBuf, Switchboard, switchboard::p
             label: "workflow".into(),
             start: 1_000,
             last_activity: 1_000,
-            end: None,
+            end: None, blocking: false,
         }),
     });
     for id in ["a0123456789abcdef", "agent"] {
         board.apply(Event { at: 1_000, kind: EventKind::WorkerObserved {
             child: switchboard::model::events::ChildObservation { key: key.into(), session: "session".into(), id: id.into(),
-                label: "workflow-subagent".into(), start: 1_000, last_activity: 1_000, end: Some(1_000) },
+                label: "workflow-subagent".into(), start: 1_000, last_activity: 1_000, end: Some(1_000), blocking: false, },
             worker: switchboard::workflows::Worker { session: "session".into(), id: id.into(), workflow: "wf_run".into(),
                 description: "impl:task".into(), phase: "Implement".into() } } });
     }
@@ -763,7 +763,7 @@ fn child(key: switchboard::process::ProcessKey, id: &str, last: i64, end: Option
             label: "agent".into(),
             start: last,
             last_activity: last,
-            end,
+            end, blocking: false,
         }),
     }
 }

@@ -52,6 +52,7 @@ pub struct Child {
     pub activity_observed: i64,
     pub placeholder: bool,
     pub ended: bool,
+    pub blocking: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +99,12 @@ impl Spans {
             || self.tool_waits.iter().any(|w| w.start <= at && w.end.is_none_or(|end| end > at))
     }
 
+    fn blocked(&self, open: impl Fn(&Span) -> bool) -> bool {
+        self.activity.iter().any(|s| {
+            !s.writer.is_empty() && open(s) && self.children.get(&s.writer).is_some_and(|c| c.blocking)
+        })
+    }
+
     pub fn status_underlying(&self) -> Status {
         let workflow = self.workflows.values().any(|run| run.end.is_none())
             || self.background.iter().any(|s| s.end.is_none() && self.background_counts(s, self.now));
@@ -109,6 +116,7 @@ impl Spans {
             .activity
             .iter()
             .any(|s| s.end.is_none() && s.writer.is_empty())
+            && !self.blocked(|s| s.end.is_none())
         {
             Status::Working
         } else if workflow || self.activity.iter().any(|s| s.end.is_none()) {
@@ -153,7 +161,8 @@ impl Spans {
         let (root, child): (Vec<_>, Vec<_>) = open(&self.activity, "activity", Status::Working)
             .into_iter()
             .partition(|e| e.writer.is_empty());
-        found.extend(root);
+        let root_status = if self.blocked(|s| s.end.is_none()) { Status::Delegating } else { Status::Working };
+        found.extend(root.into_iter().map(|e| Evidence { status: root_status, ..e }));
         found.extend(child.into_iter().map(|e| Evidence { status: Status::Delegating, ..e }));
         let mut workflows: Vec<_> = self.workflows.values().filter(|run| run.end.is_none()).collect();
         workflows.sort_by_key(|run| (&run.id, run.start));
@@ -422,6 +431,7 @@ impl Spans {
                     activity_observed: i64::MIN,
                     placeholder: true,
                     ended: false,
+                    blocking: false,
                 },
             );
         }
@@ -801,6 +811,7 @@ impl Spans {
                 activity_observed: record.last_activity,
                 placeholder: false,
                 ended: record.end.is_some(),
+                blocking: record.blocking,
             },
         );
         if let Some(span) = matched.map(|i| &mut self.activity[i]) {
@@ -1080,6 +1091,7 @@ impl Spans {
                 .iter()
                 .filter(contains)
                 .any(|s| s.writer.is_empty())
+                && !self.blocked(|s| contains(&s))
             {
                 Status::Working
             } else if workflow || self.activity.iter().any(|s| contains(&s)) {

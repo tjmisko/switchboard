@@ -90,7 +90,7 @@ fn worker(id: &str, start: i64, end: Option<i64>, phase: &str) -> Event {
                 label: "workflow-subagent".into(),
                 start,
                 last_activity: end.unwrap_or(start),
-                end,
+                end, blocking: false,
             },
             worker: Worker {
                 session: "s".into(),
@@ -243,7 +243,7 @@ fn replaying_legacy_workflow_children_keeps_status_without_creating_work() {
             label: "old-workflow".into(),
             start: 10,
             last_activity: 10,
-            end: None,
+            end: None, blocking: false,
         }),
     };
     let mut entries = Vec::new();
@@ -271,7 +271,7 @@ fn legacy_completion_closes_the_run_and_unrelated_worker_hooks_do_not_reopen_it(
             label: "workflow".into(),
             start: 10,
             last_activity: 80,
-            end: Some(80),
+            end: Some(80), blocking: false,
         }),
     });
     assert_eq!(

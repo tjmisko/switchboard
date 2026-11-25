@@ -150,6 +150,7 @@ pub struct ChildObservation {
     pub start: i64,
     pub last_activity: i64,
     pub end: Option<i64>,
+    pub blocking: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

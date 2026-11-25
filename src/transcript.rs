@@ -734,6 +734,7 @@ pub fn segment_events(
                     start: burst.start,
                     last_activity: burst.end.unwrap_or(last.max(burst.start)),
                     end: burst.end,
+                    blocking: false,
                 }),
             });
         }

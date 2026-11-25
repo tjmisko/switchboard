@@ -136,7 +136,7 @@ fn inferred_child_expiry_keeps_observed_attention() {
         label: "test".into(),
         start: 10,
         last_activity: 20,
-        end: None,
+        end: None, blocking: false,
     });
     spans.apply(&hook("child", Action::AttentionRaise, Some("call")), 30);
     spans.expire(200_000);
@@ -450,4 +450,28 @@ fn should_still_reject_a_tool_event_under_a_foreign_id() {
     }));
     let a = board.agents().next().unwrap();
     assert_eq!(a.session.as_deref(), Some("session"));
+}
+
+#[test]
+fn should_delegate_while_a_blocking_child_runs() {
+    use switchboard::model::events::ChildObservation;
+    let child = |id: &str, blocking: bool, end: Option<i64>| ChildObservation {
+        key: ProcessKey { pid: 42, starttime: 1, boot: 1 }.into(),
+        session: "s".into(),
+        id: id.into(),
+        label: "scout".into(),
+        start: 20,
+        last_activity: end.unwrap_or(20),
+        end,
+        blocking,
+    };
+    let mut spans = Spans::default();
+    spans.apply(&hook("", Action::RunStart, None), 10);
+    spans.observe(child("loose", false, None));
+    assert_eq!(spans.status(), Status::Working);
+    spans.observe(child("call/1#0", true, None));
+    assert_eq!(spans.status(), Status::Delegating);
+    assert_eq!(spans.live_children(), 2);
+    spans.observe(child("call/1#0", true, Some(30)));
+    assert_eq!(spans.status(), Status::Working);
 }

@@ -1,6 +1,6 @@
 use crate::{
     model::agents::AgentKey,
-    model::events::{Action, Background, Event, EventKind, Hook, TaskDeclared, Usage},
+    model::events::{Action, Background, ChildObservation, Event, EventKind, Hook, TaskDeclared, Usage},
     model::tasks::{Role, TaskId, TaskKind},
     harness::{Custom, Harness},
     process::{self, ProcessKey},
@@ -28,6 +28,9 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         tool == "AskUserQuestion" || tool == "request_user_input" || tool == "ExitPlanMode";
     if event == "Usage" {
         return usage(payload, key, session, at);
+    }
+    if event == "ChildObserved" {
+        return child(payload, key, session, at);
     }
     let action = match event {
         "SessionStart" => Action::SessionStart,
@@ -204,6 +207,36 @@ fn listed(task: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Option
         command,
         role,
         start: at,
+    })
+}
+
+fn child(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> Option<Event> {
+    let id = payload.get("agent_id")?.as_str()?;
+    if id.is_empty() || id.len() > 256 {
+        return None;
+    }
+    let label: String = payload
+        .get("label")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .chars()
+        .take(128)
+        .collect();
+    let start = payload.get("start")?.as_i64()?;
+    let last_activity = payload.get("last_activity").and_then(Value::as_i64).unwrap_or(at).max(start);
+    let end = payload.get("end").and_then(Value::as_i64).map(|end| end.max(start));
+    Some(Event {
+        at,
+        kind: EventKind::ChildObserved(ChildObservation {
+            key: AgentKey::Process(key?),
+            session,
+            id: id.to_owned(),
+            label,
+            start,
+            last_activity,
+            end,
+            blocking: payload.get("blocking").and_then(Value::as_bool) == Some(true),
+        }),
     })
 }
 

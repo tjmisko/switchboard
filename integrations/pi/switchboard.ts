@@ -54,6 +54,16 @@ function name(ctx: any): Record<string, unknown> {
   return {};
 }
 
+type Line = { id: string; label: string; start?: number; end?: number };
+
+function lines(id: string, args: any): Line[] {
+  const steps = args?.tasks?.length ? args.tasks : args?.chain?.length ? args.chain : args?.agent ? [args] : [];
+  return steps.map((step: any, i: number) => ({
+    id: `${id}#${i}`,
+    label: typeof step?.agent === "string" ? step.agent.slice(0, 128) : "subagent",
+  }));
+}
+
 export default function (pi) {
   let interactive = false;
   let promptOpen = false;
@@ -108,6 +118,78 @@ export default function (pi) {
     send(failed ? "RunFailed" : "RunEnd", ctx, failed && failure ? { error_message: failure } : {});
     failed = false;
     failure = "";
+  });
+
+  const calls = new Map<string, { chain: boolean; lines: Line[]; ctx: any }>();
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+
+  function report(line: Line, ctx: any, now: number): void {
+    send("ChildObserved", ctx, {
+      agent_id: line.id,
+      label: line.label,
+      start: line.start,
+      last_activity: line.end ?? now,
+      ...(line.end !== undefined ? { end: line.end } : {}),
+      blocking: true,
+    });
+  }
+
+  function open(line: Line, ctx: any, now: number): void {
+    if (line.start !== undefined) return;
+    line.start = now;
+    report(line, ctx, now);
+  }
+
+  function close(line: Line, ctx: any, now: number): void {
+    if (line.start === undefined || line.end !== undefined) return;
+    line.end = now;
+    report(line, ctx, now);
+  }
+
+  function beat(): void {
+    const now = Date.now();
+    for (const call of calls.values())
+      for (const line of call.lines) if (line.start !== undefined && line.end === undefined) report(line, call.ctx, now);
+  }
+
+  pi.on("tool_execution_start", (event, ctx) => {
+    if (!interactive || event?.toolName !== "subagent") return;
+    const call = { chain: Boolean(event.args?.chain?.length), lines: lines(event.toolCallId, event.args), ctx };
+    if (!call.lines.length) return;
+    calls.set(event.toolCallId, call);
+    const now = Date.now();
+    for (const line of call.chain ? call.lines.slice(0, 1) : call.lines) open(line, ctx, now);
+    if (!heartbeat) {
+      heartbeat = setInterval(beat, 60_000);
+      heartbeat.unref?.();
+    }
+  });
+
+  pi.on("tool_execution_update", (event, ctx) => {
+    const call = calls.get(event?.toolCallId);
+    const results = event?.partialResult?.details?.results;
+    if (!call || !Array.isArray(results)) return;
+    const now = Date.now();
+    if (call.chain) {
+      for (let i = 0; i < results.length - 1 && i < call.lines.length; i++) close(call.lines[i], ctx, now);
+      if (results.length && call.lines[results.length - 1]) open(call.lines[results.length - 1], ctx, now);
+    } else if (call.lines.length > 1) {
+      results.forEach((r: any, i: number) => {
+        if (r && r.exitCode !== -1 && call.lines[i]) close(call.lines[i], ctx, now);
+      });
+    }
+  });
+
+  pi.on("tool_execution_end", (event, ctx) => {
+    const call = calls.get(event?.toolCallId);
+    if (!call) return;
+    calls.delete(event.toolCallId);
+    const now = Date.now();
+    for (const line of call.lines) close(line, ctx, now);
+    if (!calls.size && heartbeat) {
+      clearInterval(heartbeat);
+      heartbeat = undefined;
+    }
   });
 
   pi.on("ui_prompt_start", (_event, ctx) => {

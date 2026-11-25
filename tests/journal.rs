@@ -96,7 +96,7 @@ fn observe(pid: i32, session: &str, id: &str, start: i64, last: i64, end: Option
             label: "worker".into(),
             start: T + start,
             last_activity: T + last,
-            end: end.map(|end| T + end),
+            end: end.map(|end| T + end), blocking: false,
         }),
     }
 }

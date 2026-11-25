@@ -660,3 +660,15 @@ fn should_not_send_a_sleep_or_teammate_command_when_stop_lists_them() {
     let bytes = switchboard::wire::encode(&record).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
 }
+
+#[test]
+fn should_parse_a_reported_child() {
+    let key = ProcessKey { pid: 7, starttime: 1, boot: 1 };
+    let payload = json!({"session_id":"s", "agent_id":"call/1#0", "label":"scout", "start":10, "last_activity":20, "blocking":true});
+    let record = parse(&payload, "ChildObserved", Some(key), 30).unwrap();
+    let EventKind::ChildObserved(c) = switchboard::wire::decode(&switchboard::wire::encode(&record).unwrap()).unwrap().kind else {
+        panic!()
+    };
+    assert_eq!((c.id.as_str(), c.label.as_str(), c.start, c.last_activity, c.end, c.blocking), ("call/1#0", "scout", 10, 20, None, true));
+    assert!(parse(&payload, "ChildObserved", None, 30).is_none());
+}
