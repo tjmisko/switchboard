@@ -191,7 +191,7 @@ pub fn latest(samples: &[Sample], before: i64) -> Vec<&Sample> {
 }
 
 #[cfg(feature = "dashboard")]
-pub use poll::poll;
+pub use poll::{backoff, limited, poll};
 
 #[cfg(feature = "dashboard")]
 mod poll {
@@ -207,13 +207,48 @@ mod poll {
     const EVERY: Duration = Duration::from_secs(5 * 60);
     const CLAUDE_USAGE: &str = "https://api.anthropic.com/api/oauth/usage";
     const ROLLOUT_TAIL: u64 = 1 << 20;
+    const MAX_BACKOFF: Duration = Duration::from_secs(6 * 60 * 60);
+
+    enum Fetched {
+        Samples(Vec<Sample>),
+        Limited(Option<Duration>),
+        Failed,
+    }
+
+    // The wait after a 429: the server's Retry-After when it sends one, else double the last wait.
+    pub fn backoff(last: Duration, retry_after: Option<Duration>) -> Duration {
+        retry_after.unwrap_or(last * 2).clamp(EVERY, MAX_BACKOFF)
+    }
+
+    // `Some` when the status line says 429, holding Retry-After in seconds when sent.
+    pub fn limited(stderr: &str) -> Option<Option<Duration>> {
+        let line = stderr.lines().find_map(|line| line.strip_prefix("status "))?;
+        let mut parts = line.split_whitespace();
+        (parts.next()? == "429").then(|| parts.next().and_then(|s| s.parse().ok()).map(Duration::from_secs))
+    }
 
     pub async fn poll(history: PathBuf) {
         let mut tick = tokio::time::interval(EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut wait = EVERY;
+        let mut next_claude = tokio::time::Instant::now();
         loop {
             tick.tick().await;
-            let mut samples = claude().await;
+            let mut samples = Vec::new();
+            if tokio::time::Instant::now() >= next_claude {
+                match claude().await {
+                    Fetched::Samples(fetched) => {
+                        wait = EVERY;
+                        samples = fetched;
+                    }
+                    Fetched::Limited(retry_after) => {
+                        wait = backoff(wait, retry_after);
+                        eprintln!("switchboard: plan usage rate limited; next try in {} min", wait.as_secs() / 60);
+                    }
+                    Fetched::Failed => {}
+                }
+                next_claude = tokio::time::Instant::now() + wait;
+            }
             samples.extend(tokio::task::spawn_blocking(codex).await.unwrap_or_default());
             if samples.is_empty() {
                 continue;
@@ -231,19 +266,20 @@ mod poll {
         }
     }
 
-    async fn claude() -> Vec<Sample> {
+    async fn claude() -> Fetched {
         let url = std::env::var("SWITCHBOARD_PLAN_URL").unwrap_or_else(|_| CLAUDE_USAGE.into());
         if url.is_empty() || url.contains('"') {
-            return Vec::new();
+            return Fetched::Failed;
         }
         let Some(token) = tokio::task::spawn_blocking(token).await.ok().flatten() else {
-            return Vec::new();
+            return Fetched::Failed;
         };
         let config = format!(
             "url = \"{url}\"\nheader = \"Authorization: Bearer {token}\"\nheader = \"anthropic-beta: oauth-2025-04-20\"\n"
         );
         let child = tokio::process::Command::new("curl")
             .args(["-sSf", "--max-time", "15", "--max-filesize", "1048576", "--config", "-"])
+            .args(["--write-out", "%{stderr}status %{http_code} %header{retry-after}\n"])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -253,21 +289,27 @@ mod poll {
             Ok(child) => child,
             Err(error) => {
                 eprintln!("switchboard: plan usage fetch failed: curl: {error}");
-                return Vec::new();
+                return Fetched::Failed;
             }
         };
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(config.as_bytes()).await;
         }
-        let Ok(output) = child.wait_with_output().await else { return Vec::new() };
+        let Ok(output) = child.wait_with_output().await else { return Fetched::Failed };
         if !output.status.success() {
-            eprintln!("switchboard: plan usage fetch failed: {}", String::from_utf8_lossy(&output.stderr).trim());
-            return Vec::new();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if let Some(retry_after) = limited(&stderr) {
+                return Fetched::Limited(retry_after);
+            }
+            eprintln!("switchboard: plan usage fetch failed: {}", stderr.trim());
+            return Fetched::Failed;
         }
         let now = chrono::Utc::now().timestamp_millis();
-        serde_json::from_slice(&output.stdout)
-            .map(|body: Value| claude_samples(&body, now))
-            .unwrap_or_default()
+        Fetched::Samples(
+            serde_json::from_slice(&output.stdout)
+                .map(|body: Value| claude_samples(&body, now))
+                .unwrap_or_default(),
+        )
     }
 
     fn token() -> Option<String> {

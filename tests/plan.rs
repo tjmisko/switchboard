@@ -195,3 +195,27 @@ fn should_treat_a_reset_time_that_wobbles_by_under_an_hour_as_the_same_window() 
     let shares = attribute(&samples, &[spend("a", "m", 150, 1)], 0);
     assert_eq!(shares.sessions["a"]["claude:w"], 1.0);
 }
+
+#[cfg(feature = "dashboard")]
+#[test]
+fn should_read_a_429_and_its_retry_after_from_the_status_line() {
+    use std::time::Duration;
+    use switchboard::plan::limited;
+    let stderr = "curl: (22) The requested URL returned error: 429\nstatus 429 1800\n";
+    assert_eq!(limited(stderr), Some(Some(Duration::from_secs(1800))));
+    assert_eq!(limited("status 429 \n"), Some(None));
+    assert_eq!(limited("status 403 \n"), None);
+    assert_eq!(limited("curl: (6) Could not resolve host"), None);
+}
+
+#[cfg(feature = "dashboard")]
+#[test]
+fn should_double_the_wait_after_a_429_within_five_minutes_and_six_hours() {
+    use std::time::Duration;
+    use switchboard::plan::backoff;
+    let min = Duration::from_secs(5 * 60);
+    assert_eq!(backoff(min, None), min * 2);
+    assert_eq!(backoff(Duration::from_secs(5 * 60 * 60), None), Duration::from_secs(6 * 60 * 60));
+    assert_eq!(backoff(min, Some(Duration::from_secs(10))), min);
+    assert_eq!(backoff(min, Some(Duration::from_secs(1800))), Duration::from_secs(1800));
+}
