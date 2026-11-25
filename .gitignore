@@ -2,3 +2,7 @@
 /artifacts
 __pycache__/
 .worktrees/
+/AGENTS.md
+/CLAUDE.md
+/STRUCTURE.md
+/ops/
