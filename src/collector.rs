@@ -9,7 +9,11 @@ pub static RECEIVED: AtomicU64 = AtomicU64::new(0);
 pub static MALFORMED: AtomicU64 = AtomicU64::new(0);
 pub static DROPPED: AtomicU64 = AtomicU64::new(0);
 
-pub async fn run(socket: UnixDatagram, tx: mpsc::Sender<Event>) -> std::io::Result<()> {
+pub async fn run(
+    socket: UnixDatagram,
+    tx: mpsc::Sender<Event>,
+    hints: mpsc::Sender<crate::process::ProcessKey>,
+) -> std::io::Result<()> {
     let mut bytes = vec![0; wire::MAX_RECORD + 1];
     loop {
         let n = socket.recv(&mut bytes).await?;
@@ -46,6 +50,11 @@ pub async fn run(socket: UnixDatagram, tx: mpsc::Sender<Event>) -> std::io::Resu
                 return Ok(());
             }
             continue;
+        }
+        if let EventKind::Hook(hook) = &event.kind
+            && let Some(crate::model::agents::AgentKey::Process(key)) = hook.key
+        {
+            let _ = hints.try_send(key);
         }
         if tx.try_send(event).is_err() {
             DROPPED.fetch_add(1, Ordering::Relaxed);

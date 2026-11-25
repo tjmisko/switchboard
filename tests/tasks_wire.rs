@@ -223,7 +223,7 @@ async fn receive(rx: &mut tokio::sync::mpsc::Receiver<Event>) -> Event {
 async fn should_accept_task_started_and_task_snapshot_when_they_arrive_over_the_collector_socket() {
     let (server, client) = tokio::net::UnixDatagram::pair().unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-    let task = tokio::spawn(switchboard::collector::run(server, tx));
+    let task = tokio::spawn(switchboard::collector::run(server, tx, tokio::sync::mpsc::channel(16).0));
     for kind in new_kinds().into_iter().take(3) {
         let bytes = wire::encode(&Event { at: 10, kind }).unwrap();
         client.send(&bytes).await.unwrap();
@@ -236,7 +236,7 @@ async fn should_accept_task_started_and_task_snapshot_when_they_arrive_over_the_
 async fn should_reject_process_tree_observed_when_it_arrives_over_the_collector_socket() {
     let (server, client) = tokio::net::UnixDatagram::pair().unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel(4);
-    let task = tokio::spawn(switchboard::collector::run(server, tx));
+    let task = tokio::spawn(switchboard::collector::run(server, tx, tokio::sync::mpsc::channel(16).0));
     let tree = wire::encode(&Event { at: 10, kind: EventKind::ProcessTreeObserved(tree(vec![])) }).unwrap();
     client.send(&tree).await.unwrap();
     let after = wire::encode(&Event { at: 11, kind: new_kinds().remove(1) }).unwrap();

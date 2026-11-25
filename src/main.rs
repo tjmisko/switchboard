@@ -179,14 +179,16 @@ fn spawn_sources(
         .filter_map(|a| Some((a.process()?.process_key(), a.spans.is_suspended())))
         .collect();
     let (backfills, requests) = mpsc::unbounded_channel();
+    let (hints_tx, hints) = mpsc::channel(16);
     vec![
-        tokio::spawn(collector::run(hooks, events.clone())).abort_handle(),
+        tokio::spawn(collector::run(hooks, events.clone(), hints_tx)).abort_handle(),
         tokio::spawn(switchboard::provider::listen(providers, events.clone(), customs)).abort_handle(),
         tokio::spawn(process::poll_processes(
             events.clone(),
             restored,
             live.clone(),
             customs,
+            hints,
         ))
         .abort_handle(),
         tokio::spawn(wm::poll_window_manager(events.clone())).abort_handle(),

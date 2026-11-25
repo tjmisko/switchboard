@@ -435,7 +435,7 @@ fn known_implementers_keep_work_credit_when_their_transcript_exceeds_three_hours
 async fn collector_accepts_workflow_and_worker_events_from_backfill() {
     let (server, client) = tokio::net::UnixDatagram::pair().unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel(2);
-    let task = tokio::spawn(switchboard::collector::run(server, tx));
+    let task = tokio::spawn(switchboard::collector::run(server, tx, tokio::sync::mpsc::channel(16).0));
     for event in [
         workflow(10, None),
         worker("impl", 20, Some(60), "Implement"),

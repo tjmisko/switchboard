@@ -6,6 +6,7 @@ pub static PROC_WALK_PIDS: AtomicU64 = AtomicU64::new(0);
 pub static PROC_WALK_US: AtomicU64 = AtomicU64::new(0);
 pub static CMDLINE_READS: AtomicU64 = AtomicU64::new(0);
 pub static POLL_TICKS: AtomicU64 = AtomicU64::new(0);
+pub static POLL_HINTS: AtomicU64 = AtomicU64::new(0);
 pub static DEAD_CHECKS: AtomicU64 = AtomicU64::new(0);
 pub static DEAD_FOUND: AtomicU64 = AtomicU64::new(0);
 pub static PIDFD_DEATHS: AtomicU64 = AtomicU64::new(0);
@@ -31,12 +32,13 @@ pub fn since(counter: &AtomicU64, start: Instant) {
 }
 
 pub fn json() -> serde_json::Value {
-    let all: [(&str, &AtomicU64); 21] = [
+    let all: [(&str, &AtomicU64); 22] = [
         ("proc_walks", &PROC_WALKS),
         ("proc_walk_pids", &PROC_WALK_PIDS),
         ("proc_walk_us", &PROC_WALK_US),
         ("cmdline_reads", &CMDLINE_READS),
         ("poll_ticks", &POLL_TICKS),
+        ("poll_hints", &POLL_HINTS),
         ("dead_checks", &DEAD_CHECKS),
         ("dead_found", &DEAD_FOUND),
         ("pidfd_deaths", &PIDFD_DEATHS),

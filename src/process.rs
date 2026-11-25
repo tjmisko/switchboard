@@ -582,11 +582,35 @@ pub fn suspensions(
     changes
 }
 
+// The all-keys death sweep runs every this many ticks, as a safety net for the pidfd watchers.
+const SWEEP_TICKS: u64 = 60;
+
+// Wait for the next tick, or for a hook from a process not yet watched. False when
+// the hint was for a known process.
+async fn poll_wake(
+    tick: &mut tokio::time::Interval,
+    hints: &mut mpsc::Receiver<ProcessKey>,
+    watched: &HashSet<ProcessKey>,
+) -> bool {
+    tokio::select! {
+        _ = tick.tick() => true,
+        Some(key) = hints.recv() => {
+            if watched.contains(&key) {
+                return false;
+            }
+            crate::counters::add(&crate::counters::POLL_HINTS, 1);
+            tick.reset();
+            true
+        }
+    }
+}
+
 pub async fn poll_processes(
     tx: mpsc::Sender<Event>,
     restored: Vec<(ProcessKey, bool)>,
     views: tokio::sync::watch::Receiver<std::sync::Arc<crate::model::live::LiveView>>,
     customs: &'static [Custom],
+    mut hints: mpsc::Receiver<ProcessKey>,
 ) {
     let (deaths_tx, mut deaths_rx) = mpsc::channel::<ProcessKey>(64);
     let mut watched: HashSet<ProcessKey> = restored.iter().map(|(key, _)| *key).collect();
@@ -594,31 +618,45 @@ pub async fn poll_processes(
         .into_iter()
         .filter_map(|(key, suspended)| suspended.then_some(key))
         .collect();
+    // Watched keys with no pidfd. Only these are checked every tick.
+    let mut blind: HashSet<ProcessKey> = HashSet::new();
     for key in &watched {
-        if let Some(pidfd) = open_watch(*key) {
-            tokio::spawn(watch_death(*key, pidfd, deaths_tx.clone()));
+        match open_watch(*key) {
+            Some(pidfd) => { tokio::spawn(watch_death(*key, pidfd, deaths_tx.clone())); }
+            None => { blind.insert(*key); }
         }
     }
     let mut shells_sent: HashMap<ProcessKey, i64> = HashMap::new();
     let mut trees = Trees::default();
     let mut tick = tokio::time::interval(Duration::from_millis(500));
+    let mut ticks: u64 = 0;
 
     loop {
         tokio::select! {
-            _ = tick.tick() => {
+            woke = poll_wake(&mut tick, &mut hints, &watched) => {
+                if !woke { continue; }
                 crate::counters::add(&crate::counters::POLL_TICKS, 1);
+                ticks += 1;
                 let published = views.borrow().clone();
                 for key in watchable(&published.targets) {
-                    if watched.insert(key) && let Some(pidfd) = open_watch(key) {
-                        tokio::spawn(watch_death(key, pidfd, deaths_tx.clone()));
+                    if watched.insert(key) {
+                        match open_watch(key) {
+                            Some(pidfd) => { tokio::spawn(watch_death(key, pidfd, deaths_tx.clone())); }
+                            None => { blind.insert(key); }
+                        }
                     }
                 }
-                let keys: Vec<_> = watched.iter().copied().collect();
+                let keys: Vec<_> = if ticks.is_multiple_of(SWEEP_TICKS) {
+                    watched.iter().copied().collect()
+                } else {
+                    blind.iter().copied().collect()
+                };
                 crate::counters::add(&crate::counters::DEAD_CHECKS, keys.len() as u64);
                 let dead = tokio::task::spawn_blocking(move || keys.into_iter().filter(|key| definitely_dead(*key)).collect::<Vec<_>>()).await.unwrap_or_default();
                 crate::counters::add(&crate::counters::DEAD_FOUND, dead.len() as u64);
                 for key in dead {
                     watched.remove(&key);
+                    blind.remove(&key);
                     stopped.remove(&key);
                     if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() { return; }
                 }
@@ -656,7 +694,10 @@ pub async fn poll_processes(
 
                     // Insert before spawning: death event must not arrive before process entry.
                     watched.insert(key);
-                    if let Some(pidfd) = pidfd { tokio::spawn(watch_death(key, pidfd, deaths_tx.clone())); }
+                    match pidfd {
+                        Some(pidfd) => { tokio::spawn(watch_death(key, pidfd, deaths_tx.clone())); }
+                        None => { blind.insert(key); }
+                    }
 
                     if tx.send(Event::now(EventKind::ProcessDetect(p.clone()))).await.is_err() {
                         return;
@@ -676,6 +717,7 @@ pub async fn poll_processes(
             Some(key) = deaths_rx.recv() => {
                 crate::counters::add(&crate::counters::PIDFD_DEATHS, 1);
                 if !watched.remove(&key) { continue; }
+                blind.remove(&key);
                 stopped.remove(&key);
                 if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() {
                     return;

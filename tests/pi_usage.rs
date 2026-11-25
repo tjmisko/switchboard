@@ -116,7 +116,7 @@ fn should_keep_the_agent_unchanged_when_only_usage_arrives() {
 async fn should_forward_usage_when_the_collector_receives_it() {
     let (tx, rx) = tokio::net::UnixDatagram::pair().unwrap();
     let (events, mut inbox) = tokio::sync::mpsc::channel(4);
-    tokio::spawn(switchboard::collector::run(rx, events));
+    tokio::spawn(switchboard::collector::run(rx, events, tokio::sync::mpsc::channel(16).0));
     let record = hook::parse(&fixture(), "Usage", Some(key()), 100).unwrap();
     tx.send(&wire::encode(&record).unwrap()).await.unwrap();
     let event = tokio::time::timeout(std::time::Duration::from_secs(2), inbox.recv())

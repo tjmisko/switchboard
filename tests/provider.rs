@@ -799,7 +799,7 @@ async fn should_end_a_bound_row_when_its_process_dies() {
     p.process = Some(bound);
     rig.events.send(Event { at: parsed.at, kind: EventKind::Provided(p) }).await.unwrap();
     assert_eq!(rig.rows().await.len(), 1);
-    tokio::spawn(process::poll_processes(rig.events.clone(), Vec::new(), rig.live.clone(), &[]));
+    tokio::spawn(process::poll_processes(rig.events.clone(), Vec::new(), rig.live.clone(), &[], tokio::sync::mpsc::channel(16).1));
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(rig.rows().await.len(), 1);
     child.kill().unwrap();

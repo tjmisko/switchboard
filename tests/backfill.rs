@@ -234,7 +234,7 @@ fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
 async fn should_accept_a_child_observed_datagram_and_reject_other_kinds_in_the_collector() {
     let (server, client) = tokio::net::UnixDatagram::pair().unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-    tokio::spawn(switchboard::collector::run(server, tx));
+    tokio::spawn(switchboard::collector::run(server, tx, tokio::sync::mpsc::channel(16).0));
     let tick = Event::now(EventKind::Tick);
     let death = Event::now(EventKind::ProcessDeath(KEY));
     let child = Event::now(EventKind::ChildObserved(ChildObservation {
