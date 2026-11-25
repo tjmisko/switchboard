@@ -55,7 +55,7 @@ static TABLE: std::sync::LazyLock<std::sync::Mutex<Table>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(Table { seen: HashMap::new(), full_at: None }));
 
 const YOUNG: Duration = Duration::from_secs(2);
-const FULL: Duration = Duration::from_secs(5);
+const FULL: Duration = Duration::from_secs(30);
 
 pub fn processes() -> Vec<Stat> {
     let start = Instant::now();
