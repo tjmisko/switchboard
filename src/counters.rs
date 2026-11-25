@@ -11,6 +11,7 @@ pub static DEAD_CHECKS: AtomicU64 = AtomicU64::new(0);
 pub static DEAD_FOUND: AtomicU64 = AtomicU64::new(0);
 pub static PIDFD_DEATHS: AtomicU64 = AtomicU64::new(0);
 pub static SPAWNS_WEZTERM: AtomicU64 = AtomicU64::new(0);
+pub static WEZTERM_PUSHED: AtomicU64 = AtomicU64::new(0);
 pub static SPAWNS_OTHER: AtomicU64 = AtomicU64::new(0);
 pub static SPAWN_US: AtomicU64 = AtomicU64::new(0);
 pub static SCAN_LOOPS: AtomicU64 = AtomicU64::new(0);
@@ -32,7 +33,7 @@ pub fn since(counter: &AtomicU64, start: Instant) {
 }
 
 pub fn json() -> serde_json::Value {
-    let all: [(&str, &AtomicU64); 22] = [
+    let all: [(&str, &AtomicU64); 23] = [
         ("proc_walks", &PROC_WALKS),
         ("proc_walk_pids", &PROC_WALK_PIDS),
         ("proc_walk_us", &PROC_WALK_US),
@@ -43,6 +44,7 @@ pub fn json() -> serde_json::Value {
         ("dead_found", &DEAD_FOUND),
         ("pidfd_deaths", &PIDFD_DEATHS),
         ("spawns_wezterm", &SPAWNS_WEZTERM),
+        ("wezterm_pushed", &WEZTERM_PUSHED),
         ("spawns_other", &SPAWNS_OTHER),
         ("spawn_us", &SPAWN_US),
         ("scan_loops", &SCAN_LOOPS),

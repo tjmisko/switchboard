@@ -665,6 +665,17 @@ pub fn wezterm_socket_dir() -> Option<std::path::PathBuf> {
         .or_else(crate::sys::wezterm_socket_dir)
 }
 
+/// The pane list the Lua integration wrote for GUI `gui`, and its focused pane.
+fn published_panes(gui: i64) -> Option<(Value, Option<u64>)> {
+    let path = crate::config::runtime_dir().join(format!("wezterm-panes-{gui}.json"));
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let focused = doc["focused"].as_u64();
+    let panes = doc.get_mut("panes")?.take();
+    // An empty table encodes as `{}`.
+    let panes = if panes.is_object() { Value::Array(Vec::new()) } else { panes };
+    panes.is_array().then_some((panes, focused))
+}
+
 async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
     let base = wezterm_socket_dir();
     let mut tasks = tokio::task::JoinSet::new();
@@ -681,6 +692,11 @@ async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
             .as_ref()
             .map(|base| base.join(format!("gui-sock-{pid}")));
         tasks.spawn(async move {
+            if let Some((list, focused_pane)) = published_panes(pid) {
+                crate::counters::add(&crate::counters::WEZTERM_PUSHED, 1);
+                let panes = parse_wezterm_panes(&list, Some(pid), socket.as_deref(), focused_pane);
+                return last_good_panes(&format!("wezterm:{pid}"), Ok(panes));
+            }
             let (list, focused_pane) =
                 tokio::join!(panes_for(socket.as_deref()), gui_focused_pane(socket.as_deref(), pid));
             let focused_pane = focused_pane.ok().flatten();

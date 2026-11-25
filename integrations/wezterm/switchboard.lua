@@ -25,13 +25,72 @@ function M.format_window_title(base_title, tab)
   return title .. ' ' .. marker
 end
 
-local function default_token_file()
+local function runtime_dir()
   local dir = os.getenv('SWITCHBOARD_RUNTIME_DIR')
   if not dir or dir == '' then
     local xdg = os.getenv('XDG_RUNTIME_DIR')
     dir = (xdg and xdg ~= '') and (xdg .. '/switchboard') or ((os.getenv('HOME') or '') .. '/Library/Caches/switchboard')
   end
-  return dir .. '/focus-token'
+  return dir
+end
+
+local function default_token_file()
+  return runtime_dir() .. '/focus-token'
+end
+
+-- The panes of this GUI in the shape of `wezterm cli list --format json`, plus the
+-- focused pane, so the daemon need not run `wezterm cli` to find them.
+function M.panes_file()
+  return runtime_dir() .. '/wezterm-panes-' .. tostring(GUI_PID) .. '.json'
+end
+
+local function encode(value)
+  if wezterm.serde and wezterm.serde.json_encode then
+    return wezterm.serde.json_encode(value)
+  end
+  return wezterm.json_encode(value)
+end
+
+local published = nil
+
+function M.publish_panes(focused)
+  local panes = {}
+  for _, mux_window in ipairs(wezterm.mux.all_windows()) do
+    local window_id = mux_window:window_id()
+    for _, tab in ipairs(mux_window:tabs()) do
+      local tab_id = tab:tab_id()
+      for _, info in ipairs(tab:panes_with_info()) do
+        local pane = info.pane
+        local tty = pane:get_tty_name()
+        if tty then
+          table.insert(panes, {
+            window_id = window_id,
+            tab_id = tab_id,
+            pane_id = pane:pane_id(),
+            tty_name = tty,
+            title = pane:get_title(),
+            is_active = info.is_active,
+            left_col = info.left,
+            top_row = info.top,
+          })
+        end
+      end
+    end
+  end
+  local text = encode({ focused = focused, panes = panes })
+  if text == published then
+    return
+  end
+  local path = M.panes_file()
+  local file = io.open(path .. '.tmp', 'w')
+  if not file then
+    return
+  end
+  file:write(text)
+  file:close()
+  if os.rename(path .. '.tmp', path) then
+    published = text
+  end
 end
 
 -- Raise the window of a pane when the value carries the daemon's secret, which
@@ -67,11 +126,16 @@ function M.setup(opts)
   installed = true
 
   local last = {}
+  local focused_pane = nil
 
   local function report(window, pane)
     if not window or not pane then
       return
     end
+    if window:is_focused() then
+      focused_pane = pane:pane_id()
+    end
+    pcall(M.publish_panes, focused_pane)
     local window_id = tostring(window:window_id())
     local pane_id = tostring(pane:pane_id())
     local focused = window:is_focused() and 'true' or 'false'
