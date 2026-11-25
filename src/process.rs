@@ -189,25 +189,37 @@ pub fn scan_harnesses(customs: &[Custom]) -> Option<Vec<Process>> {
     scan_harnesses_in(&sys::processes(), customs)
 }
 
+// Verdicts for ttyed processes, keyed by pid, starttime and comm, so an exec is seen again.
+static VERDICTS: std::sync::LazyLock<std::sync::Mutex<(usize, HashMap<(i32, u64, String), Option<Harness>>)>> =
+    std::sync::LazyLock::new(Default::default);
+
 fn scan_harnesses_in(stats: &[sys::Stat], customs: &[Custom]) -> Option<Vec<Process>> {
     let mut out = Vec::new();
+    let mut cache = VERDICTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (owner, verdicts) = &mut *cache;
+    if *owner != customs.as_ptr() as usize {
+        *owner = customs.as_ptr() as usize;
+        verdicts.clear();
+    }
+    let mut kept = HashMap::with_capacity(verdicts.len());
     for stat in stats {
         let pid = stat.pid;
         if stat.tty == 0 || matches!(stat.state, ProcState::Zombie | ProcState::Dead) {
             continue;
         }
-        let Some(Identified { harness, custom, args }) = identify(pid, &stat.comm, customs) else {
-            continue;
+        let key = (pid, stat.starttime, stat.comm.clone());
+        let verdict = match verdicts.remove(&key) {
+            Some(verdict) => verdict,
+            None => identify(pid, &stat.comm, customs).and_then(|Identified { harness, custom, args }| {
+                let skip = args.or_else(|| sys::cmdline(pid)).is_some_and(|args| match custom {
+                    Some(custom) => !custom.interactive(&args),
+                    None => !interactive(harness, &args),
+                });
+                (!skip).then_some(harness)
+            }),
         };
-        if args
-            .or_else(|| sys::cmdline(pid))
-            .is_some_and(|args| match custom {
-                Some(custom) => !custom.interactive(&args),
-                None => !interactive(harness, &args),
-            })
-        {
-            continue;
-        }
+        kept.insert(key, verdict);
+        let Some(harness) = verdict else { continue };
         out.push(Process {
             pid: stat.pid,
             ppid: stat.ppid,
@@ -219,6 +231,8 @@ fn scan_harnesses_in(stats: &[sys::Stat], customs: &[Custom]) -> Option<Vec<Proc
             boot: boot_id(),
         });
     }
+    *verdicts = kept;
+    drop(cache);
     let keys: HashSet<_> = out.iter().map(|p| p.pid).collect();
     out.retain(|p| !keys.contains(&p.ppid));
     out.sort_by_key(|p| (p.starttime, p.pid));
