@@ -30,6 +30,7 @@ const RENDER_TICK: Duration = Duration::from_millis(250);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn main() -> ExitCode {
+    switchboard::counters::START.get_or_init(std::time::Instant::now);
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--version") {
         println!("{} {}", env!("CARGO_BIN_NAME"), switchboard::VERSION);

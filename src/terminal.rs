@@ -19,7 +19,12 @@ pub async fn command(program: &str, args: &[&str]) -> io::Result<Vec<u8>> {
 
 async fn output(mut cmd: tokio::process::Command) -> io::Result<Vec<u8>> {
     cmd.kill_on_drop(true);
-    let out = tokio::time::timeout(Duration::from_millis(750), cmd.output()).await??;
+    let wezterm = cmd.as_std().get_program() == "wezterm";
+    crate::counters::add(if wezterm { &crate::counters::SPAWNS_WEZTERM } else { &crate::counters::SPAWNS_OTHER }, 1);
+    let start = std::time::Instant::now();
+    let out = tokio::time::timeout(Duration::from_millis(750), cmd.output()).await;
+    crate::counters::since(&crate::counters::SPAWN_US, start);
+    let out = out??;
     if !out.status.success() {
         return Err(io::Error::other("desktop command failed"));
     }

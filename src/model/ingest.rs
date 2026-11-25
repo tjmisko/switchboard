@@ -183,6 +183,7 @@ pub async fn run(
                     old.targets != next.targets || old.omitted != next.omitted
                 };
                 if changed {
+                    crate::counters::add(&crate::counters::VIEW_PUBLISHES, 1);
                     views.send_replace(next);
                 }
             }

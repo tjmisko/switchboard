@@ -39,7 +39,12 @@ fn pids() -> Vec<i32> {
 }
 
 pub fn processes() -> Vec<Stat> {
-    pids().into_iter().filter_map(|pid| stat(pid).ok()?).collect()
+    let start = std::time::Instant::now();
+    let out: Vec<Stat> = pids().into_iter().filter_map(|pid| stat(pid).ok()?).collect();
+    crate::counters::add(&crate::counters::PROC_WALKS, 1);
+    crate::counters::add(&crate::counters::PROC_WALK_PIDS, out.len() as u64);
+    crate::counters::since(&crate::counters::PROC_WALK_US, start);
+    out
 }
 
 pub fn cwd(pid: i32) -> Option<PathBuf> {
@@ -47,6 +52,7 @@ pub fn cwd(pid: i32) -> Option<PathBuf> {
 }
 
 pub fn cmdline(pid: i32) -> Option<Vec<String>> {
+    crate::counters::add(&crate::counters::CMDLINE_READS, 1);
     procfs::process::Process::new(pid).ok()?.cmdline().ok()
 }
 

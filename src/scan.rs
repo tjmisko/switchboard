@@ -820,6 +820,11 @@ pub async fn run(
             || roots
                 .iter()
                 .any(|r| r.harness == Harness::Claude && r.status == Status::Permission);
+        crate::counters::add(&crate::counters::SCAN_LOOPS, 1);
+        if scan_transcripts {
+            crate::counters::add(&crate::counters::SCAN_FULL, 1);
+        }
+        let scan_start = std::time::Instant::now();
         let path = base.clone();
         let sessions = sessions.clone();
         let codex = codex.clone();
@@ -841,6 +846,7 @@ pub async fn run(
             return;
         };
         scanner = next;
+        crate::counters::since(&crate::counters::SCAN_US, scan_start);
         for request in scanner.take_backfills() {
             let _ = backfills.send(request);
         }
@@ -851,14 +857,19 @@ pub async fn run(
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(5)) => {
+                crate::counters::add(&crate::counters::SCAN_WAKE_TIMER, 1);
                 quiet_ticks += 1;
                 full = quiet_ticks >= 4;
             },
-            _ = rescan.notified() => full = true,
+            _ = rescan.notified() => {
+                crate::counters::add(&crate::counters::SCAN_WAKE_RESCAN, 1);
+                full = true;
+            }
             changed = views.changed() => {
                 if changed.is_err() {
                     return;
                 }
+                crate::counters::add(&crate::counters::SCAN_WAKE_VIEW, 1);
                 full = true;
             },
         }

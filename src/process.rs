@@ -606,6 +606,7 @@ pub async fn poll_processes(
     loop {
         tokio::select! {
             _ = tick.tick() => {
+                crate::counters::add(&crate::counters::POLL_TICKS, 1);
                 let published = views.borrow().clone();
                 for key in watchable(&published.targets) {
                     if watched.insert(key) && let Some(pidfd) = open_watch(key) {
@@ -613,7 +614,9 @@ pub async fn poll_processes(
                     }
                 }
                 let keys: Vec<_> = watched.iter().copied().collect();
+                crate::counters::add(&crate::counters::DEAD_CHECKS, keys.len() as u64);
                 let dead = tokio::task::spawn_blocking(move || keys.into_iter().filter(|key| definitely_dead(*key)).collect::<Vec<_>>()).await.unwrap_or_default();
+                crate::counters::add(&crate::counters::DEAD_FOUND, dead.len() as u64);
                 for key in dead {
                     watched.remove(&key);
                     stopped.remove(&key);
@@ -671,6 +674,7 @@ pub async fn poll_processes(
                 }
             }
             Some(key) = deaths_rx.recv() => {
+                crate::counters::add(&crate::counters::PIDFD_DEATHS, 1);
                 if !watched.remove(&key) { continue; }
                 stopped.remove(&key);
                 if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() {

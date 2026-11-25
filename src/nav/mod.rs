@@ -668,7 +668,10 @@ async fn watch_routes(
     loop {
         let sampled_at = chrono::Utc::now().timestamp_millis();
         let wm = *desktop.borrow();
+        let refresh_start = std::time::Instant::now();
         let refreshed = refresh(wm).await;
+        crate::counters::add(&crate::counters::ROUTE_REFRESHES, 1);
+        crate::counters::since(&crate::counters::ROUTE_REFRESH_US, refresh_start);
         samples.send_replace(Arc::new(PaneSample::from_refresh(sampled_at, &refreshed)));
         let herdr = refreshed
             .as_ref()

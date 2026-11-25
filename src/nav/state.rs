@@ -231,7 +231,8 @@ impl Nav {
             "max_queue": self.max_queue, "route_count": self.map.routes.len(),
             "routes": routes,
             "received": crate::collector::RECEIVED.load(Relaxed), "dropped": crate::collector::DROPPED.load(Relaxed), "malformed": crate::collector::MALFORMED.load(Relaxed),
-            "provider_received": crate::provider::RECEIVED.load(Relaxed), "provider_rejected": crate::provider::REJECTED.load(Relaxed)}))
+            "provider_received": crate::provider::RECEIVED.load(Relaxed), "provider_rejected": crate::provider::REJECTED.load(Relaxed),
+            "counters": crate::counters::json()}))
     }
 
     fn on_pane_state(&mut self, state: &PaneState, view: &LiveView) {
