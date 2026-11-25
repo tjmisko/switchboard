@@ -583,7 +583,9 @@ pub fn suspensions(
 }
 
 // The all-keys death sweep runs every this many ticks, as a safety net for the pidfd watchers.
-const SWEEP_TICKS: u64 = 60;
+const SWEEP_TICKS: u64 = 15;
+
+const POLL: Duration = Duration::from_secs(2);
 
 // Wait for the next tick, or for a hook from a process not yet watched. False when
 // the hint was for a known process.
@@ -628,7 +630,7 @@ pub async fn poll_processes(
     }
     let mut shells_sent: HashMap<ProcessKey, i64> = HashMap::new();
     let mut trees = Trees::default();
-    let mut tick = tokio::time::interval(Duration::from_millis(500));
+    let mut tick = tokio::time::interval(POLL);
     let mut ticks: u64 = 0;
 
     loop {

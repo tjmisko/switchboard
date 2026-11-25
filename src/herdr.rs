@@ -359,6 +359,29 @@ pub fn build_scan(server: &Server, found: Vec<(HerdrPane, i32)>, scan: &mut Scan
     }
 }
 
+// The socket table from `ss`, kept until the herdr processes or their sockets change.
+static SOCKETS: Mutex<Option<(Vec<(i32, u64, Vec<u64>)>, Vec<UnixSocket>)>> = Mutex::new(None);
+
+async fn sockets(procs: &[HerdrProc]) -> io::Result<Vec<UnixSocket>> {
+    let mut key: Vec<_> = procs
+        .iter()
+        .map(|p| {
+            let mut sockets = p.sockets.clone();
+            sockets.sort_unstable();
+            (p.pid, p.starttime, sockets)
+        })
+        .collect();
+    key.sort();
+    if let Some((held, table)) = SOCKETS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && *held == key
+    {
+        return Ok(table.clone());
+    }
+    let table = parse_ss(&String::from_utf8_lossy(&crate::terminal::command("ss", &["-xanH"]).await?));
+    *SOCKETS.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, table.clone()));
+    Ok(table)
+}
+
 pub async fn scan() -> io::Result<Scan> {
     let procs = tokio::task::spawn_blocking(processes)
         .await
@@ -366,8 +389,7 @@ pub async fn scan() -> io::Result<Scan> {
     if procs.is_empty() {
         return Ok(Scan::default());
     }
-    let table = crate::terminal::command("ss", &["-xanH"]).await?;
-    let servers = topology(&procs, &parse_ss(&String::from_utf8_lossy(&table)));
+    let servers = topology(&procs, &sockets(&procs).await?);
     let mut tasks = JoinSet::new();
     for server in servers {
         tasks.spawn(async move {
