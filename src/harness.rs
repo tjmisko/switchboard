@@ -57,11 +57,12 @@ pub enum Harness {
     Claude,
     Codex,
     Pi,
+    Opencode,
     External(Source),
 }
 
 impl Harness {
-    const ALL: [Harness; 3] = [Self::Claude, Self::Codex, Self::Pi];
+    const ALL: [Harness; 4] = [Self::Claude, Self::Codex, Self::Pi, Self::Opencode];
 
     pub fn rules(self) -> HarnessRules {
         match self {
@@ -75,7 +76,7 @@ impl Harness {
                 rescans_on_run_end: true,
                 wakes: true,
             },
-            Harness::Pi | Harness::External(_) => HarnessRules {
+            Harness::Pi | Harness::Opencode | Harness::External(_) => HarnessRules {
                 binds_on_closing_hook: true,
                 rescans_on_run_end: false,
                 wakes: false,
@@ -113,6 +114,7 @@ impl Harness {
             Harness::Claude => "claude",
             Harness::Codex => "codex",
             Harness::Pi => "pi",
+            Harness::Opencode => "opencode",
             Harness::External(_) => "external",
         }
     }

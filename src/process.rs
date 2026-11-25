@@ -212,6 +212,13 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
             )
         ),
         Harness::Pi => true,
+        Harness::Opencode => !matches!(
+            first,
+            Some(
+                "serve" | "service" | "run" | "acp" | "api" | "debug" | "auth" | "mcp" | "plugin"
+                    | "models" | "stats" | "session" | "upgrade" | "update" | "uninstall" | "web"
+            )
+        ),
         Harness::External(_) => false,
     }
 }

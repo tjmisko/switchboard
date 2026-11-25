@@ -222,6 +222,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 Harness::Codex => 1,
                 Harness::Pi => 2,
                 Harness::External(_) => 3,
+                Harness::Opencode => 4,
             });
             out.push(p.state.to_char() as u8);
             if let Some(cwd) = &p.cwd {
@@ -733,6 +734,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                     .and_then(|s| crate::harness::Source::parse(&s))
                     .map(Harness::External)
                     .ok_or_else(invalid)?,
+                4 => Harness::Opencode,
                 _ => return Err(invalid()),
             };
             let cwd = fields
