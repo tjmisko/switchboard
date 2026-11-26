@@ -190,8 +190,9 @@ pub fn scan_harnesses(customs: &[Custom]) -> Option<Vec<Process>> {
 }
 
 // Verdicts for ttyed processes, keyed by pid, starttime and comm, so an exec is seen again.
-static VERDICTS: std::sync::LazyLock<std::sync::Mutex<(usize, HashMap<(i32, u64, String), Option<Harness>>)>> =
-    std::sync::LazyLock::new(Default::default);
+type Verdicts = (usize, HashMap<(i32, u64, String), Option<Harness>>);
+
+static VERDICTS: std::sync::LazyLock<std::sync::Mutex<Verdicts>> = std::sync::LazyLock::new(Default::default);
 
 fn scan_harnesses_in(stats: &[sys::Stat], customs: &[Custom]) -> Option<Vec<Process>> {
     let mut out = Vec::new();
