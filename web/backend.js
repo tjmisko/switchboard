@@ -59,7 +59,6 @@
     const byStatus = Object.fromEntries(STATUS.map((status) => [status, 0]));
     const allWork = [];
     let fanout = 0, perSession = 0, sessionMs = 0, toolMs = 0, permissionMs = 0;
-    const laneWork = [];
     const lanes = [];
     for (const source of data.lanes || []) {
       const start = t0 + source.start;
@@ -127,7 +126,6 @@
       fanout += duration(work);
       perSession += duration(union(work));
       allWork.push(...work);
-      laneWork.push(work);
       let names = [];
       let nameOffset = source.start;
       if (source.names) {
@@ -154,15 +152,6 @@
     const focusRemote = (data.focus_remote || []).map(([offset, length, selector]) => ({
       start: iso(t0 + offset), end: iso(endAt(offset, length)), selector,
     }));
-    const pairs = (spans) => spans.map((span) => [Date.parse(span.start), Date.parse(span.end)]);
-    const userActive = union(pairs(activity.filter((span) => span.state === "active")));
-    let attended = 0, delegated = 0;
-    lanes.forEach((lane, i) => {
-      const mask = intersect(pairs(lane.focus), userActive), agent = union(laneWork[i]);
-      attended += duration(intersect(agent, mask));
-      delegated += duration(subtract(agent, mask));
-    });
-    const promptActive = duration(intersect(union([...lanes.flatMap((lane) => pairs(lane.focus)), ...pairs(focusRemote)]), userActive));
     const from = lanes.length ? Math.min(...lanes.map((lane) => Date.parse(lane.start))) : t0;
     const to = lanes.length ? Math.max(...lanes.map((lane) => Date.parse(lane.end))) : limit;
     return { ...data, switchboard: true, lanes, activity, focus_remote: focusRemote, summary: {
@@ -170,8 +159,6 @@
       by_status: byStatus, attention_union: duration(union(allWork)) * 1e6,
       attention_per_session: perSession * 1e6, attention_fanout: fanout * 1e6,
       agent_session: sessionMs * 1e6, tool_wait: toolMs * 1e6, permission_wait: permissionMs * 1e6,
-      prompt_active: promptActive * 1e6, attended_active: attended * 1e6, delegated_active: delegated * 1e6,
-      delegation_effectiveness: attended + delegated > 0 ? delegated / (attended + delegated) : 0,
       suspect_lanes: (data.summary || {}).suspect_lanes || 0,
       suspect_duration: ((data.summary || {}).suspect || 0) * 1e6,
     } };

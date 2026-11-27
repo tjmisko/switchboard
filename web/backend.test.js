@@ -128,62 +128,11 @@ function delegation(focus, activity, work = [[0, 1000, 1]], remote) {
   return raw;
 }
 
-test("should count work attended when the lane is focused and the operator is active", () => {
-  const raw = delegation([[0, 1000]], [[0, 1000, 1]]);
-  const s = adaptSwitchboardTimeline(raw, raw.t0 + 2000).summary;
-  assert.equal(s.attended_active, 1000 * 1e6);
-  assert.equal(s.delegated_active, 0);
-  assert.equal(s.prompt_active, 1000 * 1e6);
-  assert.equal(s.delegation_effectiveness, 0);
-});
-
-test("should count work delegated when the lane is focused but the operator is idle", () => {
-  const raw = delegation([[0, 1000]], [[0, 400, 1], [400, 600, 0]]);
-  const s = adaptSwitchboardTimeline(raw, raw.t0 + 2000).summary;
-  assert.equal(s.attended_active, 400 * 1e6);
-  assert.equal(s.delegated_active, 600 * 1e6);
-  assert.equal(s.delegation_effectiveness, 0.6);
-});
-
-test("should count work delegated when another lane holds focus", () => {
-  const raw = delegation([[500, 500]], [[0, 1000, 1]]);
-  raw.lanes.push({ id: "other", pid: 43, agent: "claude", project: "x", start: 0, end: null, segments: [[1000, 2]], focus: [[0, 500]] });
-  const s = adaptSwitchboardTimeline(raw, raw.t0 + 2000).summary;
-  assert.equal(s.attended_active, 500 * 1e6);
-  assert.equal(s.delegated_active, 500 * 1e6);
-  assert.equal(s.prompt_active, 1000 * 1e6);
-});
-
-test("should read effectiveness 1 when there is no focus or activity data", () => {
-  const raw = delegation([], []);
-  const s = adaptSwitchboardTimeline(raw, raw.t0 + 2000).summary;
-  assert.equal(s.delegated_active, 1000 * 1e6);
-  assert.equal(s.delegation_effectiveness, 1);
-  assert.equal(s.prompt_active, 0);
-});
-
-test("should read effectiveness 0 and not divide by zero when there is no work", () => {
-  const raw = delegation([[0, 1000]], [[0, 1000, 1]], [[0, 1000, 2]]);
-  const s = adaptSwitchboardTimeline(raw, raw.t0 + 2000).summary;
-  assert.equal(s.delegation_effectiveness, 0);
-  assert.equal(s.prompt_active, 1000 * 1e6);
-});
-
-test("should count remote focus in prompt_active but not in attended or delegated", () => {
-  const raw = delegation([], [[0, 1000, 1]], [[0, 1000, 2]], [[0, 600, "host:h:boot:b:pid:1:start:2"]]);
-  const s = adaptSwitchboardTimeline(raw, raw.t0 + 2000).summary;
-  assert.equal(s.prompt_active, 600 * 1e6);
-  assert.equal(s.attended_active, 0);
-  assert.equal(s.delegated_active, 0);
-});
-
 test("should extend open focus tails to the reader clock when the window is live", () => {
   const raw = delegation([[0, null]], [[0, null, 1]], [[0, null, 1]], [[0, null, "r"]]);
   const s = adaptSwitchboardTimeline(raw, raw.t0 + 3000);
   assert.equal(s.lanes[0].focus[0].end, new Date(raw.t0 + 3000).toISOString());
   assert.equal(s.focus_remote[0].end, new Date(raw.t0 + 3000).toISOString());
-  assert.equal(s.summary.attended_active, 3000 * 1e6);
-  assert.equal(s.summary.prompt_active, 3000 * 1e6);
 });
 
 test("should adapt focus_remote into ISO spans with the selector when remote focus exists", () => {

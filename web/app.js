@@ -846,8 +846,6 @@ function computeOperatorTime(data) {
     hasAttention: focusSpans.length > 0,
     switches,
     switchTimes,
-    // refocusMs is the part of lostMs that does not overlap attending.
-    lostMs: sum(intersectMs(ctxRecovery, running)),
     promptMs: sum(promptSpans),
     superviseMs: sum(superviseSpans),
     refocusMs: sum(recoverSpans),
@@ -2888,81 +2886,14 @@ function gutterTipHTML(lane, name) {
 }
 
 function renderAttentionCard(summary, op) {
-  const da = summary.delegated_active, aa = summary.attended_active, pa = summary.prompt_active;
-  // Recomputed to include prompt time, which summary.delegation_effectiveness ignores.
-  let eff;
-  if (da != null || aa != null || pa != null) {
-    const d = da || 0, a = aa || 0, p = pa || 0;
-    eff = d + a + p > 0 ? d / (d + a + p) : null;
-  } else {
-    eff = summary.delegation_effectiveness != null ? summary.delegation_effectiveness : null;
-  }
-  const haveDeleg = da != null || aa != null || pa != null || summary.delegation_effectiveness != null;
-  const effPct = eff == null ? null : Math.round(eff * 100);
-  const effColor = effPct == null ? "var(--fg-muted)"
-    : effPct >= 66 ? "var(--c-working)" : effPct >= 33 ? "var(--c-idle)" : "var(--c-permission)";
-
-  const tip = (obj) => escapeHTML(formulaTipHTML(obj));
-
-  const effTip = tip({
-    title: "Delegation effectiveness",
-    formula: "delegated ÷ (delegated + attended + prompt)",
-    substitution: da == null && aa == null && pa == null ? null
-      : `${humanDuration(da || 0)} ÷ (${humanDuration(da || 0)} + ${humanDuration(aa || 0)} + ${humanDuration(pa || 0)})`,
-    result: effPct == null ? "—" : effPct + "%",
-    why: "Share of agent hours that ran without you at the window. Counted per session, so two agents running unattended for an hour count two hours; the bar below counts that hour once.",
-    color: effColor,
-  });
-  const ctxTip = tip({
-    title: "Context switches",
-    formula: "focus arrivals − 1",
-    substitution: op ? `${op.switches + 1} − 1` : null,
-    result: op ? String(op.switches) : "—",
-    why: "How many times you moved your attention between sessions.",
-    color: "var(--c-permission)",
-  });
-  const recovStr = humanDurationMs(OP.switchRecoveryMs);
-  const lostTip = tip({
-    title: "Operator time lost to AI",
-    formula: `⋃ ${recovStr} recovery per switch, merged, ∩ running`,
-    substitution: !op ? null : (() => {
-      const raw = op.switches * OP.switchRecoveryMs;
-      const naive = `${recovStr} × ${op.switches} = ${humanDurationMs(raw)}`;
-      return op.lostMs < raw ? `${naive}\n− overlap → ${humanDurationMs(op.lostMs)}` : naive;
-    })(),
-    result: op ? humanDurationMs(op.lostMs) : "—",
-    why: `Time absorbed re-acquiring context after switches while agents ran. Switch bursts merge into one recovery window rather than costing ${recovStr} apiece.`,
-    color: "var(--c-permission)",
-  });
-
-  const wallBlock = wallSplitHTML(op);
-  const shapeBlock = freeShapeHTML(op);
-
-  const opBox = `
-    <div class="switch-cost">
-      <div class="sc-row has-tip" data-tip="${ctxTip}">
-        <span class="sc-v">${op ? op.switches : "—"}</span>
-        <span class="sc-k">Context switches</span>
-      </div>
-      <div class="sc-row has-tip" data-tip="${lostTip}">
-        <span class="sc-v">${op ? humanDurationCoarseMs(op.lostMs) : "—"}</span>
-        <span class="sc-k">Lost re-focusing</span>
-      </div>
-    </div>`;
-
+  const total = op && op.runningMs > 0 ? humanDurationCoarseMs(op.runningMs) : "";
   el.cardAttention.innerHTML = `
-    <div class="card-label">attention &amp; delegation</div>
-    <div class="attn-top">
-      <div class="headline has-tip" data-tip="${effTip}">
-        <div class="hv" style="color:${effColor}">${haveDeleg && effPct != null ? effPct + "%" : "—"}</div>
-        <div class="hk">Delegation effectiveness</div>
-      </div>
-      ${opBox}
+    <div class="card-label fs-head">
+      <span class="fs-head-l">attention while agents ran</span>
+      <span class="fs-head-r">${total}</span>
     </div>
-
-    ${wallBlock}
-
-    ${shapeBlock}
+    ${wallSplitHTML(op)}
+    ${freeShapeHTML(op)}
     ${suspectNoteHTML(summary)}`;
 
   attachFormulaTips(el.cardAttention);
@@ -2970,12 +2901,8 @@ function renderAttentionCard(summary, op) {
 }
 
 function wallSplitHTML(op) {
-  const head = (right) =>
-    `<div class="kv-head fs-head"><span class="fs-head-l">while agents ran</span>`
-    + `<span class="fs-head-r">${right}</span></div>`;
-
   if (!op || !op.hasAttention || !(op.runningMs > 0)) {
-    return `<div class="wall">${head("")}`
+    return `<div class="wall">`
       + `<div class="kv muted-note">No focus stream for this window, so this time can't be split</div></div>`;
   }
 
@@ -2995,15 +2922,16 @@ function wallSplitHTML(op) {
           f: "focused on an agent window while present",
           w: "No activity stream for this window, so watching and typing can't be told apart — they are reported together." },
       ];
-  const atWindow = Math.max(0, op.lostMs - op.refocusMs);
+  const recovStr = humanDurationMs(OP.switchRecoveryMs);
   const parts = [
     { k: "Uninterrupted", ms: op.freeMs, c: "var(--c-working)",
       f: "running − attending − re-focusing",
       w: "Agents ran and you weren't at a window. Says nothing about what you were doing instead, including sleeping. The plot below breaks this time into stretches." },
     ...split,
     { k: "Re-focusing", ms: op.refocusMs, c: "var(--c-refocus)",
-      f: `⋃ ${humanDurationMs(OP.switchRecoveryMs)} recovery per switch, merged, ∩ running − attending`,
-      w: `Recovering from a context switch while away from an agent window. Lost re-focusing counts the whole recovery (${humanDurationMs(op.lostMs)}); the other ${humanDurationMs(atWindow)} was spent at a window and is counted there.` },
+      f: `⋃ min(${recovStr}, time to first submit) per switch, merged, ∩ running`,
+      w: `Each switch costs ${recovStr} before you can do useful work, cut short if you submit to that agent sooner. ${op.switches} switch${op.switches === 1 ? "" : "es"}; overlapping recoveries merge.`,
+      extra: `${op.switches} switch${op.switches === 1 ? "" : "es"}` },
   ];
 
   const pctOf = (ms) => Math.round((ms / total) * 100);
@@ -3017,17 +2945,19 @@ function wallSplitHTML(op) {
     why: p.w,
     color: p.c,
   });
-  const rows = parts.map((p) =>
-    `<div class="kv has-tip" data-tip="${rowTip(p)}">`
-    + `<span class="k"><span class="dot-k" style="background:${p.c}"></span>${p.k}</span>`
-    + `<span class="v">${humanDurationMs(p.ms)} <span class="dim">${pctOf(p.ms)}%</span></span></div>`).join("");
+  const cells = parts.map((p) =>
+    `<div class="ws-cell${p.ms > 0 ? "" : " zero"} has-tip" data-tip="${rowTip(p)}">`
+    + `<span class="ws-k"><span class="dot-k" style="background:${p.c}"></span>${p.k}</span>`
+    + `<span class="ws-v">${pctOf(p.ms)}<span class="ws-u">%</span></span>`
+    + `<span class="ws-sub">${p.ms > 0 ? humanDurationCoarseMs(p.ms) : "—"}`
+    + `${p.extra ? ` · ${p.extra}` : ""}</span>`
+    + `</div>`).join("");
 
   const aria = "wall clock while agents ran: "
     + parts.map((p) => `${p.k} ${pctOf(p.ms)}%`).join(", ");
   return `<div class="wall">`
-    + head(humanDurationMs(total))
     + `<div class="split-bar" role="img" aria-label="${escapeHTML(aria)}">${parts.map(seg).join("")}</div>`
-    + `<div class="kv-list">${rows}</div>`
+    + `<div class="ws-grid" style="--ws-n:${parts.length}">${cells}</div>`
     + `</div>`;
 }
 
