@@ -182,7 +182,6 @@
     return reports.reduce((total, report) => total + report.cost_usd, 0);
   }
 
-  // Cost of one route's reports; partial when some of them have no price.
   function estimatedCost(reports, route) {
     const routed = reports.filter((report) => report.route === route);
     const priced = routed.filter((report) => Number.isFinite(report.estimated_usd));
@@ -225,7 +224,6 @@
     return days ? `${days}d ${hours}h` : hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
   }
 
-  // One line per plan limit: provider, label, percent used, time to reset.
   function planLimitLines(totals, now) {
     const limits = ((totals.plan || {}).limits) || [];
     const name = { claude: "Claude", codex: "Codex" };
@@ -236,7 +234,6 @@
     });
   }
 
-  // A session's share of each limit's rise, labelled from the day's limits.
   function planShareLines(share, totals) {
     const labels = new Map((((totals || {}).plan || {}).limits || []).map((limit) => [limit.id, limit.label]));
     return Object.entries(share || {}).filter(([, points]) => points >= 0.05)

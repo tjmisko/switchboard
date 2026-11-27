@@ -1,10 +1,5 @@
 "use strict";
 
-// Behavioral tests for the pure render model (model.js). Run with: node --test
-// (node:test + node:assert, no deps). These cover the session-name-spans
-// contract: identity keying, mid-life rename -> one bar / multiple segments,
-// parallel sessions -> separate bars, and the pre-/name lead fallback.
-
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
@@ -26,7 +21,6 @@ const {
   callsOverlappingMs, rankWaitCategories, truncateText,
 } = require("./model.js");
 
-// ms helper: a fixed base instant + offset minutes, as RFC3339 with offset.
 const BASE = "2026-06-26T17:00:00-07:00";
 const baseMs = Date.parse(BASE);
 function at(min) {
@@ -46,7 +40,6 @@ test("laneIdentity falls back to pid when session_id is absent", () => {
 });
 
 test("a session renamed mid-life renders one bar with multiple name segments", () => {
-  // lane.start at -5, two /name spans back to back, ending at lane.end.
   const lane = {
     session_id: "s1",
     pid: 100,
@@ -67,14 +60,12 @@ test("a session renamed mid-life renders one bar with multiple name segments", (
     "segments labeled by each slug in order",
   );
 
-  // the leading pre-/name stretch is present and labeled by the project fallback.
   const lead = segs.find((s) => s.kind === "lead");
   assert.ok(lead, "a lead segment covers the pre-/name stretch");
   assert.equal(lead.label, "sb");
   assert.equal(lead.start, Date.parse(at(-5)));
   assert.equal(lead.end, Date.parse(at(0)), "lead ends where the first /name begins");
 
-  // segments are contiguous and the last name reaches lane.end.
   for (let i = 1; i < segs.length; i++) assert.equal(segs[i].start, segs[i - 1].end);
   assert.equal(segs[segs.length - 1].end, Date.parse(at(60)));
 });
@@ -151,14 +142,13 @@ test("no leading lead segment when the first /name starts at lane.start", () => 
   assert.equal(segs[0].label, "n");
 });
 
-// interval helper: an {status, start, end} run in epoch-ms bounds.
 function interval(status, fromMs, toMs) {
   return { status, start: new Date(fromMs).toISOString(), end: new Date(toMs).toISOString() };
 }
 
 test("spanInefficiency returns 0.5 when the span is exactly half idle/waiting", () => {
   const segStart = baseMs;
-  const segEnd = baseMs + 60000; // 60s span
+  const segEnd = baseMs + 60000;
   const lane = {
     intervals: [
       interval("active", segStart, segStart + 30000),
@@ -188,21 +178,18 @@ test("spanInefficiency returns null when the span has zero length", () => {
 
 test("spanInefficiency does not count delegating/dormant (waiting on a subagent) as inefficient", () => {
   const segStart = baseMs;
-  const segEnd = baseMs + 100000; // 100s span
+  const segEnd = baseMs + 100000;
   const lane = {
     intervals: [
       interval("working", segStart, segStart + 20000),
-      interval("dormant", segStart + 20000, segStart + 60000),   // waiting on subagent — productive
-      interval("delegating", segStart + 60000, segStart + 90000), // legacy alias — also productive
-      interval("idle", segStart + 90000, segEnd),                 // 10s genuinely idle
+      interval("dormant", segStart + 20000, segStart + 60000),
+      interval("delegating", segStart + 60000, segStart + 90000),
+      interval("idle", segStart + 90000, segEnd),
     ],
   };
-  // only the trailing 10s of idle out of 100s counts as inefficient
   assert.equal(spanInefficiency(lane, segStart, segEnd), 0.1);
 });
 
-// switchArrivals: which focus arrivals are real context switches. focusSpan makes
-// a {start,end} focus span dwelt `dwellMs` starting `fromMs`.
 function focusSpan(fromMs, dwellMs) {
   return { start: new Date(fromMs).toISOString(), end: new Date(fromMs + dwellMs).toISOString() };
 }
@@ -216,15 +203,11 @@ test("switchArrivals drops sub-flicker focus events (notification / focus-follow
 });
 
 test("switchArrivals keeps brief-but-real switches above the floor — thrash still counts", () => {
-  // Regression guard: a ~1s glance is a real context switch and must be charged,
-  // even though it is far below the 15s editing threshold. The prior code showed
-  // these in the count/overlay but never subtracted their recovery, overstating
-  // free time by ~10x on a heavy-thrash session.
   const spans = [
     focusSpan(baseMs + 0, 1200),
     focusSpan(baseMs + 5000, 800),
-    focusSpan(baseMs + 9000, 200),    // sub-flicker: dropped
-    focusSpan(baseMs + 12000, 60000), // a real ≥15s engagement
+    focusSpan(baseMs + 9000, 200),
+    focusSpan(baseMs + 12000, 60000),
   ];
   assert.deepEqual(switchArrivals(spans, 500), [baseMs + 0, baseMs + 5000, baseMs + 12000]);
 });
@@ -239,10 +222,6 @@ test("switchArrivals ignores unparseable spans and empty/absent input", () => {
   assert.deepEqual(switchArrivals(null, 500), []);
   assert.deepEqual(switchArrivals([{ start: "nope", end: "nope" }], 500), []);
 });
-
-// presenceSplitMs / awayIdleMs: the idle-while-away carve-out (issue #20). A
-// session parked overnight draws darkened and its idle time comes off the
-// clock, but ONLY where an activity stream gives evidence the operator left.
 
 test("presenceSplitMs marks the whole span away when the operator was never present", () => {
   assert.deepEqual(presenceSplitMs(baseMs, baseMs + 60000, []), [
@@ -280,11 +259,10 @@ test("awayIdleMs fails open to 0 without an activity stream (presentPairs null)"
 });
 
 test("awayIdleMs counts only the idle time the presence union does not cover", () => {
-  // parked overnight: present for the first 10s and the last 10s, away between
   const lane = {
     intervals: [
       interval("idle", baseMs, baseMs + 100000),
-      interval("working", baseMs + 100000, baseMs + 160000), // away but working — not idle parking
+      interval("working", baseMs + 100000, baseMs + 160000),
     ],
   };
   const present = [[baseMs, baseMs + 10000], [baseMs + 90000, baseMs + 100000]];
@@ -297,8 +275,6 @@ test("awayIdleMs writes off all idle time when the stream shows the operator nev
 });
 
 test("awayIdleMs clips idle at the evidence bound so it subtracts cleanly from by_status", () => {
-  // idle 0–100s, but everything past 40s is a synthesized tail the summary
-  // already excluded; only the trusted 40s may be written off as away.
   const lane = {
     suspect: true,
     suspect_since: new Date(baseMs + 40000).toISOString(),
@@ -307,7 +283,6 @@ test("awayIdleMs clips idle at the evidence bound so it subtracts cleanly from b
   assert.equal(awayIdleMs(lane, []), 40000);
 });
 
-// packLanes: greedy interval partitioning of a group's lanes into shared rows.
 function laneSpan(id, fromMin, toMin) {
   return { session_id: id, start: at(fromMin), end: at(toMin) };
 }
@@ -326,7 +301,6 @@ test("packLanes splits two overlapping sessions onto separate rows", () => {
 });
 
 test("packLanes packs a later session back onto row 1 (the Switchboard case)", () => {
-  // A and B overlap (B opens row 2); C starts after A ends, so it packs onto row 1.
   const rows = packLanes([laneSpan("A", 0, 20), laneSpan("B", 5, 60), laneSpan("C", 25, 45)]);
   assert.equal(rows.length, 2, "max simultaneous overlap is 2 -> 2 rows");
   assert.deepEqual(idsOf(rows), [["A", "C"], ["B"]]);
@@ -346,7 +320,6 @@ test("packLanes treats adjacency (nextStart === prevEnd) as packable", () => {
 test("packLanes puts each unparseable-bounds lane on its own row without crashing", () => {
   const rows = packLanes([{ session_id: "X", start: "nope", end: "nah" }, laneSpan("A", 0, 10)]);
   assert.equal(rows.length, 2);
-  // the bounded lane packs first; the unbounded one is appended on its own row.
   assert.deepEqual(idsOf(rows), [["A"], ["X"]]);
 });
 
@@ -355,19 +328,14 @@ test("packLanes returns an empty list for no lanes", () => {
   assert.deepEqual(packLanes(null), []);
 });
 
-// ---------------------------------------------------------------------------
-// concurrency ("agents aloft"): workIntervalsMs + concurrencyProfile
-// ---------------------------------------------------------------------------
-
-// min helper: an epoch-ms instant `min` minutes past BASE.
 function ms(min) { return baseMs + min * 60000; }
 
 test("workIntervalsMs counts only 'working' intervals, not idle/permission/dormant", () => {
   const lanes = [{
     intervals: [
       interval("working", ms(0), ms(10)),
-      interval("dormant", ms(10), ms(20)),      // waiting on subagent — not itself aloft
-      interval("delegating", ms(20), ms(30)),   // legacy alias — not itself aloft
+      interval("dormant", ms(10), ms(20)),
+      interval("delegating", ms(20), ms(30)),
       interval("idle", ms(30), ms(40)),
       interval("permission", ms(40), ms(50)),
       interval("working", ms(50), ms(60)),
@@ -391,10 +359,8 @@ test("workIntervalsMs adds each subagent span alongside the parent's working spa
 });
 
 test("concurrencyProfile reports peak overlap and a step point per change", () => {
-  // A: [0,30), B: [10,40), C: [50,60). Peak overlap is 2 (A∩B on [10,30)).
   const prof = concurrencyProfile([[ms(0), ms(30)], [ms(10), ms(40)], [ms(50), ms(60)]]);
   assert.equal(prof.maxN, 2, "A and B overlap -> peak 2");
-  // breakpoints at every event boundary, level = count active AT/AFTER that t
   assert.deepEqual(
     prof.points.map((p) => [p.t, p.n]),
     [[ms(0), 1], [ms(10), 2], [ms(30), 1], [ms(40), 0], [ms(50), 1], [ms(60), 0]],
@@ -402,8 +368,6 @@ test("concurrencyProfile reports peak overlap and a step point per change", () =
 });
 
 test("concurrencyProfile: avgActive = ∫n dt ÷ active time (the force multiplier)", () => {
-  // Two fully-overlapping 10-min spans: aloft = 2 for the whole 10 min.
-  // integral = 2 agents × 10 min = 20 agent-min; active = 10 min -> avg = 2.0.
   const prof = concurrencyProfile([[ms(0), ms(10)], [ms(0), ms(10)]]);
   assert.equal(prof.activeMs, 10 * 60000);
   assert.equal(prof.integralMs, 20 * 60000);
@@ -411,8 +375,6 @@ test("concurrencyProfile: avgActive = ∫n dt ÷ active time (the force multipli
 });
 
 test("concurrencyProfile: avgActive counts only active time, ignoring the idle gap", () => {
-  // A: [0,10) alone, then a gap, then B+C overlapping [30,40).
-  // integral = 1×10 + 2×10 = 30 agent-min; active = 10 + 10 = 20 min -> avg 1.5.
   const prof = concurrencyProfile([[ms(0), ms(10)], [ms(30), ms(40)], [ms(30), ms(40)]]);
   assert.equal(prof.maxN, 2);
   assert.equal(prof.activeMs, 20 * 60000, "the 20-min gap is not active time");
@@ -426,10 +388,6 @@ test("concurrencyProfile handles no intervals: empty points, null average", () =
   assert.equal(prof.activeMs, 0);
   assert.equal(prof.avgActive, null);
 });
-
-// ---------------------------------------------------------------------------
-// live tail: which aloft spans are still in flight, and squaring them off
-// ---------------------------------------------------------------------------
 
 test("aloftSpans should mark a lane's last working interval open when nothing superseded it", () => {
   const lanes = [{ intervals: [interval("idle", ms(0), ms(5)), interval("working", ms(5), ms(20))] }];
@@ -449,8 +407,8 @@ test("aloftSpans should mark a subagent span open only when it runs to the lane'
   const lanes = [{
     intervals: [interval("delegating", ms(0), ms(20))],
     subagents: [
-      { start: new Date(ms(0)).toISOString(), end: new Date(ms(12)).toISOString() },  // finished
-      { start: new Date(ms(5)).toISOString(), end: new Date(ms(20)).toISOString() },  // still running
+      { start: new Date(ms(0)).toISOString(), end: new Date(ms(12)).toISOString() },
+      { start: new Date(ms(5)).toISOString(), end: new Date(ms(20)).toISOString() },
     ],
   }];
   const spans = aloftSpans(lanes);
@@ -458,8 +416,6 @@ test("aloftSpans should mark a subagent span open only when it runs to the lane'
 });
 
 test("alignLiveTail should extend every still-open span to the newest sample", () => {
-  // three streams, sampled 20s / 10s / 2s before now — all still running. The
-  // staggered ends would decay 3 -> 2 -> 1 -> 0 at the right edge.
   const now = ms(60);
   const spans = [
     { s: ms(0), e: now - 20000, open: true },
@@ -474,8 +430,8 @@ test("alignLiveTail should extend every still-open span to the newest sample", (
 test("alignLiveTail should leave closed spans where they ended", () => {
   const now = ms(60);
   const spans = [
-    { s: ms(0), e: ms(30), open: false },        // landed half an hour ago
-    { s: ms(40), e: now - 3000, open: true },    // still up
+    { s: ms(0), e: ms(30), open: false },
+    { s: ms(40), e: now - 3000, open: true },
   ];
   const { intervals, tail } = alignLiveTail(spans, now, true);
   assert.deepEqual(intervals[0], [ms(0), ms(30)], "a finished span is not resurrected");
@@ -504,8 +460,6 @@ test("alignLiveTail should return no tail when nothing is open", () => {
 });
 
 test("alignLiveTail should count only the streams covering the newest sample", () => {
-  // one stream went stale 5 minutes ago (open, but its lane stopped reporting)
-  // while another is live: the marker reads 1, not 2.
   const now = ms(60);
   const spans = [
     { s: ms(0), e: now - 5 * 60000, open: true },
@@ -515,25 +469,17 @@ test("alignLiveTail should count only the streams covering the newest sample", (
 });
 
 test("concurrencyProfile merges simultaneous starts into one point at the shared instant", () => {
-  // three spans all opening at the same t -> a single breakpoint of level 3.
   const prof = concurrencyProfile([[ms(0), ms(10)], [ms(0), ms(20)], [ms(0), ms(30)]]);
   assert.equal(prof.maxN, 3);
   assert.equal(prof.points[0].t, ms(0));
   assert.equal(prof.points[0].n, 3, "coincident starts collapse to one +3 step");
 });
 
-// ---------------------------------------------------------------------------
-// projectHoursMs: agent-time totalled per project
-// ---------------------------------------------------------------------------
-
-// subagent helper: a {start,end} subagent span in epoch-ms bounds.
 function subagent(fromMs, toMs) {
   return { start: new Date(fromMs).toISOString(), end: new Date(toMs).toISOString() };
 }
 const MIN = 60000;
 
-// totals strips the per-session parts, leaving the {project, ms, sessions}
-// rollup — most cases here assert on the rollup; parts get their own tests.
 function totals(rows) {
   return rows.map(({ project, ms, sessions }) => ({ project, ms, sessions }));
 }
@@ -562,7 +508,6 @@ test("projectHoursMs merges lanes that share a project and counts them as sessio
 });
 
 test("projectHoursMs adds subagent spans to the lane's project total", () => {
-  // 10 min of parent work + two subagent spans (15 + 8 min) = 33 agent-min.
   const lanes = [{
     project: "sb",
     intervals: [interval("working", ms(0), ms(10)), interval("dormant", ms(10), ms(30))],
@@ -587,8 +532,6 @@ test("projectHoursMs counts only 'working' intervals, not idle/permission/dorman
 });
 
 test("projectHoursMs sums overlapping work as agent-time rather than unioning it", () => {
-  // Two lanes on the same project working the same wall-clock 10 min: the point
-  // of fanout is that this is 20 agent-min, not 10.
   const lanes = [
     { project: "sb", intervals: [interval("working", ms(0), ms(10))] },
     { project: "sb", intervals: [interval("working", ms(0), ms(10))] },
@@ -597,7 +540,6 @@ test("projectHoursMs sums overlapping work as agent-time rather than unioning it
 });
 
 test("projectHoursMs sums overlapping spans within a single lane too", () => {
-  // A parent working while its own subagent runs is two concurrent work streams.
   const lanes = [{
     project: "sb",
     intervals: [interval("working", ms(0), ms(10)), interval("working", ms(5), ms(15))],
@@ -631,7 +573,7 @@ test("projectHoursMs drops projects whose lanes did no work at all", () => {
 test("projectHoursMs counts only lanes that contributed time toward sessions", () => {
   const lanes = [
     { project: "sb", intervals: [interval("working", ms(0), ms(10))] },
-    { project: "sb", intervals: [interval("idle", ms(0), ms(60))] },  // no work -> not a session
+    { project: "sb", intervals: [interval("idle", ms(0), ms(60))] },
     { project: "sb", intervals: [interval("working", ms(20), ms(25))] },
   ];
   assert.deepEqual(totals(projectHoursMs(lanes)), [{ project: "sb", ms: 15 * MIN, sessions: 2 }]);
@@ -642,8 +584,8 @@ test("projectHoursMs ignores unparseable timestamps and non-positive spans", () 
     project: "sb",
     intervals: [
       { status: "working", start: "nope", end: "nah" },
-      interval("working", ms(10), ms(10)),  // zero length
-      interval("working", ms(30), ms(20)),  // end before start
+      interval("working", ms(10), ms(10)),
+      interval("working", ms(30), ms(20)),
       interval("working", ms(0), ms(10)),
     ],
     subagents: [{ start: "nope", end: "nah" }, subagent(ms(40), ms(40))],
@@ -658,8 +600,6 @@ test("projectHoursMs returns an empty list for no lanes", () => {
 });
 
 test("projectHoursMs parts break the total down per session in lane-start order", () => {
-  // the later-starting lane is listed first in the input to prove parts order
-  // comes from lane.start, not input order.
   const lanes = [
     { project: "sb", start: at(20), names: [span("beta", 20, 30)], intervals: [interval("working", ms(20), ms(30))] },
     { project: "sb", start: at(0), names: [span("alpha", 0, 10)], intervals: [interval("working", ms(0), ms(10)), interval("working", ms(5), ms(10))] },
@@ -724,16 +664,11 @@ test("projectHoursMs uses canonical API-equivalent cost before the legacy alias"
 });
 
 test("projectHoursMs reports costUsd null when no contributing lane recorded a cost", () => {
-  // "not recorded" must not render as "$0.00 spent" — a provider that omits
-  // cost is silent, not free.
   const lanes = [{ project: "sb", start: at(0), intervals: [interval("working", ms(0), ms(10))] }];
   assert.equal(projectHoursMs(lanes)[0].costUsd, null);
 });
 
 test("projectHoursMs cost counts only lanes that contributed work", () => {
-  // the row exists because of the working lane; a lane that did nothing is not
-  // a part of the stack, so its spend is not in the row's total either — the
-  // total always equals the sum of the parts drawn under it.
   const lanes = [
     { project: "sb", start: at(0), cost: { api_equivalent_usd: 2, status: "estimated" }, intervals: [interval("working", ms(0), ms(10))] },
     { project: "sb", start: at(20), cost: { api_equivalent_usd: 99, status: "estimated" }, intervals: [interval("idle", ms(20), ms(30))] },
@@ -744,8 +679,6 @@ test("projectHoursMs cost counts only lanes that contributed work", () => {
 });
 
 test("projectHoursMs keeps a suspect lane's full cost while clipping its time", () => {
-  // the evidence bound is a claim about observed TIME; the tokens were bought
-  // either way, so the dollars are not clipped with the tail.
   const lanes = [{
     project: "sb", start: at(0), cost: { api_equivalent_usd: 3, status: "estimated" },
     suspect: true, suspect_since: at(10),
@@ -764,12 +697,6 @@ test("projectHoursMs parts carry the bare session id for joining to summaries", 
   assert.deepEqual(projectHoursMs(lanes)[0].parts.map((p) => p.sessionId), ["abc", "plain-id"]);
 });
 
-// ---------------------------------------------------------------------------
-// freeBlockStats — the SHAPE of the operator's free time
-// ---------------------------------------------------------------------------
-
-// block(minutes) → one free interval of that length, laid end to end from BASE
-// with a 1ms nudge so successive blocks never share a boundary.
 let blockCursor = 0;
 function block(minutes) {
   const s = baseMs + blockCursor;
@@ -790,7 +717,6 @@ test("freeBlockStats should return an empty distribution when there are no block
 });
 
 test("freeBlockStats should tell identical free-time totals apart by their shape", () => {
-  // the whole point: 60 minutes as one block vs. as 60 one-minute slivers.
   blockCursor = 0;
   const whole = freeBlockStats([block(60)]);
   blockCursor = 0;
@@ -873,21 +799,16 @@ test("freeBlockStats should credit deep work only to blocks at or over the thres
 
 test("freeBlockStats should drop malformed and non-positive intervals", () => {
   const s = freeBlockStats([
-    [baseMs, baseMs],                       // zero length
-    [baseMs + 1000, baseMs],                // inverted
-    [NaN, baseMs + 1000],                   // unparseable
-    [baseMs, baseMs + 10 * MIN],            // the only real block
+    [baseMs, baseMs],
+    [baseMs + 1000, baseMs],
+    [NaN, baseMs + 1000],
+    [baseMs, baseMs + 10 * MIN],
     null,
   ]);
   assert.equal(s.count, 1);
   assert.equal(s.totalMs, 10 * MIN);
 });
 
-// ---------------------------------------------------------------------------
-// freeBucketStats — the four buckets the card reads its percentages off
-// ---------------------------------------------------------------------------
-
-// lens(minutes...) → the bucket table for those block lengths, keyed by label.
 function lens(...minutes) {
   const s = freeBucketStats(minutes.map((m) => m * MIN));
   const by = {};
@@ -918,8 +839,6 @@ test("freeBucketStats should place a block exactly on an edge in the longer buck
 });
 
 test("freeBucketStats should agree with the deep and fragment lines the card brackets", () => {
-  // The two usable buckets ARE the ≥15m share, and the last bucket IS the
-  // fringe — the card prints both, so they must not drift apart.
   const mins = [90, 20, 16, 9, 3, 1];
   const { s } = lens(...mins);
   const blocks = freeBlockStats(mins.map((m) => [baseMs, baseMs + m * MIN]));
@@ -954,10 +873,6 @@ test("freeBucketStats should drop non-positive and malformed lengths", () => {
   assert.deepEqual(s.buckets.map((b) => b.count), [0, 1, 0, 0]);
 });
 
-// ---------------------------------------------------------------------------
-// rawSessionId — joining lanes to stores keyed by the bare session UUID
-// ---------------------------------------------------------------------------
-
 test("rawSessionId should strip the lane's own provider namespace in the merged view", () => {
   const lane = { provider: "claude", session_id: "claude:abc-123" };
   assert.equal(rawSessionId(lane), "abc-123");
@@ -968,8 +883,6 @@ test("rawSessionId should pass a single-provider id through unchanged", () => {
 });
 
 test("rawSessionId should not strip a foreign or coincidental prefix", () => {
-  // A different provider's prefix (or an id that merely contains a colon)
-  // is not this lane's namespace — leave it alone.
   assert.equal(rawSessionId({ provider: "harbor", session_id: "claude:abc" }), "claude:abc");
 });
 
@@ -977,10 +890,6 @@ test("rawSessionId should return null when the lane has no session id", () => {
   assert.equal(rawSessionId({ pid: 42 }), null);
   assert.equal(rawSessionId(null), null);
 });
-
-// ---------------------------------------------------------------------------
-// provider adapters — mixed Claude/Codex roots and canonical child threads
-// ---------------------------------------------------------------------------
 
 test("laneProvider should distinguish Codex from Claude inside one switchboard source", () => {
   assert.equal(laneProvider({ agent: "claude" }), "claude");
@@ -1154,8 +1063,6 @@ test("adaptProviderTimeline should project nested Codex threads without duplicat
     subagents: [{ agent_type: "Explore", tool_use_id: "legacy", start: at(5), end: at(7) }],
   };
   const codex = {
-    // The source namespace says claude because that is what older provider
-    // configs called switchboard-ctl. lane.agent is the semantic provider.
     session_id: "claude:x-root", provider: "claude", agent: "codex", pid: 2,
     start: at(0), end: at(10),
     intervals: [{ status: "working", start: at(0), end: at(10) }],
@@ -1290,11 +1197,6 @@ test("adaptProviderTimeline should not infer fanout from topology-only Codex chi
     "a topology-only node does not opt the headline into inferred accounting");
 });
 
-// ---------------------------------------------------------------------------
-// suspect lanes — the plausibility post-check (earlier dashboard)
-// ---------------------------------------------------------------------------
-
-// a six-hour lane whose last five hours nothing ever observed
 function ghostLane() {
   return {
     session_id: "ghost",
@@ -1318,7 +1220,6 @@ test("laneActiveMs should count the whole lane when it is not flagged", () => {
 });
 
 test("laneActiveMs should count the whole lane when suspect_since is unusable", () => {
-  // Fail open: a malformed timestamp must not silently erase real work.
   const lane = ghostLane();
   lane.suspect_since = "not-a-timestamp";
   assert.equal(laneActiveMs(lane), 360 * MIN);
@@ -1330,9 +1231,9 @@ test("laneActiveMs should count the whole lane when suspect_since is unusable", 
 test("laneActiveMs should drop intervals that start inside the synthesized tail", () => {
   const lane = ghostLane();
   lane.intervals = [
-    { status: "working", start: at(0), end: at(30) },   // wholly trusted
-    { status: "idle", start: at(30), end: at(90) },     // straddles the bound
-    { status: "working", start: at(90), end: at(360) }, // wholly synthesized
+    { status: "working", start: at(0), end: at(30) },
+    { status: "idle", start: at(30), end: at(90) },
+    { status: "working", start: at(90), end: at(360) },
   ];
   assert.equal(laneActiveMs(lane), 60 * MIN);
 });
@@ -1348,15 +1249,11 @@ test("suspectTailMs should span from the last evidence to the lane end", () => {
 
 test("suspectTailMs should return null when there is no tail to draw", () => {
   const lane = ghostLane();
-  lane.end = lane.suspect_since; // flagged, but nothing was synthesized
+  lane.end = lane.suspect_since;
   assert.equal(suspectTailMs(lane), null);
   assert.equal(suspectTailMs({ start: at(0), end: at(10) }), null);
 });
 
-// clipSpanMs boundaries. These four cases are the contract shared with
-// the server-side clip — the server merge and this model
-// re-derive the same figures from the same envelope, so they have to agree on
-// every edge or a merged day silently disagrees with a single-provider one.
 test("clipSpanMs should drop a span that starts exactly at the cut", () => {
   assert.equal(clipSpanMs(ms(60), ms(90), ms(60)), null);
 });
@@ -1385,16 +1282,6 @@ test("clipSpanMs should drop a span with an unparseable endpoint", () => {
   assert.equal(clipSpanMs(ms(0), NaN, ms(60)), null);
 });
 
-// ---------------------------------------------------------------------------
-// suspect lanes: the aloft chart and the projects view. Both re-derive agent
-// time from the same lanes the producer already summarized, so both have to
-// clip at the evidence bound — otherwise the chart's "active" readout and the
-// attention card's union disagree on the same page.
-// ---------------------------------------------------------------------------
-
-// a suspect lane whose synthesized tail carries a phantom subagent: the exact
-// shape of the 2026-07-22 episode, where three phantom spans each read as 4½
-// hours of work nobody ever did.
 function ghostLaneWithPhantom() {
   const lane = ghostLane();
   lane.project = "alpha";
@@ -1411,8 +1298,6 @@ test("workIntervalsMs should not credit a phantom subagent span at all", () => {
 });
 
 test("workIntervalsMs should trim a non-phantom subagent span at the evidence bound", () => {
-  // A span the producer did NOT flag still cannot run past the last evidence:
-  // it is trimmed, not dropped, so its trusted head is kept.
   const lane = ghostLane();
   lane.subagents = [{ start: at(30), end: at(120) }];
   assert.deepEqual(workIntervalsMs([lane]), [[ms(0), ms(60)], [ms(30), ms(60)]]);
@@ -1426,9 +1311,6 @@ test("workIntervalsMs should count an unflagged lane's spans in full", () => {
 });
 
 test("the aloft chart should agree with the producer's union on a ghost lane", () => {
-  // The regression this whole guard exists for: before the clip, the chart
-  // labeled 6h "active" and peaked at 2 agents on a lane the summary credited
-  // one hour of, with only one agent ever evidenced.
   const prof = concurrencyProfile(workIntervalsMs([ghostLaneWithPhantom()]));
   assert.equal(prof.activeMs, 60 * MIN, "active time matches attention_union");
   assert.equal(prof.maxN, 1, "only one agent was ever evidenced");
@@ -1437,8 +1319,6 @@ test("the aloft chart should agree with the producer's union on a ghost lane", (
 });
 
 test("projectHoursMs should credit a suspect lane only its evidenced fanout", () => {
-  // Unclipped this project reads 11h — 6h of lane plus a 5h phantom — against
-  // the 1h the producer's fanout reports.
   const rows = projectHoursMs([ghostLaneWithPhantom()]);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].project, "alpha");
@@ -1447,8 +1327,6 @@ test("projectHoursMs should credit a suspect lane only its evidenced fanout", ()
 });
 
 test("projectHoursMs should drop a lane whose evidenced work is entirely phantom", () => {
-  // Nothing survives the clip, so the lane contributes no part and the project
-  // disappears rather than showing a zero-hour row.
   const lane = ghostLaneWithPhantom();
   lane.intervals = [{ status: "working", start: at(60), end: at(360) }];
   assert.deepEqual(projectHoursMs([lane]), []);
@@ -1460,10 +1338,6 @@ test("projectHoursMs should count an unflagged lane's spans in full", () => {
   lane.subagents[0].suspect = false;
   assert.equal(projectHoursMs([lane])[0].ms, 360 * MIN + 300 * MIN);
 });
-
-// ---------------------------------------------------------------------------
-// session summary rendering — task bullets vs. prose on the pinned card
-// ---------------------------------------------------------------------------
 
 test("summaryBodyHTML should list the tasks above the prose when the summary has tasks", () => {
   const html = summaryBodyHTML({
@@ -1480,7 +1354,6 @@ test("summaryBodyHTML should list the tasks above the prose when the summary has
 });
 
 test("summaryBodyHTML should render prose alone when the summary has no tasks", () => {
-  // pre-v2 records (and genuinely single-task sessions) must keep the old layout.
   for (const sum of [
     { description: "d", summary: "One continuous task." },
     { description: "d", tasks: [], summary: "One continuous task." },
@@ -1514,8 +1387,6 @@ test("summaryTasks should trim entries and drop empties when the model pads the 
 });
 
 test("summaryTasks should yield no tasks when the field is not an array", () => {
-  // unreachable through the shipped endpoint, which always sends an array —
-  // but the helper must not throw for a caller that reuses it on raw input.
   for (const tasks of ["a\nb", 42, true, { 1: "Fixed it" }]) {
     assert.deepEqual(summaryTasks({ description: "d", tasks }), []);
   }
@@ -1538,17 +1409,12 @@ test("summaryHintText should keep the plain hint when there are no tasks to coun
 });
 
 test("summaryHintText should advertise the summary when a lone task is all the digest holds", () => {
-  // the tooltip shows the description only, so that one bullet is still
-  // something new behind the click even with no prose to follow it.
   const sum = { description: "d", tasks: ["Fixed the lookup"] };
   assert.equal(summaryHintText(sum), "click for the session summary");
   assert.notEqual(summaryBodyHTML(sum), "", "the card does render that bullet");
 });
 
 test("summaryHintText should still promise details when the digest has nothing", () => {
-  // Every session bar pins a card now — identity, cost, tokens, memory — so the
-  // hint can never be empty. Before, a digest-less session was unclickable and
-  // its pid and spend were reachable from nowhere at all.
   for (const sum of [
     null, {}, { name: "amber-kite" }, { description: "d" },
     { description: "d", tasks: [] }, { description: "d", tasks: ["  "] },
@@ -1559,8 +1425,6 @@ test("summaryHintText should still promise details when the digest has nothing",
 });
 
 test("summaryHintText should sharpen the promise exactly as far as the digest allows", () => {
-  // three tiers, in order of how precisely the card can be described: a counted
-  // list of steps, a summary, or just "details".
   const cases = [
     [{ description: "d", tasks: ["a", "b"] }, "click for 2 steps"],
     [{ description: "", tasks: ["a", "b"], summary: "Prose." }, "click for 2 steps"],
@@ -1574,12 +1438,6 @@ test("summaryHintText should sharpen the promise exactly as far as the digest al
   }
 });
 
-// ---------------------------------------------------------------------------
-// token spend — digest.tokens as /api/summaries serves it
-// ---------------------------------------------------------------------------
-
-// A session digest record, with the real numbers
-// from one dashboard session (236 responses across 413 records).
 function tokensFixture(overrides) {
   return Object.assign({
     main: {
@@ -1613,9 +1471,6 @@ test("shortModel should drop the constant prefix and the dated suffix", () => {
 });
 
 test("tokenBilled should sum all three input components, not input_tokens alone", () => {
-  // The trap the whole feature turns on: inputFresh is the UNCACHED REMAINDER,
-  // here 646 against 34.8M actually sent. Reporting it as "input" is off by
-  // four orders of magnitude.
   const main = tokensFixture().main;
   assert.equal(tokenBilled(main), 646 + 259595 + 34532761);
   assert.notEqual(tokenBilled(main), main.inputFresh);
@@ -1623,8 +1478,6 @@ test("tokenBilled should sum all three input components, not input_tokens alone"
 });
 
 test("tokenTotals should fold delegated spend into the headline while keeping the split", () => {
-  // A subagent's tokens are still this session's spend, so the headline sums
-  // both; the delegated share stays separately readable.
   const t = tokenTotals(tokensFixture({
     sidechain: {
       responses: 55, inputFresh: 101, cacheCreation: 352990,
@@ -1639,9 +1492,6 @@ test("tokenTotals should fold delegated spend into the headline while keeping th
 });
 
 test("tokenTotals should report peak context from the main chain alone", () => {
-  // A subagent runs its own conversation in its own window. Folding its peak in
-  // — by summing, or by taking a max that could come from the subagent — would
-  // report a context size that never existed on either side.
   const t = tokenTotals(tokensFixture({
     sidechain: { responses: 3, output: 10, cacheRead: 5, peakTurnInput: 999999 },
   }));
@@ -1655,7 +1505,6 @@ test("tokenTotals should report nothing when no response was ever recorded", () 
 });
 
 test("tokenRowsHTML should render nothing when the session never called the API", () => {
-  // A lane with no record must render exactly as it did before the feature.
   assert.equal(tokenRowsHTML(null), "");
   assert.equal(tokenRowsHTML(undefined), "");
   assert.equal(tokenRowsHTML({ main: { responses: 0 } }), "");
@@ -1673,8 +1522,6 @@ test("tokenRowsHTML should show output, billed input, and the cache split", () =
 });
 
 test("tokenRowsHTML should keep every row inside the tooltip's width", () => {
-  // The tooltip is ~44 monospace columns; a row that wraps reads as two ragged
-  // half-facts, which is what the three-row split exists to prevent.
   const html = tokenRowsHTML(tokensFixture({
     sidechain: { responses: 55, output: 14546, cacheRead: 2646005, peakTurnInput: 97105 },
     byModel: {
@@ -1700,8 +1547,6 @@ test("tokenRowsHTML should break out the models only when a session used several
   }));
   assert.match(mixed, /opus-5<\/span> 90k/);
   assert.match(mixed, /fable-5<\/span> 15k/);
-  // heaviest first: a session total is not convertible to cost without knowing
-  // which model spent the bulk of it.
   assert.ok(mixed.indexOf("opus-5") < mixed.indexOf("fable-5"), "sorted by output, heaviest first");
 });
 
@@ -1715,8 +1560,6 @@ test("tokenRowsHTML should omit the delegated row when the session delegated not
 });
 
 test("tokenRowsHTML should use the caller's row class so both surfaces are styled", () => {
-  // .tooltip .t-row and .popout .po-row are scoped separately, so a hardcoded
-  // class renders unstyled rows on whichever surface it does not match.
   assert.match(tokenRowsHTML(tokensFixture()), /class="t-row"/);
   assert.match(tokenRowsHTML(tokensFixture(), "po-row"), /class="po-row"/);
   assert.ok(!tokenRowsHTML(tokensFixture(), "po-row").includes(`class="t-row"`));
@@ -1733,14 +1576,7 @@ test("tokenRowsHTML should escape a model name before interpolating it", () => {
   assert.match(html, /&lt;img/);
 });
 
-// ---------------------------------------------------------------------------
-// normalizeView — the chart-view name, incl. the pre-rename "bars" spelling
-// ---------------------------------------------------------------------------
-
 test("normalizeView should resolve the legacy 'bars' spelling to 'sessions'", () => {
-  // Guards the rename's back-compat: every persisted sb-view and every existing
-  // ?view=bars link still lands on the sessions view. Deleting this branch would
-  // silently break both.
   assert.equal(normalizeView("bars"), "sessions");
 });
 
@@ -1752,21 +1588,13 @@ test("normalizeView should pass the current view names through unchanged", () =>
 });
 
 test("normalizeView should return null when the view is unknown or missing", () => {
-  // Both call sites fall back on a falsy return, so absent must be as falsy as bogus.
   assert.equal(normalizeView(null), null);
   assert.equal(normalizeView(undefined), null);
   assert.equal(normalizeView(""), null);
   assert.equal(normalizeView("foo"), null);
 });
 
-// ---------------------------------------------------------------------------
-// ISO calendar arithmetic — the date popover's grid and paging
-// ---------------------------------------------------------------------------
-
 test("parseISODate should reject anything that is not a whole ISO day", () => {
-  // Date.parse takes "2026", an RFC3339 instant and even 2026-02-31 (rolling it
-  // into March). Any of those reaching the grid would move the calendar to a
-  // day the caller never named.
   assert.ok(Number.isFinite(parseISODate("2026-08-05")));
   assert.ok(Number.isNaN(parseISODate("2026-02-31")));
   assert.ok(Number.isNaN(parseISODate("2026-08-05T12:00:00Z")));
@@ -1775,14 +1603,6 @@ test("parseISODate should reject anything that is not a whole ISO day", () => {
   assert.ok(Number.isNaN(parseISODate("")));
   assert.ok(Number.isNaN(parseISODate(null)));
 });
-
-// ---------------------------------------------------------------------------
-// the plot window: a named LOCAL day, not merely the busy stretch inside it
-//
-// Written to hold in any TZ the suite happens to run in, so they assert the
-// properties (midnight, one calendar day long, live edge honoured) rather than
-// baked epoch numbers from the author's zone.
-// ---------------------------------------------------------------------------
 
 test("localDayBoundsMs should return local midnight to local midnight", () => {
   const { t0, t1 } = localDayBoundsMs("2026-08-13");
@@ -1795,9 +1615,6 @@ test("localDayBoundsMs should return local midnight to local midnight", () => {
 });
 
 test("localDayBoundsMs should give a DST day its true 23 or 25 hours", () => {
-  // Built by handing day+1 to the Date constructor, not by adding 24h: in a zone
-  // that shifts, the two transition days really are 23h and 25h wide, and a
-  // window one hour off would clip an hour of work off the end of the day.
   for (const iso of ["2026-03-08", "2026-11-01", "2026-08-13"]) {
     const { t0, t1 } = localDayBoundsMs(iso);
     const hours = (t1 - t0) / 3600e3;
@@ -1831,13 +1648,11 @@ test("dayWindowMs should stop the day in progress at now", () => {
 
 test("dayWindowMs should let data widen the window but never narrow it", () => {
   const day = localDayBoundsMs("2026-08-13");
-  // a session that started before midnight is drawn whole, not clipped
   const before = day.t0 - 2 * 3600e3;
   const closed = dayWindowMs("2026-08-13", before, day.t0 + 3600e3, day.t1 + 1);
   assert.equal(closed.t0, before);
   assert.equal(closed.t1, day.t1);
 
-  // a live tail can run past the sample of `now` the caller passed in
   const now = day.t0 + 17 * 3600e3;
   const tail = now + 90e3;
   const live = dayWindowMs("2026-08-13", day.t0, tail, now);
@@ -1845,9 +1660,6 @@ test("dayWindowMs should let data widen the window but never narrow it", () => {
 });
 
 test("dayWindowMs should ignore a day the data does not touch at all", () => {
-  // a payload from another day entirely (a mislabeled window, or the dev stub
-  // that answers every day with one fixture): uniting the two would draw weeks
-  // of empty canvas around two specks of work.
   const june = localDayBoundsMs("2026-06-26");
   const w = dayWindowMs("2026-08-13", june.t0 + 3600e3, june.t0 + 7200e3, Date.now());
   assert.deepEqual(w, { t0: june.t0 + 3600e3, t1: june.t0 + 7200e3 });
@@ -1860,7 +1672,6 @@ test("dayWindowMs should fall back to the data's own bounds with no named day", 
 
 test("dayWindowMs should always return a positive span", () => {
   const day = localDayBoundsMs("2026-08-13");
-  // the pathological case: an empty live day whose `now` is midnight itself
   const w = dayWindowMs("2026-08-13", day.t0, day.t0, day.t0);
   assert.ok(w.t1 > w.t0);
 });
@@ -1874,22 +1685,17 @@ test("stepISODate should move one day in either direction", () => {
 test("stepISODate should cross month, year and leap-day boundaries", () => {
   assert.equal(stepISODate("2026-08-31", +1), "2026-09-01");
   assert.equal(stepISODate("2026-01-01", -1), "2025-12-31");
-  assert.equal(stepISODate("2024-02-28", +1), "2024-02-29"); // leap year
-  assert.equal(stepISODate("2026-02-28", +1), "2026-03-01"); // common year
+  assert.equal(stepISODate("2024-02-28", +1), "2024-02-29");
+  assert.equal(stepISODate("2026-02-28", +1), "2026-03-01");
 });
 
 test("stepISODate should hold a day across a DST transition", () => {
-  // The whole reason the arithmetic runs in UTC: US DST springs forward on
-  // 2026-03-08 and falls back on 2026-11-01. Local-midnight math lands on the
-  // wrong day in zones whose transition happens AT midnight, and a date string
-  // has no hour to absorb the shift.
   assert.equal(stepISODate("2026-03-07", +1), "2026-03-08");
   assert.equal(stepISODate("2026-03-08", +1), "2026-03-09");
   assert.equal(stepISODate("2026-11-01", -1), "2026-10-31");
 });
 
 test("stepISODate should return a non-date unchanged", () => {
-  // Stepping a blank field must not manufacture a day out of nothing.
   assert.equal(stepISODate("", +1), "");
   assert.equal(stepISODate("nope", +1), "nope");
 });
@@ -1901,25 +1707,21 @@ test("clampISODate should hold a day past the ceiling at the ceiling", () => {
 });
 
 test("clampISODate should pass through a day at or below the ceiling", () => {
-  assert.equal(clampISODate("2026-08-05", "2026-08-05"), "2026-08-05"); // the ceiling itself is reachable
+  assert.equal(clampISODate("2026-08-05", "2026-08-05"), "2026-08-05");
   assert.equal(clampISODate("2026-08-04", "2026-08-05"), "2026-08-04");
   assert.equal(clampISODate("2019-02-28", "2026-08-05"), "2019-02-28");
 });
 
 test("clampISODate should compare by day, not by string length or year alone", () => {
-  // The comparison rides on fixed-width ISO, so the cases that would break a
-  // naive lexical compare in other formats have to hold here.
-  assert.equal(clampISODate("2026-12-31", "2026-08-05"), "2026-08-05"); // later month, same year
-  assert.equal(clampISODate("2026-08-31", "2026-08-05"), "2026-08-05"); // later day, same month
-  assert.equal(clampISODate("2026-01-09", "2026-08-05"), "2026-01-09"); // single-digit day, zero-padded
+  assert.equal(clampISODate("2026-12-31", "2026-08-05"), "2026-08-05");
+  assert.equal(clampISODate("2026-08-31", "2026-08-05"), "2026-08-05");
+  assert.equal(clampISODate("2026-01-09", "2026-08-05"), "2026-01-09");
 });
 
 test("clampISODate should return a non-date unchanged on either side", () => {
-  // Same contract as stepISODate: clamping a blank field must not manufacture
-  // a day, and a broken ceiling must not silently become one.
   assert.equal(clampISODate("", "2026-08-05"), "");
   assert.equal(clampISODate("nope", "2026-08-05"), "nope");
-  assert.equal(clampISODate("2026-02-31", "2026-08-05"), "2026-02-31"); // never a real day
+  assert.equal(clampISODate("2026-02-31", "2026-08-05"), "2026-02-31");
   assert.equal(clampISODate("2026-12-31", ""), "2026-12-31");
   assert.equal(clampISODate("2026-12-31", "nope"), "2026-12-31");
   assert.equal(clampISODate(undefined, "2026-08-05"), undefined);
@@ -1933,23 +1735,19 @@ test("stepISOMonth should page a month while holding the day of the month", () =
 });
 
 test("stepISOMonth should clamp to the last day when the target month is shorter", () => {
-  // Clamping, not rolling over: 31 Mar back a month is 28 Feb. Rolling into
-  // 3 Mar would make paging non-reversible.
   assert.equal(stepISOMonth("2026-03-31", -1), "2026-02-28");
-  assert.equal(stepISOMonth("2024-03-31", -1), "2024-02-29"); // leap year
+  assert.equal(stepISOMonth("2024-03-31", -1), "2024-02-29");
   assert.equal(stepISOMonth("2026-05-31", +1), "2026-06-30");
 });
 
 test("monthGrid should return six Sunday-first weeks covering the month", () => {
   const g = monthGrid("2026-08-05");
   assert.equal(g.year, 2026);
-  assert.equal(g.month, 7); // 0-based: August
+  assert.equal(g.month, 7);
   assert.equal(g.cells.length, 42);
-  // August 2026 starts on a Saturday, so the grid opens on Sun 26 Jul
   assert.equal(g.cells[0].iso, "2026-07-26");
   assert.equal(g.cells[0].inMonth, false);
   assert.equal(g.cells[41].iso, "2026-09-05");
-  // consecutive days throughout, no gaps or repeats
   for (let i = 1; i < g.cells.length; i++) {
     assert.equal(g.cells[i].iso, stepISODate(g.cells[i - 1].iso, 1), `cell ${i}`);
   }
@@ -1965,9 +1763,6 @@ test("monthGrid should mark exactly the days belonging to the month on display",
 });
 
 test("monthGrid should open on Sunday for every month of a year", () => {
-  // Six rows always, whatever the month's shape — the popover must not change
-  // height (or move the day under the cursor) as the user pages through. The
-  // weekday of cell 0 is also what the .cal-dow header row claims it is.
   for (let m = 1; m <= 12; m++) {
     const iso = `2026-${String(m).padStart(2, "0")}-15`;
     const g = monthGrid(iso);
@@ -1978,9 +1773,7 @@ test("monthGrid should open on Sunday for every month of a year", () => {
 });
 
 test("monthGrid should include a whole month that begins on a Sunday", () => {
-  // The tight case: a month starting Sunday has no lead at all, and must still
-  // not clip its tail.
-  const g = monthGrid("2026-02-15"); // February 2026 starts Sunday
+  const g = monthGrid("2026-02-15");
   assert.equal(g.cells[0].iso, "2026-02-01");
   assert.equal(g.cells.filter((c) => c.inMonth).length, 28);
   assert.equal(g.cells[41].iso, "2026-03-14");
@@ -1991,10 +1784,6 @@ test("monthGrid should return null for a non-date", () => {
   assert.equal(monthGrid("2026-13-01"), null);
   assert.equal(monthGrid(undefined), null);
 });
-
-// ---------------------------------------------------------------------------
-// stepView — the Tab / Shift+Tab walk across the view switcher
-// ---------------------------------------------------------------------------
 
 test("stepView should advance through the views in switcher order when stepping forward", () => {
   assert.equal(stepView("sessions", +1), "line");
@@ -2009,15 +1798,11 @@ test("stepView should walk back through the views in switcher order when steppin
 });
 
 test("stepView should wrap at both ends so no keypress is a dead end", () => {
-  // Tab off the last view returns to the first, and Shift+Tab off the first
-  // reaches the last — the cycle is a ring, not a track with buffers.
   assert.equal(stepView("tools", +1), "sessions");
   assert.equal(stepView("sessions", -1), "tools");
 });
 
 test("stepView should fall back to the default view when the current view is unknown", () => {
-  // A corrupted sb-view (or a view name from a future release) must still move,
-  // and must move as if it were sessions.
   assert.equal(stepView("foo", +1), "line");
   assert.equal(stepView(null, +1), "line");
   assert.equal(stepView(undefined, -1), "tools");
@@ -2041,11 +1826,6 @@ test("stepView should return to the starting view after a full cycle in either d
   }
 });
 
-// ---------------------------------------------------------------------------
-// memory (/api/memory) — byte formatting, the agent-vs-spawned split, the
-// per-session accessor, and the pressure lookup behind the interval tooltip.
-// ---------------------------------------------------------------------------
-
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
 
@@ -2059,9 +1839,6 @@ test("fmtBytes should read in MB and GB when the figure is process-sized", () =>
 });
 
 test("fmtBytes should distinguish absent from zero at the small end", () => {
-  // The whole point of the null/0 split: "—" means nothing was measured, while
-  // "0 MB" is a real reading. A sub-MB figure is real too, just not worth
-  // decimals — it follows fmtUSD's "<$0.01" rather than printing 0.
   assert.equal(fmtBytes(null), "—");
   assert.equal(fmtBytes(undefined), "—");
   assert.equal(fmtBytes(NaN), "—");
@@ -2076,14 +1853,10 @@ test("spawnedBytes should be the tree minus the agent when both were sampled", (
 });
 
 test("spawnedBytes should floor at zero when sampling skew inverts the pair", () => {
-  // agent and tree are read a moment apart, so a shrinking tree can sample
-  // below its own agent. A raw subtraction would render "-38 MB spawned".
   assert.equal(spawnedBytes(362 * MB, 400 * MB), 0);
 });
 
 test("spawnedBytes should return nothing when either side was not measured", () => {
-  // A container provider reports a tree total with no agent split. Returning
-  // the tree here would credit the whole container to spawned work.
   assert.equal(spawnedBytes(1500 * MB, null), null);
   assert.equal(spawnedBytes(null, 400 * MB), null);
   assert.equal(spawnedBytes(undefined, undefined), null);
@@ -2117,9 +1890,6 @@ test("laneMemory should report the producer's peaks and averages when the lane i
 });
 
 test("laneMemory should return nothing when the session has no memory data", () => {
-  // NOTHING, not zero: the UI has to be able to say "not measured" (no memory
-  // support, a non-Linux host, a session older than sampling) rather than
-  // drawing a confident 0 MB.
   const lane = ghostLane();
   assert.equal(laneMemory(lane, null), null);
   assert.equal(laneMemory(lane, {}), null);
@@ -2127,15 +1897,12 @@ test("laneMemory should return nothing when the session has no memory data", () 
   assert.equal(laneMemory(lane, { sessions: { other: { peak_tree_bytes: 900 * MB } } }), null);
   assert.equal(laneMemory(lane, { sessions: { ghost: {} } }), null, "an empty record is no data");
   assert.equal(laneMemory(lane, {
-    // the endpoint sends the scalars as explicit null rather than omitting them
     sessions: { ghost: { peak_agent_bytes: null, avg_agent_bytes: null, peak_tree_bytes: null, avg_tree_bytes: null } },
   }), null, "a record of explicit nulls is no data");
   assert.equal(laneMemory(null, memoryPayload()), null);
 });
 
 test("laneMemory should keep a real zero apart from a missing figure", () => {
-  // 0 is a legal reading and must survive as 0 — `!= null`, never truthiness,
-  // or a genuinely idle tree renders as "—" (not measured).
   const lane = ghostLane();
   lane.suspect = false;
   const mem = laneMemory(lane, {
@@ -2147,8 +1914,6 @@ test("laneMemory should keep a real zero apart from a missing figure", () => {
 });
 
 test("laneMemory should keep the tree alone when the provider reports no agent split", () => {
-  // harbor measures a container total, which has no meaningful inner boundary.
-  // The endpoint emits the agent side as explicit null, never as an absent key.
   const lane = ghostLane();
   lane.suspect = false;
   const mem = laneMemory(lane, {
@@ -2167,8 +1932,6 @@ test("laneMemory should keep the tree alone when the provider reports no agent s
 });
 
 test("laneMemory should re-derive the tree alone when a suspect container lane has no agent side", () => {
-  // The clip path has to survive a null agent series too: harbor's samples
-  // carry an explicit null agent, so seriesStats finds nothing on that key.
   const mem = laneMemory(ghostLane(), {
     sessions: {
       ghost: {
@@ -2177,7 +1940,7 @@ test("laneMemory should re-derive the tree alone when a suspect container lane h
         mem: [
           { ts: at(0), agent: null, tree: 1 * GB },
           { ts: at(60), agent: null, tree: 2 * GB },
-          { ts: at(300), agent: null, tree: 4 * GB }, // synthesized tail
+          { ts: at(300), agent: null, tree: 4 * GB },
         ],
       },
     },
@@ -2188,14 +1951,10 @@ test("laneMemory should re-derive the tree alone when a suspect container lane h
   assert.equal(mem.peakSpawnedBytes, null);
 });
 
-// A suspect lane's samples run past the evidence bound because the sampler
-// keeps firing at a session nothing ever closed. Same hazard as laneActiveMs:
-// re-deriving over the synthesized tail disagrees with the producer.
 function ghostLaneMemory() {
   return {
     sessions: {
       ghost: {
-        // the producer's own scalars cover the whole (partly synthesized) lane
         peak_agent_bytes: 900 * MB,
         avg_agent_bytes: 600 * MB,
         peak_tree_bytes: 2000 * MB,
@@ -2203,8 +1962,8 @@ function ghostLaneMemory() {
         mem: [
           { ts: at(0), agent: 100 * MB, tree: 300 * MB },
           { ts: at(30), agent: 200 * MB, tree: 500 * MB },
-          { ts: at(60), agent: 120 * MB, tree: 400 * MB }, // exactly at the bound
-          { ts: at(120), agent: 900 * MB, tree: 2000 * MB }, // synthesized tail
+          { ts: at(60), agent: 120 * MB, tree: 400 * MB },
+          { ts: at(120), agent: 900 * MB, tree: 2000 * MB },
           { ts: at(300), agent: 800 * MB, tree: 1900 * MB },
         ],
       },
@@ -2225,8 +1984,6 @@ test("laneMemory should re-derive at the evidence bound when the lane is suspect
 });
 
 test("laneMemory should keep the producer's scalars when a suspect lane ships no series", () => {
-  // Fail open, exactly as suspectSinceMs does on an unusable timestamp: with
-  // nothing to clip, dropping the figures would erase a real measurement.
   const mem = laneMemory(ghostLane(), memoryPayload());
   assert.equal(mem.clipped, false);
   assert.equal(mem.peakTreeBytes, 1500 * MB);
@@ -2247,11 +2004,6 @@ test("laneMemory should join a namespaced lane id and fall back to the bare one"
 });
 
 test("laneMemory should join an unidentified lane to its pid-keyed memory", () => {
-  // A session emits memory samples from discovery but only gets its id at its
-  // first agent hook, so the producer keys that stretch "pid:<n>" — and an
-  // unidentified lane is keyed the same way. Without the fallback the two
-  // halves of one session never meet, which is the state a freshly started or
-  // long-idle session sits in, and exactly when its memory is worth seeing.
   const lane = { pid: 4821, start: at(0), end: at(60), intervals: [] };
   const mem = { sessions: { "pid:4821": { peak_agent_bytes: 500 * MB, peak_tree_bytes: 900 * MB } } };
   assert.equal(laneMemory(lane, mem).peakTreeBytes, 900 * MB);
@@ -2263,10 +2015,6 @@ test("laneMemory should not join an unidentified lane to an unrelated pid", () =
   assert.equal(laneMemory(lane, { sessions: { "pid:9999": { peak_tree_bytes: 900 * MB } } }), null);
 });
 
-// A session that ran across a daemon restart holds BOTH keys: the id it had
-// before, and "pid:<n>" for the stretch after, until its next agent hook hands
-// the id back. Taking the first match reported one stretch and hid the other —
-// observed live as 1 sample under the id against 18 under the pid.
 function splitPayload() {
   return {
     sessions: {
@@ -2307,17 +2055,12 @@ test("laneMemory should join an identified lane to its pid-keyed memory too", ()
 });
 
 test("laneMemory should weight a blended average by each stretch's own span", () => {
-  // 400 MB held over 10 min, then 1000 MB over 30 — the long stretch has to
-  // dominate. A plain mean of the two averages would say 700 MB.
   const mem = laneMemory(splitLane(), splitPayload());
   assert.equal(mem.avgTreeBytes, 850 * MB, "(400*10 + 1000*30) / 40");
   assert.equal(mem.avgAgentBytes, 675 * MB, "(300*10 + 800*30) / 40");
 });
 
 test("laneMemory should leave a single record's scalars exactly as the producer sent them", () => {
-  // The blend must be a no-op on the ordinary one-record case: the producer's
-  // figures are computed over the full series before it is thinned, so anything
-  // re-derived here would be the less accurate number.
   const lane = ghostLane();
   lane.suspect = false;
   const mem = laneMemory(lane, memoryPayload());
@@ -2326,11 +2069,6 @@ test("laneMemory should leave a single record's scalars exactly as the producer 
 });
 
 test("laneMemory should find the pid bucket under its provider prefix", () => {
-  // The merged endpoint namespaces EVERY key by provider, "pid:<n>" included, so
-  // in a multi-provider view the bucket is "claude:pid:4821". Looking only for
-  // the bare form found nothing — which is how this shipped: verified against the
-  // live merged endpoint, where every split session came back with only the half
-  // its id named.
   const lane = { session_id: "claude:ghost", provider: "claude", pid: 4821, start: at(0), end: at(60), intervals: [] };
   const mem = {
     sessions: {
@@ -2344,10 +2082,6 @@ test("laneMemory should find the pid bucket under its provider prefix", () => {
 });
 
 test("laneMemory should not credit a lane with a pid bucket outside its own span", () => {
-  // A pid outlives the session wearing it. Over a long window one bucket can
-  // hold the unidentified stretches of two sessions that held that pid in turn,
-  // and the later one's 4 GB must not land on this lane's hover. The id-keyed
-  // record needs no such bound; only the pid claim is an inference.
   const payload = splitPayload();
   payload.sessions["pid:4821"].mem.push({ ts: at(200), agent: 4000 * MB, tree: 4000 * MB });
   payload.sessions["pid:4821"].peak_tree_bytes = 4000 * MB;
@@ -2357,8 +2091,6 @@ test("laneMemory should not credit a lane with a pid bucket outside its own span
 });
 
 test("memoryWindow should re-derive over both stretches of a split session", () => {
-  // The interval tooltip reads the same union; a window landing in the pid-keyed
-  // stretch must not come back empty because the lane carries an id.
   const win = memoryWindow(splitLane(), splitPayload(), ms(20), ms(50));
   assert.equal(win.samples.length, 2);
   assert.equal(win.peakTreeBytes, 1200 * MB);
@@ -2381,8 +2113,6 @@ test("memoryWindow should re-derive over only the samples inside the interval", 
 });
 
 test("memoryWindow should return nothing when no sample falls in the interval", () => {
-  // Silence, not the session-wide figure: borrowing it would attribute a later
-  // balloon to an earlier interval, which is the misreading this view prevents.
   assert.equal(memoryWindow(ghostLane(), ghostLaneMemory(), ms(200), ms(220)), null);
 });
 
@@ -2398,10 +2128,6 @@ test("memoryWindow should return nothing when the whole interval sits past the e
 });
 
 test("pressureWindow should total the stall and report the tightest headroom in the window", () => {
-  // psi_stall_us is a per-interval delta, so the deltas SUM into the window's
-  // total stall. They are never maxed: raw deltas are only comparable when the
-  // sampling intervals are equal, which a restart or a missed tick breaks.
-  // avail_bytes is a level, so its MINIMUM is how tight the window got.
   const win = pressureWindow({ pressure: pressureSeries() }, ms(0), ms(60));
   assert.equal(win.totalStallUs, 1200 + 90000 + 400);
   assert.equal(win.minAvailBytes, 2 * GB);
@@ -2411,11 +2137,6 @@ test("pressureWindow should total the stall and report the tightest headroom in 
 });
 
 test("pressureWindow should not let a missed tick masquerade as a stall spike", () => {
-  // The regression the sum exists to prevent. Both windows saw the SAME stall
-  // rate; the second just sampled once over 60s instead of twice over 30s,
-  // which is what a starved or restarted daemon looks like. A peak of raw
-  // deltas would rank the sparse window twice as bad. The sum ranks them equal,
-  // because the deltas tile the window whatever the spacing did.
   const dense = pressureWindow({
     pressure: [{ ts: at(0.5), psi_stall_us: 15e6 }, { ts: at(1), psi_stall_us: 15e6 }],
   }, ms(0), ms(1));
@@ -2427,8 +2148,6 @@ test("pressureWindow should not let a missed tick masquerade as a stall spike", 
 });
 
 test("pressureWindow should report the stalled fraction of the window's wall clock", () => {
-  // The intensity figure, comparable across windows of any length: 30s of
-  // stall spread over a 60s window is half that window spent stalled.
   const win = pressureWindow({
     pressure: [
       { ts: at(0), psi_stall_us: 10e6 },
@@ -2441,10 +2160,6 @@ test("pressureWindow should report the stalled fraction of the window's wall clo
 });
 
 test("pressureWindow should leave the leading-edge overhang uncorrected", () => {
-  // A known, accepted edge: the first sample's delta partially covers time
-  // before startMs, so a short window can total more stall than it has wall
-  // clock. Left uncorrected deliberately — clamping here would hide the tiling
-  // rather than fix it, so a renderer showing a percent caps it at display time.
   const win = pressureWindow({
     pressure: [{ ts: at(0), psi_stall_us: 60e6 }, { ts: at(1), psi_stall_us: 60e6 }],
   }, ms(0), ms(1));
@@ -2453,14 +2168,11 @@ test("pressureWindow should leave the leading-edge overhang uncorrected", () => 
 });
 
 test("pressureWindow should keep an absent PSI reading absent rather than reading zero", () => {
-  // A missing series and a genuinely unstalled machine are different claims.
-  // Coercing to 0 here would render "never stalled" over a window nobody measured.
   const win = pressureWindow({ pressure: [{ ts: at(0), avail_bytes: 8 * GB }] }, ms(0), ms(60));
   assert.equal(win.totalStallUs, null);
   assert.equal(win.stallFraction, null);
   assert.equal(win.peakPsiAvg10, null);
   assert.equal(win.minAvailBytes, 8 * GB, "the reading that IS present still lands");
-  // a real zero stall is data and must survive as 0, not collapse to absent.
   const calm = pressureWindow({ pressure: [{ ts: at(0), psi_stall_us: 0 }] }, ms(0), ms(60));
   assert.equal(calm.totalStallUs, 0);
   assert.equal(calm.stallFraction, 0);
@@ -2472,8 +2184,6 @@ test("pressureWindow should include only the samples inside the bounds", () => {
   assert.equal(late.samples, 1);
   assert.equal(late.totalStallUs, 400, "the earlier spike is outside this interval");
   assert.equal(late.minAvailBytes, 5 * GB);
-  // both ends are inclusive, so a zero-width window still lands on its sample —
-  // but it has no wall clock to divide by, so the fraction is absent.
   const instant = pressureWindow(mem, ms(30), ms(30));
   assert.equal(instant.samples, 1);
   assert.equal(instant.totalStallUs, 90000);
@@ -2482,8 +2192,6 @@ test("pressureWindow should include only the samples inside the bounds", () => {
 });
 
 test("pressureWindow should return nothing when the series does not cover the window", () => {
-  // NOTHING, not a calm zero: sampling starts when it starts and old samples
-  // age out, so most of the timeline has no pressure reading behind it.
   const mem = { pressure: pressureSeries() };
   assert.equal(pressureWindow(mem, ms(120), ms(180)), null);
   assert.equal(pressureWindow(mem, ms(-120), ms(-60)), null);
@@ -2493,20 +2201,12 @@ test("pressureWindow should return nothing when the series does not cover the wi
   assert.equal(pressureWindow(mem, ms(60), ms(0)), null, "an inverted window matches nothing");
 });
 
-// ---------------------------------------------------------------------------
-// scaleGeometry — the footer's px/hour setting resolved against the window
-// ---------------------------------------------------------------------------
-
 const ZMIN = 60, ZMAX = 1200, ZSTEP = 1.25;
 const HOUR = 3600e3;
-// the shape the bug lived in: a 100-minute window in an 1110px plot fills the
-// width at 666 px/h, well above the 240 default.
 const SHORT = 100 * 60e3, PLOT = 1110;
 const geo = (span, fitPlotW, px) => scaleGeometry(span, fitPlotW, px, ZMIN, ZMAX);
 
 test("scaleGeometry should draw a long window at the requested density", () => {
-  // 8h at 240 px/h wants 1920px — wider than the plot, so the setting governs
-  // and the chart scrolls.
   const g = geo(8 * HOUR, PLOT, 240);
   assert.equal(g.plotW, 1920);
   assert.equal(Math.round(g.effective), 240);
@@ -2515,8 +2215,6 @@ test("scaleGeometry should draw a long window at the requested density", () => {
 });
 
 test("scaleGeometry should report the fit density, not the setting, when the window already fits", () => {
-  // The regression: the setting said 240, the chart was drawn at 666, and the
-  // readout showed 240 — so four zoom-in clicks moved the label and nothing else.
   const g = geo(SHORT, PLOT, 240);
   assert.equal(g.plotW, PLOT, "a fitting window draws to the plot width");
   assert.equal(Math.round(g.fit), 666);
@@ -2525,21 +2223,16 @@ test("scaleGeometry should report the fit density, not the setting, when the win
 });
 
 test("scaleGeometry should draw every setting under the fit density identically", () => {
-  // The dead zone itself: the whole zoom-out half of the range is one chart.
   const widths = [60, 120, 192, 240, 400, 600].map((px) => geo(SHORT, PLOT, px).plotW);
   assert.deepEqual(widths, new Array(6).fill(PLOT));
 });
 
 test("scaleGeometry should refuse to zoom out when the window already fits the width", () => {
-  // Nothing is left to compress: a step down redraws the same pixels, so the
-  // button is spent and must grey out instead of taking dead clicks.
   assert.equal(geo(SHORT, PLOT, 240).canZoomOut, false);
   assert.equal(geo(SHORT, PLOT, ZMIN).canZoomOut, false);
 });
 
 test("scaleGeometry should let one zoom-in step off the fit density widen the plot", () => {
-  // Stepping the stored 240 would give 300 — still under the 666 floor, so the
-  // chart would hold still. Stepping the effective density always moves it.
   const before = geo(SHORT, PLOT, 240);
   const after = geo(SHORT, PLOT, before.effective * ZSTEP);
   assert.ok(after.plotW > before.plotW, "the first click must widen the plot");
@@ -2547,7 +2240,6 @@ test("scaleGeometry should let one zoom-in step off the fit density widen the pl
 });
 
 test("scaleGeometry should hand a zoom-out step back to the floor and stop", () => {
-  // Down from one step above fit: lands at the floor, and there it's spent.
   const raised = geo(SHORT, PLOT, geo(SHORT, PLOT, 240).effective * ZSTEP);
   const dropped = geo(SHORT, PLOT, raised.effective / ZSTEP);
   assert.equal(dropped.plotW, PLOT);
@@ -2555,8 +2247,6 @@ test("scaleGeometry should hand a zoom-out step back to the floor and stop", () 
 });
 
 test("scaleGeometry should stay zoomable-out above the floor even below the default", () => {
-  // A day-long window at 154 px/h is still wider than the plot: the floor is
-  // about the window, not about the default, and must not grey the button early.
   const g = geo(24 * HOUR, PLOT, 154);
   assert.equal(g.canZoomOut, true);
   assert.equal(g.atFit, false);
@@ -2568,8 +2258,6 @@ test("scaleGeometry should bound zoom-in at the maximum density", () => {
 });
 
 test("scaleGeometry should freeze both directions when fit alone exceeds the maximum", () => {
-  // A 10-minute window fills 1110px at 6660 px/h — past ZMAX and already
-  // floored, so neither button can move it and both must say so.
   const g = geo(10 * 60e3, PLOT, 240);
   assert.equal(Math.round(g.fit), 6660);
   assert.equal(g.canZoomIn, false);
@@ -2577,7 +2265,6 @@ test("scaleGeometry should freeze both directions when fit alone exceeds the max
 });
 
 test("scaleGeometry should fall back to the plot width for an empty window", () => {
-  // A zero-length span has no density: no floor, no divide-by-zero, draw to fit.
   const g = geo(0, PLOT, 240);
   assert.equal(g.plotW, PLOT);
   assert.equal(g.fit, 0);
@@ -2585,11 +2272,6 @@ test("scaleGeometry should fall back to the plot width for an empty window", () 
   assert.equal(g.atFit, false);
 });
 
-// ---------------------------------------------------------------------------
-// deflickerIntervals — the sub-5s orange that fragments an unbroken run
-// ---------------------------------------------------------------------------
-
-// iv(status, fromSec, toSec) → one interval, RFC3339, offset from a fixed base.
 const FLICK_BASE = Date.parse("2026-08-13T12:00:00.000Z");
 function iv(status, fromSec, toSec) {
   return {
@@ -2673,12 +2355,7 @@ test("deflickerLanes should deflicker every lane and leave the rest of it alone"
     "the input is not mutated — the raw payload stays raw");
 });
 
-// --- laneFlagKey: identifying one LANE, not one session -----------------------
-
 test("laneFlagKey should separate two lanes when one session produced both", () => {
-  // The 2026-08-05 defect: session 0d0e0f10 emitted a real 19-second lane and a
-  // ghost stretched to three hours. Flagging the ghost must not touch the real
-  // one, so the lane's own start has to be part of the key.
   const id = "0d0e0f10-0000-4000-8000-000000000001";
   const real = { session_id: id, start: "2026-08-05T10:29:18.669751036-07:00" };
   const ghost = { session_id: id, start: "2026-08-05T10:29:37.438991459-07:00" };
@@ -2687,9 +2364,6 @@ test("laneFlagKey should separate two lanes when one session produced both", () 
 });
 
 test("laneFlagKey should agree with the server key when the lane is the known ghost", () => {
-  // Pinned against the server's flag key: the browser computes the key it POSTs and
-  // the server computes the key it files under, and a drift between them files a
-  // flag nothing ever finds.
   const key = laneFlagKey({
     session_id: "0d0e0f10-0000-4000-8000-000000000001",
     start: "2026-08-05T10:29:37.438991459-07:00",
@@ -2760,10 +2434,6 @@ test("localDayBoundsMs should give 25 and 23 hours on New York DST days when the
     assert.equal(shownStatus({ status: "working", underlying: "idle" }), "working");
   });
 }
-
-// ---------------------------------------------------------------------------
-// tool waits: drawn, never credited as work.
-// ---------------------------------------------------------------------------
 
 test("workIntervalsMs should cut a lane's tool waits out of its working time", () => {
   const lane = {

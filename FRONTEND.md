@@ -1,9 +1,8 @@
 # Dashboard port
 
 The frontend comes from an earlier dashboard, which
-served the retired Go daemon. Its CSS, render model, field guide, and tests are
-unchanged. The HTML adds `backend.js` before `app.js`. Application changes are
-limited to the data boundary and to features the Go daemon did not have.
+served the retired Go daemon. The HTML adds `backend.js` before `app.js`. The
+field guide now sits at the bottom of the one dashboard page.
 
 `backend.js` adapts the compact Rust envelope to the existing render model:
 millisecond offsets become timestamps and legacy display durations, child spans
@@ -18,6 +17,35 @@ Costs show provider-reported amounts; missing cost remains unknown. Tokens come
 from the usage the daemon records for each session. Pricing estimates, investigations, and
 memory collectors are not reintroduced. Session summaries are optional and come from
 `/api/summaries`; see "Session summaries" in `README.md`.
+
+## Design notes
+
+- Topline: agent session time − tool wait − permission wait = useful agent time.
+  Useful time is the aloft spans: working time and subagent activity, minus tool
+  waits, subagent attention and suspect tails. Average parallelism and the aloft
+  chart read the same spans.
+- The "while agents ran" bar splits wall clock, never agent-hours, into four
+  disjoint parts that sum to the running time. Attending wins its overlap with
+  switch recovery, because every recovery window starts at a focus arrival and
+  charging the overlap to recovery buried real typing.
+- A context switch is a focus arrival lasting at least `switchFlickerMs`. Each
+  switch after the first charges `switchRecoveryMs` forward; overlapping charges
+  merge. The count, the overlay and the steering figure use the same set.
+- Presence is activity plus focus arrivals, each extended by `awayAfterMs`. With
+  no activity stream nobody is assumed away. With no focus stream, steering and
+  the wall-clock split show — rather than a flattering guess.
+- Suspect lanes are clipped at `suspect_since` by `clipSpanMs`, which must match
+  the server: a span starting at the cut is dropped, one ending there is kept.
+- Sub-5 s `idle` blips between running intervals are absorbed once, where the
+  payload lands, so every view agrees.
+- Uninterrupted-stretch bars carry time in width only. Widths are rounded to the
+  minute and each bar rounds on its own, so equal minutes get equal pixels.
+- Bars are keyed by session id (else `pid:<n>`), never by name, so a rename never
+  splits a bar.
+- Only today's window polls, never in a hidden tab, and the interval runs from
+  completion. Closed days are cached and prefetched one at a time in the
+  direction of travel. A response for a day no longer on screen is dropped.
+- Missing cost stays unknown, never $0. Cost is not clipped at a suspect tail.
 
 Validation:
 

@@ -7,10 +7,6 @@
   <title>Switchboard</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="stylesheet" href="style.css" />
-  <!-- Resolve the theme before first paint (no flash) and, when dark, drop the
-       darkreader-lock meta so the DarkReader extension leaves our first-class
-       dark theme alone instead of double-inverting it. app.js keeps both in
-       sync when the toggle is used. -->
   <script>
     (function () {
       try {
@@ -38,10 +34,6 @@
 
     <div class="nav">
       <button id="prev-day" class="icon" title="Previous day (Ctrl+←)">‹</button>
-      <!-- The day is held in a hidden input (every reader still asks for
-           el.day.value) and opened with our own calendar popover rather than
-           the native picker, which cannot be themed and swallows the keyboard
-           whole while it is up. -->
       <button class="date-field" id="date-field" type="button" aria-haspopup="dialog" aria-expanded="false"
               aria-label="Choose a date" title="Choose a date (c)">
         <span class="date-text" id="day-display">—</span>
@@ -60,32 +52,14 @@
   <div id="error" class="error-banner" hidden></div>
 
   <main>
-    <!-- Topline: agent hours, then the hours net of delegation cost, then the
-         multiplier — gross, net, rate. Top-left, dominant. -->
     <section class="topline" id="topline"></section>
 
-    <!-- Three views of the same window, toggled by the footer view switcher:
-         session swimlanes (the default), the "agents aloft" concurrency line
-         chart, and hours of work per project. The section carries .view-line or
-         .view-projects while those are active; CSS keys every view-dependent
-         bit off those classes. -->
     <section class="timeline-section" id="timeline-section">
       <div class="timeline-wrap" id="timeline-wrap">
-        <!-- The frozen project gutter: its OWN svg, held against the scrollport's
-             left edge by position:sticky on the zero-size wrapper (see
-             .gutter-stick). It used to be a <g> inside #timeline that JS
-             re-translated on every scroll event, which re-rasterized a few
-             hundred SVG nodes per wheel tick and made scrolling stutter. Sticky
-             is the same picture, on the compositor, for no script at all.
-             FIRST child of the wrap on purpose: the wrapper takes no space, so
-             its absolutely positioned svg lands on the plot's own origin — put
-             it after the plot and it starts one plot-height too low. -->
+        <!-- Must stay the wrap's first child, or the sticky gutter lands a plot-height low. -->
         <div class="gutter-stick">
           <svg id="timeline-gutter" role="img" aria-label="Project and session labels">
             <defs>
-              <!-- cast off the right edge of the gutter, so the column reads as
-                   floating over the bars passing behind it. Only painted once
-                   there is something behind it (see app.js syncGutterFreeze). -->
               <linearGradient id="gutterShadow" x1="0" y1="0" x2="1" y2="0">
                 <stop class="gutter-shadow-near" offset="0"></stop>
                 <stop class="gutter-shadow-far" offset="1"></stop>
@@ -99,8 +73,6 @@
               <rect width="6" height="6" fill="none"></rect>
               <line class="hatch-line" x1="0" y1="0" x2="0" y2="6" stroke-width="1.1" stroke-opacity="0.55"></line>
             </pattern>
-            <!-- suspect (synthesized) stretch: counter-rotated and denser than the
-                 focus hatch above, so the two never read as the same overlay. -->
             <pattern id="suspecthatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
               <rect width="5" height="5" fill="none"></rect>
               <line class="suspect-hatch-line" x1="0" y1="0" x2="0" y2="5" stroke-width="1.4"></line>
@@ -160,11 +132,6 @@
       </div>
     </section>
 
-    <!-- Bottom boxes: legend · attention/delegation · cost over tokens.
-         Cost and tokens are two cards in one column rather than one card with a
-         rule through it: the dollars are DERIVED from the tokens, and stacking
-         them as peers reads as two facts where a single card read as one long
-         one. -->
     <section class="boxes" id="boxes" aria-label="Summary">
       <div class="box legend-box">
         <div class="box-label">cumulative time</div>
@@ -302,9 +269,6 @@
   <div id="popout" class="popout" hidden></div>
   <div id="ctxmenu" class="ctxmenu" hidden></div>
 
-  <!-- date popover: our own calendar, in the page's own idiom. Six fixed weeks
-       so paging months never resizes it; the grid itself is stamped by app.js
-       from model.js's monthGrid. -->
   <div id="calendar" class="cal" role="dialog" aria-modal="true" aria-label="Choose a date" hidden>
     <div class="cal-head">
       <button class="cal-page" id="cal-prev" type="button" aria-label="Previous month">‹</button>
