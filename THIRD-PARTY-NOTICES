@@ -2,8 +2,8 @@ switchboard includes third-party material under the following licenses.
 
 ## Bootstrap Icons
 
-The inline SVG icons in web/index.html and web/states.html (calendar,
-question-circle, sun, moon) are from Bootstrap Icons, https://icons.getbootstrap.com.
+The inline SVG icons in web/index.html (calendar, sun, moon) are from
+Bootstrap Icons, https://icons.getbootstrap.com.
 
 MIT License
 

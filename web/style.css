@@ -169,13 +169,10 @@ code { font-family: var(--mono); color: var(--fg-muted); }
 .brand .sep { color: var(--fg-dim); margin: 0 8px; }
 .brand .muted { color: var(--fg-muted); font-weight: 400; }
 
-.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c-working); }
-.dot.live { background: var(--c-working); box-shadow: 0 0 0 3px rgba(63,185,80,0.18); animation: pulse 2s infinite; }
-.dot.warn { background: var(--c-idle); box-shadow: 0 0 0 3px rgba(210,153,34,0.18); }
-.dot.err  { background: var(--c-permission); box-shadow: 0 0 0 3px rgba(248,81,73,0.18); }
-@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
 
-.nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.nav .date-field { padding: 7px 12px; font-size: 14px; gap: 8px; }
+.nav button.icon { padding: 7px 12px; font-size: 17px; }
 
 /* date-field: the trigger for our own calendar popover (.cal below). The day
    itself lives in a hidden input; this button only ever shows it, in the ISO
@@ -218,20 +215,6 @@ button.ghost { background: transparent; color: var(--fg-muted); font-size: 12px;
 button.icon:disabled { opacity: 0.3; cursor: default; }
 button.icon:disabled:hover { border-color: var(--border); }
 
-/* field-guide link: a quiet outbound to states.html. Sized and shaped like the
-   icon buttons beside it so the topbar stays one row of controls, but rendered
-   as a link because it navigates rather than acts. */
-.guidelink {
-  display: inline-flex; align-items: center; gap: 7px;
-  padding: 5px 11px; border-radius: 999px;
-  border: 1px solid var(--border-soft); background: var(--bg-elev-2);
-  font-family: var(--mono); font-size: 12px;
-  color: var(--fg-muted); text-decoration: none; white-space: nowrap;
-}
-.guidelink:hover { color: var(--fg); border-color: var(--fg-dim); }
-.guidelink svg { display: block; color: var(--fg-dim); }
-.guidelink:hover svg { color: var(--c-working); }
-
 /* theme toggle: shows the icon of the ACTIVE theme (moon = dark, sun = light);
    data-theme drives which one is visible, so it's correct before JS runs. */
 .theme-toggle { margin-left: 10px; display: inline-flex; align-items: center; justify-content: center; }
@@ -240,19 +223,14 @@ button.icon:disabled:hover { border-color: var(--border); }
 :root[data-theme="dark"] .theme-toggle .ico-sun { display: none; }
 :root[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 
-.live-pill {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--fg-muted);
-  background: var(--bg-elev-2);
-  border: 1px solid var(--border-soft);
-  padding: 5px 11px;
-  border-radius: 999px;
+.stale-pill {
+  font-family: var(--mono); font-size: 12px; color: var(--c-idle);
+  border: 1px solid var(--c-idle); border-radius: 999px; padding: 6px 12px;
 }
+.stale-pill:not([hidden]) { margin-left: auto; }
+.stale-pill:not([hidden]) + .nav { margin-left: 0; }
+.stale-pill.err { color: var(--c-permission); border-color: var(--c-permission); }
+.stale-pill[hidden] { display: none; }
 
 /* ---------- error ---------- */
 .error-banner {
@@ -274,7 +252,7 @@ main { padding: 16px 18px 36px; }
 .topline .th-group { display: flex; align-items: flex-end; gap: 32px; }
 .topline .th-group.th-eq { gap: 16px; }
 .topline .th-block { text-align: center; }
-.topline .th-op { font-family: var(--mono); font-size: 30px; color: var(--fg-dim); padding-bottom: 26px; }
+.topline .th-op { align-self: flex-start; font-size: 38px; line-height: 42px; font-weight: 300; color: var(--fg-dim); }
 .topline .th-val { font-family: var(--mono); font-size: 42px; font-weight: 700; letter-spacing: -1.2px; line-height: 1; }
 .topline .th-val.green { color: var(--c-working); }
 .topline .th-val.red { color: var(--c-permission); }
@@ -1296,14 +1274,14 @@ body.view-tools .boxes { grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.7f
 .cal-head { display: flex; align-items: center; gap: 6px; }
 .cal-title {
   flex: 1; display: flex; align-items: baseline; justify-content: center; gap: 7px;
-  font-size: 12.5px; font-weight: 700; color: var(--fg);
+  font-size: 14px; font-weight: 700; color: var(--fg);
 }
 .cal-monthname {
-  font-weight: 400; font-size: 11px; color: var(--fg-dim);
+  font-weight: 400; font-size: 12px; color: var(--fg-dim);
   text-transform: uppercase; letter-spacing: 0.7px;
 }
 .cal-page {
-  padding: 2px 8px; font-size: 14px; line-height: 1;
+  padding: 4px 10px; font-size: 16px; line-height: 1;
   background: transparent; border-color: transparent; color: var(--fg-dim);
 }
 .cal-page:hover { color: var(--fg); border-color: var(--border-soft); }
@@ -1311,10 +1289,10 @@ body.view-tools .boxes { grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.7f
 .cal-page:disabled { opacity: 0.3; cursor: default; }
 .cal-page:disabled:hover { color: var(--fg-dim); border-color: transparent; }
 
-.cal-dow, .cal-grid { display: grid; grid-template-columns: repeat(7, 30px); gap: 2px; }
+.cal-dow, .cal-grid { display: grid; grid-template-columns: repeat(7, 34px); gap: 2px; }
 .cal-dow {
   margin: 8px 0 4px;
-  font-size: 10px; text-transform: uppercase; letter-spacing: 0.8px;
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px;
   color: var(--fg-muted); text-align: center;
   border-bottom: 1px solid var(--border-soft); padding-bottom: 5px;
 }
@@ -1325,8 +1303,8 @@ body.view-tools .boxes { grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.7f
 
 .cal-day {
   position: relative;
-  height: 27px; padding: 0;
-  font-family: var(--mono); font-size: 12px;
+  height: 31px; padding: 0;
+  font-family: var(--mono); font-size: 13px;
   background: transparent; border: 1px solid transparent; border-radius: 6px;
   color: var(--fg);
   transition: background-color 0.12s ease, border-color 0.12s ease;
@@ -1368,7 +1346,7 @@ body.view-tools .boxes { grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.7f
   margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--border-soft);
 }
 .cal-today {
-  padding: 3px 9px; font-family: var(--mono); font-size: 10.5px;
+  padding: 4px 10px; font-family: var(--mono); font-size: 11.5px;
   text-transform: uppercase; letter-spacing: 0.7px;
   background: transparent; color: var(--fg-muted); border-color: var(--border-soft);
 }
@@ -1492,3 +1470,32 @@ body.view-tools .boxes { grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.7f
 .wait-run span { font-family: var(--mono); color: var(--fg-dim); white-space: nowrap; }
 .tooltip .t-cmd { font-family: var(--mono); color: var(--fg); margin-top: 4px; word-break: break-all; }
 .topline .th-block .ghost-text { margin-left: auto; margin-right: auto; }
+
+.guide { line-height: 1.55; max-width: 860px; margin: 28px auto 0; padding: 8px 8px 24px; color: var(--fg-muted); font-size: 14px; }
+.guide section { padding: 22px 0; border-top: 1px solid var(--border-soft); }
+.guide h2 { margin: 0 0 10px; color: var(--fg); font-size: 20px; letter-spacing: -.3px; }
+.guide h3 { margin: 16px 0 8px; color: var(--fg); font-size: 14px; }
+.guide p { margin: 0 0 10px; }
+.guide ul, .guide ol { margin: 0 0 10px; padding-left: 20px; }
+.guide li { margin: 3px 0; }
+.guide b, .guide td:first-child { color: var(--fg); }
+.guide code { color: var(--fg); font-family: var(--mono); font-size: 12.5px; }
+.guide .hint { color: var(--fg-dim); font-size: 13px; }
+
+.guide .toc { display: flex; flex-wrap: wrap; gap: 6px 18px; padding-bottom: 18px; }
+.guide .toc a { color: var(--fg-muted); font: 12px var(--mono); text-decoration: none; }
+.guide .toc a:hover { color: var(--fg); }
+
+.guide .kv-table { width: 100%; border-collapse: collapse; margin: 0 0 10px; }
+.guide .kv-table td { padding: 6px 0; vertical-align: top; border-bottom: 1px solid var(--border-soft); }
+.guide .kv-table td:first-child { width: 190px; padding-right: 16px; white-space: nowrap; }
+.guide .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 9px; vertical-align: -1px; }
+.guide .sw-ring { box-shadow: inset 0 0 0 1.5px var(--c-suspended); }
+.guide .sw-limited { background: repeating-linear-gradient(45deg, var(--c-idle) 0 1.5px, transparent 1.5px 4px); box-shadow: inset 0 0 0 1px var(--c-idle); }
+
+.guide .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
+.guide .cols h3 { margin-top: 4px; }
+@media (max-width: 720px) {
+  .guide .cols { grid-template-columns: 1fr; }
+  .guide .kv-table td:first-child { width: auto; white-space: normal; }
+}

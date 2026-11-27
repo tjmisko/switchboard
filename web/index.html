@@ -31,13 +31,10 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="dot" id="live-dot"></span>
       <h1>Switchboard</h1>
     </div>
 
-    <div class="live-pill" id="live-pill" title="Data is live — polled automatically">
-      <span id="updated">—</span>
-    </div>
+    <div class="stale-pill" id="stale" hidden><span id="updated"></span></div>
 
     <div class="nav">
       <button id="prev-day" class="icon" title="Previous day (Ctrl+←)">‹</button>
@@ -48,19 +45,11 @@
       <button class="date-field" id="date-field" type="button" aria-haspopup="dialog" aria-expanded="false"
               aria-label="Choose a date" title="Choose a date (c)">
         <span class="date-text" id="day-display">—</span>
-        <svg class="date-ico" viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M3.5 0a.5.5 0 0 1 .5.5V1h8V.5a.5.5 0 0 1 1 0V1h1a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2h1V.5a.5.5 0 0 1 .5-.5M1 4v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V4z"/></svg>
+        <svg class="date-ico" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M3.5 0a.5.5 0 0 1 .5.5V1h8V.5a.5.5 0 0 1 1 0V1h1a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2h1V.5a.5.5 0 0 1 .5-.5M1 4v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V4z"/></svg>
       </button>
       <input type="hidden" id="day" />
       <button id="next-day" class="icon" title="Next day (Ctrl+→)">›</button>
     </div>
-
-    <!-- the field guide: what the chip colors mean and how a session earns one.
-         A separate page rather than a panel here — it is a ramp you read once,
-         not a control you reach for while watching the day. -->
-    <a class="guidelink" href="states.html" title="What the status colors mean, and how a session gets one">
-      <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/><path d="M5.255 5.786a.237.237 0 0 0 .241.247h.825c.138 0 .248-.113.266-.25.09-.656.54-1.134 1.342-1.134.686 0 1.314.343 1.314 1.168 0 .635-.374.927-.965 1.371-.673.489-1.206 1.06-1.168 1.987l.003.217a.25.25 0 0 0 .25.246h.811a.25.25 0 0 0 .25-.25v-.105c0-.718.273-.927 1.01-1.486.609-.463 1.244-.977 1.244-2.056 0-1.511-1.276-2.241-2.673-2.241-1.267 0-2.655.59-2.75 2.286m1.557 5.763c0 .533.425.927 1.01.927.609 0 1.028-.394 1.028-.927 0-.552-.42-.94-1.029-.94-.584 0-1.009.388-1.009.94"/></svg>
-      Field guide
-    </a>
 
     <button id="theme-toggle" class="icon theme-toggle" title="Toggle theme" aria-label="Toggle color theme">
       <svg class="ico-sun" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M8 11a3 3 0 1 1 0-6 3 3 0 0 1 0 6m0 1a4 4 0 1 0 0-8 4 4 0 0 0 0 8M8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0m0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13m8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5M3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8m10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0m-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0m9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707M4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.708l1.414 1.415a.5.5 0 0 1 0 .707"/></svg>
@@ -187,6 +176,125 @@
         <div class="card cost" id="card-cost"></div>
         <div class="card tokens" id="card-tokens"></div>
       </div>
+    </section>
+
+    <section class="guide" id="guide" aria-label="Guide">
+      <nav class="toc" aria-label="Sections">
+        <a href="#statuses">Statuses</a>
+        <a href="#precedence">Precedence</a>
+        <a href="#sessions">Sessions</a>
+        <a href="#evidence">Evidence</a>
+        <a href="#timeouts">Timeouts</a>
+        <a href="#figures">Figures</a>
+      </nav>
+
+      <section id="statuses">
+        <h2>Statuses</h2>
+        <p>Every session has one status. The dashboard, the board and the bars all show the same one.</p>
+        <table class="kv-table">
+          <tr><td><span class="sw" style="background:var(--c-working)"></span>working</td><td>The session's own agent is running a turn.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-working);opacity:.4"></span>delegating</td><td>The root is waiting while a subagent, workflow or background task works. Labelled <em>dormant</em> and drawn faded on the timeline.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-permission)"></span>permission</td><td>Some agent in the session needs your approval or an answer.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-idle)"></span>idle</td><td>The last turn ended. Nothing is running.</td></tr>
+          <tr><td><span class="sw sw-limited"></span>limited</td><td>The session hit a usage limit and can't work until it resets.</td></tr>
+          <tr><td><span class="sw sw-ring"></span>suspended</td><td>The process is stopped (<code>T</code> in <code>/proc</code>). Shown over whatever status it paused in.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-unknown)"></span>unknown</td><td>No evidence yet, such as a new session before its first prompt.</td></tr>
+        </table>
+        <p class="hint">When the process exits, the session drops off the live view right away. Its history stays.</p>
+      </section>
+
+      <section id="precedence">
+        <h2>Precedence</h2>
+        <p>The first rule that matches sets the status. <code>src/model/spans.rs</code>, <code>status_underlying</code>.</p>
+        <ol class="rules">
+          <li><b>suspended</b>: the process is stopped.</li>
+          <li><b>claimed</b>: an external claim (herdr) is open. A claimed idle is ignored while delegated work is running.</li>
+          <li><b>permission</b>: any agent, root or subagent, has an open request.</li>
+          <li><b>working</b>: the root is running and no blocking subagent is.</li>
+          <li><b>delegating</b>: a subagent, workflow or background task is running. A background shell counts for its first 60 s, or while a tool wait is open.</li>
+          <li><b>limited</b>: a usage limit is open.</li>
+          <li><b>idle</b>: the root's last turn ended.</li>
+          <li><b>unknown</b>: nothing above.</li>
+        </ol>
+      </section>
+
+      <section id="sessions">
+        <h2>Sessions</h2>
+        <ul>
+          <li>A session is one interactive harness process, keyed by <code>(pid, start time, boot)</code>. Discovery polls <code>/proc</code> every 2 s and needs a tty.</li>
+          <li>Skipped: daemons and app-servers, non-interactive verbs (<code>claude mcp</code>, <code>codex exec</code>, and the like), and a harness whose parent is also a harness. <code>claude -p</code> is kept.</li>
+          <li>A hook finds its process by walking up its ancestors to the nearest harness. For Claude and other non-Codex harnesses it falls back to the one harness process in the same directory.</li>
+          <li>The harness session ID is bound from hooks, from <code>~/.claude/sessions/&lt;pid&gt;.json</code>, or from Codex recovery. One live process holds a session ID at a time.</li>
+          <li>Agents reported over <code>providers.sock</code> have no process. They end after 30 s of silence.</li>
+        </ul>
+      </section>
+
+      <section id="evidence">
+        <h2>Evidence</h2>
+        <div class="cols">
+          <article>
+            <h3>Claude</h3>
+            <ul>
+              <li><code>UserPromptSubmit</code> starts a turn. <code>Stop</code> ends it and sets idle.</li>
+              <li><code>PermissionRequest</code> raises a request. <code>PreToolUse</code> for <code>AskUserQuestion</code> or <code>ExitPlanMode</code> raises one too.</li>
+              <li><code>PostToolUse</code>, <code>PostToolUseFailure</code> and <code>PermissionDenied</code> clear the matching request.</li>
+              <li><code>StopFailure</code> ends the turn, or opens a limit when the payload is a usage limit.</li>
+              <li><code>SessionStart</code> binds the session and resets its status. <code>SubagentStart</code>/<code>SubagentStop</code> trigger a rescan.</li>
+              <li>Transcripts, scanned every 5 s, supply subagents, tool waits, tool calls and token usage.</li>
+            </ul>
+          </article>
+          <article>
+            <h3>Codex</h3>
+            <ul>
+              <li>Hooks: <code>SessionStart</code>, <code>SessionEnd</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PermissionRequest</code>, <code>PostToolUse</code>, <code>Stop</code>, <code>Interrupt</code>.</li>
+              <li>Every 5 s the daemon asks the running app-server for each thread's latest turn and its status. Read-only requests only.</li>
+              <li>Recovery maps each loaded thread to its process and binds it, unless hooks are newer.</li>
+              <li>Rollout files and pane titles ("action required") fill gaps.</li>
+              <li>Codex subagents are not tracked.</li>
+            </ul>
+          </article>
+        </div>
+        <p class="hint">Hooks, snapshots and suspends go to a journal, which is replayed on restart.</p>
+      </section>
+
+      <section id="timeouts">
+        <h2>Timeouts</h2>
+        <ul>
+          <li>The root's state never expires. A missed <code>Stop</code> leaves it working until the next event.</li>
+          <li>A subagent closes 120 s after its last activity, unless a tool call under 30 min is pending.</li>
+          <li>Workflows stall after 120 s without activity. Tool waits are capped at 2 h.</li>
+        </ul>
+      </section>
+
+      <section id="figures">
+        <h2>Figures</h2>
+        <h3>Topline</h3>
+        <table class="kv-table">
+          <tr><td>Agent session time</td><td>Time agents spent mid-turn, working or waiting on you. Parallel sessions and subagents each count.</td></tr>
+          <tr><td>Tool wait</td><td>Time blocked on a tool call of 30 s or more: builds, tests, sleeps. Permission holds inside a call are not tool wait.</td></tr>
+          <tr><td>Permission wait</td><td>Time an agent waited on your approval or answer.</td></tr>
+          <tr><td>Useful agent time</td><td>Session time minus tool wait and permission wait, and minus unverified time (a session's synthesized tail after its evidence stops).</td></tr>
+          <tr><td>Active time</td><td>Wall clock with at least one agent working.</td></tr>
+          <tr><td>Active user steering</td><td>Your time on agents while any ran: prompting, supervising and recovering from switches.</td></tr>
+          <tr><td>Average parallelism</td><td>Useful agent time ÷ active time. The agents aloft chart's average.</td></tr>
+          <tr><td>Force multiplier</td><td>Useful agent time ÷ active user steering.</td></tr>
+        </table>
+        <h3>While agents ran</h3>
+        <p>The wall clock with at least one agent working, split four ways with no overlap.</p>
+        <table class="kv-table">
+          <tr><td>Prompting</td><td>Focused on an agent window, with keyboard or mouse activity.</td></tr>
+          <tr><td>Supervising</td><td>Focused on an agent window, hands off.</td></tr>
+          <tr><td>Re-focusing</td><td>Within 90 s of a window switch, not at an agent window. Overlapping switches merge.</td></tr>
+          <tr><td>Uninterrupted</td><td>Everything else. This says nothing about what you were doing; you may have been asleep.</td></tr>
+        </table>
+        <ul>
+          <li>You count as away 5 min after your last input. Focus shorter than 15 s is not time at a window.</li>
+          <li><b>Delegation effectiveness</b> is the share of agent hours that ran without you at the window, counted per session.</li>
+          <li><b>Uninterrupted stretches</b> are the uninterrupted time broken into runs and bucketed by length.</li>
+          <li><b>Idle (away)</b> is idle time while you were away. It is drawn darker and left out of the idle total.</li>
+          <li>Without a focus stream, steering and the four-way split can't be measured and show as —.</li>
+        </ul>
+      </section>
     </section>
   </main>
 

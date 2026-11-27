@@ -309,7 +309,7 @@ const el = {
   calPrev: document.getElementById("cal-prev"),
   calNext: document.getElementById("cal-next"),
   calToday: document.getElementById("cal-today"),
-  liveDot: document.getElementById("live-dot"),
+  stale: document.getElementById("stale"),
   updated: document.getElementById("updated"),
   error: document.getElementById("error"),
   topline: document.getElementById("topline"),
@@ -1082,24 +1082,16 @@ function hideError() { el.error.hidden = true; }
 // live indicator
 // ---------------------------------------------------------------------------
 
+const PAGE_STARTED_AT = Date.now();
 function tickLive() {
-  if (!fetchOK && lastUpdatedAt == null) {
-    el.updated.textContent = "connecting…";
-    setDot("err");
-    return;
-  }
-  // Fresh (<15s) → static "Live" (no per-second thrash). Stale → "last Xs ago".
   const ageMs = lastUpdatedAt == null ? null : Date.now() - lastUpdatedAt;
-  if (fetchOK && ageMs != null && ageMs < 15000) {
-    el.updated.textContent = "Live";
-    setDot("live");
-  } else {
-    el.updated.textContent = "Last " + agoString(lastUpdatedAt);
-    setDot(ageMs != null && ageMs < 60000 ? "warn" : "err");
-  }
-}
-function setDot(kind) {
-  el.liveDot.className = "dot " + kind;
+  const fresh = fetchOK && ageMs != null && ageMs < 15000;
+  const connecting = lastUpdatedAt == null && Date.now() - PAGE_STARTED_AT < 3000;
+  const show = !fresh && !connecting && (isLiveWindow() || !fetchOK);
+  el.stale.hidden = !show;
+  if (!show) return;
+  el.updated.textContent = lastUpdatedAt == null ? "Not connected" : "Not live · last update " + agoString(lastUpdatedAt);
+  el.stale.classList.toggle("err", ageMs == null || ageMs >= 60000);
 }
 
 // isLiveWindow: is the day picker sitting on today? Only then can the timeline's

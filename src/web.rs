@@ -359,17 +359,9 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/html; charset=utf-8",
             include_bytes!("../web/index.html"),
         ),
-        "/states.html" => (
-            "text/html; charset=utf-8",
-            include_bytes!("../web/states.html"),
-        ),
         "/style.css" => (
             "text/css; charset=utf-8",
             include_bytes!("../web/style.css"),
-        ),
-        "/states.css" => (
-            "text/css; charset=utf-8",
-            include_bytes!("../web/states.css"),
         ),
         "/app.js" => (
             "text/javascript; charset=utf-8",
@@ -382,10 +374,6 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/backend.js" => (
             "text/javascript; charset=utf-8",
             include_bytes!("../web/backend.js"),
-        ),
-        "/states.js" => (
-            "text/javascript; charset=utf-8",
-            include_bytes!("../web/states.js"),
         ),
         "/favicon.svg" => ("image/svg+xml", include_bytes!("../web/favicon.svg")),
         _ => return None,
