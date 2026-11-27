@@ -58,7 +58,7 @@
     const details = data.detail || {};
     const byStatus = Object.fromEntries(STATUS.map((status) => [status, 0]));
     const allWork = [];
-    let fanout = 0, grossFanout = 0, perSession = 0;
+    let fanout = 0, perSession = 0, sessionMs = 0, toolMs = 0, permissionMs = 0;
     const laneWork = [];
     const lanes = [];
     for (const source of data.lanes || []) {
@@ -82,7 +82,12 @@
           byStatus[status] += (b - a) * 1e6;
           if (status === "working") {
             work.push(...subtract([[a, b]], laneWaits));
-            grossFanout += b - a;
+            sessionMs += b - a;
+            toolMs += duration(intersect(laneWaits, [[a, b]]));
+          }
+          if (status === "permission") {
+            sessionMs += b - a;
+            permissionMs += b - a;
           }
         }
         if (status !== "suspended") previous = status;
@@ -111,8 +116,11 @@
             suspect_reason: child.suspect_reason || "", tool_waits: waitSpans(intersect(childWaits, [[a, b]])),
             tool_calls: callSpans(child.tool_calls) });
           if (!child.suspect && activity.length) {
-            work.push(...subtract([[a, b]], childWaits));
-            grossFanout += b - a;
+            const held = attention.map((span) => [Date.parse(span.start), Date.parse(span.end)]);
+            work.push(...subtract(subtract([[a, b]], childWaits), held));
+            sessionMs += b - a;
+            permissionMs += duration(intersect([[a, b]], held));
+            toolMs += duration(subtract(intersect(childWaits, [[a, b]]), held));
           }
         }
       }
@@ -161,7 +169,7 @@
       from: iso(from), to: iso(Math.max(from + 1, to)), sessions: data.summary && data.summary.sessions || lanes.length,
       by_status: byStatus, attention_union: duration(union(allWork)) * 1e6,
       attention_per_session: perSession * 1e6, attention_fanout: fanout * 1e6,
-      attention_fanout_gross: grossFanout * 1e6,
+      agent_session: sessionMs * 1e6, tool_wait: toolMs * 1e6, permission_wait: permissionMs * 1e6,
       prompt_active: promptActive * 1e6, attended_active: attended * 1e6, delegated_active: delegated * 1e6,
       delegation_effectiveness: attended + delegated > 0 ? delegated / (attended + delegated) : 0,
       suspect_lanes: (data.summary || {}).suspect_lanes || 0,

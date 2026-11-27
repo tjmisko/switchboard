@@ -20,10 +20,10 @@ test("compact spans reach the original render model with correct units and child
   assert.equal(data.lanes[0].subagents.length, 1);
   assert.equal(data.lanes[0].subagents[0].attention[0].reason, "user_input");
   assert.equal(data.summary.by_status.working, 1000 * 1e6);
-  assert.equal(data.summary.attention_union, 3000 * 1e6);
-  assert.equal(data.summary.attention_fanout, 3500 * 1e6);
+  assert.equal(data.summary.attention_union, 1200 * 1e6);
+  assert.equal(data.summary.attention_fanout, 1700 * 1e6);
   assert.equal(buildBars(data.lanes)[0].segments[0].label, "Port dashboard");
-  assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 3500);
+  assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 1700);
 });
 
 test("open tails grow at the reader and stop at the requested window", () => {
@@ -274,8 +274,8 @@ test("tool waits reach lanes and subagents and stay out of work totals", () => {
   assert.deepEqual(lane.tool_waits, [{ start: "2026-11-05T00:00:01.200Z", end: "2026-11-05T00:00:01.700Z" }]);
   const waited = lane.subagents.find((sa) => sa.tool_waits.length);
   assert.deepEqual(waited.tool_waits, [{ start: "2026-11-05T00:00:02.000Z", end: "2026-11-05T00:00:02.300Z" }]);
-  assert.equal(data.summary.attention_fanout, (3500 - 500 - 300) * 1e6);
-  assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 3500 - 500 - 300);
+  assert.equal(data.summary.attention_fanout, 1000 * 1e6);
+  assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 1000);
 });
 
 test("an open tool wait runs to the reader's now", () => {
@@ -364,24 +364,35 @@ test("a session's plan share is labelled from the day's limits and drops specks"
   assert.deepEqual(planShareLines({ "claude:weekly_all": 2 }, undefined), ["claude:weekly_all 2.0 pts"]);
 });
 
-test("should count tool waits in gross agent time but not in net fanout when a session waits on a tool", () => {
+test("should split agent session time into tool, permission and useful time when a child waits on both", () => {
   const raw = fixture();
-  raw.lanes[0].tool_waits = [[1200, 300]];
-  raw.lanes[0].children[0].tool_waits = [[2100, 200]];
+  raw.lanes[0].tool_waits = [[1200, 500]];
+  raw.lanes[0].children[0].tool_waits = [[2000, 300]];
   const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
-  assert.equal(data.summary.attention_fanout, (3500 - 300 - 200) * 1e6);
-  assert.equal(data.summary.attention_fanout_gross, 3500 * 1e6);
+  assert.equal(data.summary.agent_session, (1000 + 2500) * 1e6);
+  assert.equal(data.summary.tool_wait, (500 + 200) * 1e6);
+  assert.equal(data.summary.permission_wait, 1800 * 1e6);
+  assert.equal(data.summary.attention_fanout, 1000 * 1e6);
+  const s = data.summary;
+  assert.equal(s.agent_session - s.tool_wait - s.permission_wait, s.attention_fanout);
 });
 
-test("should leave gross agent time equal to fanout when there are no tool waits", () => {
+test("should count root permission intervals as session time and permission wait", () => {
   const raw = fixture();
+  raw.lanes[0].segments = [[1000, 0], [1000, 1], [500, 3], [null, 2]];
+  raw.lanes[0].children = [];
   const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
-  assert.equal(data.summary.attention_fanout_gross, data.summary.attention_fanout);
+  assert.equal(data.summary.agent_session, 1500 * 1e6);
+  assert.equal(data.summary.permission_wait, 500 * 1e6);
+  assert.equal(data.summary.tool_wait, 0);
 });
 
-test("should not count suspect children in gross agent time", () => {
+test("should not count suspect children in session, tool or permission time", () => {
   const raw = fixture();
   raw.lanes[0].children[0].suspect = true;
+  raw.lanes[0].children[0].tool_waits = [[2000, 300]];
   const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
-  assert.equal(data.summary.attention_fanout_gross, 1000 * 1e6);
+  assert.equal(data.summary.agent_session, 1000 * 1e6);
+  assert.equal(data.summary.tool_wait, 0);
+  assert.equal(data.summary.permission_wait, 0);
 });

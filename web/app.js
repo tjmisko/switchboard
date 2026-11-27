@@ -795,10 +795,12 @@ function renderSessionsSkeleton() {
 // anything about a window we have not fetched yet.
 function renderFiguresSkeleton() {
   const block = (cls, w) => `<div class="${cls} ghost-text" style="width:${w}px"></div>`;
-  el.topline.innerHTML = [[150, 128], [110, 70], [150, 130], [110, 90], [86, 210], [86, 120]]
-    .map(([vw, kw], i) =>
-      `<div class="th-block" style="--ghost-i:${i}">${block("th-val", vw)}${block("th-key", kw)}</div>`)
+  const ghost = (sizes, from) => sizes.map(([vw, kw], i) =>
+      `<div class="th-block" style="--ghost-i:${from + i}">${block("th-val", vw)}${block("th-key", kw)}</div>`)
     .join("");
+  el.topline.innerHTML = `<div class="th-group">${ghost([[150, 130], [110, 70], [110, 100], [150, 120]], 0)}</div>`
+    + `<div class="th-group">${ghost([[110, 80], [110, 150]], 4)}</div>`
+    + `<div class="th-group">${ghost([[110, 140], [110, 110]], 6)}</div>`;
   el.statusKey.innerHTML = STATUS_ORDER.map((_, i) =>
     `<span class="sk" style="--ghost-i:${i}">`
     + `<span class="sk-left">${block("sk-name", 62)}</span>${block("sk-val", 48)}</span>`).join("");
@@ -1631,109 +1633,101 @@ function handleShortcutKey(ev) {
   }
 }
 
-// renderTopline: agent hours, tool time, useful hours, babysitting, average
-// parallelism, force multiplier.
-//   agent hours  = gross: every working interval and subagent span, tool waits included.
-//   tool time    = the tool waits inside those spans.
-//   babysitting  = op.occupiedMs: prompting, supervising and switch recovery while agents ran.
-//   parallelism  = useful agent hours ÷ active wall clock, the aloft chart's average.
-//   multiplier   = useful agent hours ÷ babysitting.
-// Useful agent hours are the aloft spans: tool waits and suspect time removed.
+let toplineToolMs = null;
+
 function renderTopline(data, op) {
   const summary = data.summary || {};
   const attention = graphAwareAttention(summary, data.lanes || []);
   const prof = concurrencyProfile(workIntervalsMs(renderableLanes(data.lanes)));
   const usefulMs = prof.integralMs;
   const activeMs = prof.activeMs;
-  const grossNs = summary.attention_fanout_gross != null
-    ? Math.max(summary.attention_fanout_gross, attention.attention_fanout)
-    : attention.attention_fanout;
-  const grossMs = grossNs / 1e6;
-  const toolMs = Math.max(0, grossMs - attention.attention_fanout / 1e6);
-  const sitMs = op && op.hasAttention ? op.occupiedMs : null;
+  const hasSplit = summary.agent_session != null;
+  const sessionMs = (hasSplit ? summary.agent_session : attention.attention_fanout) / 1e6;
+  const toolMs = hasSplit ? summary.tool_wait / 1e6 : 0;
+  const permissionMs = hasSplit ? summary.permission_wait / 1e6 : 0;
+  const unverifiedMs = Math.max(0, sessionMs - toolMs - permissionMs - usefulMs);
+  const steerMs = op && op.hasAttention ? op.occupiedMs : null;
   const parallel = prof.avgActive;
-  const mult = sitMs > 0 ? usefulMs / sitMs : null;
+  const mult = steerMs > 0 ? usefulMs / steerMs : null;
+  toplineToolMs = hasSplit ? toolMs : null;
 
-  const grossStr = humanDurationCoarseMs(grossMs);
-  const usefulStr = humanDurationCoarseMs(usefulMs);
-  const toolStr = humanDurationCoarseMs(toolMs);
-  const activeStr = humanDurationCoarseMs(activeMs);
-  const sitStr = sitMs == null ? "—" : humanDurationCoarseMs(sitMs);
-  const parallelStr = parallel == null ? "—" : parallel.toFixed(1) + "×";
-  const multStr = mult == null ? "—" : mult >= 100 ? Math.round(mult) + "×" : mult.toFixed(1) + "×";
+  const dur = humanDurationCoarseMs;
+  const ratio = (v) => (v == null ? "—" : v >= 100 ? Math.round(v) + "×" : v.toFixed(1) + "×");
+  const steerStr = steerMs == null ? "—" : dur(steerMs);
 
-  const hoursTip = formulaTipHTML({
-    title: "Agent hours worked",
-    formula: "Σ session working time + Σ subagent spans",
-    result: grossStr,
-    why: "Parallel sessions and subagents each count. Includes time spent waiting on tools.",
-    color: "var(--c-working)",
-  });
-  const toolTip = formulaTipHTML({
-    title: "Tool time",
-    formula: "agent hours spent waiting on a tool call",
-    result: toolStr,
-    why: "Long-running commands (builds, tests, sleeps) that held an agent. The tools tab breaks it down.",
-  });
-  const usefulTip = formulaTipHTML({
-    title: "Useful agent hours",
-    formula: "agent hours − tool time − unverified time",
-    substitution: `${grossStr} − ${toolStr} − ${humanDurationCoarseMs(Math.max(0, grossMs - toolMs - usefulMs))}`,
-    result: usefulStr,
-    why: "Agent time spent thinking and acting. Unverified time is a session's synthesized tail after its evidence stops.",
-    color: "var(--c-working)",
-  });
-  const sitTip = formulaTipHTML({
-    title: "Babysitting",
-    formula: "(prompting ∪ supervising ∪ switch recovery) ∩ agents running",
-    substitution: sitMs == null ? null
-      : `${humanDurationMs(op.promptMs)} + ${humanDurationMs(op.superviseMs)} + ${humanDurationMs(op.refocusMs)}`,
-    result: sitStr,
-    why: sitMs == null
-      ? "No focus stream for this window, so your time can't be measured."
-      : `Your time spent on agents while they ran. Each context switch costs ${humanDurationMs(OP.switchRecoveryMs)}; overlapping switches merge.`,
-    color: "var(--c-permission)",
-  });
-  const parallelTip = formulaTipHTML({
-    title: "Average parallelism",
-    formula: "useful agent hours ÷ time with ≥1 agent working",
-    substitution: `${usefulStr} ÷ ${activeStr}`,
-    result: parallelStr,
-    why: "Average number of agents aloft while any were working.",
-  });
-  const multTip = formulaTipHTML({
-    title: "Force multiplier",
-    formula: "useful agent hours ÷ babysitting",
-    substitution: sitMs == null ? null : `${usefulStr} ÷ ${sitStr}`,
-    result: multStr,
-    why: "Agent hours bought per hour of your attention. Useful hours leave out tool waits and unverified time.",
-    color: "var(--c-working)",
-  });
-  el.topline.innerHTML = `
-    <div class="th-block has-tip" data-tip="${escapeHTML(hoursTip)}">
-      <div class="th-val">${grossStr}</div>
-      <div class="th-key">agent hours worked</div>
-    </div>
-    <div class="th-block has-tip" data-tip="${escapeHTML(toolTip)}">
-      <div class="th-val">${toolStr}</div>
-      <div class="th-key">tool time</div>
-    </div>
-    <div class="th-block has-tip" data-tip="${escapeHTML(usefulTip)}">
-      <div class="th-val green">${usefulStr}</div>
-      <div class="th-key">useful agent hours</div>
-    </div>
-    <div class="th-block has-tip" data-tip="${escapeHTML(sitTip)}">
-      <div class="th-val red">${sitStr}</div>
-      <div class="th-key">babysitting</div>
-    </div>
-    <div class="th-block has-tip" data-tip="${escapeHTML(parallelTip)}">
-      <div class="th-val">${parallelStr}</div>
-      <div class="th-key">average parallelism · over ${activeStr}</div>
-    </div>
-    <div class="th-block has-tip" data-tip="${escapeHTML(multTip)}">
-      <div class="th-val green">${multStr}</div>
-      <div class="th-key">force multiplier</div>
-    </div>`;
+  const fig = (val, key, tipObj, cls = "") =>
+    `<div class="th-block has-tip" data-tip="${escapeHTML(formulaTipHTML(tipObj))}">`
+    + `<div class="th-val ${cls}">${val}</div><div class="th-key">${key}</div></div>`;
+  const op_ = (sym) => `<div class="th-op" aria-hidden="true">${sym}</div>`;
+
+  const equation = fig(dur(sessionMs), "agent session time", {
+      title: "Agent session time",
+      formula: "Σ working + permission time, per session and subagent",
+      result: dur(sessionMs),
+      why: "Time agents spent mid-turn. Parallel sessions and subagents each count.",
+    })
+    + op_("−")
+    + fig(dur(toolMs), "tool wait", {
+      title: "Tool wait",
+      formula: "tool calls of 30 s or more, minus permission holds",
+      result: dur(toolMs),
+      why: "Agents blocked on long-running commands: builds, tests, sleeps. The tools tab breaks it down.",
+    })
+    + op_("−")
+    + fig(dur(permissionMs), "permission wait", {
+      title: "Permission wait",
+      formula: "time an agent waited on your approval or answer",
+      result: dur(permissionMs),
+      why: "Counted per agent, so a subagent and its blocked parent both count.",
+      color: "var(--c-permission)",
+    })
+    + op_("=")
+    + fig(dur(usefulMs), "useful agent time", {
+      title: "Useful agent time",
+      formula: "session time − tool wait − permission wait" + (unverifiedMs > 0 ? " − unverified" : ""),
+      substitution: `${dur(sessionMs)} − ${dur(toolMs)} − ${dur(permissionMs)}`
+        + (unverifiedMs > 0 ? ` − ${dur(unverifiedMs)}` : ""),
+      result: dur(usefulMs),
+      why: "Agent time spent thinking and acting. Unverified time is a session's synthesized tail after its evidence stops.",
+      color: "var(--c-working)",
+    }, "green");
+
+  const attentionGroup = fig(dur(activeMs), "active time", {
+      title: "Active time",
+      formula: "wall clock with at least one agent working",
+      result: dur(activeMs),
+    })
+    + fig(steerStr, "active user steering", {
+      title: "Active user steering",
+      formula: "(prompting ∪ supervising ∪ switch recovery) ∩ agents running",
+      substitution: steerMs == null ? null
+        : `${humanDurationMs(op.promptMs)} + ${humanDurationMs(op.superviseMs)} + ${humanDurationMs(op.refocusMs)}`,
+      result: steerStr,
+      why: steerMs == null
+        ? "No focus stream for this window, so your time can't be measured."
+        : `Your time spent on agents while they ran. Each context switch costs ${humanDurationMs(OP.switchRecoveryMs)}; overlapping switches merge.`,
+      color: "var(--c-permission)",
+    }, "red");
+
+  const leverageGroup = fig(ratio(parallel), "average parallelism", {
+      title: "Average parallelism",
+      formula: "useful agent time ÷ active time",
+      substitution: `${dur(usefulMs)} ÷ ${dur(activeMs)}`,
+      result: ratio(parallel),
+      why: "Average number of agents working while any were.",
+    })
+    + fig(ratio(mult), "force multiplier", {
+      title: "Force multiplier",
+      formula: "useful agent time ÷ active user steering",
+      substitution: steerMs == null ? null : `${dur(usefulMs)} ÷ ${steerStr}`,
+      result: ratio(mult),
+      why: "Useful agent time per unit of your attention.",
+      color: "var(--c-working)",
+    }, "green");
+
+  el.topline.innerHTML = `<div class="th-group th-eq">${equation}</div>`
+    + `<div class="th-group">${attentionGroup}</div>`
+    + `<div class="th-group">${leverageGroup}</div>`;
   attachFormulaTips(el.topline);
 }
 
@@ -3305,7 +3299,8 @@ function renderWaitingOn() {
     return;
   }
   el.waitingOn.hidden = false;
-  const total = waitingSummary.total_ms > 0 ? waitingSummary.total_ms : rows.reduce((sum, row) => sum + row.ms, 0);
+  const total = toplineToolMs != null ? toplineToolMs
+    : waitingSummary.total_ms > 0 ? waitingSummary.total_ms : rows.reduce((sum, row) => sum + row.ms, 0);
   let html = `<div class="wait-total">Agents spent <b>${escapeHTML(humanDurationMs(total))}</b> waiting on tools</div>`;
   rows.forEach((row, i) => {
     const open = waitingOpen.has(row.category);

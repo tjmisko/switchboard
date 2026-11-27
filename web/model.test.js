@@ -1205,12 +1205,12 @@ test("adaptProviderTimeline should project nested Codex threads without duplicat
     "canonical nodes are not reclassified as legacy Task launches");
   const profile = concurrencyProfile(workIntervalsMs(got.lanes));
   assert.equal(profile.maxN, 4, "nested Codex children are visible as separate agents aloft");
-  assert.equal(profile.integralMs, 28 * MIN,
-    "Codex root work and child work remain separately observable when they overlap");
+  assert.equal(profile.integralMs, 27 * MIN,
+    "Codex root and child work stay separate when they overlap; child-a's minute on approval is not work");
   assert.deepEqual(graphAwareAttention(got.summary, got.lanes), {
     attention_union: 10 * 60e9,
     attention_per_session: 20 * 60e9,
-    attention_fanout: 28 * 60e9,
+    attention_fanout: 27 * 60e9,
   }, "graph-aware headline accounting is derived without mutating the wire summary");
 });
 

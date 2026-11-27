@@ -270,7 +270,11 @@ button.icon:disabled:hover { border-color: var(--border); }
 main { padding: 16px 18px 36px; }
 
 /* ---------- topline (dominant figures, top-left) ---------- */
-.topline { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 14px 32px; margin: 2px 2px 18px; }
+.topline { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 18px 48px; margin: 6px 6px 22px; }
+.topline .th-group { display: flex; align-items: flex-end; gap: 32px; }
+.topline .th-group.th-eq { gap: 16px; }
+.topline .th-block { text-align: center; }
+.topline .th-op { font-family: var(--mono); font-size: 30px; color: var(--fg-dim); padding-bottom: 26px; }
 .topline .th-val { font-family: var(--mono); font-size: 42px; font-weight: 700; letter-spacing: -1.2px; line-height: 1; }
 .topline .th-val.green { color: var(--c-working); }
 .topline .th-val.red { color: var(--c-permission); }
@@ -1485,3 +1489,4 @@ body.view-tools .boxes { grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.7f
 .wait-run code { font-family: var(--mono); color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
 .wait-run span { font-family: var(--mono); color: var(--fg-dim); white-space: nowrap; }
 .tooltip .t-cmd { font-family: var(--mono); color: var(--fg); margin-top: 4px; word-break: break-all; }
+.topline .th-block .ghost-text { margin-left: auto; margin-right: auto; }

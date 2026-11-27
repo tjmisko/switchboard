@@ -760,7 +760,8 @@
         if (sa.suspect) continue; // a phantom span is drawn, never credited
         const span = clipSpanMs(Date.parse(sa.start), Date.parse(sa.end), cut);
         if (!span) continue;
-        for (const [s, e] of withoutWaitsMs(span[0], span[1], sa.tool_waits)) out.push({ s, e, open: e >= laneLast });
+        const held = [...(sa.tool_waits || []), ...(sa.attention || [])];
+        for (const [s, e] of withoutWaitsMs(span[0], span[1], held)) out.push({ s, e, open: e >= laneLast });
       }
     }
     return out;
