@@ -127,16 +127,6 @@
         <div id="projects" class="projects" aria-label="Hours of work per project"></div>
         <div id="empty" class="empty" hidden>No activity for this window.</div>
       </div>
-      <!-- line-view caption: legend + peak/avg readout, sitting under the plot
-           it describes (hidden in the sessions and projects views). -->
-      <div class="chart-caption" id="chart-caption">
-        <div class="chart-legend">
-          <span class="cl-item"><span class="cl-swatch inst"></span>Instantaneous</span>
-          <span class="cl-item cl-smooth"><span class="cl-swatch smooth"></span>30-min average</span>
-          <span class="cl-item"><span class="cl-swatch avgline"></span>Day average</span>
-        </div>
-        <div class="chart-stats" id="chart-stats"></div>
-      </div>
       <div class="chart-footer">
         <div class="viewseg" id="viewseg" role="group" aria-label="Chart view — Tab and Shift+Tab cycle the views" title="Tab / Shift+Tab to cycle views">
           <span class="viewseg-glider" id="viewseg-glider" aria-hidden="true"></span>
@@ -150,6 +140,14 @@
           <button id="zoom-out" class="zoom-btn" type="button" title="Zoom out — compress time (-)" aria-label="Zoom out">−</button>
           <button id="zoom-reset" class="zoom-read" type="button" title="Reset to default scale"><span id="zoom-val">240</span> px/h</button>
           <button id="zoom-in" class="zoom-btn" type="button" title="Zoom in — stretch time (+)" aria-label="Zoom in">+</button>
+        </div>
+        <div class="chart-caption" id="chart-caption">
+          <div class="chart-legend">
+            <span class="cl-item"><span class="cl-swatch inst"></span>Instantaneous</span>
+            <span class="cl-item cl-smooth"><span class="cl-swatch smooth"></span>30-min average</span>
+            <span class="cl-item"><span class="cl-swatch avgline"></span>Day average</span>
+          </div>
+          <div class="chart-stats" id="chart-stats"></div>
         </div>
         <label class="toggle sessions-only" for="opt-focus" title="Toggle with Shift+F">
           <input type="checkbox" id="opt-focus" class="toggle-input" />

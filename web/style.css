@@ -307,7 +307,7 @@ main { padding: 16px 18px 36px; }
 
 /* chart footer: chart-scoped options sit below the timeline, right-aligned, as a
    proper pill-wrapped toggle switch rather than a bare checkbox. */
-.chart-footer { display: flex; justify-content: flex-end; gap: 10px; margin: 10px 2px 0; }
+.chart-footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin: 10px 2px 0; }
 .toggle {
   display: inline-flex; align-items: center; gap: 9px;
   padding: 6px 12px;
@@ -438,12 +438,13 @@ main { padding: 16px 18px 36px; }
 .timeline-section:not(.view-line) .line-only { display: none; }
 .timeline-section:not(.view-line) .chart-caption { display: none; }
 
-/* line-view caption: legend on the left, peak/avg readout on the right. Sits
-   BELOW the plot area, reading as a footnote to the chart above it. */
+/* line-view caption: legend and peak/avg readout, in the footer between the
+   scale pill and the toggle. */
 .chart-caption {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 16px; flex-wrap: wrap; margin: 8px 2px 0;
+  display: flex; align-items: center; justify-content: center;
+  gap: 16px 32px; flex-wrap: wrap; flex: 1; min-width: 0; margin: 0;
 }
+.timeline-section.view-line .zoom { margin-right: 0; }
 .chart-legend { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .cl-item { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--fg-muted); }
 /* the 30-min-average entry follows its toggle: collapsing max-width + fading
