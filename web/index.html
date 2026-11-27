@@ -242,15 +242,14 @@
           <tr><td>Permission wait</td><td>Time an agent waited on your approval or answer.</td></tr>
           <tr><td>Useful agent time</td><td>Session time minus tool wait and permission wait, and minus unverified time (a session's synthesized tail after its evidence stops).</td></tr>
           <tr><td>Active time</td><td>Wall clock with at least one agent working.</td></tr>
-          <tr><td>Active user steering</td><td>Your time on agents while any ran: prompting, supervising and recovering from switches.</td></tr>
+          <tr><td>Active user steering</td><td>Your time on agents while any ran: prompting and recovering from switches.</td></tr>
           <tr><td>Average parallelism</td><td>Useful agent time ÷ active time. The agents aloft chart's average.</td></tr>
           <tr><td>Force multiplier</td><td>Useful agent time ÷ active user steering.</td></tr>
         </table>
         <h3>While agents ran</h3>
-        <p>The wall clock with at least one agent working, split four ways with no overlap.</p>
+        <p>The wall clock with at least one agent working, split three ways with no overlap.</p>
         <table class="kv-table">
-          <tr><td>Prompting</td><td>Focused on an agent window, with keyboard or mouse activity.</td></tr>
-          <tr><td>Supervising</td><td>Focused on an agent window, hands off.</td></tr>
+          <tr><td>Prompting</td><td>Focused on an agent window while present, after any re-focusing.</td></tr>
           <tr><td>Re-focusing</td><td>The 60 s after a window switch, or until your first submit to that agent if sooner. Overlapping switches merge.</td></tr>
           <tr><td>Uninterrupted</td><td>Everything else. This says nothing about what you were doing; you may have been asleep.</td></tr>
         </table>
@@ -258,7 +257,7 @@
           <li>You count as away 5 min after your last input. Focus shorter than 15 s is not time at a window.</li>
           <li><b>Uninterrupted stretches</b> are the uninterrupted time broken into runs and bucketed by length.</li>
           <li><b>Idle (away)</b> is idle time while you were away. It is drawn darker and left out of the idle total.</li>
-          <li>Without a focus stream, steering and the four-way split can't be measured and show as —.</li>
+          <li>Without a focus stream, steering and the three-way split can't be measured and show as —.</li>
         </ul>
       </section>
     </section>

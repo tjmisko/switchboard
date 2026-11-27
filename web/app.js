@@ -827,12 +827,9 @@ function computeOperatorTime(data) {
   const runningMs = sum(running);
   const freeMs = sum(free);
 
-  // The four parts are disjoint and sum to runningMs; recovery wins its overlap with attending.
-  const activeRaw = unionMs(active);
+  // The three parts are disjoint and sum to runningMs; recovery wins its overlap with attending.
   const recoverSpans = intersectMs(ctxRecovery, running);
-  const attendSpans = subtractMs(intersectMs(attending, running), ctxRecovery);
-  const promptSpans = intersectMs(attendSpans, activeRaw);
-  const superviseSpans = subtractMs(attendSpans, activeRaw);
+  const promptSpans = subtractMs(intersectMs(attending, running), ctxRecovery);
 
   const switchTimes = recoveryStarts;
   const switches = Math.max(0, switchStarts.length - 1);
@@ -847,7 +844,6 @@ function computeOperatorTime(data) {
     switches,
     switchTimes,
     promptMs: sum(promptSpans),
-    superviseMs: sum(superviseSpans),
     refocusMs: sum(recoverSpans),
     freeFrac: runningMs > 0 ? freeMs / runningMs : null,
   };
@@ -1121,9 +1117,9 @@ function renderTopline(data, op) {
     })
     + fig(steerStr, "active user steering", {
       title: "Active user steering",
-      formula: "(prompting ∪ supervising ∪ switch recovery) ∩ agents running",
+      formula: "(prompting ∪ switch recovery) ∩ agents running",
       substitution: steerMs == null ? null
-        : `${humanDurationMs(op.promptMs)} + ${humanDurationMs(op.superviseMs)} + ${humanDurationMs(op.refocusMs)}`,
+        : `${humanDurationMs(op.promptMs)} + ${humanDurationMs(op.refocusMs)}`,
       result: steerStr,
       why: steerMs == null
         ? "No focus stream for this window, so your time can't be measured."
@@ -2886,11 +2882,13 @@ function gutterTipHTML(lane, name) {
 }
 
 function renderAttentionCard(summary, op) {
-  const total = op && op.runningMs > 0 ? humanDurationCoarseMs(op.runningMs) : "";
+  const running = op && op.runningMs > 0;
+  const switches = running && op.hasAttention
+    ? `${op.switches} switch${op.switches === 1 ? "" : "es"} · ` : "";
   el.cardAttention.innerHTML = `
     <div class="card-label fs-head">
-      <span class="fs-head-l">attention while agents ran</span>
-      <span class="fs-head-r">${total}</span>
+      <span class="fs-head-l">operator attention</span>
+      <span class="fs-head-r">${running ? switches + humanDurationCoarseMs(op.runningMs) : ""}</span>
     </div>
     ${wallSplitHTML(op)}
     ${freeShapeHTML(op)}
@@ -2908,36 +2906,22 @@ function wallSplitHTML(op) {
 
   const tip = (obj) => escapeHTML(formulaTipHTML(obj));
   const total = op.runningMs;
-  const split = op.hasActivity
-    ? [
-        { k: "Prompting", ms: op.promptMs, c: "var(--accent)",
-          f: "at an agent window ∩ keyboard/mouse activity",
-          w: "Hands-on time: you were at the window and typing." },
-        { k: "Supervising", ms: op.superviseMs, c: "var(--c-idle)",
-          f: "at an agent window, minus typing",
-          w: "At an agent window with your hands off the keys: reading a diff, watching it work." },
-      ]
-    : [
-        { k: "At a window", ms: op.promptMs + op.superviseMs, c: "var(--c-idle)",
-          f: "focused on an agent window while present",
-          w: "No activity stream for this window, so watching and typing can't be told apart — they are reported together." },
-      ];
   const recovStr = humanDurationMs(OP.switchRecoveryMs);
   const parts = [
     { k: "Uninterrupted", ms: op.freeMs, c: "var(--c-working)",
-      f: "running − attending − re-focusing",
+      f: "running − prompting − re-focusing",
       w: "Agents ran and you weren't at a window. Says nothing about what you were doing instead, including sleeping. The plot below breaks this time into stretches." },
-    ...split,
+    { k: "Prompting", ms: op.promptMs, c: "var(--accent)",
+      f: "at an agent window while present − re-focusing",
+      w: "At an agent window after any re-focusing: typing, reading, watching it work." },
     { k: "Re-focusing", ms: op.refocusMs, c: "var(--c-refocus)",
       f: `⋃ min(${recovStr}, time to first submit) per switch, merged, ∩ running`,
-      w: `Each switch costs ${recovStr} before you can do useful work, cut short if you submit to that agent sooner. ${op.switches} switch${op.switches === 1 ? "" : "es"}; overlapping recoveries merge.`,
-      extra: `${op.switches} switch${op.switches === 1 ? "" : "es"}` },
-  ];
+      w: `Each switch costs ${recovStr} before you can do useful work, cut short if you submit to that agent sooner. ${op.switches} switch${op.switches === 1 ? "" : "es"}; overlapping recoveries merge.` },
+  ].filter((p) => p.ms > 0);
 
   const pctOf = (ms) => Math.round((ms / total) * 100);
-  const seg = (p) => (p.ms > 0
-    ? `<span class="sb-seg" style="width:${((p.ms / total) * 100).toFixed(3)}%;background:${p.c}"></span>` : "");
-  const rowTip = (p) => tip({
+  const width = (p) => ((p.ms / total) * 100).toFixed(3) + "%";
+  const partTip = (p) => tip({
     title: p.k,
     formula: p.f,
     substitution: `${humanDurationMs(p.ms)} ÷ ${humanDurationMs(total)}`,
@@ -2945,19 +2929,18 @@ function wallSplitHTML(op) {
     why: p.w,
     color: p.c,
   });
-  const cells = parts.map((p) =>
-    `<div class="ws-cell${p.ms > 0 ? "" : " zero"} has-tip" data-tip="${rowTip(p)}">`
-    + `<span class="ws-k"><span class="dot-k" style="background:${p.c}"></span>${p.k}</span>`
-    + `<span class="ws-v">${pctOf(p.ms)}<span class="ws-u">%</span></span>`
-    + `<span class="ws-sub">${p.ms > 0 ? humanDurationCoarseMs(p.ms) : "—"}`
-    + `${p.extra ? ` · ${p.extra}` : ""}</span>`
-    + `</div>`).join("");
+  const segs = parts.map((p) =>
+    `<span class="sb-seg" style="width:${width(p)};background:${p.c}"></span>`).join("");
+  const labels = parts.map((p) =>
+    `<span class="sb-lab has-tip" style="width:${width(p)}" data-tip="${partTip(p)}">`
+    + `<span class="sb-k">${p.k}</span> <span class="sb-v">${humanDurationCoarseMs(p.ms)}</span>`
+    + `</span>`).join("");
 
   const aria = "wall clock while agents ran: "
-    + parts.map((p) => `${p.k} ${pctOf(p.ms)}%`).join(", ");
+    + parts.map((p) => `${p.k} ${humanDurationCoarseMs(p.ms)}`).join(", ");
   return `<div class="wall">`
-    + `<div class="split-bar" role="img" aria-label="${escapeHTML(aria)}">${parts.map(seg).join("")}</div>`
-    + `<div class="ws-grid" style="--ws-n:${parts.length}">${cells}</div>`
+    + `<div class="split-bar" role="img" aria-label="${escapeHTML(aria)}">${segs}</div>`
+    + `<div class="sb-labels">${labels}</div>`
     + `</div>`;
 }
 

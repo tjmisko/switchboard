@@ -24,7 +24,7 @@ memory collectors are not reintroduced. Session summaries are optional and come 
   Useful time is the aloft spans: working time and subagent activity, minus tool
   waits, subagent attention and suspect tails. Average parallelism and the aloft
   chart read the same spans.
-- The "while agents ran" bar splits wall clock, never agent-hours, into four
+- The "while agents ran" bar splits wall clock, never agent-hours, into three
   disjoint parts that sum to the running time. Recovery wins its overlap with
   attending. A full recovery once buried real typing; ending it at the first
   submit is what keeps prompting honest.
