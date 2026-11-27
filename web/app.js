@@ -3017,31 +3017,17 @@ function freeShapeHTML(op) {
       + `</span></span></span>`;
   }).join("");
 
-  const deepStr = humanDurationCoarseMs(FREE_BLOCK_DEEP_MS);
-  const deepPct = s.deepFrac == null ? null : Math.round(s.deepFrac * 100);
-  const deepColor = deepPct == null ? "var(--fg-muted)"
-    : deepPct >= 66 ? "var(--c-working)" : deepPct >= 33 ? "var(--c-idle)" : "var(--c-permission)";
-
-  const foot = (label, valHTML, tipObj) =>
+  const stat = (label, valHTML, tipObj) =>
     `<span class="fs-foot-i has-tip" data-tip="${tip(tipObj)}">${valHTML}`
     + `<span class="fs-foot-k">${label}</span></span>`;
-  const footer =
-      foot(`≥ ${deepStr}`, `<b style="color:${deepColor}">${deepPct == null ? "—" : deepPct + "%"}</b>`, {
-        title: `Stretches ≥ ${deepStr}`,
-        formula: `Σ stretches ≥ ${deepStr} ÷ all uninterrupted time`,
-        substitution: `${humanDurationCoarseMs(s.deepMs)} ÷ ${humanDurationCoarseMs(s.totalMs)}`,
-        result: (deepPct == null ? "—" : deepPct + "%")
-          + ` · ${s.deepCount}×`,
-        why: `Share of uninterrupted time that came in stretches of ${deepStr} or more. The same ${humanDurationCoarseMs(s.totalMs)} can be one long run or many short gaps.`,
-        color: deepColor,
-      })
-    + foot("longest", `<b>${humanDurationCoarseMs(s.longestMs)}</b>`, {
+  const stats =
+      stat("longest", `<b>${humanDurationCoarseMs(s.longestMs)}</b>`, {
         title: "Longest stretch",
         formula: "max uninterrupted stretch",
         result: humanDurationMs(s.longestMs),
         why: "The longest agents ran without needing you.",
       })
-    + foot("median", `<b>${humanDurationCoarseMs(s.medianMs)}</b>`, {
+    + stat("median", `<b>${humanDurationCoarseMs(s.medianMs)}</b>`, {
         title: "Median stretch",
         formula: "middle stretch by length",
         substitution: `${s.count} stretches · mean ${humanDurationCoarseMs(s.meanMs)}`,
@@ -3052,12 +3038,11 @@ function freeShapeHTML(op) {
   const aria = `uninterrupted stretches by length: `
     + buckets.map((b) => `${b.label} ${b.count ? pctOf(b.frac) + "%" : "none"}`).join(", ");
   return `<div class="freeshape">`
-    + head(`${s.count} · ${humanDurationCoarseMs(s.totalMs)}`)
+    + head(`<span class="fs-foot">${stats}</span>`)
     + `<div class="fb" role="img" aria-label="${escapeHTML(aria)}">`
     + `<div class="fb-bars">${segs.join("")}</div>`
     + `</div>`
     + `<div class="fb-key">${key}</div>`
-    + `<div class="fs-foot">${footer}</div>`
     + `</div>`;
 }
 
