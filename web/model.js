@@ -1144,13 +1144,13 @@
   // sentence.
   const FREE_BUCKETS = [
     { key: "clear", label: "1h+",    minMs: 60 * 60e3,    maxMs: Infinity,
-      gloss: "a clear run", note: "long enough to take a project into" },
+      gloss: "a long run", note: "agents ran an hour or more without you" },
     { key: "block", label: "15m–1h", minMs: FREE_BLOCK_DEEP_MS, maxMs: 60 * 60e3,
-      gloss: "a work block", note: "long enough to start something in" },
+      gloss: "a solid stretch", note: "agents ran a quarter hour or more without you" },
     { key: "look",  label: "5–15m",  minMs: FREE_BLOCK_FRAG_MS, maxMs: FREE_BLOCK_DEEP_MS,
-      gloss: "a breather", note: "time to finish a thought, not to start one" },
+      gloss: "a short stretch", note: "agents needed you again within a quarter hour" },
     { key: "gap",   label: "<5m",    minMs: 0,            maxMs: FREE_BLOCK_FRAG_MS,
-      gloss: "the gaps between interruptions", note: "free on paper, spendable on nothing" },
+      gloss: "a gap", note: "agents needed you again within minutes" },
   ];
 
   // freeBucketStats folds block LENGTHS (ms, any order) into those four buckets.

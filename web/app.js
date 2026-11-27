@@ -4000,7 +4000,7 @@ function renderAttentionCard(summary, op) {
     substitution: da == null && aa == null && pa == null ? null
       : `${humanDuration(da || 0)} ÷ (${humanDuration(da || 0)} + ${humanDuration(aa || 0)} + ${humanDuration(pa || 0)})`,
     result: effPct == null ? "—" : effPct + "%",
-    why: "Share of your agent engagement that ran hands-off rather than with you at the window — higher = more leverage. AGENT-HOURS, summed per session: two agents working unattended for an hour count two hours. That is why it is not the green share of the wall-clock bar below, which counts that same hour once.",
+    why: "Share of agent hours that ran without you at the window. Counted per session, so two agents running unattended for an hour count two hours; the bar below counts that hour once.",
     color: effColor,
   });
   const ctxTip = tip({
@@ -4038,7 +4038,6 @@ function renderAttentionCard(summary, op) {
   // second would dress an estimate up as a measurement.
   const opBox = `
     <div class="switch-cost">
-      <div class="sc-head">switching cost</div>
       <div class="sc-row has-tip" data-tip="${ctxTip}">
         <span class="sc-v">${op ? op.switches : "—"}</span>
         <span class="sc-k">Context switches</span>
@@ -4055,7 +4054,6 @@ function renderAttentionCard(summary, op) {
       <div class="headline has-tip" data-tip="${effTip}">
         <div class="hv" style="color:${effColor}">${haveDeleg && effPct != null ? effPct + "%" : "—"}</div>
         <div class="hk">Delegation effectiveness</div>
-        <div class="hsub">Share of agent-hours that ran without you</div>
       </div>
       ${opBox}
     </div>
@@ -4096,15 +4094,14 @@ function renderAttentionCard(summary, op) {
 // ---------------------------------------------------------------------------
 function wallSplitHTML(op) {
   const head = (right) =>
-    `<div class="kv-head fs-head"><span class="fs-head-l">while the agents ran`
-    + `<span class="fs-head-gloss"> · your wall clock</span></span>`
+    `<div class="kv-head fs-head"><span class="fs-head-l">while agents ran</span>`
     + `<span class="fs-head-r">${right}</span></div>`;
 
   // No focus stream ⇒ attending and recovery are 0 for lack of evidence, and the
   // bar would report a day spent entirely in work blocks. Refused, not drawn.
   if (!op || !op.hasAttention || !(op.runningMs > 0)) {
     return `<div class="wall">${head("")}`
-      + `<div class="kv muted-note">No focus stream for this window — your wall clock can't be split</div></div>`;
+      + `<div class="kv muted-note">No focus stream for this window, so this time can't be split</div></div>`;
   }
 
   const tip = (obj) => escapeHTML(formulaTipHTML(obj));
@@ -4114,27 +4111,27 @@ function wallSplitHTML(op) {
   // and the descriptor says why.
   const split = op.hasActivity
     ? [
-        { k: "Prompting", g: "you typing", ms: op.promptMs, c: "var(--accent)",
+        { k: "Prompting", ms: op.promptMs, c: "var(--accent)",
           f: "at an agent window ∩ keyboard/mouse activity",
           w: "Hands-on time: you were at the window and typing." },
-        { k: "Supervising", g: "watching a window", ms: op.superviseMs, c: "var(--c-idle)",
+        { k: "Supervising", ms: op.superviseMs, c: "var(--c-idle)",
           f: "at an agent window, minus typing",
-          w: "You were at an agent window with your hands off the keys — reading a diff, watching it work. Useful, but it is not leverage." },
+          w: "At an agent window with your hands off the keys: reading a diff, watching it work." },
       ]
     : [
-        { k: "At a window", g: "supervising or prompting", ms: op.promptMs + op.superviseMs, c: "var(--c-idle)",
+        { k: "At a window", ms: op.promptMs + op.superviseMs, c: "var(--c-idle)",
           f: "focused on an agent window while present",
           w: "No activity stream for this window, so watching and typing can't be told apart — they are reported together." },
       ];
   const atWindow = Math.max(0, op.lostMs - op.refocusMs); // recovery spent at a window
   const parts = [
-    { k: "Work blocks", g: "you elsewhere", ms: op.freeMs, c: "var(--c-working)",
+    { k: "Uninterrupted", ms: op.freeMs, c: "var(--c-working)",
       f: "running − attending − re-focusing",
-      w: "Agents running and nobody waiting on you: the hours you could spend on your own work. The plot below is this slice, chopped into the sizes it actually arrived in." },
+      w: "Agents ran and you weren't at a window. Says nothing about what you were doing instead, including sleeping. The plot below breaks this time into stretches." },
     ...split,
-    { k: "Re-focusing", g: "away from a window", ms: op.refocusMs, c: "var(--c-refocus)",
+    { k: "Re-focusing", ms: op.refocusMs, c: "var(--c-refocus)",
       f: `⋃ ${humanDurationMs(OP.switchRecoveryMs)} recovery per switch, merged, ∩ running − attending`,
-      w: `Still paying for a context switch, and not at an agent window while paying. The switching-cost box counts the whole recovery window (${humanDurationMs(op.lostMs)}); the other ${humanDurationMs(atWindow)} of it you spent at a window, and it is counted there rather than twice.` },
+      w: `Recovering from a context switch while away from an agent window. Lost re-focusing counts the whole recovery (${humanDurationMs(op.lostMs)}); the other ${humanDurationMs(atWindow)} was spent at a window and is counted there.` },
   ];
 
   const pctOf = (ms) => Math.round((ms / total) * 100);
@@ -4150,11 +4147,10 @@ function wallSplitHTML(op) {
   });
   const rows = parts.map((p) =>
     `<div class="kv has-tip" data-tip="${rowTip(p)}">`
-    + `<span class="k"><span class="dot-k" style="background:${p.c}"></span>${p.k}`
-    + `<span class="dim"> · ${p.g}</span></span>`
+    + `<span class="k"><span class="dot-k" style="background:${p.c}"></span>${p.k}</span>`
     + `<span class="v">${humanDurationMs(p.ms)} <span class="dim">${pctOf(p.ms)}%</span></span></div>`).join("");
 
-  const aria = "your wall clock while the agents ran: "
+  const aria = "wall clock while agents ran: "
     + parts.map((p) => `${p.k} ${pctOf(p.ms)}%`).join(", ");
   return `<div class="wall">`
     + head(humanDurationMs(total))
@@ -4217,8 +4213,7 @@ const FREE_MIN_BAR_SHARE = 0.9; // % of the track; ≈5px on a typical card
 
 function freeShapeHTML(op) {
   const head = (right) =>
-    `<div class="kv-head fs-head"><span class="fs-head-l">work blocks`
-    + `<span class="fs-head-gloss"> · that slice, by size</span></span>`
+    `<div class="kv-head fs-head"><span class="fs-head-l">uninterrupted stretches</span>`
     + `<span class="fs-head-r">${right}</span></div>`;
 
   // No focus stream ⇒ "occupied" is 0 for lack of evidence, so every running
@@ -4226,12 +4221,12 @@ function freeShapeHTML(op) {
   // with a flattering shape, so it is refused rather than drawn.
   if (!op || !op.hasAttention) {
     return `<div class="freeshape">${head("")}`
-      + `<div class="kv muted-note">No focus stream for this window — the blocks can't be sized</div></div>`;
+      + `<div class="kv muted-note">No focus stream for this window, so stretches can't be sized</div></div>`;
   }
   const s = freeBlockStats(op.free);
   if (!s.count) {
     return `<div class="freeshape">${head("")}`
-      + `<div class="kv muted-note">No work blocks — you were with the agents the whole time they ran</div></div>`;
+      + `<div class="kv muted-note">No uninterrupted stretches: you were with the agents the whole time they ran</div></div>`;
   }
 
   const tip = (obj) => escapeHTML(formulaTipHTML(obj));
@@ -4276,8 +4271,8 @@ function freeShapeHTML(op) {
     b.blocksMs.forEach((ms, i) => {
       const t = tip({
         title: `${humanDurationMs(ms)} · ${b.label}`,
-        formula: "One uninterrupted stretch with no agent waiting on you",
-        substitution: `block ${i + 1} of ${b.count} in this bucket · ${s.count} in the day`,
+        formula: "Agents running, you not at a window",
+        substitution: `stretch ${i + 1} of ${b.count} in this bucket · ${s.count} in the day`,
         result: humanDurationMs(ms),
         why: b.gloss.charAt(0).toUpperCase() + b.gloss.slice(1) + " — " + b.note + ".",
         color: `var(--fb-${b.key})`,
@@ -4307,8 +4302,8 @@ function freeShapeHTML(op) {
       + `<span class="fbk-lab"><span class="fbk-inner">`
       + `<span class="fbk-line"><span class="fbk-sw fb-${b.key}"></span>`
       + `<b>${pctOf(b.frac)}%</b><span class="fbk-w"> in</span>`
-      + ` <span class="fbk-range">${b.label}</span><span class="fbk-w"> blocks</span></span>`
-      + `<span class="fbk-sub">${humanDurationCoarseMs(b.ms)} · ${b.count} block${b.count === 1 ? "" : "s"}</span>`
+      + ` <span class="fbk-range">${b.label}</span></span>`
+      + `<span class="fbk-sub">${humanDurationCoarseMs(b.ms)} · ${b.count}×</span>`
       + `</span></span></span>`;
   }).join("");
 
@@ -4324,33 +4319,33 @@ function freeShapeHTML(op) {
     `<span class="fs-foot-i has-tip" data-tip="${tip(tipObj)}">${valHTML}`
     + `<span class="fs-foot-k">${label}</span></span>`;
   const footer =
-      foot("usable", `<b style="color:${deepColor}">${deepPct == null ? "—" : deepPct + "%"}</b>`, {
-        title: `Usable · blocks ≥ ${deepStr}`,
-        formula: `Σ blocks ≥ ${deepStr} ÷ all block time`,
+      foot(`≥ ${deepStr}`, `<b style="color:${deepColor}">${deepPct == null ? "—" : deepPct + "%"}</b>`, {
+        title: `Stretches ≥ ${deepStr}`,
+        formula: `Σ stretches ≥ ${deepStr} ÷ all uninterrupted time`,
         substitution: `${humanDurationCoarseMs(s.deepMs)} ÷ ${humanDurationCoarseMs(s.totalMs)}`,
         result: (deepPct == null ? "—" : deepPct + "%")
-          + ` · ${s.deepCount} block${s.deepCount === 1 ? "" : "s"}`,
-        why: `The top two buckets added up: the share that arrived in stretches long enough to start something in. This is the figure a bare total hides — the same ${humanDurationCoarseMs(s.totalMs)} can be 90% usable or 9%.`,
+          + ` · ${s.deepCount}×`,
+        why: `Share of uninterrupted time that came in stretches of ${deepStr} or more. The same ${humanDurationCoarseMs(s.totalMs)} can be one long run or many short gaps.`,
         color: deepColor,
       })
     + foot("longest", `<b>${humanDurationCoarseMs(s.longestMs)}</b>`, {
-        title: "Longest block",
+        title: "Longest stretch",
         formula: "max uninterrupted stretch",
         result: humanDurationMs(s.longestMs),
-        why: "The best single run the day gave you.",
+        why: "The longest agents ran without needing you.",
       })
     + foot("median", `<b>${humanDurationCoarseMs(s.medianMs)}</b>`, {
-        title: "Median block",
-        formula: "middle block by length",
-        substitution: `${s.count} blocks · mean ${humanDurationCoarseMs(s.meanMs)}`,
+        title: "Median stretch",
+        formula: "middle stretch by length",
+        substitution: `${s.count} stretches · mean ${humanDurationCoarseMs(s.meanMs)}`,
         result: humanDurationMs(s.medianMs),
-        why: "The typical block. Median, not mean — one three-hour stretch would otherwise speak for a day of one-minute gaps.",
+        why: "The typical stretch. Median, so one long run doesn't hide many short gaps.",
       });
 
-  const aria = `work blocks by length: `
+  const aria = `uninterrupted stretches by length: `
     + buckets.map((b) => `${b.label} ${b.count ? pctOf(b.frac) + "%" : "none"}`).join(", ");
   return `<div class="freeshape">`
-    + head(`${s.count} block${s.count === 1 ? "" : "s"} · ${humanDurationCoarseMs(s.totalMs)}`)
+    + head(`${s.count} · ${humanDurationCoarseMs(s.totalMs)}`)
     + `<div class="fb" role="img" aria-label="${escapeHTML(aria)}">`
     + `<div class="fb-bars">${segs.join("")}</div>`
     + `</div>`
@@ -4367,17 +4362,15 @@ function bucketTip(b, s) {
     : b.minMs === 0 ? `< ${humanDurationCoarseMs(b.maxMs)}`
     : `${humanDurationCoarseMs(b.minMs)} – ${humanDurationCoarseMs(b.maxMs)}`;
   return {
-    title: `${b.label} blocks · ${b.gloss}`,
-    formula: `Σ blocks ${range} ÷ all block time`,
+    title: `${b.label} · ${b.gloss}`,
+    formula: `Σ stretches ${range} ÷ all uninterrupted time`,
     substitution: b.count
       ? `${humanDurationCoarseMs(b.ms)} ÷ ${humanDurationCoarseMs(s.totalMs)}`
       : null,
     result: b.count
-      ? `${pct}% · ${b.count} block${b.count === 1 ? "" : "s"} · ${humanDurationCoarseMs(b.ms)}`
+      ? `${pct}% · ${b.count}× · ${humanDurationCoarseMs(b.ms)}`
       : "none",
-    why: b.key === "gap"
-      ? "Work blocks by the arithmetic and by nothing else: the gaps between interruptions, long enough to notice and too short to start anything in."
-      : `Blocks of ${b.label} — ${b.note}.`,
+    why: b.note.charAt(0).toUpperCase() + b.note.slice(1) + ".",
     color: `var(--fb-${b.key})`,
   };
 }

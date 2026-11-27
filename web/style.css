@@ -989,14 +989,7 @@ body.view-tools .boxes { grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.7f
 .headline .hsub { font-size: 11px; color: var(--fg-dim); margin-top: 3px; }
 /* a box, flat-tinted: the switching cost is a distinct block of its own, not a
    fade off the edge of the headline. */
-.switch-cost {
-  flex: 0 0 auto;
-  padding: 9px 12px 10px;
-  border-radius: 7px;
-  border: 1px solid var(--border-soft);
-  border-left: 4px solid #b3202a;
-  background: rgba(179, 32, 42, 0.13);
-}
+.switch-cost { flex: 0 0 auto; padding-top: 4px; }
 .sc-head {
   font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;
   color: #ef5a58; font-weight: 600; margin-bottom: 7px;
