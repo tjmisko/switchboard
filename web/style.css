@@ -601,6 +601,8 @@ main { padding: 16px 18px 36px; }
 
 .tool-wait-ground { fill: var(--bg); }
 .tool-wait-line { stroke: #3fb950; }
+.limited-ground { fill: var(--c-idle); fill-opacity: 0.12; }
+.limited-line { stroke: var(--c-idle); stroke-opacity: 0.55; }
 .tool-wait { cursor: help; }
 
 /* operator flag: a lane the operator has declared wrong. Distinct from suspect

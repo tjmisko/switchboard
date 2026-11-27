@@ -57,6 +57,7 @@ const STATUS_COLORS = {
   idle: "#d29922",
   permission: "#f85149",
   suspended: "#6e7681",
+  limited: "#d29922",
   "": "#3a414c",
 };
 const DELEGATING_OPACITY = 0.4;  // faded green for legacy delegating intervals
@@ -71,7 +72,7 @@ const FOCUS_STROKE = "#58a6ff";
 
 // Fixed render order for the status key. "" renders last, labelled "unknown".
 // delegating is superseded by dormant; if it ever appears it shows via the extra path.
-const STATUS_ORDER = ["working", "dormant", "idle", "permission", "suspended", ""];
+const STATUS_ORDER = ["working", "dormant", "idle", "limited", "permission", "suspended", ""];
 
 // STATUS_MEANING: one-line plain-language gloss per status, surfaced in the
 // status-key hover descriptors so the legend explains itself.
@@ -81,6 +82,7 @@ const STATUS_MEANING = {
   idle: "A session was alive but doing nothing.",
   permission: "Blocked waiting for your approval.",
   suspended: "A session was paused; drawn dimmed in the status it paused in.",
+  limited: "The session hit a usage limit and can't work until it resets.",
   "": "Status not reported.",
   delegating: "Legacy: parent delegating to a subagent.",
 };
@@ -1760,6 +1762,8 @@ function renderStatusKey(summary, awayIdleNs) {
     const op = k === "delegating" ? DELEGATING_OPACITY : k === "dormant" ? DORMANT_OPACITY : 1;
     const swatchStyle = k === "suspended"
       ? `background:transparent;box-shadow:inset 0 0 0 1.5px ${statusColor(k)}`
+      : k === "limited"
+      ? `background:repeating-linear-gradient(45deg, ${statusColor(k)} 0 1.5px, transparent 1.5px 4px);box-shadow:inset 0 0 0 1px ${statusColor(k)}`
       : `background:${statusColor(k)}` + (op !== 1 ? `;opacity:${op}` : "");
     const splitIdle = k === "idle" && away > 0;
     const shown = splitIdle ? (byStatus[k] || 0) - away : byStatus[k] || 0;
@@ -2622,7 +2626,8 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal)
       attrs["fill-opacity"] = iv.underlying === "dormant" ? DORMANT_OPACITY : SUSPENDED_OPACITY;
       attrs.stroke = STATUS_COLORS.suspended;
       attrs["stroke-width"] = 1;
-    } else if (iv.status === "delegating") attrs["fill-opacity"] = DELEGATING_OPACITY;
+    } else if (iv.status === "limited") attrs.fill = "url(#limitedhatch)";
+    else if (iv.status === "delegating") attrs["fill-opacity"] = DELEGATING_OPACITY;
     else if (iv.status === "dormant") attrs["fill-opacity"] = DORMANT_OPACITY;
     const rect = svgEl("rect", attrs);
     attachTip(rect, () => intervalTipHTML(lane, iv));
