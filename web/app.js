@@ -795,7 +795,7 @@ function renderSessionsSkeleton() {
 // anything about a window we have not fetched yet.
 function renderFiguresSkeleton() {
   const block = (cls, w) => `<div class="${cls} ghost-text" style="width:${w}px"></div>`;
-  el.topline.innerHTML = [[150, 128], [176, 190], [86, 210]]
+  el.topline.innerHTML = [[150, 128], [110, 70], [150, 130], [110, 90], [86, 210], [86, 120]]
     .map(([vw, kw], i) =>
       `<div class="th-block" style="--ghost-i:${i}">${block("th-val", vw)}${block("th-key", kw)}</div>`)
     .join("");
@@ -1631,89 +1631,108 @@ function handleShortcutKey(ev) {
   }
 }
 
-// renderTopline: three dominant figures framing AI's payoff, gross → net → rate.
-//   agent hours (lead) = fanout — every hour an agent spent working on your
-//     behalf, parallelism counted. The gross figure, before any netting.
-//   net agent hours = the EXTRA output-time AI bought you, where extra =
-//     fanout − YOUR OWN time (op.occupiedMs: prompting ∪ post-switch recovery,
-//     intersected with the running window). What delegating costs you is the
-//     time it takes you, not every hour an agent happened to be up — you are
-//     free for most of the latter, which is the whole point. That subtrahend is
-//     a UNION, so a burst of context switches inside one 90s recovery window
-//     costs 90s, not 90s each. The subtitle frames the result as an extended
-//     day — "as if a 27h day" (24h + extra).
-//   force multiplier = fanout ÷ union — the average number of "you"s working
-//     during active time (≈3 agents in parallel → 3×). Deliberately still on
-//     union: it answers "how many at once while they ran", the same question
-//     the aloft chart's average answers, and the two must agree.
+// renderTopline: agent hours, tool time, useful hours, babysitting, average
+// parallelism, force multiplier.
+//   agent hours  = gross: every working interval and subagent span, tool waits included.
+//   tool time    = the tool waits inside those spans.
+//   babysitting  = op.occupiedMs: prompting, supervising and switch recovery while agents ran.
+//   parallelism  = useful agent hours ÷ active wall clock, the aloft chart's average.
+//   multiplier   = useful agent hours ÷ babysitting.
+// Useful agent hours are the aloft spans: tool waits and suspect time removed.
 function renderTopline(data, op) {
-  const attention = graphAwareAttention(data.summary || {}, data.lanes || []);
-  const fanout = attention.attention_fanout; // agent-hours, parallelism counted (ns)
-  const union = attention.attention_union;   // wall-clock with ≥1 agent active (ns)
-  const perSession = attention.attention_per_session; // Σ each session's own active time
-  // fanout is per-session time weighted by concurrent subagents (provider
-  // contract), so the excess over per-session IS the subagent contribution.
-  // Clamped: a provider that reports fanout < per_session would otherwise
-  // substitute a negative term into the formula box.
-  const subagents = Math.max(0, fanout - perSession);
-  // your own time, in ns. Falls back to union when no focus stream was recorded
-  // — occupied is 0 there for lack of evidence, and crediting the whole fanout
-  // as free gain would be a fabrication.
-  const yours = op && op.hasAttention ? op.occupiedMs * 1e6 : union;
-  const yoursIsMeasured = !!(op && op.hasAttention);
-  const extra = Math.max(0, fanout - yours);
-  const DAY = 24 * 3600 * 1e9;                   // ns in a 24h day
-  const mult = union > 0 ? fanout / union : null;
-  // headline figures read WITHOUT seconds (coarse) — second-level precision is noise here.
-  const fanoutStr = humanDurationCoarse(fanout);
-  const unionStr = humanDurationCoarse(union);
-  const yoursStr = humanDurationCoarse(yours);
-  // the key line names what was netted off, so it has to say WHICH quantity that
-  // was when the operator stream is missing and it falls back to the window —
-  // agents running is not the same claim as you babysitting them.
-  const netPhrase = yoursIsMeasured ? `${yoursStr} babysitting` : `${yoursStr} active`;
-  const extraStr = humanDurationCoarse(extra);
-  const dayStr = humanDurationCoarse(DAY + extra);
-  const multStr = mult == null ? "—" : mult.toFixed(1) + "×";
+  const summary = data.summary || {};
+  const attention = graphAwareAttention(summary, data.lanes || []);
+  const prof = concurrencyProfile(workIntervalsMs(renderableLanes(data.lanes)));
+  const usefulMs = prof.integralMs;
+  const activeMs = prof.activeMs;
+  const grossNs = summary.attention_fanout_gross != null
+    ? Math.max(summary.attention_fanout_gross, attention.attention_fanout)
+    : attention.attention_fanout;
+  const grossMs = grossNs / 1e6;
+  const toolMs = Math.max(0, grossMs - attention.attention_fanout / 1e6);
+  const sitMs = op && op.hasAttention ? op.occupiedMs : null;
+  const parallel = prof.avgActive;
+  const mult = sitMs > 0 ? usefulMs / sitMs : null;
+
+  const grossStr = humanDurationCoarseMs(grossMs);
+  const usefulStr = humanDurationCoarseMs(usefulMs);
+  const toolStr = humanDurationCoarseMs(toolMs);
+  const activeStr = humanDurationCoarseMs(activeMs);
+  const sitStr = sitMs == null ? "—" : humanDurationCoarseMs(sitMs);
+  const parallelStr = parallel == null ? "—" : parallel.toFixed(1) + "×";
+  const multStr = mult == null ? "—" : mult >= 100 ? Math.round(mult) + "×" : mult.toFixed(1) + "×";
+
   const hoursTip = formulaTipHTML({
     title: "Agent hours worked",
-    formula: "Σ session active time + Σ subagent spans",
-    substitution: `${humanDurationCoarse(perSession)} + ${humanDurationCoarse(subagents)}`,
-    result: fanoutStr,
-    why: "Total time agents spent working on your behalf, counting parallel sessions and subagents separately. Gross — the cost of delegating is not netted off yet.",
+    formula: "Σ session working time + Σ subagent spans",
+    result: grossStr,
+    why: "Parallel sessions and subagents each count. Includes time spent waiting on tools.",
     color: "var(--c-working)",
   });
-  const gainedTip = formulaTipHTML({
-    title: "Net agent hours",
-    formula: yoursIsMeasured ? "agent hours − your own time" : "agent hours − active wall-clock",
-    // two lines: the netting itself, then the extended-day framing the key line
-    // promises. .t-formula is pre-wrap, so the newline survives.
-    substitution: `${fanoutStr} − ${yoursStr}\n24h + ${extraStr} = ${dayStr} day`,
-    result: "+" + extraStr,
-    why: yoursIsMeasured
-      ? `Agent hours net of the ${yoursStr} you actually spent prompting and recovering from context switches while agents ran — overlapping switches merge, so a burst of them costs one recovery, not one each. As if your day ran ${dayStr} long.`
-      : `Agent hours net of the wall-clock agents were running — no focus stream for this window, so your own time can't be measured. As if your day ran ${dayStr} long.`,
+  const toolTip = formulaTipHTML({
+    title: "Tool time",
+    formula: "agent hours spent waiting on a tool call",
+    result: toolStr,
+    why: "Long-running commands (builds, tests, sleeps) that held an agent. The tools tab breaks it down.",
+  });
+  const usefulTip = formulaTipHTML({
+    title: "Useful agent hours",
+    formula: "agent hours − tool time − unverified time",
+    substitution: `${grossStr} − ${toolStr} − ${humanDurationCoarseMs(Math.max(0, grossMs - toolMs - usefulMs))}`,
+    result: usefulStr,
+    why: "Agent time spent thinking and acting. Unverified time is a session's synthesized tail after its evidence stops.",
     color: "var(--c-working)",
+  });
+  const sitTip = formulaTipHTML({
+    title: "Babysitting",
+    formula: "(prompting ∪ supervising ∪ switch recovery) ∩ agents running",
+    substitution: sitMs == null ? null
+      : `${humanDurationMs(op.promptMs)} + ${humanDurationMs(op.superviseMs)} + ${humanDurationMs(op.refocusMs)}`,
+    result: sitStr,
+    why: sitMs == null
+      ? "No focus stream for this window, so your time can't be measured."
+      : `Your time spent on agents while they ran. Each context switch costs ${humanDurationMs(OP.switchRecoveryMs)}; overlapping switches merge.`,
+    color: "var(--c-permission)",
+  });
+  const parallelTip = formulaTipHTML({
+    title: "Average parallelism",
+    formula: "useful agent hours ÷ time with ≥1 agent working",
+    substitution: `${usefulStr} ÷ ${activeStr}`,
+    result: parallelStr,
+    why: "Average number of agents aloft while any were working.",
   });
   const multTip = formulaTipHTML({
     title: "Force multiplier",
-    formula: "agent hours ÷ active wall-clock",
-    substitution: `${fanoutStr} ÷ ${unionStr}`,
+    formula: "useful agent hours ÷ babysitting",
+    substitution: sitMs == null ? null : `${usefulStr} ÷ ${sitStr}`,
     result: multStr,
-    why: "Average number of parallel sessions running during active time — how many 'you's were working at once.",
+    why: "Agent hours bought per hour of your attention. Useful hours leave out tool waits and unverified time.",
+    color: "var(--c-working)",
   });
   el.topline.innerHTML = `
     <div class="th-block has-tip" data-tip="${escapeHTML(hoursTip)}">
-      <div class="th-val green">${fanoutStr}</div>
+      <div class="th-val">${grossStr}</div>
       <div class="th-key">agent hours worked</div>
     </div>
-    <div class="th-block has-tip" data-tip="${escapeHTML(gainedTip)}">
-      <div class="th-val green">+${extraStr}</div>
-      <div class="th-key">agent hours net ${netPhrase}</div>
+    <div class="th-block has-tip" data-tip="${escapeHTML(toolTip)}">
+      <div class="th-val">${toolStr}</div>
+      <div class="th-key">tool time</div>
+    </div>
+    <div class="th-block has-tip" data-tip="${escapeHTML(usefulTip)}">
+      <div class="th-val green">${usefulStr}</div>
+      <div class="th-key">useful agent hours</div>
+    </div>
+    <div class="th-block has-tip" data-tip="${escapeHTML(sitTip)}">
+      <div class="th-val red">${sitStr}</div>
+      <div class="th-key">babysitting</div>
+    </div>
+    <div class="th-block has-tip" data-tip="${escapeHTML(parallelTip)}">
+      <div class="th-val">${parallelStr}</div>
+      <div class="th-key">average parallelism · over ${activeStr}</div>
     </div>
     <div class="th-block has-tip" data-tip="${escapeHTML(multTip)}">
-      <div class="th-val">${multStr}</div>
-      <div class="th-key">force multiplier · over ${humanDurationCoarse(union)} active</div>
+      <div class="th-val green">${multStr}</div>
+      <div class="th-key">force multiplier</div>
     </div>`;
   attachFormulaTips(el.topline);
 }

@@ -58,7 +58,7 @@
     const details = data.detail || {};
     const byStatus = Object.fromEntries(STATUS.map((status) => [status, 0]));
     const allWork = [];
-    let fanout = 0, perSession = 0;
+    let fanout = 0, grossFanout = 0, perSession = 0;
     const laneWork = [];
     const lanes = [];
     for (const source of data.lanes || []) {
@@ -80,7 +80,10 @@
           if (status === "suspended" && previous && previous !== "suspended") interval.underlying = previous;
           intervals.push(interval);
           byStatus[status] += (b - a) * 1e6;
-          if (status === "working") work.push(...subtract([[a, b]], laneWaits));
+          if (status === "working") {
+            work.push(...subtract([[a, b]], laneWaits));
+            grossFanout += b - a;
+          }
         }
         if (status !== "suspended") previous = status;
         if (length != null) offset += length;
@@ -107,7 +110,10 @@
             canonical_agent: source.agent === "codex", attention_only: !activity.length, suspect: !!child.suspect || !activity.length,
             suspect_reason: child.suspect_reason || "", tool_waits: waitSpans(intersect(childWaits, [[a, b]])),
             tool_calls: callSpans(child.tool_calls) });
-          if (!child.suspect && activity.length) work.push(...subtract([[a, b]], childWaits));
+          if (!child.suspect && activity.length) {
+            work.push(...subtract([[a, b]], childWaits));
+            grossFanout += b - a;
+          }
         }
       }
       fanout += duration(work);
@@ -155,6 +161,7 @@
       from: iso(from), to: iso(Math.max(from + 1, to)), sessions: data.summary && data.summary.sessions || lanes.length,
       by_status: byStatus, attention_union: duration(union(allWork)) * 1e6,
       attention_per_session: perSession * 1e6, attention_fanout: fanout * 1e6,
+      attention_fanout_gross: grossFanout * 1e6,
       prompt_active: promptActive * 1e6, attended_active: attended * 1e6, delegated_active: delegated * 1e6,
       delegation_effectiveness: attended + delegated > 0 ? delegated / (attended + delegated) : 0,
       suspect_lanes: (data.summary || {}).suspect_lanes || 0,

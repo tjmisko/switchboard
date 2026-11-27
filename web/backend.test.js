@@ -363,3 +363,25 @@ test("a session's plan share is labelled from the day's limits and drops specks"
   assert.deepEqual(planShareLines(null, totals), []);
   assert.deepEqual(planShareLines({ "claude:weekly_all": 2 }, undefined), ["claude:weekly_all 2.0 pts"]);
 });
+
+test("should count tool waits in gross agent time but not in net fanout when a session waits on a tool", () => {
+  const raw = fixture();
+  raw.lanes[0].tool_waits = [[1200, 300]];
+  raw.lanes[0].children[0].tool_waits = [[2100, 200]];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  assert.equal(data.summary.attention_fanout, (3500 - 300 - 200) * 1e6);
+  assert.equal(data.summary.attention_fanout_gross, 3500 * 1e6);
+});
+
+test("should leave gross agent time equal to fanout when there are no tool waits", () => {
+  const raw = fixture();
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  assert.equal(data.summary.attention_fanout_gross, data.summary.attention_fanout);
+});
+
+test("should not count suspect children in gross agent time", () => {
+  const raw = fixture();
+  raw.lanes[0].children[0].suspect = true;
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  assert.equal(data.summary.attention_fanout_gross, 1000 * 1e6);
+});
