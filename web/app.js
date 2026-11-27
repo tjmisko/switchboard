@@ -335,6 +335,7 @@ const el = {
   viewSessions: document.getElementById("view-sessions"),
   viewLine: document.getElementById("view-line"),
   viewProjects: document.getElementById("view-projects"),
+  viewTools: document.getElementById("view-tools"),
   viewseg: document.getElementById("viewseg"),
   viewGlider: document.getElementById("viewseg-glider"),
   themeToggle: document.getElementById("theme-toggle"),
@@ -746,7 +747,7 @@ function ghostRowCount() {
 
 function renderSkeleton() {
   if (currentView === "line") renderAloftSkeleton();
-  else if (currentView === "projects") renderProjectsSkeleton();
+  else if (currentView === "projects" || currentView === "tools") renderProjectsSkeleton();
   else renderSessionsSkeleton();
 }
 
@@ -1318,6 +1319,7 @@ function renderChartArea(data) {
 
   if (currentView === "line") renderConcurrencyChart(data);
   else if (currentView === "projects") renderProjectsChart(data);
+  else if (currentView === "tools") renderToolsChart(data);
   else renderTimeline(data);
 
   if (wasFollowingLive) {
@@ -1405,7 +1407,7 @@ function cancelSweep() {
 // the rows on the page, so setView stamps that one after the render.
 function armChartEnter(view) {
   cancelSweep();
-  if (view === "projects" || reduceMotion.matches) return;
+  if (view === "projects" || view === "tools" || reduceMotion.matches) return;
   startSweep(SWEEP_MS[view], view === "line" ? repaintAloft : moveSweepCurtain);
 }
 
@@ -1454,6 +1456,7 @@ function setView(view) {
   el.viewSessions.setAttribute("aria-pressed", String(view === "sessions"));
   el.viewLine.setAttribute("aria-pressed", String(view === "line"));
   el.viewProjects.setAttribute("aria-pressed", String(view === "projects"));
+  el.viewTools.setAttribute("aria-pressed", String(view === "tools"));
   positionViewGlider();
   hideTip();
   if (view !== "sessions") el.empty.hidden = true; // line + projects draw their own empty state
@@ -1483,8 +1486,10 @@ function setView(view) {
 function applyViewClasses(view) {
   el.section.classList.toggle("view-line", view === "line");
   el.section.classList.toggle("view-projects", view === "projects");
+  el.section.classList.toggle("view-tools", view === "tools");
   document.body.classList.toggle("view-line", view === "line");
   document.body.classList.toggle("view-projects", view === "projects");
+  document.body.classList.toggle("view-tools", view === "tools");
 }
 
 // activeViewButton is the segment standing for the view on screen — the glider's
@@ -1492,6 +1497,7 @@ function applyViewClasses(view) {
 function activeViewButton() {
   return currentView === "line" ? el.viewLine
     : currentView === "projects" ? el.viewProjects
+    : currentView === "tools" ? el.viewTools
     : el.viewSessions;
 }
 
@@ -1598,7 +1604,7 @@ function handleShortcutKey(ev) {
   // The canZoom gates mirror the buttons' disabled state, so a key never does
   // less than the click it stands for appears to.
   if (key === "+" || key === "=" || key === "-") {
-    if (currentView === "projects") return;
+    if (currentView === "projects" || currentView === "tools") return;
     ev.preventDefault();
     const geo = scaleNow();
     if (key === "-") {
@@ -1616,7 +1622,7 @@ function handleShortcutKey(ev) {
   // time-less projects ranking) the keys are left to the browser, so this
   // never shadows a scroll the page itself could want.
   if (key === "ArrowLeft" || key === "ArrowRight") {
-    if (currentView === "projects") return;
+    if (currentView === "projects" || currentView === "tools") return;
     const wrap = el.wrap;
     if (wrap.scrollWidth <= wrap.clientWidth) return;
     ev.preventDefault();
@@ -3275,8 +3281,8 @@ let waitingOpen = new Set();
 function renderWaitingOn() {
   const rows = rankWaitCategories(waitingSummary);
   if (!rows.length) {
-    el.waitingOn.hidden = true;
-    el.waitingOn.innerHTML = "";
+    el.waitingOn.hidden = false;
+    el.waitingOn.innerHTML = `<div class="projects-empty">No tool waits for this window.</div>`;
     return;
   }
   el.waitingOn.hidden = false;
@@ -3331,8 +3337,14 @@ function refreshWaitingOn(data) {
     });
 }
 
-function renderProjectsChart(data) {
+function renderToolsChart(data) {
+  el.empty.hidden = true;
+  scaleGeo = null;
   refreshWaitingOn(data);
+  renderWaitingOn();
+}
+
+function renderProjectsChart(data) {
   const rows = projectHoursMs(renderableLanes(data.lanes));
   el.empty.hidden = true; // this view draws its own empty state
   scaleGeo = null; // no time axis here, so no fit floor to carry out of the view
@@ -5292,12 +5304,14 @@ function init() {
   el.viewSessions.addEventListener("click", () => setView("sessions"));
   el.viewLine.addEventListener("click", () => setView("line"));
   el.viewProjects.addEventListener("click", () => setView("projects"));
+  el.viewTools.addEventListener("click", () => setView("tools"));
   // …and the same walk from the keyboard, alongside the day and calendar keys.
   document.addEventListener("keydown", handleShortcutKey);
   applyViewClasses(currentView);
   el.viewSessions.setAttribute("aria-pressed", String(currentView === "sessions"));
   el.viewLine.setAttribute("aria-pressed", String(currentView === "line"));
   el.viewProjects.setAttribute("aria-pressed", String(currentView === "projects"));
+  el.viewTools.setAttribute("aria-pressed", String(currentView === "tools"));
   // seat the glider without motion, then arm its transitions for real flips
   positionViewGlider();
   requestAnimationFrame(() => el.viewseg.classList.add("glider-ready"));

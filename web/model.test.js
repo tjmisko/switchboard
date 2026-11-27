@@ -1748,6 +1748,7 @@ test("normalizeView should pass the current view names through unchanged", () =>
   assert.equal(normalizeView("sessions"), "sessions");
   assert.equal(normalizeView("line"), "line");
   assert.equal(normalizeView("projects"), "projects");
+  assert.equal(normalizeView("tools"), "tools");
 });
 
 test("normalizeView should return null when the view is unknown or missing", () => {
@@ -1998,9 +1999,11 @@ test("monthGrid should return null for a non-date", () => {
 test("stepView should advance through the views in switcher order when stepping forward", () => {
   assert.equal(stepView("sessions", +1), "line");
   assert.equal(stepView("line", +1), "projects");
+  assert.equal(stepView("projects", +1), "tools");
 });
 
 test("stepView should walk back through the views in switcher order when stepping backward", () => {
+  assert.equal(stepView("tools", -1), "projects");
   assert.equal(stepView("projects", -1), "line");
   assert.equal(stepView("line", -1), "sessions");
 });
@@ -2008,8 +2011,8 @@ test("stepView should walk back through the views in switcher order when steppin
 test("stepView should wrap at both ends so no keypress is a dead end", () => {
   // Tab off the last view returns to the first, and Shift+Tab off the first
   // reaches the last — the cycle is a ring, not a track with buffers.
-  assert.equal(stepView("projects", +1), "sessions");
-  assert.equal(stepView("sessions", -1), "projects");
+  assert.equal(stepView("tools", +1), "sessions");
+  assert.equal(stepView("sessions", -1), "tools");
 });
 
 test("stepView should fall back to the default view when the current view is unknown", () => {
@@ -2017,12 +2020,12 @@ test("stepView should fall back to the default view when the current view is unk
   // and must move as if it were sessions.
   assert.equal(stepView("foo", +1), "line");
   assert.equal(stepView(null, +1), "line");
-  assert.equal(stepView(undefined, -1), "projects");
+  assert.equal(stepView(undefined, -1), "tools");
 });
 
 test("stepView should accept the legacy 'bars' spelling as the sessions view", () => {
   assert.equal(stepView("bars", +1), "line");
-  assert.equal(stepView("bars", -1), "projects");
+  assert.equal(stepView("bars", -1), "tools");
 });
 
 test("stepView should return to the starting view after a full cycle in either direction", () => {

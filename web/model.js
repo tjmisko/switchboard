@@ -1699,7 +1699,7 @@
   // call sites treat as "fall back to the default".
   function normalizeView(view) {
     if (view === "bars") return "sessions";
-    if (view === "sessions" || view === "line" || view === "projects") return view;
+    if (view === "sessions" || view === "line" || view === "projects" || view === "tools") return view;
     return null;
   }
 
@@ -1842,7 +1842,7 @@
   // VIEW_ORDER is the left-to-right order of the footer's view switcher, and so
   // the order Tab / Shift+Tab walk. Keep it in step with the buttons in
   // index.html: the keyboard must land where the eye expects the glider to go.
-  const VIEW_ORDER = ["sessions", "line", "projects"];
+  const VIEW_ORDER = ["sessions", "line", "projects", "tools"];
 
   // stepView returns the view `delta` places along VIEW_ORDER, wrapping at both
   // ends so the cycle has no dead key — Tab past projects lands back on
