@@ -387,10 +387,6 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/javascript; charset=utf-8",
             include_bytes!("../web/states.js"),
         ),
-        "/states-model.js" => (
-            "text/javascript; charset=utf-8",
-            include_bytes!("../web/states-model.js"),
-        ),
         "/favicon.svg" => ("image/svg+xml", include_bytes!("../web/favicon.svg")),
         _ => return None,
     })
