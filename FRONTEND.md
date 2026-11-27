@@ -25,12 +25,14 @@ memory collectors are not reintroduced. Session summaries are optional and come 
   waits, subagent attention and suspect tails. Average parallelism and the aloft
   chart read the same spans.
 - The "while agents ran" bar splits wall clock, never agent-hours, into four
-  disjoint parts that sum to the running time. Attending wins its overlap with
-  switch recovery, because every recovery window starts at a focus arrival and
-  charging the overlap to recovery buried real typing.
+  disjoint parts that sum to the running time. Recovery wins its overlap with
+  attending. A full recovery once buried real typing; ending it at the first
+  submit is what keeps prompting honest.
 - A context switch is a focus arrival lasting at least `switchFlickerMs`. Each
-  switch after the first charges `switchRecoveryMs` forward; overlapping charges
-  merge. The count, the overlay and the steering figure use the same set.
+  switch after the first charges `switchRecoveryMs` (60 s) forward, or until the
+  first submit to the focused lane if sooner; overlapping charges merge. A submit
+  is the lane going to working from a status that was not running. The count,
+  the overlay and the steering figure use the same set.
 - Presence is activity plus focus arrivals, each extended by `awayAfterMs`. With
   no activity stream nobody is assumed away. With no focus stream, steering and
   the wall-clock split show — rather than a flattering guess.

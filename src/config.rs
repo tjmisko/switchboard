@@ -385,7 +385,7 @@ pub fn set_record(value: &str) -> io::Result<PathBuf> {
 }
 
 pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
-    let mut settings = serde_json::json!({"away_after_ms": 300000, "switch_recovery_ms": 90000,
+    let mut settings = serde_json::json!({"away_after_ms": 300000, "switch_recovery_ms": 60000,
         "switch_flicker_ms": 500, "min_engage_ms": 15000});
     let path = std::env::var_os("SWITCHBOARD_DASHBOARD_SETTINGS")
         .map(PathBuf::from)

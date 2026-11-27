@@ -14,7 +14,7 @@ const OP_OCCUPIED_COLOR = "#8c4a4c";
 // These fallbacks must match dashboard_settings() in src/config.rs.
 const OP = {
   awayAfterMs: 5 * 60 * 1000,
-  switchRecoveryMs: 90000,
+  switchRecoveryMs: 60000,
   switchFlickerMs: 500,
   minEngageMs: 15000,
 };
@@ -787,9 +787,10 @@ function renderableLanes(lanes) {
 
 function computeOperatorTime(data) {
   const lanes = renderableLanes((data && data.lanes) || []);
-  const runPairs = [], focusPairs = [], focusSpans = [];
+  const runPairs = [], focusPairs = [], focusSpans = [], arrivals = [];
   for (const lane of lanes) {
     const cut = suspectSinceMs(lane);
+    const unblocks = laneUnblocks(lane.intervals);
     for (const iv of lane.intervals || []) {
       if (!RUNNING_STATUSES.has(iv.status)) continue;
       const span = clipSpanMs(Date.parse(iv.start), Date.parse(iv.end), cut);
@@ -799,6 +800,7 @@ function computeOperatorTime(data) {
       const s = Date.parse(f.start), e = Date.parse(f.end);
       if (!(isFinite(s) && isFinite(e) && e > s)) continue;
       focusSpans.push(f);
+      if (e - s >= OP.switchFlickerMs) arrivals.push({ at: s, until: e, unblocks });
       if (e - s >= OP.minEngageMs) focusPairs.push([s, e]);
     }
   }
@@ -807,7 +809,7 @@ function computeOperatorTime(data) {
 
   const switchStarts = switchArrivals(focusSpans, OP.switchFlickerMs);
   const recoveryStarts = switchStarts.slice(1);
-  const ctxRecovery = unionMs(recoveryStarts.map((t) => [t, t + OP.switchRecoveryMs]));
+  const ctxRecovery = unionMs(switchRecoveries(arrivals, OP.switchRecoveryMs));
 
   const active = spansToMs((data.activity || []).filter((a) => a.state === "active"));
   const haveActivityStream = (data.activity || []).length > 0;
@@ -825,12 +827,12 @@ function computeOperatorTime(data) {
   const runningMs = sum(running);
   const freeMs = sum(free);
 
-  // The four parts are disjoint and sum to runningMs; attending wins its overlap with recovery.
+  // The four parts are disjoint and sum to runningMs; recovery wins its overlap with attending.
   const activeRaw = unionMs(active);
-  const attendSpans = intersectMs(attending, running);
+  const recoverSpans = intersectMs(ctxRecovery, running);
+  const attendSpans = subtractMs(intersectMs(attending, running), ctxRecovery);
   const promptSpans = intersectMs(attendSpans, activeRaw);
   const superviseSpans = subtractMs(attendSpans, activeRaw);
-  const recoverSpans = subtractMs(intersectMs(ctxRecovery, running), attending);
 
   const switchTimes = recoveryStarts;
   const switches = Math.max(0, switchStarts.length - 1);
@@ -1127,7 +1129,7 @@ function renderTopline(data, op) {
       result: steerStr,
       why: steerMs == null
         ? "No focus stream for this window, so your time can't be measured."
-        : `Your time spent on agents while they ran. Each context switch costs ${humanDurationMs(OP.switchRecoveryMs)}; overlapping switches merge.`,
+        : `Your time spent on agents while they ran. Each context switch costs up to ${humanDurationMs(OP.switchRecoveryMs)}, less if you submit sooner; overlapping switches merge.`,
       color: "var(--c-permission)",
     }, "red");
 

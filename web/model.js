@@ -468,6 +468,32 @@
       .sort((a, b) => a - b);
   }
 
+  // A submit shows up as a lane going to working from a status that was not running.
+  function laneUnblocks(intervals) {
+    const running = new Set(["working", "delegating", "dormant"]);
+    const out = [];
+    let prev = null;
+    for (const iv of intervals || []) {
+      const t = Date.parse(iv.start);
+      if (isFinite(t) && iv.status === "working" && !running.has(prev)) out.push(t);
+      prev = iv.status;
+    }
+    return out.sort((a, b) => a - b);
+  }
+
+  // Recovery runs recoveryMs after each switch, or until the first submit to the focused lane.
+  function switchRecoveries(arrivals, recoveryMs) {
+    const sorted = [...(arrivals || [])].sort((a, b) => a.at - b.at);
+    const out = [];
+    for (const { at, until, unblocks } of sorted.slice(1)) {
+      let end = at + recoveryMs;
+      const submit = (unblocks || []).find((u) => u >= at && u < Math.min(end, until));
+      if (submit != null) end = submit;
+      if (end > at) out.push([at, end]);
+    }
+    return out;
+  }
+
   function packLanes(lanes) {
     const bounded = [], unbounded = [];
     for (const lane of lanes || []) {
@@ -1210,7 +1236,7 @@
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,
-    spanInefficiency, switchArrivals, presenceSplitMs, awayIdleMs,
+    spanInefficiency, switchArrivals, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
     deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
     packLanes, aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention,
     alignLiveTail,

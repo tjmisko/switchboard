@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const {
   laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
   normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
-  leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals,
+  leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, laneUnblocks, switchRecoveries,
   deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
   presenceSplitMs, awayIdleMs, packLanes,
   aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
@@ -221,6 +221,84 @@ test("switchArrivals ignores unparseable spans and empty/absent input", () => {
   assert.deepEqual(switchArrivals([], 500), []);
   assert.deepEqual(switchArrivals(null, 500), []);
   assert.deepEqual(switchArrivals([{ start: "nope", end: "nope" }], 500), []);
+});
+
+test("should mark a submit when a lane goes to working from idle, permission or nothing", () => {
+  const ivs = [
+    interval("working", baseMs, baseMs + 1000),
+    interval("idle", baseMs + 1000, baseMs + 2000),
+    interval("working", baseMs + 2000, baseMs + 3000),
+    interval("permission", baseMs + 3000, baseMs + 4000),
+    interval("working", baseMs + 4000, baseMs + 5000),
+  ];
+  assert.deepEqual(laneUnblocks(ivs), [baseMs, baseMs + 2000, baseMs + 4000]);
+});
+
+test("should not mark a submit when working follows another running status", () => {
+  const ivs = [
+    interval("idle", baseMs, baseMs + 1000),
+    interval("working", baseMs + 1000, baseMs + 2000),
+    interval("dormant", baseMs + 2000, baseMs + 3000),
+    interval("working", baseMs + 3000, baseMs + 4000),
+    interval("delegating", baseMs + 4000, baseMs + 5000),
+    interval("working", baseMs + 5000, baseMs + 6000),
+  ];
+  assert.deepEqual(laneUnblocks(ivs), [baseMs + 1000]);
+});
+
+test("should return no submits when intervals are empty, absent or unparseable", () => {
+  assert.deepEqual(laneUnblocks([]), []);
+  assert.deepEqual(laneUnblocks(null), []);
+  assert.deepEqual(laneUnblocks([{ status: "working", start: "nope", end: "nope" }]), []);
+});
+
+test("should not charge recovery for the first arrival of the window", () => {
+  assert.deepEqual(switchRecoveries([{ at: baseMs, until: baseMs + 600000, unblocks: [] }], 60000), []);
+});
+
+test("should charge the full recovery when no submit follows the switch", () => {
+  const arrivals = [
+    { at: baseMs, until: baseMs + 5000, unblocks: [] },
+    { at: baseMs + 10000, until: baseMs + 600000, unblocks: [] },
+  ];
+  assert.deepEqual(switchRecoveries(arrivals, 60000), [[baseMs + 10000, baseMs + 70000]]);
+});
+
+test("should end recovery at the first submit when it comes before the recovery runs out", () => {
+  const arrivals = [
+    { at: baseMs, until: baseMs + 5000, unblocks: [] },
+    { at: baseMs + 10000, until: baseMs + 600000, unblocks: [baseMs + 2000, baseMs + 25000, baseMs + 40000] },
+  ];
+  assert.deepEqual(switchRecoveries(arrivals, 60000), [[baseMs + 10000, baseMs + 25000]]);
+});
+
+test("should ignore a submit that lands after focus left the lane", () => {
+  const arrivals = [
+    { at: baseMs, until: baseMs + 5000, unblocks: [] },
+    { at: baseMs + 10000, until: baseMs + 20000, unblocks: [baseMs + 30000] },
+  ];
+  assert.deepEqual(switchRecoveries(arrivals, 60000), [[baseMs + 10000, baseMs + 70000]]);
+});
+
+test("should charge nothing when the submit lands at the moment of arrival", () => {
+  const arrivals = [
+    { at: baseMs, until: baseMs + 5000, unblocks: [] },
+    { at: baseMs + 10000, until: baseMs + 600000, unblocks: [baseMs + 10000] },
+  ];
+  assert.deepEqual(switchRecoveries(arrivals, 60000), []);
+});
+
+test("should order arrivals by time when they come from different lanes out of order", () => {
+  const arrivals = [
+    { at: baseMs + 10000, until: baseMs + 600000, unblocks: [] },
+    { at: baseMs, until: baseMs + 5000, unblocks: [] },
+  ];
+  assert.deepEqual(switchRecoveries(arrivals, 60000), [[baseMs + 10000, baseMs + 70000]]);
+});
+
+test("should return no recoveries when arrivals are empty or absent", () => {
+  assert.deepEqual(switchRecoveries([], 60000), []);
+  assert.deepEqual(switchRecoveries(null, 60000), []);
 });
 
 test("presenceSplitMs marks the whole span away when the operator was never present", () => {
