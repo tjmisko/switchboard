@@ -152,9 +152,26 @@
     const focusRemote = (data.focus_remote || []).map(([offset, length, selector]) => ({
       start: iso(t0 + offset), end: iso(endAt(offset, length)), selector,
     }));
+    const operatorCtx = (value) => {
+      const [kind, id] = Array.isArray(value) ? value : [];
+      if (kind === "session") {
+        const lane = lanes.find((candidate) => `${candidate.pid}:${candidate.starttime}` === id);
+        return { kind, who: id, session_id: lane ? lane.session_id : null };
+      }
+      if (kind === "project") return { kind, project: id };
+      return { kind: "elsewhere" };
+    };
+    const operatorSpan = ([offset, length]) => ({ start: iso(t0 + offset), end: iso(endAt(offset, length)) });
+    const raw = data.operator;
+    const operator = raw && typeof raw === "object" ? {
+      contexts: (raw.contexts || []).map((row) => ({ ...operatorSpan(row), ctx: operatorCtx(row[2]) })),
+      switches: (raw.switches || []).map(([offset, from, to, reason]) => ({ at: iso(t0 + offset), from: operatorCtx(from), to: operatorCtx(to), reason })),
+      recovery: (raw.recovery || []).map(operatorSpan),
+      away: (raw.away || []).map(operatorSpan),
+    } : undefined;
     const from = lanes.length ? Math.min(...lanes.map((lane) => Date.parse(lane.start))) : t0;
     const to = lanes.length ? Math.max(...lanes.map((lane) => Date.parse(lane.end))) : limit;
-    return { ...data, switchboard: true, lanes, activity, focus_remote: focusRemote, summary: {
+    return { ...data, ...(operator ? { operator } : {}), switchboard: true, lanes, activity, focus_remote: focusRemote, summary: {
       from: iso(from), to: iso(Math.max(from + 1, to)), sessions: data.summary && data.summary.sessions || lanes.length,
       by_status: byStatus, attention_union: duration(union(allWork)) * 1e6,
       attention_per_session: perSession * 1e6, attention_fanout: fanout * 1e6,

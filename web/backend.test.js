@@ -345,3 +345,74 @@ test("should not count suspect children in session, tool or permission time", ()
   assert.equal(data.summary.tool_wait, 0);
   assert.equal(data.summary.permission_wait, 0);
 });
+
+function withOperator(operator) {
+  const raw = fixture();
+  raw.lanes[0].starttime = 7;
+  raw.operator = operator;
+  return raw;
+}
+
+test("should adapt operator rows into ISO spans and map a local who to its lane when operator exists", () => {
+  const raw = withOperator({
+    contexts: [[1000, 2000, ["session", "42:7"]], [3000, 500, ["project", "/work/a"]]],
+    switches: [[3000, ["session", "42:7"], ["project", "/work/a"], "project"]],
+    recovery: [[3000, 1000]],
+    away: [[3500, 400]],
+  });
+  const original = JSON.stringify(raw);
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 5000);
+  assert.equal(JSON.stringify(raw), original);
+  assert.deepEqual(data.operator.contexts[0], { start: "2026-11-05T00:00:01.000Z", end: "2026-11-05T00:00:03.000Z", ctx: { kind: "session", who: "42:7", session_id: "root" } });
+  assert.deepEqual(data.operator.contexts[1].ctx, { kind: "project", project: "/work/a" });
+  assert.deepEqual(data.operator.switches, [{ at: "2026-11-05T00:00:03.000Z", from: { kind: "session", who: "42:7", session_id: "root" }, to: { kind: "project", project: "/work/a" }, reason: "project" }]);
+  assert.deepEqual(data.operator.recovery, [{ start: "2026-11-05T00:00:03.000Z", end: "2026-11-05T00:00:04.000Z" }]);
+  assert.deepEqual(data.operator.away, [{ start: "2026-11-05T00:00:03.500Z", end: "2026-11-05T00:00:03.900Z" }]);
+});
+
+test("should leave the operator key out when the timeline has none", () => {
+  const raw = fixture();
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  assert.equal("operator" in data, false);
+});
+
+test("should give empty lists when operator has no rows", () => {
+  const data = adaptSwitchboardTimeline(withOperator({ contexts: [], switches: [], recovery: [], away: [] }), Date.parse("2026-11-05T00:00:04Z"));
+  assert.deepEqual(data.operator, { contexts: [], switches: [], recovery: [], away: [] });
+});
+
+test("should keep a remote who without a lane and an unknown local who without a session_id", () => {
+  const selector = "host:h:boot:0123456789abcdef0123456789abcdef:pid:1:start:2";
+  const raw = withOperator({ contexts: [[0, 1000, ["session", selector]], [1000, 1000, ["session", "99:1"]]], switches: [], recovery: [], away: [] });
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  assert.deepEqual(data.operator.contexts.map((row) => row.ctx), [
+    { kind: "session", who: selector, session_id: null },
+    { kind: "session", who: "99:1", session_id: null },
+  ]);
+});
+
+test("should treat an unknown or malformed context as elsewhere without throwing", () => {
+  const raw = withOperator({ contexts: [[0, 1000, ["elsewhere"]], [1000, 1000, null], [2000, 500, ["bogus", "x"]]], switches: [[0, null, undefined, "session"]], recovery: [], away: [] });
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  assert.deepEqual(data.operator.contexts.map((row) => row.ctx.kind), ["elsewhere", "elsewhere", "elsewhere"]);
+  assert.deepEqual(data.operator.switches[0].from, { kind: "elsewhere" });
+});
+
+test("should end an open operator span at the reader clock when its length is null", () => {
+  const raw = withOperator({ contexts: [[1000, null, ["project", "/p"]]], switches: [], recovery: [[2000, null]], away: [] });
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 3000);
+  assert.equal(data.operator.contexts[0].end, "2026-11-05T00:00:03.000Z");
+  assert.equal(data.operator.recovery[0].end, "2026-11-05T00:00:03.000Z");
+});
+
+test("should tolerate an operator value that is not an object", () => {
+  for (const bad of [null, 5, "x"]) {
+    const data = adaptSwitchboardTimeline(withOperator(bad), Date.parse("2026-11-05T00:00:04Z"));
+    assert.equal(data.lanes.length, 1);
+  }
+});
+
+test("should tolerate operator lists that are missing", () => {
+  const data = adaptSwitchboardTimeline(withOperator({}), Date.parse("2026-11-05T00:00:04Z"));
+  assert.deepEqual(data.operator, { contexts: [], switches: [], recovery: [], away: [] });
+});
