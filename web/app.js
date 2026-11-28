@@ -1125,7 +1125,7 @@ function renderTopline(data, op) {
   const fig = (val, key, tipObj, cls = "", blockCls = "") =>
     `<div class="th-block has-tip ${blockCls}" data-tip="${escapeHTML(formulaTipHTML(tipObj))}">`
     + `<div class="th-val ${cls}">${val}</div><div class="th-key">${key}</div></div>`;
-  const op_ = (sym) => `<div class="th-op th-calc" aria-hidden="true">${sym}</div>`;
+  const op_ = (sym) => `<div class="th-op th-calc${sym === "−" ? " th-minus" : ""}" aria-hidden="true">${sym}</div>`;
 
   const equation = fig(durHTML(sessionMs), "cumulative session time", {
       title: "Cumulative session time",
