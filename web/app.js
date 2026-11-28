@@ -3845,8 +3845,6 @@ function toggleTheme() {
 
 const GUIDE_TAB_KEY = "switchboard.guideTab";
 const GUIDE_EVIDENCE_KEY = "switchboard.guideEvidenceTab";
-const GUIDE_STATUS_KEY = "switchboard.guideStatusTab";
-let guideStatusSelect = null;
 let guideSelect = null;
 let guideStep = null;
 let guideReturnFocus = null;
@@ -3941,7 +3939,7 @@ function initGuideTabs() {
   let stored = null;
   try { stored = localStorage.getItem(GUIDE_TAB_KEY); } catch (e) {}
   const hashName = location.hash.slice(1);
-  const fromHash = ids.includes(hashName) || ["figures", "precedence", "timeouts"].includes(hashName) ? location.hash : null;
+  const fromHash = ids.includes(hashName) ? location.hash : null;
   select(resolveGuideTab(fromHash || stored, ids), false);
   strip.addEventListener("click", (ev) => {
     const tab = ev.target.closest('[role="tab"]');
@@ -3954,9 +3952,6 @@ function initGuideTabs() {
     select(stepGuideTab(current && current.dataset.tab, ids, ev.key === "ArrowRight" ? +1 : -1), true);
   });
   initGuideSubtabs("guide-evidence-tabs", GUIDE_EVIDENCE_KEY, resolveEvidenceTab);
-  guideStatusSelect = initGuideSubtabs("guide-status-tabs", GUIDE_STATUS_KEY, resolveStatusSubtab);
-  const oldName = (fromHash || stored || "").replace(/^#/, "");
-  if (guideStatusSelect && ["precedence", "timeouts", "how"].includes(oldName)) guideStatusSelect(oldName);
   document.addEventListener("click", (ev) => {
     const link = ev.target.closest && ev.target.closest('a[href^="#"]');
     if (!link) return;

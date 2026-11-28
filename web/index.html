@@ -184,20 +184,14 @@
     <button type="button" class="guide-close icon" id="guide-close" title="Close (Esc)" aria-label="Close guide">&times;</button>
     <section class="guide" id="guide" aria-label="Guide">
       <nav class="toc" id="guide-tabs" role="tablist" aria-label="Sections">
-        <button type="button" role="tab" id="tab-statuses" data-tab="statuses" aria-controls="statuses" aria-selected="false" tabindex="-1">Statuses</button>
+        <button type="button" role="tab" id="tab-status" data-tab="status" aria-controls="status" aria-selected="false" tabindex="-1">Status</button>
         <button type="button" role="tab" id="tab-sessions" data-tab="sessions" aria-controls="sessions" aria-selected="false" tabindex="-1">Sessions</button>
         <button type="button" role="tab" id="tab-evidence" data-tab="evidence" aria-controls="evidence" aria-selected="false" tabindex="-1">Evidence</button>
         <button type="button" role="tab" id="tab-definitions" data-tab="definitions" aria-controls="definitions" aria-selected="false" tabindex="-1">Definitions</button>
       </nav>
 
-      <section id="statuses" role="tabpanel" aria-labelledby="tab-statuses" hidden>
-        <h2>Statuses</h2>
-        <div class="subtabs" id="guide-status-tabs" role="tablist" aria-label="Statuses">
-          <button type="button" role="tab" id="subtab-list" data-sub="list" aria-controls="status-list" aria-selected="false" tabindex="-1">Statuses</button>
-          <button type="button" role="tab" id="subtab-precedence" data-sub="precedence" aria-controls="status-precedence" aria-selected="false" tabindex="-1">Precedence</button>
-          <button type="button" role="tab" id="subtab-timeouts" data-sub="timeouts" aria-controls="status-timeouts" aria-selected="false" tabindex="-1">Timeouts</button>
-        </div>
-        <div id="status-list" role="tabpanel" aria-labelledby="subtab-list" hidden>
+      <section id="status" role="tabpanel" aria-labelledby="tab-status" hidden>
+        <h2>Status</h2>
         <table class="kv-table prose">
           <tr><td><span class="sw" style="background:var(--c-working)"></span>Working</td><td>The main agent is mid-turn.</td></tr>
           <tr><td><span class="sw" style="background:var(--c-working);opacity:.4"></span>Delegating</td><td>A subagent, workflow or background task is running. Drawn faded; history calls it Dormant.</td></tr>
@@ -207,8 +201,7 @@
           <tr><td><span class="sw sw-ring"></span>Suspended</td><td>The process is paused (Ctrl+Z). Shown over the status it paused in.</td></tr>
           <tr><td><span class="sw" style="background:var(--c-unknown)"></span>Unknown</td><td>No evidence yet, such as before the first prompt.</td></tr>
         </table>
-        </div>
-        <div id="status-precedence" role="tabpanel" aria-labelledby="subtab-precedence" hidden>
+        <h3>Precedence</h3>
         <p class="prose">Top to bottom. The first rule that matches wins.</p>
         <ol class="ladder" aria-label="Precedence, first match wins">
           <li><span class="n">1</span><span class="cond">Process paused (Ctrl+Z)</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw sw-ring"></span>Suspended</span></span></li>
@@ -225,50 +218,11 @@
           <li>Only if no subagent that blocks it is running. Only Pi reports blocking subagents.</li>
           <li>A background shell command counts for 60 s, or while a long tool wait is open.</li>
         </ol>
-        </div>
-        <div id="status-timeouts" role="tabpanel" aria-labelledby="subtab-timeouts" hidden>
-        <p class="prose">Limits so a missing signal cannot hold a status forever.</p>
-        <svg class="timeline" viewBox="0 0 780 410" role="img" aria-label="Timeline of when each kind of evidence expires, on a log time scale">
-          <g class="grid">
-            <line x1="185" y1="20" x2="185" y2="348"/><line x1="297" y1="20" x2="297" y2="348"/><line x1="354" y1="20" x2="354" y2="348"/><line x1="574" y1="20" x2="574" y2="348"/><line x1="687" y1="20" x2="687" y2="348"/>
-          </g>
-          <g class="axis">
-            <line x1="152" y1="348" x2="760" y2="348"/>
-            <text x="185" y="370" text-anchor="middle">15 s</text><text x="297" y="370" text-anchor="middle">1 min</text><text x="354" y="370" text-anchor="middle">2 min</text><text x="574" y="370" text-anchor="middle">30 min</text><text x="687" y="370" text-anchor="middle">2 h</text>
-          </g>
-          <text class="cap" x="152" y="400">Log scale. Time since last activity; for shell and tool wait, since start.</text>
-
-          <text class="lbl" x="0" y="56">Main agent</text>
-          <text class="note" x="152" y="32">never expires; a lost Stop is ended by the idle title after 15 s</text>
-          <line class="bar-open" x1="152" y1="52" x2="754" y2="52"/><path class="arrowhead" d="M754 47 L762 52 L754 57 Z"/>
-          <circle class="dot" cx="185" cy="52" r="5"/>
-
-          <text class="lbl" x="0" y="134">Subagent</text>
-          <text class="note" x="152" y="92">closes 120 s after its last activity</text>
-          <text class="note" x="152" y="110">held open while a tool call under 30 min is pending</text>
-          <rect class="bar" x="152" y="124" width="202" height="16" rx="2"/>
-          <line class="bar-ext" x1="354" y1="132" x2="574" y2="132"/>
-
-          <text class="lbl" x="0" y="212">Workflow</text>
-          <text class="note" x="152" y="170">stalls after 120 s without activity</text>
-          <text class="note" x="152" y="188">activity within 30 min revives it</text>
-          <rect class="bar" x="152" y="202" width="202" height="16" rx="2"/>
-          <line class="bar-ext" x1="354" y1="210" x2="574" y2="210"/>
-
-          <text class="lbl" x="0" y="274">Shell command</text>
-          <rect class="bar" x="152" y="266" width="145" height="16" rx="2"/>
-          <text class="note" x="307" y="279">counts for 60 s</text>
-
-          <text class="lbl" x="0" y="320">Tool wait</text>
-          <rect class="bar" x="152" y="312" width="535" height="16" rx="2"/>
-          <text class="note on-bar" x="164" y="325">capped at 2 h</text>
-        </svg>
-        </div>
       </section>
 
       <section id="sessions" role="tabpanel" aria-labelledby="tab-sessions" hidden>
         <h2>Sessions</h2>
-        <p class="prose">A session is one interactive harness process with a tty, found by polling <code>/proc</code> every&nbsp;2&nbsp;s.</p>
+        <p class="prose">A session is one interactive harness process with a tty, found by polling <code>/proc</code> every 2 s.</p>
         <ul class="tree" aria-label="Which processes count as a session">
           <li class="node"><span class="name">terminal</span>
             <ul>
@@ -306,7 +260,7 @@
             <tr><td><code>PostToolUse</code> <code>PostToolUseFailure</code> <code>PermissionDenied</code></td><td>Close that tool call's request.</td></tr>
             <tr><td><code>SessionStart</code></td><td>Binds the session ID. A different ID archives the old session.</td></tr>
             <tr><td><code>SubagentStart</code> <code>SubagentStop</code></td><td>Rescan transcripts now.</td></tr>
-            <tr><td>Transcripts, every&nbsp;5&nbsp;s</td><td>Subagents, workflows, tool calls, long tool waits, token usage.</td></tr>
+            <tr><td>Transcripts (5 s)</td><td>Subagents, workflows, tool calls, long tool waits, token usage.</td></tr>
             <tr><td>Pane title <code>✳</code> for 15 s</td><td>Ends a Working turn. Covers a lost <code>Stop</code>.</td></tr>
           </table>
         </div>
@@ -318,7 +272,7 @@
             <tr><td><code>PermissionRequest</code></td><td>Opens a request. Permission.</td></tr>
             <tr><td><code>PostToolUse</code></td><td>Closes the request.</td></tr>
             <tr><td><code>SessionStart</code> <code>SessionEnd</code></td><td>Bind the session; close its open spans.</td></tr>
-            <tr><td>App-server poll, every&nbsp;5&nbsp;s</td><td>A completed, interrupted or failed turn ends it. A usage-limit failure makes it Limited. Read-only.</td></tr>
+            <tr><td>App-server poll (5 s)</td><td>A completed, interrupted or failed turn ends it. A usage-limit failure makes it Limited. Read-only.</td></tr>
             <tr><td>Recovery</td><td>Reads each loaded thread's status and binds the session, unless a hook is newer.</td></tr>
             <tr><td>Rollout files</td><td>Turn starts and ends, usage-limit failures, session names.</td></tr>
             <tr><td>Pane title &ldquo;action required&rdquo; or &ldquo;waiting for approval&rdquo;</td><td>Request stays open. Closed when the title stops saying so.</td></tr>
@@ -337,6 +291,43 @@
           </table>
           <p class="hint prose">Sent by <code>integrations/pi/switchboard.ts</code>, linked by <code>scripts/install-hooks.sh pi</code>. Interactive sessions only.</p>
         </div>
+        <h3>Timeouts</h3>
+        <p class="prose">Limits so a missing signal cannot hold a status forever.</p>
+        <svg class="timeline" viewBox="0 0 780 410" role="img" aria-label="Timeline of when each kind of evidence expires, on a log time scale">
+          <g class="grid">
+            <line x1="185" y1="20" x2="185" y2="348"/><line x1="297" y1="20" x2="297" y2="348"/><line x1="354" y1="20" x2="354" y2="348"/><line x1="574" y1="20" x2="574" y2="348"/><line x1="687" y1="20" x2="687" y2="348"/>
+          </g>
+          <g class="axis">
+            <line x1="152" y1="348" x2="760" y2="348"/>
+            <text x="185" y="370" text-anchor="middle">15 s</text><text x="297" y="370" text-anchor="middle">1 min</text><text x="354" y="370" text-anchor="middle">2 min</text><text x="574" y="370" text-anchor="middle">30 min</text><text x="687" y="370" text-anchor="middle">2 h</text>
+          </g>
+          <text class="cap" x="152" y="400">Log scale. Time since last activity; for shell and tool wait, since start.</text>
+
+          <text class="lbl" x="0" y="56">Main agent</text>
+          <text class="note" x="152" y="32">never expires; a lost Stop is ended by the idle title after 15 s</text>
+          <line class="bar-open" x1="152" y1="52" x2="754" y2="52"/><path class="arrowhead" d="M754 47 L762 52 L754 57 Z"/>
+          <circle class="dot" cx="185" cy="52" r="5"/>
+
+          <text class="lbl" x="0" y="134">Subagent</text>
+          <text class="note" x="152" y="92">closes 120 s after its last activity</text>
+          <text class="note" x="152" y="110">held open while a tool call under 30 min is pending</text>
+          <rect class="bar" x="152" y="124" width="202" height="16" rx="2"/>
+          <line class="bar-ext" x1="354" y1="132" x2="574" y2="132"/>
+
+          <text class="lbl" x="0" y="212">Workflow</text>
+          <text class="note" x="152" y="170">stalls after 120 s without activity</text>
+          <text class="note" x="152" y="188">activity within 30 min revives it</text>
+          <rect class="bar" x="152" y="202" width="202" height="16" rx="2"/>
+          <line class="bar-ext" x1="354" y1="210" x2="574" y2="210"/>
+
+          <text class="lbl" x="0" y="274">Shell command</text>
+          <rect class="bar" x="152" y="266" width="145" height="16" rx="2"/>
+          <text class="note" x="307" y="279">counts for 60 s</text>
+
+          <text class="lbl" x="0" y="320">Tool wait</text>
+          <rect class="bar" x="152" y="312" width="535" height="16" rx="2"/>
+          <text class="note on-bar" x="164" y="325">capped at 2 h</text>
+        </svg>
       </section>
 
       <section id="definitions" role="tabpanel" aria-labelledby="tab-definitions" hidden>
@@ -349,7 +340,9 @@
           <tr><td>Useful agent time</td><td>Cumulative session time minus Tool wait, Permission wait and unverified time. Unverified is the stretch after a session's last sign of life. Summed over agents, so it can exceed the clock.</td></tr>
           <tr><td>Agent uptime</td><td>Wall-clock time with at least one agent working, excluding tool waits and waits on you.</td></tr>
           <tr><td>User steering time</td><td>Wall-clock time you spent on agents while any were running: Prompting plus Re-focusing. Shows &mdash; without focus data.</td></tr>
-          <tr><td>Average parallelism</td><td>Useful agent time divided by Agent uptime. 3.0&times; means three agents at once.</td></tr>
+          <tr><td>Average parallelism</td><td>Cumulative session time minus Permission wait, divided by wall-clock time with at least one agent aloft. The average number of agents in the air, tool waits included.</td></tr>
+          <tr><td>Aloft</td><td>Agents in the air at a moment, in the Agents view: a main agent mid-turn or an active subagent, including time waiting on a tool, not counting time waiting on you.</td></tr>
+          <tr><td>Working</td><td>In the Agents view (W toggle): of those aloft, the ones actually thinking or acting. Tool waits and waits on you are excluded. Same basis as Useful agent time.</td></tr>
           <tr><td>Force multiplier</td><td>Useful agent time divided by User steering time. 10&times; means ten minutes of agent work per minute of yours. Shows &mdash; when steering time is zero or unknown.</td></tr>
         </table>
         <h3>Operator attention</h3>

@@ -1376,14 +1376,7 @@
   function resolveGuideTab(value, ids) {
     if (!Array.isArray(ids) || !ids.length) return null;
     const raw = typeof value === "string" ? value.replace(/^#/, "") : "";
-    const name = raw === "figures" ? "definitions" : ["precedence", "timeouts", "how"].includes(raw) ? "statuses" : raw;
-    return ids.includes(name) ? name : ids[0];
-  }
-
-  function resolveStatusSubtab(value, ids) {
-    const raw = typeof value === "string" ? value.replace(/^#/, "") : "";
-    const name = raw === "how" ? "precedence" : raw;
-    return ids.includes(name) ? name : ids[0];
+    return ids.includes(raw) ? raw : ids[0];
   }
 
   function resolveEvidenceTab(value, ids) {
@@ -1409,7 +1402,7 @@
   }
 
   return {
-    restoreToggle, guideKeyAction, callsOverlappingMs, rankWaitCategories, truncateText, resolveGuideTab, resolveEvidenceTab, resolveStatusSubtab, stepGuideTab,
+    restoreToggle, guideKeyAction, callsOverlappingMs, rankWaitCategories, truncateText, resolveGuideTab, resolveEvidenceTab, stepGuideTab,
     scaleGeometry,
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
