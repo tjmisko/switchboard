@@ -80,6 +80,14 @@ pub struct StatusSpan {
     pub status: Status,
 }
 
+fn between(held: Candidate) -> Option<Status> {
+    match held {
+        Candidate::Waiting => Some(Status::Waiting),
+        Candidate::Scheduled => Some(Status::Scheduled),
+        _ => None,
+    }
+}
+
 impl Spans {
     pub fn new(wakes: bool) -> Self {
         Self { wakes, ..Self::default() }
@@ -110,11 +118,11 @@ impl Spans {
     pub fn status_underlying(&self) -> Status {
         let workflow = self.workflows.values().any(|run| run.end.is_none())
             || self.tasked(None).0 == Candidate::Delegating;
-        let waiting = self.idle && self.tasked(None).0 == Candidate::Waiting;
+        let waiting = self.idle.then(|| between(self.tasked(None).0)).flatten();
         if let Some(run) = self
             .claimed
             .last()
-            .filter(|s| s.end.is_none() && (s.status != Status::Idle || !(workflow || waiting)))
+            .filter(|s| s.end.is_none() && (s.status != Status::Idle || !(workflow || waiting.is_some())))
         {
             run.status
         } else if self.attention.iter().any(|s| s.end.is_none()) {
@@ -130,8 +138,8 @@ impl Spans {
             Status::Delegating
         } else if self.limits.iter().any(|s| s.end.is_none()) {
             Status::Limited
-        } else if waiting {
-            Status::Waiting
+        } else if let Some(status) = waiting {
+            status
         } else if self.idle {
             Status::Idle
         } else {
@@ -140,7 +148,7 @@ impl Spans {
     }
 
     pub fn waiting_on(&self) -> Vec<crate::model::tasks::Held> {
-        if self.status_underlying() != Status::Waiting {
+        if !matches!(self.status_underlying(), Status::Waiting | Status::Scheduled) {
             return Vec::new();
         }
         self.tasks.held(&self.classifier, false)
@@ -168,11 +176,11 @@ impl Spans {
         found.extend(open(&self.suspended, "suspended", Status::Suspended));
         let (held, decided) = self.tasked(None);
         let workflow = self.workflows.values().any(|run| run.end.is_none()) || held == Candidate::Delegating;
-        let waiting = self.idle && held == Candidate::Waiting;
+        let waiting = self.idle.then(|| between(held)).flatten();
         if let Some(run) = self
             .claimed
             .last()
-            .filter(|s| s.end.is_none() && (s.status != Status::Idle || !(workflow || waiting)))
+            .filter(|s| s.end.is_none() && (s.status != Status::Idle || !(workflow || waiting.is_some())))
         {
             found.push(Evidence {
                 kind: self.claim_source,
@@ -205,8 +213,10 @@ impl Spans {
             found.extend(task("agent task", Status::Delegating, id));
         }
         found.extend(open(&self.limits, "usage limit", Status::Limited));
-        if waiting && let Decided::Work(id, _) | Decided::Timer(id) = &decided {
-            found.extend(task("waiting task", Status::Waiting, id));
+        if let Some(status) = waiting
+            && let Decided::Work(id, _) | Decided::Timer(id) = &decided
+        {
+            found.extend(task(if status == Status::Scheduled { "scheduled task" } else { "waiting task" }, status, id));
         }
         if self.idle {
             found.push(Evidence {
@@ -1088,13 +1098,13 @@ impl Spans {
             let idle = self.idle_since.is_some_and(|idle| idle <= at);
             let workflow = self.workflows.values().any(|run| run.start <= at && run.end.is_none_or(|end| end > at))
                 || held == Candidate::Delegating;
-            let waiting = idle && held == Candidate::Waiting;
+            let waiting = idle.then(|| between(held)).flatten();
             let status = if self.suspended.iter().any(|s| contains(&s)) {
                 Status::Suspended
             } else if let Some(run) = self
                 .claimed
                 .iter()
-                .find(|s| s.start <= at && s.end.is_none_or(|end| end > at) && (s.status != Status::Idle || !(workflow || waiting)))
+                .find(|s| s.start <= at && s.end.is_none_or(|end| end > at) && (s.status != Status::Idle || !(workflow || waiting.is_some())))
             {
                 run.status
             } else if self.attention.iter().any(|s| contains(&s)) {
@@ -1111,8 +1121,8 @@ impl Spans {
                 Status::Delegating
             } else if self.limits.iter().any(|s| contains(&s)) {
                 Status::Limited
-            } else if waiting {
-                Status::Waiting
+            } else if let Some(status) = waiting {
+                status
             } else if idle {
                 Status::Idle
             } else {

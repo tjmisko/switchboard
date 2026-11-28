@@ -610,10 +610,10 @@ fn should_show_idle_when_stop_lists_only_teammates() {
 }
 
 #[test]
-fn should_show_waiting_when_the_only_shell_is_a_bare_sleep() {
+fn should_show_scheduled_when_the_only_shell_is_a_bare_sleep() {
     for command in ["sleep 1500", "sleep 30s", "  sleep 2m "] {
         let spans = stopped_with(json!([running_shell(command)]), true);
-        assert_eq!(spans.status(), Status::Waiting, "{command}");
+        assert_eq!(spans.status(), Status::Scheduled, "{command}");
         assert_eq!(spans.tasks.tasks()[0].kind, switchboard::model::tasks::TaskKind::Timer, "{command}");
     }
 }
@@ -700,13 +700,13 @@ fn should_list_a_cron_as_a_timer_when_stop_carries_session_crons() {
 }
 
 #[test]
-fn should_show_waiting_when_a_cron_is_scheduled_and_idle_when_the_list_is_empty() {
+fn should_show_scheduled_when_a_cron_is_scheduled_and_idle_when_the_list_is_empty() {
     use switchboard::model::spans::Spans;
     let mut spans = Spans::new(true);
     let start = parsed(json!({"session_id":"s"}), "UserPromptSubmit").unwrap();
     spans.apply(&start, 1000);
     for (crons, expect) in [
-        (json!([{"id":"c1", "schedule":"0 9 * * *", "recurring":false, "prompt":"wake"}]), Status::Waiting),
+        (json!([{"id":"c1", "schedule":"0 9 * * *", "recurring":false, "prompt":"wake"}]), Status::Scheduled),
         (json!([]), Status::Idle),
     ] {
         for event in stop_events(json!({"session_id":"s", "session_crons": crons})) {

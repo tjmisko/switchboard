@@ -1,5 +1,5 @@
 use crate::{
-    model::status::Status,
+    model::status::{Status, Tone},
     federation::{self, RemoteKey, RemoteRow, RowId},
     remote::{Link, Msg},
     model::live::{LiveView, Target},
@@ -222,11 +222,11 @@ pub fn attention_pick<K: Clone + PartialEq>(rows: &[(K, Status)], focused: Optio
     let (mut permission, mut idle, mut working) = (Vec::new(), Vec::new(), Vec::new());
     for step in 0..rows.len() {
         let (key, status) = &rows[(start + step) % rows.len()];
-        match status {
-            Status::Permission => permission.push(key.clone()),
-            Status::Idle => idle.push(key.clone()),
-            Status::Working | Status::Delegating | Status::Waiting => working.push(key.clone()),
-            Status::Unknown | Status::Suspended | Status::Limited => {}
+        match status.tone() {
+            Tone::Attention => permission.push(key.clone()),
+            Tone::Idle => idle.push(key.clone()),
+            Tone::Working => working.push(key.clone()),
+            Tone::Muted => {}
         }
     }
     let ring = if !permission.is_empty() {

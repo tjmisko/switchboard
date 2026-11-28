@@ -646,7 +646,7 @@ fn build(
         }
     }
     let mut sessions = serde_json::Map::new();
-    let mut by_status = [0i64; 8];
+    let mut by_status = [0i64; Status::ALL.len()];
     let mut attention = Vec::new();
     let mut fanout = 0;
     let mut agent_detail = serde_json::Map::new();
@@ -968,7 +968,7 @@ fn build(
     json!({"v": 1, "version": history.version, "window": window.day, "t0": window.start,
         "window_end": window.end, "generated_at": history.generated_at, "summary": {
             "from": 0, "to": window.end - window.start, "sessions": sessions.len(),
-            "by_status": {"0": by_status[0], "1": by_status[1], "2": by_status[2], "3": by_status[3], "4": by_status[4], "5": by_status[5], "6": by_status[6], "7": by_status[7]},
+            "by_status": by_status.iter().enumerate().map(|(i, ms)| (i.to_string(), json!(ms))).collect::<serde_json::Map<_, _>>(),
             "attention_union": union, "attention_fanout": fanout, "suspect_lanes": 0, "suspect": 0 },
         "lanes": lanes, "activity": activity_spans(&history.activity, window, history.generated_at), "focus_remote": focus_remote, "totals": {"tok_in": totals[0], "tok_out": totals[1], "tok_cache_read": totals[2], "tok_cache_create": totals[3], "cost_usd": usd(cost),
             "spend_usd": routed(routes[Route::Metered as usize]), "plan_usd": routed(routes[Route::Plan as usize]),

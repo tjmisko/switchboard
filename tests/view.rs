@@ -353,3 +353,33 @@ fn should_count_waiting_time_under_status_seven_when_a_work_task_is_open() {
     );
     assert_eq!(data["summary"]["by_status"]["7"], 15);
 }
+
+#[test]
+fn should_count_scheduled_time_under_status_eight_when_only_a_timer_is_open() {
+    use switchboard::model::events::TaskDeclared;
+    use switchboard::model::tasks::{EndReason, TaskId, TaskKind};
+    let mut board = waiting_board();
+    board.apply(Event {
+        at: 45,
+        kind: EventKind::TaskStarted(TaskDeclared {
+            key: None,
+            session: "s".into(),
+            id: TaskId::Harness("t".into()),
+            kind: TaskKind::Timer,
+            command: Some("wake".into()),
+            role: None,
+            start: 45,
+        }),
+    });
+    board.apply(Event {
+        at: 48,
+        kind: EventKind::TaskEnded { key: None, session: "s".into(), id: TaskId::Harness("t".into()), reason: EndReason::Exited },
+    });
+    let data = timeline(&board, window(0, 100));
+    assert_eq!(
+        data["lanes"][0]["segments"],
+        serde_json::json!([[9, 0], [10, 1], [5, 4], [15, 7], [5, 2], [3, 8], [null, 2]])
+    );
+    assert_eq!(data["summary"]["by_status"]["8"], 3);
+    assert_eq!(data["summary"]["by_status"]["7"], 15);
+}

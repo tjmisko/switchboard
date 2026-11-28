@@ -68,6 +68,7 @@ pub enum Candidate {
     Attention,
     Delegating,
     Waiting,
+    Scheduled,
     Idle,
 }
 
@@ -476,17 +477,15 @@ impl Tasks {
         if let Some(task) = open.clone().find(|task| task.kind == TaskKind::Agent && task.evident) {
             return (Candidate::Delegating, Decided::Agent(task.id.clone()));
         }
-        let waiting = open.find_map(|task| match task.kind {
-            TaskKind::Timer => Some(Decided::Timer(task.id.clone())),
-            TaskKind::Process => match self.role(task, classifier) {
-                (Role::Work, signal) => Some(Decided::Work(task.id.clone(), signal)),
-                (Role::Service, _) => None,
-            },
-            TaskKind::Agent | TaskKind::External => None,
+        let work = open.clone().filter(|task| task.kind == TaskKind::Process).find_map(|task| match self.role(task, classifier) {
+            (Role::Work, signal) => Some(Decided::Work(task.id.clone(), signal)),
+            (Role::Service, _) => None,
         });
+        let waiting = work.or_else(|| open.find(|task| task.kind == TaskKind::Timer).map(|task| Decided::Timer(task.id.clone())));
         match waiting {
             None => (Candidate::Idle, Decided::NoWork),
             Some(Decided::Work(id, _) | Decided::Timer(id)) if !wakes => (Candidate::Idle, Decided::NoWake(id)),
+            Some(decided @ Decided::Timer(_)) => (Candidate::Scheduled, decided),
             Some(decided) => (Candidate::Waiting, decided),
         }
     }

@@ -10,7 +10,6 @@ use crate::{
 use crate::model::{
     events::Action,
     operator::{Known, Operator, OperatorInput, OperatorRules, Who},
-    status::Status,
 };
 use std::{io, sync::Arc};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -362,7 +361,7 @@ fn submit_of(board: &Switchboard, kind: &EventKind) -> Option<Who> {
     }
     let key = hook.key.or_else(|| board.holder(&hook.session))?;
     let agent = board.agents().find(|agent| agent.key() == key)?;
-    let running = matches!(agent.spans.status(), Status::Working | Status::Delegating);
+    let running = agent.spans.status().is_working();
     (!running).then_some(Who::Local(key))
 }
 

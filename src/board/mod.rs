@@ -5,7 +5,7 @@
 
 use crate::{
     present::{self, Cell, Feed, Projects},
-    model::status::Status,
+    model::status::{Status, Tone},
 };
 #[cfg(target_os = "macos")]
 use crate::{config, keys, sys};
@@ -77,12 +77,11 @@ pub struct Style {
 }
 
 pub fn style(status: Status, focused: bool) -> Style {
-    let (fill, border, focus) = match status {
-        Status::Working | Status::Delegating => ([0x22, 0x58, 0x2f], [0x3f, 0xb9, 0x50], [0x8c, 0xd5, 0x96]),
-        Status::Waiting => ([0x1c, 0x30, 0x5a], [0x58, 0x8b, 0xd6], [0x9d, 0xbf, 0xf0]),
-        Status::Idle => ([0x60, 0x4a, 0x1c], [0xd2, 0x99, 0x22], [0xe4, 0xc2, 0x7a]),
-        Status::Permission => ([0x5a, 0x1e, 0x1e], [0x8a, 0x3a, 0x3a], [0xec, 0x80, 0x80]),
-        Status::Unknown | Status::Suspended | Status::Limited => ([0x24, 0x24, 0x28], [0x3f, 0x3f, 0x4a], [0x8b, 0x8b, 0xa8]),
+    let (fill, border, focus) = match status.tone() {
+        Tone::Working => ([0x22, 0x58, 0x2f], [0x3f, 0xb9, 0x50], [0x8c, 0xd5, 0x96]),
+        Tone::Idle => ([0x60, 0x4a, 0x1c], [0xd2, 0x99, 0x22], [0xe4, 0xc2, 0x7a]),
+        Tone::Attention => ([0x5a, 0x1e, 0x1e], [0x8a, 0x3a, 0x3a], [0xec, 0x80, 0x80]),
+        Tone::Muted => ([0x24, 0x24, 0x28], [0x3f, 0x3f, 0x4a], [0x8b, 0x8b, 0xa8]),
     };
     Style {
         fill,
@@ -672,6 +671,16 @@ mod tests {
     #[test]
     fn should_treat_delegating_like_working_when_choosing_colors() {
         assert_eq!(style(Status::Delegating, false), style(Status::Working, false));
+    }
+
+    #[test]
+    fn should_draw_every_status_in_its_tone_colors_when_choosing_colors() {
+        for focused in [false, true] {
+            assert_eq!(style(Status::Waiting, focused), style(Status::Working, focused));
+            assert_eq!(style(Status::Scheduled, focused), style(Status::Idle, focused));
+            assert_eq!(style(Status::Limited, focused), style(Status::Unknown, focused));
+            assert_eq!(style(Status::Suspended, focused), style(Status::Unknown, focused));
+        }
     }
 
     #[test]

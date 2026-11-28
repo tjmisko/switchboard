@@ -145,6 +145,24 @@ fn status(board: &Switchboard) -> Status {
     board.agents().next().unwrap().spans.status()
 }
 
+fn ended(id: &str, at: i64) -> Event {
+    Event {
+        at,
+        kind: EventKind::TaskEnded {
+            key: None,
+            session: "s".into(),
+            id: TaskId::Harness(id.into()),
+            reason: EndReason::Exited,
+        },
+    }
+}
+
+fn timeline(board: &Switchboard) -> Vec<switchboard::model::spans::StatusSpan> {
+    let mut spans = board.agents().next().unwrap().spans.clone();
+    spans.project(0, None, i64::MAX);
+    spans.settled.iter().chain(&spans.hot).cloned().collect()
+}
+
 fn stopped(board: &mut Switchboard) {
     board.apply(run(Action::RunStart, 10));
     board.apply(run(Action::RunEnd, 20));
@@ -366,12 +384,44 @@ fn should_show_waiting_when_a_work_task_is_open_and_idle_when_the_harness_cannot
 }
 
 #[test]
-fn should_show_waiting_when_a_timer_is_open() {
+fn should_show_scheduled_when_only_a_timer_is_open() {
     let mut board = board();
     board.apply(run(Action::RunStart, 10));
     board.apply(started("t", TaskKind::Process, Some("sleep 600"), 12));
     board.apply(run(Action::RunEnd, 20));
+    assert_eq!(status(&board), Status::Scheduled);
+}
+
+#[test]
+fn should_show_waiting_when_a_work_task_and_a_timer_are_open() {
+    let mut board = board();
+    board.apply(run(Action::RunStart, 10));
+    board.apply(started("t", TaskKind::Process, Some("sleep 600"), 12));
+    board.apply(started("b1", TaskKind::Process, Some("cargo test"), 13));
+    board.apply(run(Action::RunEnd, 20));
     assert_eq!(status(&board), Status::Waiting);
+}
+
+#[test]
+fn should_show_idle_when_only_a_service_is_open() {
+    let mut board = board();
+    board.apply(run(Action::RunStart, 10));
+    board.apply(started("s", TaskKind::Process, Some("npm run dev"), 12));
+    board.apply(run(Action::RunEnd, 20));
+    assert_eq!(status(&board), Status::Idle);
+}
+
+#[test]
+fn should_draw_scheduled_then_waiting_then_idle_on_the_timeline_when_tasks_come_and_go() {
+    let mut board = board();
+    board.apply(run(Action::RunStart, 10));
+    board.apply(started("t", TaskKind::Process, Some("sleep 600"), 12));
+    board.apply(run(Action::RunEnd, 20));
+    board.apply(started("b1", TaskKind::Process, Some("cargo test"), 30));
+    board.apply(ended("b1", 40));
+    board.apply(ended("t", 50));
+    let runs: Vec<(i64, Status)> = timeline(&board).into_iter().filter(|run| run.start >= 10).map(|run| (run.start, run.status)).collect();
+    assert_eq!(runs, [(10, Status::Working), (20, Status::Scheduled), (30, Status::Waiting), (40, Status::Scheduled), (50, Status::Idle)]);
 }
 
 #[test]

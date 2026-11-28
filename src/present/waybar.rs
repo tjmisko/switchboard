@@ -31,13 +31,10 @@ fn also_suspended(cell: &Cell) -> bool {
 }
 
 fn classes(cell: &Cell) -> Vec<&'static str> {
-    let mut classes = vec![if cell.status == Status::Delegating {
-        "working"
-    } else {
-        cell.status.name()
-    }];
-    if cell.status == Status::Delegating {
-        classes.push("delegating");
+    let tone = cell.status.tone().class();
+    let mut classes = vec![tone];
+    if cell.status.name() != tone {
+        classes.push(cell.status.name());
     }
     if cell.focused {
         classes.push("focused");

@@ -661,13 +661,54 @@ fn should_return_waiting_when_a_work_process_task_is_open_and_the_harness_wakes(
 }
 
 #[test]
-fn should_return_waiting_when_a_timer_task_is_open_and_the_harness_wakes() {
+fn should_return_scheduled_when_only_a_timer_task_is_open_and_the_harness_wakes() {
     let mut tasks = in_turn(1_000);
     tasks.declared(&bash("t", "sleep 600", 1_000));
     tasks.turn_ended(2_000, false);
     tasks.turn_started(3_000);
     tasks.turn_ended(4_000, false);
-    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Decided::Timer(id("t"))));
+    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Scheduled, Decided::Timer(id("t"))));
+}
+
+#[test]
+fn should_return_waiting_when_a_work_task_and_a_timer_are_both_open() {
+    for order in [["t", "p"], ["p", "t"]] {
+        let mut tasks = in_turn(1_000);
+        for name in order {
+            if name == "t" {
+                tasks.declared(&declared("t", TaskKind::Timer, Some("wake"), None, 1_000));
+            } else {
+                tasks.declared(&bash("p", "cargo test", 1_000));
+            }
+        }
+        tasks.turn_ended(2_000, false);
+        assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Decided::Work(id("p"), Signal::Default)), "{order:?}");
+    }
+}
+
+#[test]
+fn should_return_idle_when_only_a_service_task_is_open() {
+    let mut tasks = in_turn(1_000);
+    tasks.declared(&declared("s", TaskKind::Process, Some("npm run dev"), Some(Role::Service), 1_000));
+    tasks.turn_ended(2_000, false);
+    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Idle, Decided::NoWork));
+}
+
+#[test]
+fn should_return_scheduled_when_a_timer_and_a_service_are_open() {
+    let mut tasks = in_turn(1_000);
+    tasks.declared(&declared("s", TaskKind::Process, Some("npm run dev"), Some(Role::Service), 1_000));
+    tasks.declared(&declared("t", TaskKind::Timer, Some("wake"), None, 1_000));
+    tasks.turn_ended(2_000, false);
+    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Scheduled, Decided::Timer(id("t"))));
+}
+
+#[test]
+fn should_return_idle_when_only_a_timer_is_open_and_the_harness_does_not_wake() {
+    let mut tasks = in_turn(1_000);
+    tasks.declared(&declared("t", TaskKind::Timer, Some("wake"), None, 1_000));
+    tasks.turn_ended(2_000, false);
+    assert_eq!(tasks.status_candidate(false, false, &none()), (Candidate::Idle, Decided::NoWake(id("t"))));
 }
 
 #[test]

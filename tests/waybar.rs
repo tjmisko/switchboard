@@ -87,7 +87,7 @@ fn should_render_the_suspended_class_and_grey_tooltip_when_a_live_row_has_status
         "title":"task", "project":"pro", "agent":"claude", "cwd":"/tmp/elsewhere",
         "status":5, "tty":1, "observed_at":0, "children":0}]});
     let out = render(&view, Projects::default(), "circles", true, owner, 120000);
-    assert_eq!(out.frame["sessions"][0]["classes"], json!(["suspended"]));
+    assert_eq!(out.frame["sessions"][0]["classes"], json!(["unknown", "suspended"]));
     let rendered = format!("{} {}", out.frame, out.slots.iter().map(|s| s.to_string()).collect::<String>());
     let seen = rendered.contains("#9399b2'>● suspended") || out.ini.contains("#9399b2'>● suspended");
     assert!(seen, "{rendered}");
@@ -145,7 +145,45 @@ fn should_not_duplicate_the_suspended_class_when_a_legacy_status_5_row_carries_t
     let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
     let view = json!({"targets":[suspended_row(5, json!({}))]});
     let out = render(&view, Projects::default(), "circles", true, owner, 0);
-    assert_eq!(out.frame["sessions"][0]["classes"], json!(["suspended"]));
+    assert_eq!(out.frame["sessions"][0]["classes"], json!(["unknown", "suspended"]));
+}
+
+fn row(status: u64) -> Value {
+    json!({"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
+        "title":"task", "project":"pro", "agent":"claude", "cwd":"/tmp/elsewhere",
+        "status":status, "tty":1, "observed_at":0, "children":0})
+}
+
+#[test]
+fn should_publish_the_tone_class_then_the_status_when_they_differ() {
+    let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
+    for (status, classes, colour) in [
+        (1, json!(["working"]), "#a6e3a1"),
+        (4, json!(["working", "delegating"]), "#a6e3a1"),
+        (7, json!(["working", "waiting"]), "#a6e3a1"),
+        (2, json!(["idle"]), "#f9e2af"),
+        (8, json!(["idle", "scheduled"]), "#f9e2af"),
+        (3, json!(["permission"]), "#f38ba8"),
+        (0, json!(["unknown"]), "#9399b2"),
+        (6, json!(["unknown", "limited"]), "#9399b2"),
+    ] {
+        let out = render(&json!({"targets":[row(status)]}), Projects::default(), "circles", true, owner, 0);
+        let session = &out.frame["sessions"][0];
+        assert_eq!(session["classes"], classes, "{status}");
+        assert_eq!(out.slots[0]["alt"], classes[0], "{status}");
+        let markup = session["tooltip_markup"].as_str().unwrap();
+        assert!(markup.contains(&format!("{colour}'>● {}", session["status"].as_str().unwrap())), "{markup}");
+    }
+}
+
+#[test]
+fn should_name_the_detailed_status_in_the_tooltip_when_a_row_is_waiting_or_scheduled() {
+    let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
+    for (status, name) in [(7, "waiting"), (8, "scheduled")] {
+        let out = render(&json!({"targets":[row(status)]}), Projects::default(), "circles", true, owner, 0);
+        assert_eq!(out.frame["sessions"][0]["status"], name);
+        assert!(out.frame["sessions"][0]["tooltip"].as_str().unwrap().contains(name), "{}", out.frame);
+    }
 }
 
 mod common;
