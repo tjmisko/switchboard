@@ -437,20 +437,19 @@ fn list_inner(conn: &Connection, query: &ListQuery) -> Result<Value, String> {
     };
     let mut stmt = conn
         .prepare(
-            "WITH s AS (
-                SELECT session, min(start) AS first_seen, max(end) AS last_seen FROM runs
-                WHERE session != '' GROUP BY session
+            "WITH l AS (
+                SELECT session, pid, starttime, boot, status,
+                    min(start) OVER w AS first_seen, max(end) OVER w AS last_seen,
+                    row_number() OVER (PARTITION BY session ORDER BY end DESC, start DESC) AS rn
+                FROM runs WHERE session != ''
+                WINDOW w AS (PARTITION BY session)
             ), t AS (
-                SELECT s.*,
-                    (SELECT r.pid || ':' || r.starttime || ':' || hex(r.boot) FROM runs r WHERE r.session = s.session ORDER BY r.end DESC, r.start DESC LIMIT 1) AS process,
-                    (SELECT r.status FROM runs r WHERE r.session = s.session ORDER BY r.end DESC, r.start DESC LIMIT 1) AS status,
-                    (SELECT a.harness FROM runs r JOIN agents a ON a.pid = r.pid AND a.starttime = r.starttime AND a.boot = r.boot
-                        WHERE r.session = s.session ORDER BY r.end DESC, r.start DESC LIMIT 1) AS harness,
-                    (SELECT a.project FROM runs r JOIN agents a ON a.pid = r.pid AND a.starttime = r.starttime AND a.boot = r.boot
-                        WHERE r.session = s.session ORDER BY r.end DESC, r.start DESC LIMIT 1) AS project
-                FROM s
-                WHERE (?1 IS NULL OR last_seen >= ?1) AND (?2 IS NULL OR first_seen <= ?2)
-                    AND (?3 IS NULL OR (last_seen, session) < (?3, ?4))
+                SELECT l.session, l.first_seen, l.last_seen, l.status, a.harness, a.project,
+                    l.pid || ':' || l.starttime || ':' || hex(l.boot) AS process
+                FROM l LEFT JOIN agents a ON a.pid = l.pid AND a.starttime = l.starttime AND a.boot = l.boot
+                WHERE l.rn = 1
+                    AND (?1 IS NULL OR l.last_seen >= ?1) AND (?2 IS NULL OR l.first_seen <= ?2)
+                    AND (?3 IS NULL OR (l.last_seen, l.session) < (?3, ?4))
             )
             SELECT session, first_seen, last_seen, status, harness, project, process FROM t
             WHERE (?5 IS NULL OR project = ?5) AND (?6 IS NULL OR harness = ?6) AND (?7 IS NULL OR status = ?7)

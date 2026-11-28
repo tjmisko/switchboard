@@ -345,3 +345,43 @@ fn should_identify_the_caller_from_the_session_environment_when_the_database_kno
     assert!(query::whoami_from_env(&conn, |_| Some("unknown".into())).is_none());
     assert!(query::whoami_from_env(&conn, |_| Some(String::new())).is_none());
 }
+
+#[test]
+fn should_pick_the_latest_runs_process_status_harness_and_project_when_a_session_has_several_runs() {
+    let (conn, _) = db("query-list-latest");
+    agent(&conn, 1, 1, "claude", "old-project", None);
+    agent(&conn, 2, 2, "codex", "new-project", None);
+    run(&conn, 1, 1, "s", 0, 100, 1);
+    run(&conn, 2, 2, "s", 100, 150, 2);
+    run(&conn, 2, 2, "s", 150, 300, 3);
+    run(&conn, 1, 1, "s", 50, 200, 1);
+    run(&conn, 1, 1, "other", 10, 20, 1);
+    let list = query::list(&conn, &ListQuery::default());
+    let rows = list["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let s = &rows[0];
+    assert_eq!(s["session"], "s");
+    assert_eq!(s["first_seen"], 0);
+    assert_eq!(s["last_seen"], 300);
+    assert_eq!(s["status"], "permission");
+    assert_eq!(s["harness"], "codex");
+    assert_eq!(s["project"], "new-project");
+    assert_eq!(s["process"], "2:2:0A0B");
+    assert_eq!(rows[1]["session"], "other");
+    assert_eq!(rows[1]["project"], "old-project");
+}
+
+#[test]
+fn should_keep_a_session_with_null_harness_and_project_when_its_latest_run_has_no_agents_row() {
+    let (conn, _) = db("query-list-no-agent");
+    agent(&conn, 1, 1, "claude", "proj", None);
+    run(&conn, 1, 1, "s", 0, 100, 1);
+    run(&conn, 9, 9, "s", 100, 200, 2);
+    let list = query::list(&conn, &ListQuery::default());
+    let rows = list["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["harness"], Value::Null);
+    assert_eq!(rows[0]["project"], Value::Null);
+    assert_eq!(rows[0]["status"], "idle");
+    assert_eq!(rows[0]["process"], "9:9:0A0B");
+}
