@@ -1,0 +1,6 @@
+# Builds, tests and lints go through Commodore: `commodore run -- cargo test`.
+# With this file present, the agent hook denies raw cargo build/check/clippy/test.
+
+[run]
+# No os: a job runs on hosts of the submitting machine's os.
+needs = []
