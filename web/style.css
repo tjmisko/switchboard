@@ -1122,27 +1122,27 @@ body.view-tools .boxes { grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.7f
 .guide-dialog::backdrop { background: rgba(1, 4, 9, .6); }
 html.guide-open { overflow: hidden; }
 .guide-close { position: absolute; top: 10px; right: 12px; z-index: 1; font-size: 18px; }
-.guide { flex: 1; min-height: 0; overflow-y: auto; line-height: 1.55; padding: 14px 24px 24px; color: var(--fg-muted); font-size: 14px; }
+.guide { flex: 1; min-height: 0; overflow-y: auto; line-height: 1.6; padding: 14px 24px 24px; color: var(--fg-muted); font-size: 15px; }
 .guide section { padding: 22px 0; }
 .guide section[hidden] { display: none; }
 .guide h2 { margin: 0 0 10px; color: var(--fg); font-size: 20px; letter-spacing: -.3px; }
-.guide h3 { margin: 16px 0 8px; color: var(--fg); font-size: 14px; }
+.guide h3 { margin: 18px 0 8px; color: var(--fg); font-size: 15px; }
 .guide p { margin: 0 0 10px; }
 .guide ul, .guide ol { margin: 0 0 10px; padding-left: 20px; }
-.guide li { margin: 3px 0; }
+.guide li { margin: 6px 0; }
 .guide b, .guide td:first-child { color: var(--fg); }
-.guide code { color: var(--fg); font-family: var(--mono); font-size: 12.5px; }
-.guide .hint { color: var(--fg-dim); font-size: 13px; }
+.guide code { color: var(--fg); font-family: var(--mono); font-size: 13.5px; }
+.guide .hint { color: var(--fg-dim); font-size: 14px; }
 
 .guide .toc { display: flex; flex-wrap: wrap; gap: 4px; margin-right: 40px; padding-bottom: 8px; border-bottom: 1px solid var(--border-soft); }
-.guide .toc button { appearance: none; background: none; border: 0; border-radius: 0; padding: 6px 12px; color: var(--fg-dim); font: 12px var(--mono); cursor: pointer; }
+.guide .toc button { appearance: none; background: none; border: 0; border-radius: 0; padding: 6px 12px; color: var(--fg-dim); font: 13px var(--mono); cursor: pointer; }
 .guide .toc button:hover { color: var(--fg); background: var(--bg-elev); }
 .guide .toc button[aria-selected="true"] { color: var(--fg); font-weight: 600; background: var(--bg-elev-2); box-shadow: inset 0 -2px 0 var(--fg); }
 .guide .toc button:focus-visible { outline: 2px solid var(--fg-dim); outline-offset: -2px; }
 
 .guide .kv-table { width: 100%; border-collapse: collapse; margin: 0 0 10px; }
-.guide .kv-table td { padding: 6px 0; vertical-align: top; border-bottom: 1px solid var(--border-soft); }
-.guide .kv-table td:first-child { width: 190px; padding-right: 16px; white-space: nowrap; }
+.guide .kv-table td { padding: 8px 0; vertical-align: top; border-bottom: 1px solid var(--border-soft); }
+.guide .kv-table td:first-child { width: 200px; padding-right: 16px; white-space: nowrap; }
 .guide .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 9px; vertical-align: -1px; }
 .guide .sw-ring { box-shadow: inset 0 0 0 1.5px var(--c-suspended); }
 .guide .sw-limited { background: repeating-linear-gradient(45deg, var(--c-idle) 0 1.5px, transparent 1.5px 4px); box-shadow: inset 0 0 0 1px var(--c-idle); }
