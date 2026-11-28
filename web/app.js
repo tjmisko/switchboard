@@ -2102,7 +2102,7 @@ function axisTicks(t0, t1, plotW) {
 
 const MONO = 'ui-monospace, "SFMono-Regular", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace';
 const SMOOTH_WINDOW_MS = 30 * 60 * 1000;
-const CGEO = { LEFT: 54, RIGHT: 18, RIGHT_LIVE: 56, TOP: 18, BOTTOM: 30, HEIGHT: 340 };
+const CGEO = { LEFT: 34, RIGHT: 18, RIGHT_LIVE: 56, TOP: 18, BOTTOM: 30, HEIGHT: 340 };
 
 let chartHover = null;
 
