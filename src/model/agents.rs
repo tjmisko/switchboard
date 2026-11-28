@@ -95,8 +95,10 @@ pub struct Agent {
 impl Agent {
     pub fn new(process: Process, at: i64) -> Self {
         let location = (process.tty != 0).then_some(Location::Tty(process.tty));
-        let (harness, cwd) = (process.harness, process.cwd.clone());
-        Self::build(Host::Process(process), harness, cwd, location, at)
+        let (harness, cwd, parent) = (process.harness, process.cwd.clone(), process.parent);
+        let mut agent = Self::build(Host::Process(process), harness, cwd, location, at);
+        agent.parent = parent;
+        agent
     }
 
     pub fn reported(source: Source, serial: u64, cwd: Option<std::path::PathBuf>, at: i64) -> Self {

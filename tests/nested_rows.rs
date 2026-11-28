@@ -264,3 +264,29 @@ fn should_keep_every_lane_when_parents_form_a_cycle() {
 fn should_place_a_nested_lane_after_the_last_lane_of_a_parent_that_changed_sessions() {
     assert_eq!(order(vec![lane(1, None), lane(3, Some(1)), lane(1, None), lane(2, None)]), [1, 1, 3, 2]);
 }
+
+fn session_row<'a>(settled: &'a switchboard::settled::Settled, session: &str) -> &'a switchboard::settled::SessionRow {
+    settled.sessions.iter().find(|row| row.session == session).unwrap()
+}
+
+#[test]
+fn should_record_the_outer_session_as_parent_session_when_a_nested_row_binds() {
+    let mut board = board_with_nested();
+    board.apply(hook(10, "outer", Action::SessionStart, 10));
+    board.apply(hook(20, "inner", Action::SessionStart, 20));
+    let settled = board.take_settled();
+    let inner = session_row(&settled, "inner");
+    assert_eq!(inner.parent_session.as_deref(), Some("outer"));
+    assert_eq!(inner.parent_kind.as_deref(), Some("nested"));
+    assert_eq!(session_row(&settled, "outer").parent_session, None);
+    let agent_row = settled.agents.iter().find(|a| a.key == AgentKey::Process(key(20))).unwrap();
+    assert_eq!(agent_row.parent, Some(AgentKey::Process(key(10))));
+}
+
+#[test]
+fn should_leave_parent_session_empty_when_the_outer_process_holds_no_session() {
+    let mut board = board_with_nested();
+    board.apply(hook(20, "inner", Action::SessionStart, 20));
+    let settled = board.take_settled();
+    assert_eq!(session_row(&settled, "inner").parent_session, None);
+}
