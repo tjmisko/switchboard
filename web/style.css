@@ -1134,7 +1134,7 @@ html.guide-open { overflow: hidden; }
 .guide code { color: var(--fg); font-family: var(--mono); font-size: 13.5px; }
 .guide .hint { color: var(--fg-dim); font-size: 14px; }
 
-.guide .toc { display: flex; flex-wrap: wrap; gap: 4px; margin-right: 40px; padding-bottom: 8px; border-bottom: 1px solid var(--border-soft); }
+.guide .toc { display: flex; flex-wrap: wrap; gap: 4px; margin: -14px 0 0; padding: 14px 40px 8px 0; border-bottom: 1px solid var(--border-soft); position: sticky; top: 0; z-index: 1; background: var(--bg); }
 .guide .toc button { appearance: none; background: none; border: 0; border-radius: 0; padding: 6px 12px; color: var(--fg-dim); font: 13px var(--mono); cursor: pointer; }
 .guide .toc button:hover { color: var(--fg); background: var(--bg-elev); }
 .guide .toc button[aria-selected="true"] { color: var(--fg); font-weight: 600; background: var(--bg-elev-2); box-shadow: inset 0 -2px 0 var(--fg); }
