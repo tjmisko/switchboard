@@ -656,7 +656,7 @@
     return out;
   }
 
-  function aloftSpans(lanes) {
+  function workingSpans(lanes) {
     const out = [];
     for (const lane of lanes || []) {
       const cut = suspectSinceMs(lane);
@@ -682,8 +682,33 @@
     return out;
   }
 
+  function aloftFlightSpans(lanes) {
+    const out = [];
+    for (const lane of lanes || []) {
+      const cut = suspectSinceMs(lane);
+      let laneLast = -Infinity;
+      for (const iv of lane.intervals || []) {
+        const e = Date.parse(iv.end);
+        if (isFinite(e) && e > laneLast) laneLast = e;
+      }
+      for (const iv of lane.intervals || []) {
+        if (iv.status !== "working") continue;
+        const span = clipSpanMs(Date.parse(iv.start), Date.parse(iv.end), cut);
+        if (!span) continue;
+        out.push({ s: span[0], e: span[1], open: span[1] >= laneLast });
+      }
+      for (const sa of lane.subagents || []) {
+        if (sa.suspect) continue;
+        const span = clipSpanMs(Date.parse(sa.start), Date.parse(sa.end), cut);
+        if (!span) continue;
+        for (const [s, e] of withoutWaitsMs(span[0], span[1], sa.attention)) out.push({ s, e, open: e >= laneLast });
+      }
+    }
+    return out;
+  }
+
   function workIntervalsMs(lanes) {
-    return aloftSpans(lanes).map((x) => [x.s, x.e]);
+    return workingSpans(lanes).map((x) => [x.s, x.e]);
   }
 
   const LIVE_TAIL_MS = 60 * 1000;
@@ -1409,7 +1434,7 @@
     leadLabel, nameSegments, buildBar, buildBars,
     spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
     deflickerIntervals, deflickerLanes, shownStatus, collapsedStatus, FLICKER_MS,
-    packLanes, aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention,
+    packLanes, workingSpans, aloftFlightSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention,
     alignLiveTail,
     projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs, suspectTailMs,
     freeBlockStats, FREE_BLOCK_DEEP_MS, FREE_BLOCK_FRAG_MS,

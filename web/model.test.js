@@ -8,7 +8,7 @@ const {
   collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneUnblocks, switchRecoveries,
   deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
   presenceSplitMs, awayIdleMs, packLanes,
-  aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
+  workingSpans, aloftFlightSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
   projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs,
   freeBlockStats, FREE_BLOCK_DEEP_MS, FREE_BLOCK_FRAG_MS,
   freeBucketStats, FREE_BUCKETS,
@@ -467,21 +467,21 @@ test("concurrencyProfile handles no intervals: empty points, null average", () =
   assert.equal(prof.avgActive, null);
 });
 
-test("aloftSpans should mark a lane's last working interval open when nothing superseded it", () => {
+test("workingSpans should mark a lane's last working interval open when nothing superseded it", () => {
   const lanes = [{ intervals: [interval("idle", ms(0), ms(5)), interval("working", ms(5), ms(20))] }];
-  const spans = aloftSpans(lanes);
+  const spans = workingSpans(lanes);
   assert.equal(spans.length, 1);
   assert.equal(spans[0].open, true, "the lane has reported nothing after it");
 });
 
-test("aloftSpans should mark a working interval closed once the lane reports a later status", () => {
+test("workingSpans should mark a working interval closed once the lane reports a later status", () => {
   const lanes = [{ intervals: [interval("working", ms(0), ms(10)), interval("idle", ms(10), ms(20))] }];
-  const spans = aloftSpans(lanes);
+  const spans = workingSpans(lanes);
   assert.equal(spans.length, 1);
   assert.equal(spans[0].open, false, "going idle is the agent landing, not a stale sample");
 });
 
-test("aloftSpans should mark a subagent span open only when it runs to the lane's newest sample", () => {
+test("workingSpans should mark a subagent span open only when it runs to the lane's newest sample", () => {
   const lanes = [{
     intervals: [interval("delegating", ms(0), ms(20))],
     subagents: [
@@ -489,7 +489,7 @@ test("aloftSpans should mark a subagent span open only when it runs to the lane'
       { start: new Date(ms(5)).toISOString(), end: new Date(ms(20)).toISOString() },
     ],
   }];
-  const spans = aloftSpans(lanes);
+  const spans = workingSpans(lanes);
   assert.deepEqual(spans.map((x) => x.open), [false, true]);
 });
 
@@ -3078,4 +3078,78 @@ test("should pass every other key through when the guide is closed", () => {
   for (const key of ["c", "Escape", "Tab", "F2", undefined]) {
     assert.equal(guideKeyAction(key, false), "pass");
   }
+});
+
+function wait(fromMin, toMin) { return { start: at(fromMin), end: at(toMin) }; }
+function level(spans, min) {
+  return spans.filter((x) => x.s <= ms(min) && x.e > ms(min)).length;
+}
+
+test("aloftFlightSpans should count an agent in a tool wait as aloft but not working", () => {
+  const lanes = [{ intervals: [interval("working", ms(0), ms(10))], tool_waits: [wait(4, 6)] }];
+  assert.equal(level(aloftFlightSpans(lanes), 5), 1);
+  assert.equal(level(workingSpans(lanes), 5), 0);
+});
+
+test("aloftFlightSpans should not count an agent waiting on permission as aloft", () => {
+  const lanes = [{ intervals: [
+    interval("working", ms(0), ms(4)), interval("permission", ms(4), ms(6)), interval("working", ms(6), ms(10)),
+  ] }];
+  assert.equal(level(aloftFlightSpans(lanes), 5), 0);
+  assert.equal(level(aloftFlightSpans(lanes), 2), 1);
+});
+
+test("aloftFlightSpans should not count a subagent during its attention wait", () => {
+  const lanes = [{
+    intervals: [interval("delegating", ms(0), ms(10))],
+    subagents: [{ start: at(0), end: at(10), attention: [wait(3, 5)], tool_waits: [wait(6, 8)] }],
+  }];
+  assert.equal(level(aloftFlightSpans(lanes), 4), 0);
+  assert.equal(level(aloftFlightSpans(lanes), 7), 1);
+  assert.equal(level(workingSpans(lanes), 7), 0);
+});
+
+test("aloftFlightSpans should count a working subagent in both series", () => {
+  const lanes = [{
+    intervals: [interval("working", ms(0), ms(10))],
+    subagents: [{ start: at(2), end: at(8) }],
+  }];
+  assert.equal(level(aloftFlightSpans(lanes), 5), 2);
+  assert.equal(level(workingSpans(lanes), 5), 2);
+});
+
+test("aloftFlightSpans should never report fewer aloft agents than working agents at any instant", () => {
+  const lanes = [
+    {
+      intervals: [interval("working", ms(0), ms(20)), interval("permission", ms(20), ms(25))],
+      tool_waits: [wait(3, 7), wait(15, 22)],
+      subagents: [
+        { start: at(2), end: at(18), tool_waits: [wait(4, 9)], attention: [wait(10, 12)] },
+        { start: at(5), end: at(30), attention: [wait(5, 8)] },
+      ],
+    },
+    { intervals: [interval("working", ms(1), ms(9))], tool_waits: [wait(2, 3)] },
+  ];
+  const aloft = aloftFlightSpans(lanes);
+  const working = workingSpans(lanes);
+  for (let m = 0; m <= 30; m += 0.5) assert.ok(level(working, m) <= level(aloft, m), `at minute ${m}`);
+});
+
+test("aloftFlightSpans should skip a suspect subagent and clip a suspect lane at its evidence bound", () => {
+  assert.deepEqual(aloftFlightSpans([ghostLaneWithPhantom()]).map((x) => [x.s, x.e]), [[ms(0), ms(60)]]);
+});
+
+test("aloftFlightSpans should return no spans when there are no lanes", () => {
+  assert.deepEqual(aloftFlightSpans([]), []);
+  assert.deepEqual(aloftFlightSpans(null), []);
+  assert.deepEqual(aloftFlightSpans([{ intervals: [] }]), []);
+});
+
+test("aloftFlightSpans should total session time minus permission wait", () => {
+  const lanes = [{
+    intervals: [interval("working", ms(0), ms(10)), interval("permission", ms(10), ms(14))],
+    subagents: [{ start: at(0), end: at(10), attention: [wait(2, 5)] }],
+  }];
+  const total = concurrencyProfile(aloftFlightSpans(lanes).map((x) => [x.s, x.e])).integralMs;
+  assert.equal(total, (10 + 10 - 3) * 60000);
 });
