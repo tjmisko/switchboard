@@ -2269,87 +2269,35 @@ function renderConcurrencyChart(data) {
 
   // The lower average label hangs under its line so the two stay apart.
   function drawAvgLines(labelX, labelsOnly) {
-    const rows = [{ v: prof.avgActive, tag: workOn ? "aloft" : "", dash: [6, 4] }];
-    if (workOn) rows.push({ v: working.prof.avgActive, tag: "working", dash: [2, 3] });
-    const live_ = rows.filter((r) => r.v != null);
-    if (!live_.length) return;
-    live_.forEach((r, i) => {
-      const yy = labelsOnly ? Math.round(Y(r.v)) + 0.5 : Y(r.v);
-      const below = live_.length > 1 && r.v < live_[1 - i].v;
+    const avgRows = [{ v: prof.avgActive, tag: workOn ? "aloft" : "", dash: [6, 4], name: "Avg", unit: "×", fmt: (v) => v.toFixed(1) }];
+    if (workOn) avgRows.push({ v: working.prof.avgActive, tag: "working", dash: [2, 3], name: "Avg", unit: "×", fmt: (v) => v.toFixed(1) });
+    const avgLive = avgRows.filter((r) => r.v != null);
+    avgLive.forEach((r, i) => { r.below = avgLive.length > 1 && r.v < avgLive[1 - i].v; });
+    const rows = avgLive.slice();
+    if (prof.maxN > 0) rows.push({ v: prof.maxN, tag: workOn ? "aloft" : "", dash: [6, 4], name: "Peak", unit: "", fmt: String });
+    if (workOn && working.pts.length && working.prof.maxN > 0 && working.prof.maxN !== prof.maxN) {
+      rows.push({ v: working.prof.maxN, tag: "working", dash: [2, 3], name: "Peak", unit: "", fmt: String });
+    }
+    for (const r of rows) {
+      r.yy = labelsOnly ? Math.round(Y(r.v)) + 0.5 : Y(r.v);
+      r.top = r.below ? r.yy + 3 : r.yy - 17;
+    }
+    const placed = [];
+    for (const r of rows.slice().sort((p, q) => p.top - q.top)) {
+      for (const b of placed) if (r.top < b.top + 14 && b.top < r.top + 14) r.top = b.top + 14;
+      placed.push(r);
+    }
+    for (const r of rows) {
       ctx.save();
       if (!labelsOnly) {
         ctx.globalAlpha = ramp(sweepProgress(), 0.55, 1);
         ctx.setLineDash(r.dash);
         ctx.strokeStyle = C.avg; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.moveTo(CGEO.LEFT, yy); ctx.lineTo(CGEO.LEFT + plotW, yy); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(CGEO.LEFT, r.yy); ctx.lineTo(CGEO.LEFT + plotW, r.yy); ctx.stroke();
       }
       ctx.fillStyle = C.avg; ctx.font = "11px " + MONO;
-      ctx.textAlign = "left"; ctx.textBaseline = below ? "top" : "bottom";
-      ctx.fillText("Avg " + r.v.toFixed(1) + "×" + (r.tag ? " " + r.tag : ""), labelX, below ? yy + 3 : yy - 3);
-      ctx.restore();
-    });
-  }
-
-  function avgLabelBoxes() {
-    const rows = [prof.avgActive];
-    if (workOn) rows.push(working.prof.avgActive);
-    const vals = rows.filter((v) => v != null);
-    ctx.font = "11px " + MONO;
-    return vals.map((v, i) => {
-      const below = vals.length > 1 && v < vals[1 - i];
-      const w = ctx.measureText("Avg " + v.toFixed(1) + "×" + (workOn ? " working" : "")).width;
-      const yy = Y(v);
-      return { x: CGEO.LEFT + 6, y: below ? yy + 3 : yy - 17, w, h: 14 };
-    });
-  }
-
-  function drawPeakMarks() {
-    const boxes = avgLabelBoxes();
-    const marks = [{ s: aloft, n: prof.maxN, ser: pts }];
-    if (workOn && working.pts.length && working.prof.maxN !== prof.maxN) {
-      marks.push({ s: working, n: working.prof.maxN, ser: working.pts });
-    }
-    const left = CGEO.LEFT + 4, right = CGEO.LEFT + plotW - 4;
-    const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-    for (const m of marks) {
-      if (!(m.n > 0)) continue;
-      const pk = m.ser.find((q) => q.n === m.n);
-      if (!pk) continue;
-      const px = X(pk.t), py = Y(pk.n);
-      ctx.save();
-      ctx.font = "11px " + MONO;
-      const text = "peak " + m.n;
-      const w = ctx.measureText(text).width, h = 12;
-      const levelAtX = (x) => {
-        const t = t0 + ((x - CGEO.LEFT) / plotW) * span;
-        return workOn ? Math.max(levelAt(t), working.levelAt(t)) : levelAt(t);
-      };
-      const clearOfLine = (c) => {
-        for (let x = c.x - 2; x <= c.x + c.w + 2; x += 1) if (Y(levelAtX(x)) < c.y + c.h + 3) return false;
-        return true;
-      };
-      const rowY = Math.min(Math.max(py - h / 2, plotTop), plotBottom - h - 2);
-      const free = (c) => c.x >= left && c.x + c.w <= right && !boxes.some((b) => hit(c, b)) && clearOfLine(c);
-      let box = null;
-      for (let dx = 9; dx <= 220 && !box; dx += 3) {
-        const c = { x: px + dx, y: rowY, w, h };
-        if (free(c)) box = c;
-      }
-      for (let dx = 9; dx <= 220 && !box; dx += 3) {
-        const c = { x: px - dx - w, y: rowY, w, h };
-        if (free(c)) box = c;
-      }
-      if (!box) box = { x: Math.min(Math.max(px + 9, left), right - w), y: rowY, w, h };
-      boxes.push(box);
-      ctx.beginPath(); ctx.arc(px, py, 5, 0, 2 * Math.PI);
-      ctx.fillStyle = C.bg; ctx.fill();
-      ctx.beginPath(); ctx.arc(px, py, 3.5, 0, 2 * Math.PI);
-      ctx.strokeStyle = C.inst; ctx.lineWidth = 1.8; ctx.stroke();
       ctx.textAlign = "left"; ctx.textBaseline = "top";
-      ctx.lineJoin = "round"; ctx.lineWidth = 3; ctx.strokeStyle = C.bg;
-      ctx.strokeText(text, box.x, box.y);
-      ctx.fillStyle = C.avg;
-      ctx.fillText(text, box.x, box.y);
+      ctx.fillText(r.name + " " + r.fmt(r.v) + r.unit + (r.tag ? " " + r.tag : ""), labelX, r.top + 1);
       ctx.restore();
     }
   }
@@ -2483,7 +2431,6 @@ function renderConcurrencyChart(data) {
     }
 
     drawAvgLines(CGEO.LEFT + 6, false);
-    drawPeakMarks();
 
     if (reveal < 1) {
       ctx.restore();
