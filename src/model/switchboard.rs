@@ -112,6 +112,11 @@ impl Switchboard {
             | EventKind::Activity { .. }
             | EventKind::Focus(_)
             | EventKind::Provided(_) => None,
+            #[cfg(feature = "attention")]
+            EventKind::Window(_)
+            | EventKind::Input { .. }
+            | EventKind::ReaderAttach { .. }
+            | EventKind::ReaderDetach { .. } => None,
         };
         let at = event.at;
         let mut changed = self.apply_inner(event);
@@ -448,6 +453,11 @@ impl Switchboard {
             | EventKind::Provided(_)
             | EventKind::Activity { .. }
             | EventKind::Focus(_) => false,
+            #[cfg(feature = "attention")]
+            EventKind::Window(_)
+            | EventKind::Input { .. }
+            | EventKind::ReaderAttach { .. }
+            | EventKind::ReaderDetach { .. } => false,
         }
     }
 

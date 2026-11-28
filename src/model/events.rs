@@ -79,6 +79,31 @@ pub enum EventKind {
         tasks: Vec<TaskDeclared>,
     },
     ProcessTreeObserved(TreeDiff),
+    #[cfg(feature = "attention")]
+    Window(WindowContext),
+    #[cfg(feature = "attention")]
+    Input {
+        active: bool,
+    },
+    #[cfg(feature = "attention")]
+    ReaderAttach {
+        pid: i32,
+        starttime: u64,
+        agent: Option<String>,
+        session: Option<String>,
+    },
+    #[cfg(feature = "attention")]
+    ReaderDetach {
+        pid: i32,
+    },
+}
+
+#[cfg(feature = "attention")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowContext {
+    pub app: String,
+    pub pid: i32,
+    pub project: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

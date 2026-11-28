@@ -219,6 +219,33 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             PRIMARY KEY (victim, taker)
         );",
     )?;
+    #[cfg(feature = "attention")]
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS window_edges (
+            at INTEGER NOT NULL,
+            app TEXT NOT NULL,
+            pid INTEGER NOT NULL,
+            project TEXT NOT NULL DEFAULT '',
+            UNIQUE (at, app, pid, project)
+        );
+        CREATE INDEX IF NOT EXISTS window_edges_at ON window_edges (at);
+        CREATE TABLE IF NOT EXISTS input_edges (
+            at INTEGER NOT NULL,
+            active INTEGER NOT NULL,
+            UNIQUE (at, active)
+        );
+        CREATE INDEX IF NOT EXISTS input_edges_at ON input_edges (at);
+        CREATE TABLE IF NOT EXISTS reader_edges (
+            at INTEGER NOT NULL,
+            attached INTEGER NOT NULL,
+            pid INTEGER NOT NULL,
+            starttime INTEGER NOT NULL DEFAULT 0,
+            agent TEXT NOT NULL DEFAULT '',
+            session TEXT NOT NULL DEFAULT '',
+            UNIQUE (at, attached, pid, starttime, agent, session)
+        );
+        CREATE INDEX IF NOT EXISTS reader_edges_at ON reader_edges (at);",
+    )?;
     migrate(&conn)?;
     Ok(conn)
 }
@@ -626,8 +653,32 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
             let (kind, pid, starttime, boot, host, remote_boot) = focus_columns(target);
             focus.execute(params![at, kind, pid, starttime, boot, host, remote_boot])?;
         }
+        #[cfg(feature = "attention")]
+        write_attention_edges(&tx, &settled.attention_edges)?;
     }
     tx.commit()
+}
+
+#[cfg(feature = "attention")]
+fn write_attention_edges(tx: &rusqlite::Transaction, edges: &[(i64, Edge)]) -> rusqlite::Result<()> {
+    for (at, edge) in edges {
+        match edge {
+            Edge::Window(w) => tx
+                .prepare_cached("INSERT OR IGNORE INTO window_edges (at, app, pid, project) VALUES (?1, ?2, ?3, ?4)")?
+                .execute(params![at, w.app, w.pid, w.project.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()])?,
+            Edge::Input(active) => tx
+                .prepare_cached("INSERT OR IGNORE INTO input_edges (at, active) VALUES (?1, ?2)")?
+                .execute(params![at, active])?,
+            Edge::ReaderAttach { pid, starttime, agent, session } => tx
+                .prepare_cached("INSERT OR IGNORE INTO reader_edges (at, attached, pid, starttime, agent, session) VALUES (?1, 1, ?2, ?3, ?4, ?5)")?
+                .execute(params![at, pid, sql_count(*starttime), agent.as_deref().unwrap_or(""), session.as_deref().unwrap_or("")])?,
+            Edge::ReaderDetach { pid } => tx
+                .prepare_cached("INSERT OR IGNORE INTO reader_edges (at, attached, pid) VALUES (?1, 0, ?2)")?
+                .execute(params![at, pid])?,
+            Edge::Activity(_) | Edge::Focus(_) => 0,
+        };
+    }
+    Ok(())
 }
 
 fn workflow_row(row: &rusqlite::Row) -> rusqlite::Result<crate::workflows::Run> {
@@ -1267,6 +1318,8 @@ struct Pending {
     attention: HashMap<(String, String, i64), ClosedAttention>,
     activity: Vec<(i64, bool)>,
     focus: Vec<(i64, Focus)>,
+    #[cfg(feature = "attention")]
+    attention_edges: Vec<(i64, Edge)>,
     journal: Vec<journal::Entry>,
 }
 
@@ -1284,7 +1337,15 @@ impl Pending {
             && self.attention.is_empty()
             && self.activity.is_empty()
             && self.focus.is_empty()
+            && self.attention_edges_empty()
             && self.journal.is_empty()
+    }
+
+    fn attention_edges_empty(&self) -> bool {
+        #[cfg(feature = "attention")]
+        return self.attention_edges.is_empty();
+        #[cfg(not(feature = "attention"))]
+        true
     }
 
     fn merge(&mut self, record: Message) {
@@ -1336,6 +1397,8 @@ impl Pending {
         }
         self.activity.extend(settled.activity);
         self.focus.extend(settled.focus);
+        #[cfg(feature = "attention")]
+        self.attention_edges.extend(settled.attention_edges);
     }
 
     fn merge_call(&mut self, call: ToolCall) {
@@ -1415,6 +1478,8 @@ fn flush_into(
         tool_waits: pending.waits.values().cloned().collect(),
         activity: pending.activity.clone(),
         focus: pending.focus.clone(),
+        #[cfg(feature = "attention")]
+        attention_edges: pending.attention_edges.clone(),
     };
     write_settled(db, &settled)?;
     if let Some(at) = pending.activity.iter().map(|edge| edge.0).max() {
@@ -1481,6 +1546,11 @@ impl Writer {
     }
 
     pub(super) fn edge(&mut self, at: i64, edge: Edge) -> bool {
+        #[cfg(feature = "attention")]
+        if !matches!(edge, Edge::Activity(_) | Edge::Focus(_)) {
+            let settled = Settled { attention_edges: vec![(at, edge)], ..Settled::default() };
+            return self.sender.send(Message::Settled(settled)).is_ok();
+        }
         if !self.log.push(at, edge) {
             return true;
         }

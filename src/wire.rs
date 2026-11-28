@@ -155,6 +155,14 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::TaskEnded { .. } => 17,
         EventKind::TaskSnapshot { .. } => 18,
         EventKind::ProcessTreeObserved(_) => 19,
+        #[cfg(feature = "attention")]
+        EventKind::Window(_) => 20,
+        #[cfg(feature = "attention")]
+        EventKind::Input { .. } => 21,
+        #[cfg(feature = "attention")]
+        EventKind::ReaderAttach { .. } => 22,
+        #[cfg(feature = "attention")]
+        EventKind::ReaderDetach { .. } => 23,
         EventKind::BlockSighting(_) => return Err(invalid()),
         EventKind::Placement(_)
         | EventKind::Named { .. }
@@ -378,6 +386,29 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             keys(&mut out, 2, &diff.ended)?;
             keys(&mut out, 3, &diff.listening)?;
         }
+        #[cfg(feature = "attention")]
+        EventKind::Window(w) => {
+            out.extend(w.pid.to_le_bytes());
+            field(&mut out, 1, w.app.as_bytes())?;
+            if let Some(project) = &w.project {
+                field(&mut out, 2, project.as_os_str().as_bytes())?;
+            }
+        }
+        #[cfg(feature = "attention")]
+        EventKind::Input { active } => out.push(u8::from(*active)),
+        #[cfg(feature = "attention")]
+        EventKind::ReaderAttach { pid, starttime, agent, session } => {
+            out.extend(pid.to_le_bytes());
+            out.extend(starttime.to_le_bytes());
+            if let Some(agent) = agent {
+                field(&mut out, 1, agent.as_bytes())?;
+            }
+            if let Some(session) = session {
+                field(&mut out, 2, session.as_bytes())?;
+            }
+        }
+        #[cfg(feature = "attention")]
+        EventKind::ReaderDetach { pid } => out.extend(pid.to_le_bytes()),
         EventKind::Usage(u) => {
             key(&mut out, u.key);
             out.extend(u.at.to_le_bytes());
@@ -999,6 +1030,50 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let ended = decode_keys(fields.get(&2).ok_or_else(invalid)?)?;
             let listening = decode_keys(fields.get(&3).ok_or_else(invalid)?)?;
             EventKind::ProcessTreeObserved(TreeDiff { harness, full, more, started, ended, listening })
+        }
+        #[cfg(feature = "attention")]
+        20 => {
+            let pid = i32::from_le_bytes(r.take()?);
+            let fields = r.fields()?;
+            let app = text(&fields, 1)?.filter(|s| !s.is_empty() && s.len() <= 256).ok_or_else(invalid)?;
+            let project = fields
+                .get(&2)
+                .map(|b| PathBuf::from(std::ffi::OsString::from_vec(b.to_vec())));
+            if pid < 0 || project.as_ref().is_some_and(|p| p.as_os_str().is_empty()) {
+                return Err(invalid());
+            }
+            EventKind::Window(crate::model::events::WindowContext { app, pid, project })
+        }
+        #[cfg(feature = "attention")]
+        21 => {
+            let active = match r.byte()? {
+                0 => false,
+                1 => true,
+                _ => return Err(invalid()),
+            };
+            r.fields()?;
+            EventKind::Input { active }
+        }
+        #[cfg(feature = "attention")]
+        22 => {
+            let pid = i32::from_le_bytes(r.take()?);
+            let starttime = u64::from_le_bytes(r.take()?);
+            let fields = r.fields()?;
+            let (agent, session) = (text(&fields, 1)?, text(&fields, 2)?);
+            let bad = |v: &Option<String>| v.as_ref().is_some_and(|s| s.is_empty() || s.len() > 256);
+            if pid <= 0 || bad(&agent) || bad(&session) {
+                return Err(invalid());
+            }
+            EventKind::ReaderAttach { pid, starttime, agent, session }
+        }
+        #[cfg(feature = "attention")]
+        23 => {
+            let pid = i32::from_le_bytes(r.take()?);
+            r.fields()?;
+            if pid <= 0 {
+                return Err(invalid());
+            }
+            EventKind::ReaderDetach { pid }
         }
         _ => return Err(invalid()),
     };

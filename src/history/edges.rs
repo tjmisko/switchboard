@@ -4,9 +4,18 @@ use std::collections::VecDeque;
 const ACTIVITY_EDGES: usize = 100_000;
 const FOCUS_EDGES: usize = 100_000;
 
+#[derive(Debug, Clone, PartialEq)]
 pub enum Edge {
     Activity(bool),
     Focus(Focus),
+    #[cfg(feature = "attention")]
+    Window(crate::model::events::WindowContext),
+    #[cfg(feature = "attention")]
+    Input(bool),
+    #[cfg(feature = "attention")]
+    ReaderAttach { pid: i32, starttime: u64, agent: Option<String>, session: Option<String> },
+    #[cfg(feature = "attention")]
+    ReaderDetach { pid: i32 },
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -33,6 +42,8 @@ impl EdgeLog {
         match edge {
             Edge::Activity(active) => self.push_activity(at, active),
             Edge::Focus(target) => self.push_focus(at, target),
+            #[cfg(feature = "attention")]
+            _ => false,
         }
     }
 

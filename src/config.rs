@@ -154,6 +154,16 @@ struct Lines {
     terminal: Option<String>,
     server: Vec<String>,
     work: Vec<String>,
+    #[cfg(feature = "attention")]
+    readers: Vec<Reader>,
+}
+
+#[cfg(feature = "attention")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reader {
+    pub name: String,
+    pub comm: String,
+    pub class: String,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -178,6 +188,16 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             }
             let list = if key == "server" { &mut lines.server } else { &mut lines.work };
             list.push(value.split_whitespace().collect::<Vec<_>>().join(" "));
+            continue;
+        }
+        if key == "reader" {
+            let [name, comm, class] = value.split_whitespace().collect::<Vec<_>>()[..] else {
+                return Err(io::Error::other(format!("config line {number}: reader needs a name, a comm and a class")));
+            };
+            #[cfg(feature = "attention")]
+            lines.readers.push(Reader { name: name.to_owned(), comm: comm.to_owned(), class: class.to_owned() });
+            #[cfg(not(feature = "attention"))]
+            let _ = (name, comm, class);
             continue;
         }
         let slot = match key {
@@ -293,6 +313,21 @@ pub fn terminal() -> io::Result<Vec<String>> {
 pub fn resolve_server_patterns(file: Option<&str>) -> io::Result<ServerPatterns> {
     let lines = parse_lines(file.unwrap_or_default())?;
     Ok(ServerPatterns { server: lines.server, work: lines.work })
+}
+
+#[cfg(feature = "attention")]
+pub fn resolve_readers(file: Option<&str>) -> io::Result<Vec<Reader>> {
+    Ok(parse_lines(file.unwrap_or_default())?.readers)
+}
+
+#[cfg(feature = "attention")]
+pub fn readers() -> io::Result<Vec<Reader>> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_readers(file.as_deref())
 }
 
 pub fn server_patterns() -> io::Result<ServerPatterns> {

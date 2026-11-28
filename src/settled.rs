@@ -49,6 +49,8 @@ pub struct Settled {
     pub tool_waits: Vec<ClosedWait>,
     pub activity: Vec<(i64, bool)>,
     pub focus: Vec<(i64, Focus)>,
+    #[cfg(feature = "attention")]
+    pub attention_edges: Vec<(i64, crate::history::Edge)>,
 }
 
 impl Settled {
@@ -62,5 +64,13 @@ impl Settled {
             && self.tool_waits.is_empty()
             && self.activity.is_empty()
             && self.focus.is_empty()
+            && self.attention_edges_empty()
+    }
+
+    fn attention_edges_empty(&self) -> bool {
+        #[cfg(feature = "attention")]
+        return self.attention_edges.is_empty();
+        #[cfg(not(feature = "attention"))]
+        true
     }
 }

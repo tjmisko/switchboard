@@ -11,6 +11,7 @@ default-run = "switchboard"
 default = ["history", "dashboard"]
 history = ["dep:rusqlite"]
 dashboard = ["history", "dep:flate2"]
+attention = ["history", "dep:wayland-client", "dep:wayland-protocols"]
 
 [dependencies]
 flate2 = { version = "1", optional = true }
@@ -26,6 +27,8 @@ rusqlite = { version = "0.41.1", features = ["bundled"], optional = true }
 procfs = "0.18.0"
 x11rb = "0.13"
 libc = "0.2"
+wayland-client = { version = "0.31.15", optional = true }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

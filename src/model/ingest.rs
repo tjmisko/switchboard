@@ -151,7 +151,7 @@ pub async fn run(
                             | EventKind::ToolCallObserved(_)
                             | EventKind::Activity { .. }
                             | EventKind::Focus(_)
-                    )
+                    ) || is_attention_edge(&event.kind)
                 });
             for event in reports {
                 match event.kind {
@@ -162,6 +162,16 @@ pub async fn run(
                     EventKind::ToolCallObserved(call) => history.tool_call(call),
                     EventKind::Activity { active } => history.edge(event.at, Edge::Activity(active)),
                     EventKind::Focus(target) => history.edge(event.at, Edge::Focus(target)),
+                    #[cfg(feature = "attention")]
+                    EventKind::Window(window) => history.edge(event.at, Edge::Window(window)),
+                    #[cfg(feature = "attention")]
+                    EventKind::Input { active } => history.edge(event.at, Edge::Input(active)),
+                    #[cfg(feature = "attention")]
+                    EventKind::ReaderAttach { pid, starttime, agent, session } => {
+                        history.edge(event.at, Edge::ReaderAttach { pid, starttime, agent, session })
+                    }
+                    #[cfg(feature = "attention")]
+                    EventKind::ReaderDetach { pid } => history.edge(event.at, Edge::ReaderDetach { pid }),
                     _ => {}
                 }
             }
@@ -241,6 +251,19 @@ fn apply(
     // Ended agents stay a minute so the writer can flush their rows before they leave memory.
     board.prune(now - ENDED_GRACE_MS);
     (dirty, at)
+}
+
+fn is_attention_edge(kind: &EventKind) -> bool {
+    #[cfg(feature = "attention")]
+    return matches!(
+        kind,
+        EventKind::Window(_) | EventKind::Input { .. } | EventKind::ReaderAttach { .. } | EventKind::ReaderDetach { .. }
+    );
+    #[cfg(not(feature = "attention"))]
+    {
+        let _ = kind;
+        false
+    }
 }
 
 #[cfg(test)]
