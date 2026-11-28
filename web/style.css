@@ -475,6 +475,7 @@ main { padding: 16px 18px 36px; }
   pointer-events: none; user-select: none;
 }
 .flag-badge.pending { fill-opacity: 0.55; }
+.service-chip { fill: var(--fg-dim); font-family: var(--mono); font-size: 10.5px; pointer-events: auto; }
 .name-seg.flagged { stroke: var(--flag); stroke-width: 1; stroke-opacity: 0.75; }
 
 .op-lane-bg { fill: rgba(63, 185, 80, 0.05); }

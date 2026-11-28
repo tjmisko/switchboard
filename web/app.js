@@ -1902,6 +1902,17 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal,
     el.svg.appendChild(badge);
   }
 
+  const chip = serviceChip(lane.services);
+  if (chip) {
+    const chipEnd = x(Date.parse(lane.end)) - 4;
+    const t = svgEl("text", { class: "service-chip", x: chipEnd, y: nameY + 12.5, "text-anchor": "end" });
+    t.textContent = chip;
+    attachTip(t, () => `<div class="t-status" style="color:${STATUS_COLORS.suspended}">Service</div>`
+      + (lane.services || []).map((s) => `<div class="t-desc">${escapeHTML(s.name)}${s.port ? " :" + s.port : ""} · ${escapeHTML(s.state)}</div>`).join("")
+      + `<div class="t-hint">Declared by Commodore. Does not hold the session in Waiting</div>`);
+    el.svg.appendChild(t);
+  }
+
   for (const iv of lane.intervals || []) {
     const start = Date.parse(iv.start);
     const end = Date.parse(iv.end);

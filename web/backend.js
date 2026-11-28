@@ -247,7 +247,16 @@
       .map(([id, points]) => `${labels.get(id) || id} ${points.toFixed(1)} pts`);
   }
 
-  const api = { adaptSwitchboardTimeline, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption, planLimitLines, planShareLines, switchboardCapabilities: capabilities };
+  function serviceChip(services) {
+    const open = (Array.isArray(services) ? services : []).filter((s) => s && typeof s.name === "string" && s.name);
+    if (!open.length) return "";
+    const [first] = open;
+    const verb = first.state === "ready" ? "serving" : first.state === "stopping" ? "stopping" : "starting";
+    const port = Number.isInteger(first.port) ? ` :${first.port}` : "";
+    return `${verb} ${first.name}${port}${open.length > 1 ? ` +${open.length - 1}` : ""}`;
+  }
+
+  const api = { adaptSwitchboardTimeline, serviceChip, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption, planLimitLines, planShareLines, switchboardCapabilities: capabilities };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
   Object.assign(root, api);
   const cache = new Map();

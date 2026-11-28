@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { adaptSwitchboardTimeline, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption, planLimitLines, planShareLines } = require("./backend.js");
+const { adaptSwitchboardTimeline, serviceChip, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption, planLimitLines, planShareLines } = require("./backend.js");
 const { buildBars, workIntervalsMs, concurrencyProfile } = require("./model.js");
 
 function fixture() {
@@ -442,4 +442,30 @@ test("task spans become dated task rows with a role and an open end at the reade
 test("a lane without task spans carries an empty task list", () => {
   const raw = fixture();
   assert.deepEqual(adaptSwitchboardTimeline(raw, raw.t0 + 4000).lanes[0].tasks, []);
+});
+
+test("the service chip says serving with the port when the service is ready", () => {
+  assert.equal(serviceChip([{ name: "dev", port: 5173, state: "ready" }]), "serving dev :5173");
+});
+
+test("the service chip drops the port when the service has none", () => {
+  assert.equal(serviceChip([{ name: "watch", port: null, state: "ready" }]), "serving watch");
+});
+
+test("the service chip says starting or stopping before the service is ready", () => {
+  assert.equal(serviceChip([{ name: "dev", port: 5173, state: "starting" }]), "starting dev :5173");
+  assert.equal(serviceChip([{ name: "dev", port: 5173, state: "stopping" }]), "stopping dev :5173");
+});
+
+test("the service chip counts the other services and is empty without any", () => {
+  assert.equal(serviceChip([{ name: "dev", port: 1, state: "ready" }, { name: "db", port: 2, state: "ready" }]), "serving dev :1 +1");
+  assert.equal(serviceChip([]), "");
+  assert.equal(serviceChip(undefined), "");
+  assert.equal(serviceChip([{ port: 1 }, null]), "");
+});
+
+test("a lane keeps the services the server sent", () => {
+  const raw = fixture();
+  raw.lanes[0].services = [{ name: "dev", port: 5173, state: "ready" }];
+  assert.deepEqual(adaptSwitchboardTimeline(raw, raw.t0 + 4000).lanes[0].services, raw.lanes[0].services);
 });
