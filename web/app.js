@@ -1032,6 +1032,10 @@ function handleShortcutKey(ev) {
   if (ev.defaultPrevented || ev.altKey || ev.metaKey) return;
   const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
 
+  const guideAction = guideKeyAction(ev.key, guideIsOpen());
+  if (guideAction === "toggle") { ev.preventDefault(); toggleGuide(); return; }
+  if (guideAction === "ignore") return;
+
   if (ev.ctrlKey) {
     if (ev.shiftKey) return;
     if (key === "ArrowLeft") { ev.preventDefault(); stepDay(-1); return; }
@@ -3828,10 +3832,39 @@ function toggleTheme() {
 }
 
 const GUIDE_TAB_KEY = "switchboard.guideTab";
+let guideSelect = null;
+let guideReturnFocus = null;
+
+function guideIsOpen() {
+  const dialog = document.getElementById("guide-dialog");
+  return !!dialog && dialog.open;
+}
+
+function openGuide(tabId) {
+  const dialog = document.getElementById("guide-dialog");
+  if (!dialog) return;
+  if (tabId && guideSelect) guideSelect(tabId, false);
+  if (dialog.open) return;
+  guideReturnFocus = document.activeElement;
+  document.documentElement.classList.add("guide-open");
+  dialog.showModal();
+  const active = dialog.querySelector('[role="tab"][aria-selected="true"]');
+  if (active) active.focus();
+}
+
+function closeGuide() {
+  const dialog = document.getElementById("guide-dialog");
+  if (dialog && dialog.open) dialog.close();
+}
+
+function toggleGuide() {
+  if (guideIsOpen()) closeGuide(); else openGuide();
+}
 
 function initGuideTabs() {
   const strip = document.getElementById("guide-tabs");
-  if (!strip) return;
+  const dialog = document.getElementById("guide-dialog");
+  if (!strip || !dialog) return;
   const tabs = Array.from(strip.querySelectorAll('[role="tab"]'));
   const ids = tabs.map((t) => t.dataset.tab);
   const select = (id, focus) => {
@@ -3843,7 +3876,10 @@ function initGuideTabs() {
       if (on && focus) tab.focus();
     }
     try { localStorage.setItem(GUIDE_TAB_KEY, id); } catch (e) {}
+    const body = document.getElementById("guide");
+    if (body) body.scrollTop = 0;
   };
+  guideSelect = select;
   let stored = null;
   try { stored = localStorage.getItem(GUIDE_TAB_KEY); } catch (e) {}
   const fromHash = ids.includes(location.hash.slice(1)) ? location.hash : null;
@@ -3864,9 +3900,20 @@ function initGuideTabs() {
     const name = link.getAttribute("href").slice(1);
     if (!ids.includes(name)) return;
     ev.preventDefault();
-    select(name, false);
-    document.getElementById(name).scrollIntoView();
+    openGuide(name);
   });
+  dialog.addEventListener("click", (ev) => { if (ev.target === dialog) closeGuide(); });
+  dialog.addEventListener("close", () => {
+    document.documentElement.classList.remove("guide-open");
+    const back = guideReturnFocus;
+    guideReturnFocus = null;
+    if (back && back.isConnected && back.focus) back.focus();
+  });
+  const closeBtn = document.getElementById("guide-close");
+  if (closeBtn) closeBtn.addEventListener("click", closeGuide);
+  const openBtn = document.getElementById("guide-open");
+  if (openBtn) openBtn.addEventListener("click", () => openGuide());
+  if (fromHash) openGuide(resolveGuideTab(fromHash, ids));
 }
 
 function init() {

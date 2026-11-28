@@ -1372,8 +1372,14 @@
     return fallback;
   }
 
+  function guideKeyAction(key, open) {
+    if (key === "F1") return "toggle";
+    if (!open) return "pass";
+    return key === "Escape" ? "pass" : "ignore";
+  }
+
   return {
-    restoreToggle, callsOverlappingMs, rankWaitCategories, truncateText, resolveGuideTab, stepGuideTab,
+    restoreToggle, guideKeyAction, callsOverlappingMs, rankWaitCategories, truncateText, resolveGuideTab, stepGuideTab,
     scaleGeometry,
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,

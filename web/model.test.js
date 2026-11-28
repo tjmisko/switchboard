@@ -18,7 +18,7 @@ const {
   fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
   summaryTasks, summaryBodyHTML, summaryHintText,
   fmtTokens, shortModel, tokenBilled, tokenTotals, tokenRowsHTML,
-  callsOverlappingMs, rankWaitCategories, truncateText, fmtToplineDuration, resolveGuideTab, stepGuideTab, restoreToggle,
+  callsOverlappingMs, rankWaitCategories, truncateText, fmtToplineDuration, resolveGuideTab, stepGuideTab, restoreToggle, guideKeyAction,
 } = require("./model.js");
 
 const BASE = "2026-06-26T17:00:00-07:00";
@@ -2981,5 +2981,26 @@ test("should keep the default when the stored value is missing or unknown", () =
   for (const bad of [null, undefined, "", "1", "TRUE", "yes", "{}", 1, true]) {
     assert.equal(restoreToggle(bad, true), true);
     assert.equal(restoreToggle(bad, false), false);
+  }
+});
+
+test("should toggle the guide when F1 is pressed whether it is open or closed", () => {
+  assert.equal(guideKeyAction("F1", false), "toggle");
+  assert.equal(guideKeyAction("F1", true), "toggle");
+});
+
+test("should ignore shortcut keys when the guide is open", () => {
+  for (const key of ["c", "Tab", "ArrowLeft", "+", "3", "F", ""]) {
+    assert.equal(guideKeyAction(key, true), "ignore");
+  }
+});
+
+test("should let Escape reach the dialog when the guide is open", () => {
+  assert.equal(guideKeyAction("Escape", true), "pass");
+});
+
+test("should pass every other key through when the guide is closed", () => {
+  for (const key of ["c", "Escape", "Tab", "F2", undefined]) {
+    assert.equal(guideKeyAction(key, false), "pass");
   }
 });

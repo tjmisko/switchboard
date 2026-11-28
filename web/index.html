@@ -43,6 +43,8 @@
       <button id="next-day" class="icon" title="Next day (Ctrl+→)">›</button>
     </div>
 
+    <button id="guide-open" class="icon" title="Guide (F1)" aria-label="Open guide" aria-haspopup="dialog">?</button>
+
     <button id="theme-toggle" class="icon theme-toggle" title="Toggle theme" aria-label="Toggle color theme">
       <svg class="ico-sun" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M8 11a3 3 0 1 1 0-6 3 3 0 0 1 0 6m0 1a4 4 0 1 0 0-8 4 4 0 0 0 0 8M8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0m0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13m8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5M3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8m10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0m-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0m9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707M4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.708l1.414 1.415a.5.5 0 0 1 0 .707"/></svg>
       <svg class="ico-moon" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M6 .278a.77.77 0 0 1 .08.858 7.2 7.2 0 0 0-.878 3.46c0 4.021 3.278 7.277 7.318 7.277q.792-.001 1.533-.16a.79.79 0 0 1 .81.316.73.73 0 0 1-.031.893A8.35 8.35 0 0 1 8.344 16C3.734 16 0 12.286 0 7.71 0 4.266 2.114 1.312 5.124.06A.75.75 0 0 1 6 .278"/></svg>
@@ -150,6 +152,36 @@
       </div>
     </section>
 
+  </main>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+  <div id="popout" class="popout" hidden></div>
+  <div id="ctxmenu" class="ctxmenu" hidden></div>
+
+  <div id="calendar" class="cal" role="dialog" aria-modal="true" aria-label="Choose a date" hidden>
+    <div class="cal-head">
+      <button class="cal-page" id="cal-prev" type="button" aria-label="Previous month">‹</button>
+      <div class="cal-title"><span id="cal-ym">—</span><span class="cal-monthname" id="cal-monthname"></span></div>
+      <button class="cal-page" id="cal-next" type="button" aria-label="Next month">›</button>
+    </div>
+    <div class="cal-dow" aria-hidden="true"><span>su</span><span>mo</span><span>tu</span><span>we</span><span>th</span><span>fr</span><span>sa</span></div>
+    <div class="cal-grid" id="cal-grid" role="grid" aria-label="Days"></div>
+    <div class="cal-foot">
+      <button class="cal-today" id="cal-today" type="button">today</button>
+      <span class="cal-keys" aria-hidden="true"><kbd>←↑↓→</kbd><kbd>⏎</kbd><kbd>esc</kbd></span>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <div class="footer-item"><span class="fk">durations</span><span class="fv">Nanoseconds (÷1e9)</span></div>
+    <div class="footer-item"><span class="fk">tokens</span><span class="fv">Raw counts</span></div>
+    <div class="footer-item"><span class="fk">cost</span><span class="fv">USD</span></div>
+    <div class="footer-item"><span class="fk">plan %</span><span class="fv">Read-only from <code>/tmp/claude-plan-usage.json</code></span></div>
+    <div class="footer-item"><span class="fk">contract</span><span class="fv">Switchboard <code>docs/history-schema.md</code></span></div>
+  </footer>
+
+  <dialog id="guide-dialog" class="guide-dialog" aria-label="Guide">
+    <button type="button" class="guide-close icon" id="guide-close" title="Close (Esc)" aria-label="Close guide">&times;</button>
     <section class="guide" id="guide" aria-label="Guide">
       <nav class="toc" id="guide-tabs" role="tablist" aria-label="Sections">
         <button type="button" role="tab" id="tab-statuses" data-tab="statuses" aria-controls="statuses" aria-selected="false" tabindex="-1">Statuses</button>
@@ -266,33 +298,7 @@
         </ul>
       </section>
     </section>
-  </main>
-
-  <div id="tooltip" class="tooltip" hidden></div>
-  <div id="popout" class="popout" hidden></div>
-  <div id="ctxmenu" class="ctxmenu" hidden></div>
-
-  <div id="calendar" class="cal" role="dialog" aria-modal="true" aria-label="Choose a date" hidden>
-    <div class="cal-head">
-      <button class="cal-page" id="cal-prev" type="button" aria-label="Previous month">‹</button>
-      <div class="cal-title"><span id="cal-ym">—</span><span class="cal-monthname" id="cal-monthname"></span></div>
-      <button class="cal-page" id="cal-next" type="button" aria-label="Next month">›</button>
-    </div>
-    <div class="cal-dow" aria-hidden="true"><span>su</span><span>mo</span><span>tu</span><span>we</span><span>th</span><span>fr</span><span>sa</span></div>
-    <div class="cal-grid" id="cal-grid" role="grid" aria-label="Days"></div>
-    <div class="cal-foot">
-      <button class="cal-today" id="cal-today" type="button">today</button>
-      <span class="cal-keys" aria-hidden="true"><kbd>←↑↓→</kbd><kbd>⏎</kbd><kbd>esc</kbd></span>
-    </div>
-  </div>
-
-  <footer class="footer">
-    <div class="footer-item"><span class="fk">durations</span><span class="fv">Nanoseconds (÷1e9)</span></div>
-    <div class="footer-item"><span class="fk">tokens</span><span class="fv">Raw counts</span></div>
-    <div class="footer-item"><span class="fk">cost</span><span class="fv">USD</span></div>
-    <div class="footer-item"><span class="fk">plan %</span><span class="fv">Read-only from <code>/tmp/claude-plan-usage.json</code></span></div>
-    <div class="footer-item"><span class="fk">contract</span><span class="fv">Switchboard <code>docs/history-schema.md</code></span></div>
-  </footer>
+  </dialog>
 
   <script src="model.js"></script>
   <script src="backend.js"></script>
