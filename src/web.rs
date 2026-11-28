@@ -195,6 +195,22 @@ async fn connection(
         })
         .await
         .map_err(io::Error::other)?
+    } else if path.starts_with("/api/query/") {
+        let target = path.to_string();
+        let (status, body) = tokio::task::spawn_blocking(move || {
+            query_response(&crate::config::history_path(), &target)
+        })
+        .await
+        .map_err(io::Error::other)?
+        .unwrap_or((404, crate::history::query::error("not found")));
+        return respond(
+            &mut stream,
+            status_line(status),
+            "application/json",
+            body.to_string().as_bytes(),
+            "",
+        )
+        .await;
     } else {
         return respond(&mut stream, "404 Not Found", "text/plain", b"not found", "").await;
     };
@@ -235,6 +251,114 @@ async fn connection(
         bytes
     };
     respond(&mut stream, "200 OK", "application/json", &bytes, &extra).await
+}
+
+fn status_line(status: u16) -> &'static str {
+    match status {
+        200 => "200 OK",
+        400 => "400 Bad Request",
+        404 => "404 Not Found",
+        503 => "503 Service Unavailable",
+        _ => "500 Internal Server Error",
+    }
+}
+
+fn percent_decode(text: &str, plus_is_space: bool) -> Result<String, String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                let hex = text.get(i + 1..i + 3).ok_or("bad percent escape")?;
+                out.push(u8::from_str_radix(hex, 16).map_err(|_| "bad percent escape")?);
+                i += 3;
+            }
+            b'+' if plus_is_space => {
+                out.push(b' ');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    let decoded = String::from_utf8(out).map_err(|_| "value is not valid utf-8")?;
+    if decoded.contains('\0') {
+        return Err("value contains a NUL".into());
+    }
+    Ok(decoded)
+}
+
+fn list_query(query: &str) -> Result<crate::history::query::ListQuery, String> {
+    let mut list = crate::history::query::ListQuery::default();
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let value = percent_decode(value, true).map_err(|e| format!("{key}: {e}"))?;
+        let number = |name: &str| value.parse::<i64>().map_err(|_| format!("{name} must be an integer"));
+        match key {
+            "project" => list.project = Some(value),
+            "harness" => list.harness = Some(value),
+            "status" => list.status = Some(value),
+            "after" => list.after = Some(value),
+            "since" => list.since = Some(number("since")?),
+            "until" => list.until = Some(number("until")?),
+            "limit" => {
+                list.limit = Some(
+                    value
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or("limit must be a positive integer")?,
+                )
+            }
+            _ => return Err(format!("unknown parameter {key:?}")),
+        }
+    }
+    Ok(list)
+}
+
+pub fn query_response(db: &std::path::Path, target: &str) -> Option<(u16, serde_json::Value)> {
+    use crate::history::query;
+    let rest = target.strip_prefix("/api/query/")?;
+    let (route, qs) = rest.split_once('?').unwrap_or((rest, ""));
+    let bad = |message: String| Some((400, query::error(message)));
+    let session = route.strip_prefix("session/");
+    if session.is_none() && route != "list" {
+        return Some((404, query::error("not found")));
+    }
+    if session.is_some_and(|id| id.contains('/')) {
+        return Some((404, query::error("not found")));
+    }
+    let session = match session.map(|id| percent_decode(id, false)) {
+        Some(Ok(id)) if id.is_empty() => return bad("missing session id".into()),
+        Some(Ok(id)) => Some(id),
+        Some(Err(message)) => return bad(format!("session id: {message}")),
+        None => None,
+    };
+    let list = match session {
+        Some(_) => None,
+        None => match list_query(qs) {
+            Ok(list) => Some(list),
+            Err(message) => return bad(message),
+        },
+    };
+    let conn = match query::open_read_only(db) {
+        Ok(conn) => conn,
+        Err(message) => return Some((503, query::error(message))),
+    };
+    let body = match (&session, &list) {
+        (Some(id), _) => query::session_stats_cached(&conn, id),
+        (_, Some(list)) => query::list(&conn, list),
+        _ => return None,
+    };
+    let status = match body["error"].as_str() {
+        None => 200,
+        Some(message) if message.starts_with("history query failed") => 500,
+        Some(_) => 400,
+    };
+    Some((status, body))
 }
 
 const PLAN_LOOKBACK_MS: i64 = 24 * 60 * 60 * 1000;
