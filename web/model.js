@@ -1366,8 +1366,14 @@
     return ids[(at + dir + ids.length) % ids.length];
   }
 
+  function restoreToggle(stored, fallback) {
+    if (stored === "true") return true;
+    if (stored === "false") return false;
+    return fallback;
+  }
+
   return {
-    callsOverlappingMs, rankWaitCategories, truncateText, resolveGuideTab, stepGuideTab,
+    restoreToggle, callsOverlappingMs, rankWaitCategories, truncateText, resolveGuideTab, stepGuideTab,
     scaleGeometry,
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,

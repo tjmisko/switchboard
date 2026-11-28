@@ -276,6 +276,19 @@ const el = {
   zoomVal: document.getElementById("zoom-val"),
 };
 
+const TOGGLE_KEYS = [
+  [el.optFocus, "switchboard.showFocus"],
+  [el.optCtxSwitches, "switchboard.showSwitches"],
+  [el.optSubagents, "switchboard.showSubagents"],
+];
+for (const [input, key] of TOGGLE_KEYS) {
+  if (!input) continue;
+  try { input.checked = restoreToggle(localStorage.getItem(key), input.checked); } catch (e) {}
+  input.addEventListener("change", () => {
+    try { localStorage.setItem(key, String(input.checked)); } catch (e) {}
+  });
+}
+
 function focusEnabled() {
   return !el.optFocus || el.optFocus.checked;
 }

@@ -18,7 +18,7 @@ const {
   fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
   summaryTasks, summaryBodyHTML, summaryHintText,
   fmtTokens, shortModel, tokenBilled, tokenTotals, tokenRowsHTML,
-  callsOverlappingMs, rankWaitCategories, truncateText, fmtToplineDuration, resolveGuideTab, stepGuideTab,
+  callsOverlappingMs, rankWaitCategories, truncateText, fmtToplineDuration, resolveGuideTab, stepGuideTab, restoreToggle,
 } = require("./model.js");
 
 const BASE = "2026-06-26T17:00:00-07:00";
@@ -2967,4 +2967,19 @@ test("formulaRowsHTML should escape names and values when they contain markup", 
   assert.ok(html.includes("&lt;img src=x&gt;"));
   assert.ok(html.includes("&amp;"));
   assert.ok(html.includes("&lt;/div&gt;"));
+});
+
+test("should restore a toggle as on when the stored value is true", () => {
+  assert.equal(restoreToggle("true", false), true);
+});
+
+test("should restore a toggle as off when the stored value is false", () => {
+  assert.equal(restoreToggle("false", true), false);
+});
+
+test("should keep the default when the stored value is missing or unknown", () => {
+  for (const bad of [null, undefined, "", "1", "TRUE", "yes", "{}", 1, true]) {
+    assert.equal(restoreToggle(bad, true), true);
+    assert.equal(restoreToggle(bad, false), false);
+  }
 });
