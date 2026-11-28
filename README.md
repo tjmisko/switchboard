@@ -321,6 +321,9 @@ site cannot read it through a rebound DNS name.
 Times are millisecond offsets from `t0`; null durations remain open. Responses
 support gzip and ETags. `/api/live` returns the compact live view.
 
+`switchboard query` and `/api/query/` answer questions about a session from the
+history store; the contract is in `QUERY.md`.
+
 ## Layout
 
 One daemon, CLI and dashboard run on both OSes; the platform work sits at the
