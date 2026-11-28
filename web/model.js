@@ -963,6 +963,10 @@
     return { hours: h + "h", minutes: String(m).padStart(2, "0") + "m" };
   }
 
+  function toplineTermShown(ms) {
+    return Number.isFinite(ms) && Math.round(ms / 60000) > 0;
+  }
+
   const BYTES_MB = 1024 * 1024;
   const BYTES_GB = 1024 * BYTES_MB;
   function fmtBytes(bytes) {
@@ -1448,7 +1452,7 @@
   }
 
   return {
-    restoreToggle, guideKeyAction, callsOverlappingMs, rankWaitCategories, truncateText, resolveGuideTab, resolveEvidenceTab, stepGuideTab,
+    restoreToggle, guideKeyAction, callsOverlappingMs, rankWaitCategories, truncateText, toplineTermShown, resolveGuideTab, resolveEvidenceTab, stepGuideTab,
     scaleGeometry, fitAloftSpan,
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,

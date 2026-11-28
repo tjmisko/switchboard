@@ -1099,6 +1099,27 @@ function handleShortcutKey(ev) {
 
 let toplineToolMs = null;
 
+const EQ_LABEL_GAP_PX = 16;
+
+function spaceEquationLabels() {
+  const eq = el.topline.querySelector(".th-eq");
+  if (!eq) return;
+  const blocks = [...eq.querySelectorAll(".th-block")];
+  const labelBox = (block) => {
+    const r = document.createRange();
+    r.selectNodeContents(block.querySelector(".th-key"));
+    return r.getBoundingClientRect();
+  };
+  for (const op of eq.querySelectorAll(".th-op")) op.style.paddingInline = "";
+  for (let i = 0; i + 1 < blocks.length; i++) {
+    const op = blocks[i].nextElementSibling;
+    if (!op || !op.classList.contains("th-op") || blocks[i].offsetParent === null) continue;
+    const gap = labelBox(blocks[i + 1]).left - labelBox(blocks[i]).right;
+    if (gap >= EQ_LABEL_GAP_PX) continue;
+    op.style.paddingInline = (EQ_LABEL_GAP_PX - gap) / 2 + "px";
+  }
+}
+
 function renderTopline(data, op) {
   const summary = data.summary || {};
   const attention = graphAwareAttention(summary, data.lanes || []);
@@ -1131,27 +1152,30 @@ function renderTopline(data, op) {
     + `<div class="th-val ${cls}">${val}</div><div class="th-key">${key}</div></div>`;
   const op_ = (sym) => `<div class="th-op th-calc" aria-hidden="true">${sym}</div>`;
 
-  const equation = fig(durHTML(sessionMs), "cumulative session time", {
-      title: "Cumulative session time",
-      def: "Time agents spent mid-turn",
-      result: dur(sessionMs),
-      note: "Parallel sessions and subagents each count.",
-    }, "", "th-calc")
-    + op_("−")
+  const toolTerm = !toplineTermShown(toolMs) ? "" : op_("−")
     + fig(durHTML(toolMs), "tool wait", {
       title: "Tool wait",
       def: "Agents blocked on long tool calls",
       result: dur(toolMs),
       note: "Calls of 30 s or more, minus permission holds. The tools tab breaks it down.",
-    }, "", "th-calc")
-    + op_("−")
+    }, "", "th-calc");
+  const permissionTerm = !toplineTermShown(permissionMs) ? "" : op_("−")
     + fig(durHTML(permissionMs), "permission wait", {
       title: "Permission wait",
       def: "Agents waiting on your approval or answer",
       result: dur(permissionMs),
       note: "Counted per agent, so a subagent and its blocked parent both count.",
       color: "var(--c-permission)",
-    }, "red", "th-calc")
+    }, "red", "th-calc");
+
+  const equation = fig(durHTML(sessionMs), "cumulative session time", {
+      title: "Cumulative session time",
+      def: "Time agents spent mid-turn",
+      result: dur(sessionMs),
+      note: "Parallel sessions and subagents each count.",
+    }, "", "th-calc")
+    + toolTerm
+    + permissionTerm
     + op_("=")
     + fig(durHTML(usefulMs), "useful agent time", {
       title: "Useful agent time",
@@ -1211,6 +1235,7 @@ function renderTopline(data, op) {
     + `<div class="th-group th-eq">${equation}</div>`
     + `<div class="th-group">${leverageGroup}</div>`;
   attachFormulaTips(el.topline);
+  spaceEquationLabels();
 }
 
 // Sums all lanes, not just renderable ones, because summary.by_status.idle counts every lane.
@@ -4171,6 +4196,7 @@ function init() {
     if (calendarOpen()) placeCalendar();
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
+      spaceEquationLabels();
       if (win.pending) renderSkeleton();
       else if (lastData) renderChartArea(lastData);
       layoutFreeBlocks(el.cardAttention);

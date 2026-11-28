@@ -18,7 +18,7 @@ const {
   fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
   summaryTasks, summaryBodyHTML, summaryHintText,
   fmtTokens, shortModel, tokenBilled, tokenTotals, tokenRowsHTML,
-  callsOverlappingMs, rankWaitCategories, truncateText, fmtToplineDuration, resolveGuideTab, resolveEvidenceTab, stepGuideTab, restoreToggle, guideKeyAction,
+  callsOverlappingMs, rankWaitCategories, truncateText, toplineTermShown, fmtToplineDuration, resolveGuideTab, resolveEvidenceTab, stepGuideTab, restoreToggle, guideKeyAction,
 } = require("./model.js");
 
 const BASE = "2026-06-26T17:00:00-07:00";
@@ -3199,4 +3199,11 @@ test("should clamp the scroll offset to the drawn plot when fitting a span near 
 test("should do nothing when there is no aloft time", () => {
   assert.equal(fitAloftSpan([], fitWindow[0], fitWindow[1], 1000, 0.03, 60, 1200), null);
   assert.equal(fitAloftSpan([{ s: baseMs, e: baseMs }], fitWindow[0], fitWindow[1], 1000, 0.03, 60, 1200), null);
+});
+
+test("should hide a topline term when it rounds to zero minutes", () => {
+  assert.equal(toplineTermShown(0), false);
+  assert.equal(toplineTermShown(29000), false);
+  assert.equal(toplineTermShown(30000), true);
+  assert.equal(toplineTermShown(NaN), false);
 });
