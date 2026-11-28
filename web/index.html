@@ -194,31 +194,31 @@
 
       <section id="statuses" role="tabpanel" aria-labelledby="tab-statuses" hidden>
         <h2>Statuses</h2>
-        <p>Every session has one status. The dashboard, the board and the bars all show the same one.</p>
+        <p>Every session has one status. The dashboard, the board and the bars all show the same one. The main agent is the session's own agent, as opposed to the subagents it starts.</p>
         <table class="kv-table">
-          <tr><td><span class="sw" style="background:var(--c-working)"></span>working</td><td>The session's own agent is running a turn.</td></tr>
-          <tr><td><span class="sw" style="background:var(--c-working);opacity:.4"></span>delegating</td><td>The root is waiting while a subagent, workflow or background task works. Labelled <em>dormant</em> and drawn faded on the timeline.</td></tr>
-          <tr><td><span class="sw" style="background:var(--c-permission)"></span>permission</td><td>Some agent in the session needs your approval or an answer.</td></tr>
-          <tr><td><span class="sw" style="background:var(--c-idle)"></span>idle</td><td>The last turn ended. Nothing is running.</td></tr>
-          <tr><td><span class="sw sw-limited"></span>limited</td><td>The session hit a usage limit and can't work until it resets.</td></tr>
-          <tr><td><span class="sw sw-ring"></span>suspended</td><td>The process is stopped (<code>T</code> in <code>/proc</code>). Shown over whatever status it paused in.</td></tr>
-          <tr><td><span class="sw" style="background:var(--c-unknown)"></span>unknown</td><td>No evidence yet, such as a new session before its first prompt.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-working)"></span>Working</td><td>The main agent is in the middle of a turn.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-working);opacity:.4"></span>Delegating</td><td>A subagent, workflow or background task is running and the main agent is not doing the work itself. Drawn faded. The timeline and history call it Dormant.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-permission)"></span>Permission</td><td>Some agent in the session is waiting for you to approve a tool or answer a question.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-idle)"></span>Idle</td><td>The last turn ended and nothing else is running.</td></tr>
+          <tr><td><span class="sw sw-limited"></span>Limited</td><td>The session hit a usage limit. It stays Limited until its next turn starts.</td></tr>
+          <tr><td><span class="sw sw-ring"></span>Suspended</td><td>The process is paused, for example by Ctrl+Z or a stop signal (state <code>T</code> in <code>/proc</code>). It is shown over whatever status the session paused in.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-unknown)"></span>Unknown</td><td>No evidence yet, such as a new session before its first prompt.</td></tr>
         </table>
-        <p class="hint">When the process exits, the session drops off the live view right away. Its history stays.</p>
+        <p class="hint">When the process exits, the session leaves the live view as soon as the daemon sees it exit, normally at once. Its history stays.</p>
       </section>
 
       <section id="precedence" role="tabpanel" aria-labelledby="tab-precedence" hidden>
         <h2>Precedence</h2>
-        <p>The first rule that matches sets the status. <code>src/model/spans.rs</code>, <code>status_underlying</code>.</p>
+        <p>Several things can be true at once. The first rule below that matches sets the status. <code>src/model/spans.rs</code>, <code>status()</code> and <code>status_underlying()</code>.</p>
         <ol class="rules">
-          <li><b>suspended</b>: the process is stopped.</li>
-          <li><b>claimed</b>: an external claim (herdr) is open. A claimed idle is ignored while delegated work is running.</li>
-          <li><b>permission</b>: any agent, root or subagent, has an open request.</li>
-          <li><b>working</b>: the root is running and no blocking subagent is.</li>
-          <li><b>delegating</b>: a subagent, workflow or background task is running. A background shell counts for its first 60 s, or while a tool wait is open.</li>
-          <li><b>limited</b>: a usage limit is open.</li>
-          <li><b>idle</b>: the root's last turn ended.</li>
-          <li><b>unknown</b>: nothing above.</li>
+          <li><b>Suspended</b>: the process is paused. This beats everything, so a paused session never shows Working.</li>
+          <li><b>Claimed</b>: herdr reports a status for the session's pane. Working is used as is, Blocked becomes Permission, and Idle or Done becomes Idle. Herdr is the only source of claims today. A claimed Idle is ignored while a workflow or counted background task is running.</li>
+          <li><b>Permission</b>: any agent, main or subagent, has an open request.</li>
+          <li><b>Working</b>: the main agent is running a turn and no subagent that blocks it is running. Only Pi reports blocking subagents.</li>
+          <li><b>Delegating</b>: a subagent, workflow or background task is running. A background shell command counts for its first 60 s, or while a long tool wait is open.</li>
+          <li><b>Limited</b>: a usage limit is open.</li>
+          <li><b>Idle</b>: the main agent's last turn ended.</li>
+          <li><b>Unknown</b>: none of the above.</li>
         </ol>
       </section>
 
