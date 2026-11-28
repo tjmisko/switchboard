@@ -150,20 +150,7 @@ fn should_replay_unbound_hooks_from_the_snapshot_time_when_a_snapshot_binds_thei
 }
 
 #[test]
-fn should_ignore_a_snapshot_when_the_harness_does_not_take_snapshots() {
-    let mut board = Switchboard::new();
-    board.apply(detect(42, Harness::Claude));
-    assert!(!board.apply(snapshot("s", 10, 20, Status::Working)));
-    assert_eq!(board.agents().next().unwrap().session, None);
-}
-
-#[test]
-fn should_report_only_the_codex_rules_as_taking_snapshots_when_every_harness_is_asked() {
-    let taking: Vec<_> = [Harness::Claude, Harness::Codex, Harness::Pi]
-        .into_iter()
-        .filter(|h| h.rules().takes_snapshots)
-        .collect();
-    assert_eq!(taking, vec![Harness::Codex]);
+fn should_report_the_per_harness_rules_when_every_harness_is_asked() {
     assert!(!Harness::Codex.rules().binds_on_closing_hook);
     assert!(Harness::Claude.rules().rescans_on_run_end);
     assert!(!Harness::Pi.rules().rescans_on_run_end);

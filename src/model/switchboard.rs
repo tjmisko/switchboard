@@ -267,7 +267,6 @@ impl Switchboard {
             EventKind::AttentionAnswered(answer) => {
                 let Some(agent) = self.agents.iter_mut().find(|a| {
                     a.key() == answer.key
-                        && a.harness.rules().takes_snapshots
                         && a.session.as_deref() == Some(&answer.session)
                         && a.ended_at.is_none()
                 }) else {
@@ -586,7 +585,6 @@ impl Switchboard {
     fn snapshot_binds(&self, state: &crate::model::events::Snapshot, at: i64) -> bool {
         let Some(agent) = self.agents.iter().find(|a| {
             a.key() == state.key
-                && a.harness.rules().takes_snapshots
                 && a.ended_at.is_none()
         }) else {
             return false;
@@ -788,7 +786,6 @@ impl Switchboard {
     ) -> Vec<Event> {
         let Some(agent) = self.agents.iter().find(|a| {
             a.key() == sighting.key
-                && a.harness.rules().takes_snapshots
                 && a.session.as_deref() == Some(&sighting.session)
                 && a.ended_at.is_none()
                 && !a.spans.is_suspended()

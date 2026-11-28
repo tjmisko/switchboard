@@ -47,7 +47,6 @@ impl Source {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct HarnessRules {
     pub binds_on_closing_hook: bool,
-    pub takes_snapshots: bool,
     pub rescans_on_run_end: bool,
     pub wakes: bool,
 }
@@ -68,19 +67,16 @@ impl Harness {
         match self {
             Harness::Codex => HarnessRules {
                 binds_on_closing_hook: false,
-                takes_snapshots: true,
                 rescans_on_run_end: false,
                 wakes: false,
             },
             Harness::Claude => HarnessRules {
                 binds_on_closing_hook: true,
-                takes_snapshots: false,
                 rescans_on_run_end: true,
                 wakes: true,
             },
             Harness::Pi | Harness::External(_) => HarnessRules {
                 binds_on_closing_hook: true,
-                takes_snapshots: false,
                 rescans_on_run_end: false,
                 wakes: false,
             },

@@ -94,7 +94,7 @@ pub async fn run(
             let valid: std::collections::HashSet<_> = tokio::task::spawn_blocking(move || {
                 recovered
                     .into_iter()
-                    .filter(|(_, harness, key)| harness.rules().takes_snapshots && harness.still_live(*key))
+                    .filter(|(_, harness, key)| harness.still_live(*key))
                     .map(|(agent, _, _)| agent)
                     .collect()
             })
