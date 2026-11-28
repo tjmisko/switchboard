@@ -16,7 +16,7 @@ fn db(name: &str) -> (Connection, PathBuf) {
 
 fn agent(conn: &Connection, pid: i64, starttime: i64, harness: &str, project: &str, session: Option<&str>) {
     conn.execute(
-        "INSERT INTO agents (pid, starttime, boot, harness, project, title, session, observed_at) VALUES (?1, ?2, x'0a0b', ?3, ?4, 't', ?5, 1000)",
+        "INSERT INTO harness_processes (pid, starttime, boot, harness, project, title, session, observed_at) VALUES (?1, ?2, x'0a0b', ?3, ?4, 't', ?5, 1000)",
         rusqlite::params![pid, starttime, harness, project, session],
     )
     .unwrap();
@@ -159,7 +159,7 @@ fn should_count_tool_calls_waits_and_children_when_a_session_has_them() {
         "INSERT INTO tool_calls VALUES ('s','w1','a',0,50,'ls','d','shell');
          INSERT INTO tool_calls VALUES ('s','w1','b',50,60,'cat','d','read');
          INSERT INTO tool_waits VALUES ('s','w1',0,30);
-         INSERT INTO children VALUES ('s','c1','label',5,15,0,0);",
+         INSERT INTO subagents VALUES ('s','c1','label',5,15,0,0);",
     )
     .unwrap();
     let stats = query::session_stats(&conn, "s", None);
@@ -289,26 +289,26 @@ fn should_treat_a_non_numeric_argument_as_a_session_id() {
 #[test]
 fn should_refuse_a_schema_newer_than_it_understands() {
     let (conn, path) = db("query-newer");
-    conn.pragma_update(None, "user_version", 11).unwrap();
+    conn.pragma_update(None, "user_version", 12).unwrap();
     drop(conn);
     let error = query::open_read_only(&path).unwrap_err();
-    assert!(error.contains("v11") && error.contains("newer"), "{error}");
+    assert!(error.contains("v12") && error.contains("newer"), "{error}");
 }
 
 #[test]
-fn should_read_a_v9_schema_and_refuse_older_ones() {
-    let (conn, path) = db("query-v9");
+fn should_read_a_v11_schema_and_refuse_older_ones() {
+    let (conn, path) = db("query-v11");
     agent(&conn, 10, 20, "claude", "proj", Some("s"));
-    conn.pragma_update(None, "user_version", 9).unwrap();
+    conn.pragma_update(None, "user_version", 11).unwrap();
     drop(conn);
     let conn = query::open_read_only(&path).unwrap();
     assert_eq!(query::lookup(&conn, "s")["found"], true);
     drop(conn);
     let conn = Connection::open(&path).unwrap();
-    conn.pragma_update(None, "user_version", 8).unwrap();
+    conn.pragma_update(None, "user_version", 10).unwrap();
     drop(conn);
     let error = query::open_read_only(&path).unwrap_err();
-    assert!(error.contains("v8") && error.contains("older"), "{error}");
+    assert!(error.contains("v10") && error.contains("older"), "{error}");
 }
 
 #[test]

@@ -3,7 +3,7 @@ use crate::{
     model::events::{Event, Focus, ToolCall, Usage},
     journal,
     model::agents::AgentKey,
-    settled::{AgentRow, ClosedAttention, RunRow, Settled},
+    settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled},
     stored::Stored,
 };
 use super::edges::{Edge, EdgeLog};
@@ -67,18 +67,18 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS children (
+        "CREATE TABLE IF NOT EXISTS subagents (
             session TEXT NOT NULL,
             id TEXT NOT NULL,
-            label TEXT NOT NULL,
+            type TEXT NOT NULL,
             start INTEGER NOT NULL,
             end INTEGER NOT NULL,
             suspect INTEGER NOT NULL DEFAULT 0,
             legacy INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (session, id, start)
         );
-        CREATE INDEX IF NOT EXISTS children_start ON children (start);
-        CREATE INDEX IF NOT EXISTS children_end ON children (end);
+        CREATE INDEX IF NOT EXISTS subagents_start ON subagents (start);
+        CREATE INDEX IF NOT EXISTS subagents_end ON subagents (end);
         CREATE TABLE IF NOT EXISTS tool_waits (
             session TEXT NOT NULL,
             writer TEXT NOT NULL,
@@ -131,6 +131,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             cache_read INTEGER NOT NULL,
             cache_create INTEGER NOT NULL,
             cost_micros INTEGER,
+            provider TEXT,
             PRIMARY KEY (session, message)
         );
         CREATE INDEX IF NOT EXISTS usage_at ON usage (at);
@@ -145,20 +146,48 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             PRIMARY KEY (provider, limit_key, at)
         );
         CREATE INDEX IF NOT EXISTS plan_samples_at ON plan_samples (at);
-        CREATE TABLE IF NOT EXISTS agents (
+        CREATE TABLE IF NOT EXISTS harness_processes (
             pid INTEGER NOT NULL,
             starttime INTEGER NOT NULL,
             boot BLOB NOT NULL,
             harness TEXT NOT NULL,
+            cwd TEXT,
             project TEXT NOT NULL,
             title TEXT NOT NULL,
             session TEXT,
+            parent_pid INTEGER,
+            parent_starttime INTEGER,
+            parent_boot BLOB,
             observed_at INTEGER NOT NULL,
             ended_at INTEGER,
             PRIMARY KEY (pid, starttime, boot)
         );
-        CREATE INDEX IF NOT EXISTS agents_session ON agents (session);
-        CREATE INDEX IF NOT EXISTS agents_observed_at ON agents (observed_at);
+        CREATE INDEX IF NOT EXISTS harness_processes_session ON harness_processes (session);
+        CREATE INDEX IF NOT EXISTS harness_processes_observed_at ON harness_processes (observed_at);
+        CREATE TABLE IF NOT EXISTS harness_sessions (
+            session TEXT PRIMARY KEY,
+            harness TEXT NOT NULL,
+            provider TEXT,
+            model TEXT,
+            parent_session TEXT,
+            parent_kind TEXT,
+            project TEXT NOT NULL,
+            title TEXT NOT NULL,
+            first_seen INTEGER NOT NULL,
+            last_seen INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS harness_sessions_last_seen ON harness_sessions (last_seen);
+        CREATE TABLE IF NOT EXISTS bindings (
+            session TEXT NOT NULL,
+            pid INTEGER NOT NULL,
+            starttime INTEGER NOT NULL,
+            boot BLOB NOT NULL,
+            start INTEGER NOT NULL,
+            end INTEGER,
+            source TEXT NOT NULL,
+            PRIMARY KEY (session, pid, starttime, boot, start)
+        );
+        CREATE INDEX IF NOT EXISTS bindings_process ON bindings (pid, starttime, boot, start);
         CREATE TABLE IF NOT EXISTS runs (
             pid INTEGER NOT NULL,
             starttime INTEGER NOT NULL,
@@ -250,15 +279,42 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
-fn has_suspect_column(conn: &Connection) -> rusqlite::Result<bool> {
+fn has_suspect_column(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
     conn.query_row(
-        "SELECT count(*) FROM pragma_table_info('children') WHERE name = 'suspect'",
-        [],
+        "SELECT count(*) FROM pragma_table_info(?1) WHERE name = 'suspect'",
+        [table],
         |row| row.get::<_, i64>(0),
     )
     .map(|n| n > 0)
+}
+
+fn has_table(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [table],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|n| n > 0)
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT count(*) FROM pragma_table_info(?1) WHERE name = ?2",
+        [table, column],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|n| n > 0)
+}
+
+// Readers of a file the daemon has not migrated yet fall back to the old names.
+fn subagent_table(conn: &Connection) -> rusqlite::Result<(&'static str, &'static str)> {
+    Ok(if has_table(conn, "subagents")? { ("subagents", "type") } else { ("children", "label") })
+}
+
+fn process_table(conn: &Connection) -> rusqlite::Result<&'static str> {
+    Ok(if has_table(conn, "harness_processes")? { "harness_processes" } else { "agents" })
 }
 
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -266,40 +322,110 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version >= SCHEMA_VERSION {
         return Ok(());
     }
-    if !has_suspect_column(conn)? {
-        conn.execute_batch("ALTER TABLE children ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0")?;
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    match migrate_in_transaction(conn) {
+        Ok(()) => conn.execute_batch("COMMIT"),
+        Err(error) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(error)
+        }
     }
-    let updated: i64 = conn.query_row("SELECT count(*) FROM pragma_table_info('workflows') WHERE name='updated_at'", [], |row| row.get(0))?;
-    if updated == 0 { conn.execute_batch("ALTER TABLE workflows ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0")?; }
-    conn.execute_batch("INSERT OR IGNORE INTO workflows (session,id,name,start,last_activity,end,status)
-        SELECT session,id,label,start,end,end,'unknown' FROM children WHERE id GLOB 'wf_*'")?;
-    if version < 9 {
-        // Spans stored before bursts merged a resumed subagent across its idle gaps.
+}
+
+fn migrate_in_transaction(conn: &Connection) -> rusqlite::Result<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version >= SCHEMA_VERSION {
+        return Ok(());
+    }
+    if !has_column(conn, "workflows", "updated_at")? {
+        conn.execute_batch("ALTER TABLE workflows ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0")?;
+    }
+    if has_table(conn, "children")? {
+        if !has_suspect_column(conn, "children")? {
+            conn.execute_batch("ALTER TABLE children ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0")?;
+        }
+        if version < 10 {
+            conn.execute_batch("INSERT OR IGNORE INTO workflows (session,id,name,start,last_activity,end,status)
+                SELECT session,id,label,start,end,end,'unknown' FROM children WHERE id GLOB 'wf_*'")?;
+        }
+        if version < 9 {
+            // Spans stored before bursts merged a resumed subagent across its idle gaps.
+            conn.execute_batch(
+                "CREATE TABLE children_v9 (
+                    session TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    start INTEGER NOT NULL,
+                    end INTEGER NOT NULL,
+                    suspect INTEGER NOT NULL DEFAULT 0,
+                    legacy INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (session, id, start)
+                );
+                INSERT OR IGNORE INTO children_v9 (session, id, label, start, end, suspect, legacy)
+                    SELECT session, id, label, start, end, suspect,
+                        id NOT GLOB 'wf_*' AND NOT EXISTS (
+                            SELECT 1 FROM workflow_workers w WHERE w.session = children.session AND w.id = children.id)
+                    FROM children;
+                DROP TABLE children;
+                ALTER TABLE children_v9 RENAME TO children;",
+            )?;
+        }
         conn.execute_batch(
-            "BEGIN;
-            CREATE TABLE children_v9 (
-                session TEXT NOT NULL,
-                id TEXT NOT NULL,
-                label TEXT NOT NULL,
-                start INTEGER NOT NULL,
-                end INTEGER NOT NULL,
-                suspect INTEGER NOT NULL DEFAULT 0,
-                legacy INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (session, id, start)
-            );
-            INSERT OR IGNORE INTO children_v9 (session, id, label, start, end, suspect, legacy)
-                SELECT session, id, label, start, end, suspect,
-                    id NOT GLOB 'wf_*' AND NOT EXISTS (
-                        SELECT 1 FROM workflow_workers w WHERE w.session = children.session AND w.id = children.id)
-                FROM children;
-            DROP TABLE children;
-            ALTER TABLE children_v9 RENAME TO children;
-            CREATE INDEX IF NOT EXISTS children_start ON children (start);
-            CREATE INDEX IF NOT EXISTS children_end ON children (end);
-            COMMIT;",
+            "INSERT OR IGNORE INTO subagents (session, id, type, start, end, suspect, legacy)
+                SELECT session, id, label, start, end, suspect, legacy FROM children;
+            DROP TABLE children;",
         )?;
     }
+    if has_table(conn, "agents")? {
+        conn.execute_batch(
+            "INSERT OR IGNORE INTO harness_processes
+                    (pid, starttime, boot, harness, project, title, session, observed_at, ended_at)
+                SELECT pid, starttime, boot, harness, project, title, session, observed_at, ended_at FROM agents;
+            DROP TABLE agents;",
+        )?;
+    }
+    if !has_column(conn, "usage", "provider")? {
+        conn.execute_batch("ALTER TABLE usage ADD COLUMN provider TEXT")?;
+    }
+    backfill_sessions(conn)?;
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+}
+
+// Reported agents carry this boot in their key and hold no process.
+const REPORTED_BOOT_BLOB: &str = "x'ffffffffffffffffffffffffffffffff'";
+
+fn backfill_sessions(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(&format!(
+        "INSERT OR IGNORE INTO harness_sessions
+            (session, harness, provider, model, parent_session, parent_kind, project, title, first_seen, last_seen)
+        SELECT r.session, coalesce(a.harness, ''), NULL,
+            (SELECT u.model FROM usage u WHERE u.session = r.session AND u.model != ''
+                ORDER BY u.event_at DESC LIMIT 1),
+            NULL, NULL, coalesce(a.project, ''), coalesce(a.title, ''),
+            (SELECT min(f.start) FROM runs f WHERE f.session = r.session), max(r.end)
+        FROM runs r LEFT JOIN harness_processes a
+            ON a.pid = r.pid AND a.starttime = r.starttime AND a.boot = r.boot
+        WHERE r.session != ''
+        GROUP BY r.session;
+        INSERT OR IGNORE INTO bindings (session, pid, starttime, boot, start, end, source)
+        SELECT s.session, s.pid, s.starttime, s.boot, min(s.start),
+            CASE WHEN p.ended_at IS NULL AND s.stretch = s.last_stretch THEN NULL ELSE max(s.end) END,
+            'backfill'
+        FROM (
+            SELECT pid, starttime, boot, session, start, end,
+                sum(new_stretch) OVER (PARTITION BY pid, starttime, boot
+                    ORDER BY start, end, session ROWS UNBOUNDED PRECEDING) AS stretch,
+                sum(new_stretch) OVER (PARTITION BY pid, starttime, boot) AS last_stretch
+            FROM (
+                SELECT pid, starttime, boot, session, start, end,
+                    session IS NOT lag(session) OVER (PARTITION BY pid, starttime, boot
+                        ORDER BY start, end, session) AS new_stretch
+                FROM runs WHERE session != '' AND boot != {REPORTED_BOOT_BLOB}
+            )
+        ) s LEFT JOIN harness_processes p
+            ON p.pid = s.pid AND p.starttime = s.starttime AND p.boot = s.boot
+        GROUP BY s.pid, s.starttime, s.boot, s.stretch, s.session;"
+    ))
 }
 
 // Start and end of a child span when a second record for it arrives.
@@ -334,18 +460,18 @@ pub fn write(conn: &mut Connection, closed: &[Closed]) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
     {
         let mut overlapping = tx.prepare_cached(
-            "SELECT label, start, end, suspect, legacy FROM children
+            "SELECT type, start, end, suspect, legacy FROM subagents
             WHERE session = ?1 AND id = ?2 AND start <= ?4 AND end >= ?3",
         )?;
         let mut remove = tx.prepare_cached(
-            "DELETE FROM children WHERE session = ?1 AND id = ?2 AND start <= ?4 AND end >= ?3",
+            "DELETE FROM subagents WHERE session = ?1 AND id = ?2 AND start <= ?4 AND end >= ?3",
         )?;
         let mut insert = tx.prepare_cached(
-            "INSERT OR REPLACE INTO children (session, id, label, start, end, suspect, legacy)
+            "INSERT OR REPLACE INTO subagents (session, id, type, start, end, suspect, legacy)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
         )?;
         let mut known = tx.prepare_cached(
-            "SELECT label FROM children WHERE session = ?1 AND id = ?2 AND label != '' LIMIT 1",
+            "SELECT type FROM subagents WHERE session = ?1 AND id = ?2 AND type != '' LIMIT 1",
         )?;
         for child in closed {
             let fallback: String = known
@@ -463,14 +589,14 @@ pub fn write_usage(conn: &mut Connection, reports: &[(i64, Usage)]) -> rusqlite:
     {
         let mut upsert = tx.prepare_cached(
             "INSERT INTO usage (session, message, event_at, at, pid, starttime, boot, model,
-                input, output, cache_read, cache_create, cost_micros)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                input, output, cache_read, cache_create, cost_micros, provider)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
             ON CONFLICT (session, message) DO UPDATE SET
                 event_at = excluded.event_at, at = excluded.at, pid = excluded.pid,
                 starttime = excluded.starttime, boot = excluded.boot, model = excluded.model,
                 input = excluded.input, output = excluded.output,
                 cache_read = excluded.cache_read, cache_create = excluded.cache_create,
-                cost_micros = excluded.cost_micros
+                cost_micros = excluded.cost_micros, provider = excluded.provider
             WHERE usage.event_at <= excluded.event_at AND (
                 usage.at IS NOT excluded.at OR usage.pid IS NOT excluded.pid
                 OR usage.starttime IS NOT excluded.starttime OR usage.boot IS NOT excluded.boot
@@ -478,7 +604,8 @@ pub fn write_usage(conn: &mut Connection, reports: &[(i64, Usage)]) -> rusqlite:
                 OR usage.output IS NOT excluded.output
                 OR usage.cache_read IS NOT excluded.cache_read
                 OR usage.cache_create IS NOT excluded.cache_create
-                OR usage.cost_micros IS NOT excluded.cost_micros)",
+                OR usage.cost_micros IS NOT excluded.cost_micros
+                OR usage.provider IS NOT excluded.provider)",
         )?;
         for (event_at, u) in reports {
             upsert.execute(params![
@@ -495,6 +622,7 @@ pub fn write_usage(conn: &mut Connection, reports: &[(i64, Usage)]) -> rusqlite:
                 sql_count(u.tokens[2]),
                 sql_count(u.tokens[3]),
                 u.cost_micros.map(sql_count),
+                u.provider,
             ])?;
         }
     }
@@ -571,13 +699,15 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
     }
     {
         let mut agent = tx.prepare_cached(
-            "INSERT INTO agents (pid, starttime, boot, harness, project, title, session,
-                observed_at, ended_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "INSERT INTO harness_processes (pid, starttime, boot, harness, project, title, session,
+                observed_at, ended_at, cwd, parent_pid, parent_starttime, parent_boot)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
             ON CONFLICT (pid, starttime, boot) DO UPDATE SET
                 harness = excluded.harness, project = excluded.project,
                 title = excluded.title, session = excluded.session,
-                observed_at = excluded.observed_at, ended_at = excluded.ended_at",
+                observed_at = excluded.observed_at, ended_at = excluded.ended_at,
+                cwd = excluded.cwd, parent_pid = excluded.parent_pid,
+                parent_starttime = excluded.parent_starttime, parent_boot = excluded.parent_boot",
         )?;
         for row in &settled.agents {
             agent.execute(params![
@@ -590,8 +720,14 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
                 row.session,
                 row.observed_at,
                 row.ended_at,
+                row.cwd,
+                row.parent.map(|key| key.parts().0),
+                row.parent.map(|key| sql_count(key.parts().1)),
+                row.parent.map(boot_blob),
             ])?;
         }
+        write_sessions(&tx, &settled.sessions)?;
+        write_bindings(&tx, &settled.bindings)?;
         let mut revise = tx.prepare_cached(
             "DELETE FROM runs WHERE pid = ?1 AND starttime = ?2 AND boot = ?3
                 AND session = ?4 AND start >= ?5",
@@ -681,6 +817,75 @@ fn write_attention_edges(tx: &rusqlite::Transaction, edges: &[(i64, Edge)]) -> r
     Ok(())
 }
 
+fn write_sessions(tx: &rusqlite::Transaction, sessions: &[SessionRow]) -> rusqlite::Result<()> {
+    let mut upsert = tx.prepare_cached(
+        "INSERT INTO harness_sessions (session, harness, provider, model, parent_session, parent_kind,
+            project, title, first_seen, last_seen)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+        ON CONFLICT (session) DO UPDATE SET
+            harness = excluded.harness,
+            provider = coalesce(excluded.provider, provider),
+            model = coalesce(excluded.model, model),
+            parent_session = coalesce(parent_session, excluded.parent_session),
+            parent_kind = coalesce(parent_kind, excluded.parent_kind),
+            project = coalesce(nullif(excluded.project, ''), project),
+            title = coalesce(nullif(excluded.title, ''), title),
+            first_seen = min(first_seen, excluded.first_seen),
+            last_seen = max(last_seen, excluded.last_seen)",
+    )?;
+    for row in sessions {
+        upsert.execute(params![
+            row.session,
+            row.harness,
+            row.provider,
+            row.model,
+            row.parent_session,
+            row.parent_kind,
+            row.project,
+            row.title,
+            row.seen,
+        ])?;
+    }
+    Ok(())
+}
+
+fn write_bindings(tx: &rusqlite::Transaction, changes: &[BindingChange]) -> rusqlite::Result<()> {
+    let mut open = tx.prepare_cached(
+        "INSERT OR IGNORE INTO bindings (session, pid, starttime, boot, start, end, source)
+        SELECT ?1, ?2, ?3, ?4, ?5, NULL, ?6
+        WHERE NOT EXISTS (SELECT 1 FROM bindings
+            WHERE session = ?1 AND pid = ?2 AND starttime = ?3 AND boot = ?4 AND end IS NULL)",
+    )?;
+    let mut close = tx.prepare_cached(
+        "UPDATE bindings SET end = max(?5, start)
+        WHERE session = ?1 AND pid = ?2 AND starttime = ?3 AND boot = ?4 AND end IS NULL",
+    )?;
+    for change in changes {
+        match change {
+            BindingChange::Open { session, key, start, source } => {
+                open.execute(params![
+                    session,
+                    key.parts().0,
+                    sql_count(key.parts().1),
+                    boot_blob(*key),
+                    start,
+                    source,
+                ])?;
+            }
+            BindingChange::Close { session, key, end } => {
+                close.execute(params![
+                    session,
+                    key.parts().0,
+                    sql_count(key.parts().1),
+                    boot_blob(*key),
+                    end,
+                ])?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn workflow_row(row: &rusqlite::Row) -> rusqlite::Result<crate::workflows::Run> {
     Ok(crate::workflows::Run { session: row.get(0)?, id: row.get(1)?, label: row.get(2)?,
         start: row.get(3)?, last_activity: row.get(4)?, end: row.get(5)?, status: row.get(6)?, updated_at: row.get(7)? })
@@ -736,10 +941,11 @@ pub fn read_wait_inputs(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut projects = HashMap::new();
+    let processes = process_table(conn)?;
     let mut by_run = conn.prepare_cached(
-        "SELECT r.session, a.project FROM runs r JOIN agents a
+        &format!("SELECT r.session, a.project FROM runs r JOIN {processes} a
         ON a.pid = r.pid AND a.starttime = r.starttime AND a.boot = r.boot
-        WHERE r.session != '' AND r.start < ?2 AND r.end > ?1 ORDER BY r.start",
+        WHERE r.session != '' AND r.start < ?2 AND r.end > ?1 ORDER BY r.start"),
     )?;
     for row in by_run.query_map(params![window_start, window_end], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -748,8 +954,8 @@ pub fn read_wait_inputs(
         projects.insert(session, project);
     }
     let mut by_agent = conn.prepare_cached(
-        "SELECT session, project FROM agents
-        WHERE session IS NOT NULL AND observed_at < ?2 AND coalesce(ended_at, ?2) > ?1",
+        &format!("SELECT session, project FROM {processes}
+        WHERE session IS NOT NULL AND observed_at < ?2 AND coalesce(ended_at, ?2) > ?1"),
     )?;
     for row in by_agent.query_map(params![window_start, window_end], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -814,18 +1020,24 @@ pub fn read_stored(
     }
     let workers = if has_table("workflow_workers")? {
         conn.prepare_cached("SELECT session,id,workflow,description,phase FROM workflow_workers w
-            WHERE EXISTS (SELECT 1 FROM children c WHERE c.session=w.session AND c.id=w.id AND c.start < ?2 AND c.end > ?1)")?
+            WHERE EXISTS (SELECT 1 FROM subagents c WHERE c.session=w.session AND c.id=w.id AND c.start < ?2 AND c.end > ?1)")?
             .query_map(params![window_start, window_end], |row| Ok(crate::workflows::Worker {
                 session: row.get(0)?, id: row.get(1)?, workflow: row.get(2)?, description: row.get(3)?, phase: row.get(4)?
             }))?.collect::<rusqlite::Result<Vec<_>>>()?
     } else { Vec::new() };
-    let mut agents = conn.prepare_cached(
-        "SELECT pid, starttime, boot, harness, project, title, session, observed_at, ended_at
-        FROM agents a WHERE EXISTS (
+    let processes = process_table(conn)?;
+    let (extra, has_extra) = if processes == "agents" {
+        ("NULL, NULL, NULL, NULL", false)
+    } else {
+        ("cwd, parent_pid, parent_starttime, parent_boot", true)
+    };
+    let mut agents = conn.prepare_cached(&format!(
+        "SELECT pid, starttime, boot, harness, project, title, session, observed_at, ended_at, {extra}
+        FROM {processes} a WHERE EXISTS (
             SELECT 1 FROM runs r WHERE r.pid = a.pid AND r.starttime = a.starttime
             AND r.boot = a.boot AND r.start < ?2 AND r.end > ?1)
-        ORDER BY observed_at, pid, starttime",
-    )?;
+        ORDER BY observed_at, pid, starttime"
+    ))?;
     let agents = agents
         .query_map(params![window_start, window_end], |row| {
             Ok(AgentRow {
@@ -836,6 +1048,15 @@ pub fn read_stored(
                 session: row.get(6)?,
                 observed_at: row.get(7)?,
                 ended_at: row.get(8)?,
+                cwd: row.get(9)?,
+                parent: match (has_extra, row.get::<_, Option<i32>>(10)?) {
+                    (true, Some(pid)) => Some(key_from(
+                        pid,
+                        row.get::<_, Option<i64>>(11)?.unwrap_or(0),
+                        row.get::<_, Option<Vec<u8>>>(12)?.unwrap_or_default(),
+                    )),
+                    _ => None,
+                },
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -981,7 +1202,7 @@ pub fn read_usage(
 ) -> rusqlite::Result<Vec<Usage>> {
     let mut select = conn.prepare_cached(
         "SELECT session, message, at, pid, starttime, boot, model,
-            input, output, cache_read, cache_create, cost_micros FROM usage
+            input, output, cache_read, cache_create, cost_micros, provider FROM usage
         WHERE at >= ?1 AND at < ?2
         ORDER BY at, session, message",
     )?;
@@ -995,7 +1216,7 @@ pub fn read_usage(
                 at: row.get(2)?,
                 key: AgentKey::from_parts(row.get(3)?, count(4)?, boot_from(boot)),
                 model: row.get(6)?,
-                provider: None,
+                provider: row.get(12)?,
                 tokens: [count(7)?, count(8)?, count(9)?, count(10)?],
                 cost_micros: row.get::<_, Option<i64>>(11)?.map(|n| n.max(0) as u64),
             })
@@ -1130,9 +1351,10 @@ pub fn read(
     window_start: i64,
     window_end: i64,
 ) -> rusqlite::Result<Vec<Closed>> {
-    let suspect = if has_suspect_column(conn)? { "suspect" } else { "0" };
+    let (table, label) = subagent_table(conn)?;
+    let suspect = if has_suspect_column(conn, table)? { "suspect" } else { "0" };
     let mut select = conn.prepare_cached(&format!(
-        "SELECT session, id, label, start, end, {suspect} FROM children
+        "SELECT session, id, {label}, start, end, {suspect} FROM {table}
         WHERE start < ?2 AND end > ?1
         ORDER BY start, session, id"
     ))?;
@@ -1313,6 +1535,8 @@ struct Pending {
     usage: HashMap<(String, String), (i64, Usage)>,
     calls: HashMap<(String, String, String), ToolCall>,
     agents: HashMap<AgentKey, AgentRow>,
+    sessions: HashMap<String, SessionRow>,
+    bindings: Vec<BindingChange>,
     runs: HashMap<(AgentKey, String, i64), RunRow>,
     revised: HashMap<(AgentKey, String), i64>,
     attention: HashMap<(String, String, i64), ClosedAttention>,
@@ -1332,6 +1556,8 @@ impl Pending {
             && self.usage.is_empty()
             && self.calls.is_empty()
             && self.agents.is_empty()
+            && self.sessions.is_empty()
+            && self.bindings.is_empty()
             && self.runs.is_empty()
             && self.revised.is_empty()
             && self.attention.is_empty()
@@ -1370,6 +1596,24 @@ impl Pending {
         for row in settled.agents {
             self.agents.insert(row.key, row);
         }
+        for row in settled.sessions {
+            let Some(old) = self.sessions.remove(&row.session) else {
+                self.sessions.insert(row.session.clone(), row);
+                continue;
+            };
+            let merged = SessionRow {
+                provider: row.provider.or(old.provider),
+                model: row.model.or(old.model),
+                parent_session: row.parent_session.or(old.parent_session),
+                parent_kind: row.parent_kind.or(old.parent_kind),
+                project: if row.project.is_empty() { old.project } else { row.project },
+                title: if row.title.is_empty() { old.title } else { row.title },
+                seen: row.seen.max(old.seen),
+                ..row
+            };
+            self.sessions.insert(merged.session.clone(), merged);
+        }
+        self.bindings.extend(settled.bindings);
         for (key, session, from) in settled.revised {
             self.runs
                 .retain(|(k, s, start), _| *k != key || *s != session || *start < from);
@@ -1468,6 +1712,8 @@ fn flush_into(
         workflows: pending.workflows.values().cloned().collect(),
         workers: pending.workers.values().cloned().collect(),
         agents: pending.agents.values().cloned().collect(),
+        sessions: pending.sessions.values().cloned().collect(),
+        bindings: pending.bindings.clone(),
         runs: pending.runs.values().cloned().collect(),
         revised: pending
             .revised
@@ -1604,7 +1850,7 @@ mod tests {
         for (n, (existing, incoming, expected)) in cases.into_iter().enumerate() {
             let mut conn = Connection::open_in_memory().unwrap();
             conn.execute_batch(
-                "CREATE TABLE children (session TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL,
+                "CREATE TABLE subagents (session TEXT NOT NULL, id TEXT NOT NULL, type TEXT NOT NULL,
                 start INTEGER NOT NULL, end INTEGER NOT NULL, suspect INTEGER NOT NULL DEFAULT 0,
                 legacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (session, id, start))",
             )

@@ -22,6 +22,8 @@ fn lane(stored: &mut Stored, pid: i32, session: &str, runs: &[(i64, i64)]) {
         session: Some(session.into()),
         observed_at: T + runs[0].0,
         ended_at: None,
+        cwd: None,
+        parent: None,
     });
     for (start, end) in runs {
         stored.runs.push(RunRow {

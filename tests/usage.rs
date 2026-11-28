@@ -128,7 +128,7 @@ fn should_migrate_an_older_database_when_the_usage_table_is_missing() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 10);
+    assert_eq!(version, 11);
 }
 
 #[tokio::test]

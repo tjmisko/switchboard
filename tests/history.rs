@@ -118,7 +118,7 @@ fn should_keep_existing_rows_when_reopening_an_existing_database() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 10);
+    assert_eq!(version, 11);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
 }
 
@@ -329,7 +329,8 @@ fn version(conn: &Connection) -> i64 {
 
 fn suspect_columns(conn: &Connection) -> i64 {
     conn.query_row(
-        "SELECT count(*) FROM pragma_table_info('children') WHERE name = 'suspect'",
+        "SELECT (SELECT count(*) FROM pragma_table_info('subagents') WHERE name = 'suspect')
+            + (SELECT count(*) FROM pragma_table_info('children') WHERE name = 'suspect')",
         [],
         |row| row.get(0),
     )
@@ -341,7 +342,7 @@ fn should_add_the_suspect_column_and_keep_rows_when_a_version_5_database_is_open
     let path = v5_path("migrate-v5");
     let conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 10);
+    assert_eq!(version(&conn), 11);
     let rows = history::read(&conn, 0, 1000).unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| !row.suspect));
@@ -354,7 +355,7 @@ fn should_change_nothing_when_a_migrated_database_is_opened_again() {
     drop(history::open(&path).unwrap());
     let mut conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 10);
+    assert_eq!(version(&conn), 11);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 2);
     history::write(&mut conn, &[Closed { suspect: true, ..child("s", "e", "x", 1, 2) }]).unwrap();
     drop(conn);
@@ -370,7 +371,7 @@ fn should_finish_the_migration_when_the_column_exists_but_the_version_is_still_5
     drop(old);
     let conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
-    assert_eq!(version(&conn), 10);
+    assert_eq!(version(&conn), 11);
 }
 
 #[test]
@@ -401,8 +402,8 @@ fn should_read_stored_history_when_a_full_version_5_database_is_read_only() {
     let path = db_path("readonly-v5-full");
     let conn = history::open(&path).unwrap();
     conn.execute_batch(
-        "INSERT INTO children (session, id, label, start, end) VALUES ('s', 'c', 'a', 100, 200);
-        ALTER TABLE children DROP COLUMN suspect; PRAGMA user_version = 5;",
+        "INSERT INTO subagents (session, id, type, start, end) VALUES ('s', 'c', 'a', 100, 200);
+        ALTER TABLE subagents DROP COLUMN suspect; PRAGMA user_version = 5;",
     )
     .unwrap();
     drop(conn);
@@ -428,7 +429,7 @@ fn v8_path(name: &str) -> PathBuf {
 }
 
 fn legacy(conn: &Connection, id: &str) -> Vec<bool> {
-    conn.prepare("SELECT legacy FROM children WHERE id = ?1 ORDER BY start")
+    conn.prepare("SELECT legacy FROM subagents WHERE id = ?1 ORDER BY start")
         .unwrap()
         .query_map([id], |row| row.get(0))
         .unwrap()
@@ -439,7 +440,7 @@ fn legacy(conn: &Connection, id: &str) -> Vec<bool> {
 #[test]
 fn should_mark_merged_subagent_rows_as_legacy_when_a_version_8_database_is_opened() {
     let conn = history::open(&v8_path("migrate-v8")).unwrap();
-    assert_eq!(version(&conn), 10);
+    assert_eq!(version(&conn), 11);
     assert_eq!(history::read(&conn, 0, 100_000).unwrap().len(), 3);
     assert_eq!(legacy(&conn, "kid"), [true]);
     assert_eq!(legacy(&conn, "wf_1"), [false]);
@@ -580,7 +581,7 @@ fn should_change_nothing_when_rebuilding_twice() {
     std::fs::write(project.join("s/subagents/agent-kid.jsonl"), &rows).unwrap();
     let t = 1_793_880_000_000;
     let mut conn = history::open(&path).unwrap();
-    conn.execute("INSERT INTO children (session, id, label, start, end, legacy) VALUES ('s', 'kid', 'x', ?1, ?2, 1)", [t, t + 1_000_000]).unwrap();
+    conn.execute("INSERT INTO subagents (session, id, type, start, end, legacy) VALUES ('s', 'kid', 'x', ?1, ?2, 1)", [t, t + 1_000_000]).unwrap();
     history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     let once = history::read(&conn, 0, i64::MAX).unwrap();
     let again = history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
@@ -620,7 +621,7 @@ fn should_clear_legacy_without_rewriting_when_the_transcript_is_a_workflow_worke
     std::fs::write(projects.join("-tmp-project/s.jsonl"), "").unwrap();
     std::fs::write(run.join("agent-worker.jsonl"), jsonl(&[("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")])).unwrap();
     let mut conn = history::open(&path).unwrap();
-    conn.execute("INSERT INTO children (session, id, label, start, end, legacy) VALUES ('s', 'worker', 'w', 100, 9000, 1)", []).unwrap();
+    conn.execute("INSERT INTO subagents (session, id, type, start, end, legacy) VALUES ('s', 'worker', 'w', 100, 9000, 1)", []).unwrap();
     let report = history::rebuild::rebuild(&mut conn, &projects, 10_000).unwrap();
     assert_eq!((report.workers, report.missing), (1, 0));
     assert_eq!(history::read(&conn, 0, i64::MAX).unwrap(), vec![child("s", "worker", "w", 100, 9000)]);
@@ -750,7 +751,7 @@ fn should_add_the_tool_calls_table_and_keep_rows_when_a_version_9_database_is_op
         .unwrap();
     }
     let mut conn = history::open(&path).unwrap();
-    assert_eq!(version(&conn), 10);
+    assert_eq!(version(&conn), 11);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 1);
     history::write_calls(&mut conn, &[tool_call("", "a", 1, 2, "ls")]).unwrap();
     assert_eq!(stored_calls(&conn).len(), 1);
@@ -845,6 +846,8 @@ fn should_read_wait_inputs_with_permission_projects_and_attention_when_history_h
             session: Some("s".into()),
             observed_at: 0,
             ended_at: None,
+            cwd: None,
+            parent: None,
         }],
         runs: vec![
             switchboard::settled::RunRow { key, session: "s".into(), start: 100, end: 200, status: 1 },

@@ -32,6 +32,8 @@ fn lane_stored(statuses: &[(i64, i64, u8)]) -> Stored {
         session: Some("s".into()),
         observed_at: 0,
         ended_at: None,
+        cwd: None,
+        parent: None,
     });
     for (start, end, status) in statuses {
         stored.runs.push(RunRow { key: key(), session: "s".into(), start: *start, end: *end, status: *status });

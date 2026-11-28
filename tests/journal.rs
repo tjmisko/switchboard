@@ -634,7 +634,7 @@ async fn should_end_and_journal_a_replayed_agent_when_it_died_while_switchboard_
     writer.join().unwrap();
     assert_eq!(deaths, 1);
     assert_eq!(count(&conn, "SELECT count(*) FROM live"), 0);
-    assert_eq!(count(&conn, "SELECT count(*) FROM agents WHERE ended_at IS NOT NULL"), 1);
+    assert_eq!(count(&conn, "SELECT count(*) FROM harness_processes WHERE ended_at IS NOT NULL"), 1);
 }
 
 #[test]
@@ -766,7 +766,7 @@ fn should_keep_history_rows_forever_when_raw_events_expire() {
     history::write_settled(&mut conn, &running.board.take_settled()).unwrap();
     history::write(&mut conn, &running.board.take_closed()).unwrap();
     history::write_usage(&mut conn, &[(NOW - 30 * DAY, match usage(0).kind { EventKind::Usage(u) => u, _ => unreachable!() })]).unwrap();
-    let tables = ["agents", "runs", "children", "usage"];
+    let tables = ["harness_processes", "bindings", "harness_sessions", "runs", "subagents", "usage"];
     let before: Vec<_> = tables.iter().map(|t| count(&conn, &format!("SELECT count(*) FROM {t}"))).collect();
     assert!(before.iter().all(|n| *n > 0));
     journal::retain(&conn, NOW).unwrap();
@@ -804,7 +804,7 @@ fn should_add_the_journal_tables_when_a_version_4_database_is_opened() {
     old.execute_batch("CREATE TABLE activity_edges (at INTEGER NOT NULL, active INTEGER NOT NULL, UNIQUE (at, active)); INSERT INTO activity_edges VALUES (1, 1); PRAGMA user_version = 4;").unwrap();
     drop(old);
     let mut conn = history::open(&path).unwrap();
-    assert_eq!(count(&conn, "PRAGMA user_version"), 10);
+    assert_eq!(count(&conn, "PRAGMA user_version"), 11);
     assert_eq!(count(&conn, "SELECT count(*) FROM activity_edges"), 1);
     journal::write(&mut conn, &run(vec![detect(42, 0)]).entries).unwrap();
     assert_eq!(count(&conn, "SELECT count(*) FROM live"), 1);

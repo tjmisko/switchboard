@@ -279,7 +279,7 @@ fn should_record_lane_metadata_changes_when_title_session_or_end_change() {
     let (_, mut conn) = store("lane");
     let mut board = board_of(vec![detect(42, 1, 0)]);
     let row = |conn: &rusqlite::Connection| -> (String, Option<String>, Option<i64>) {
-        conn.query_row("SELECT title, session, ended_at FROM agents", [], |r| {
+        conn.query_row("SELECT title, session, ended_at FROM harness_processes", [], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })
         .unwrap()
@@ -298,7 +298,7 @@ fn should_record_lane_metadata_changes_when_title_session_or_end_change() {
     board.apply(Event { at: T + 30, kind: EventKind::ProcessDeath(key(42)) });
     persist(&mut board, &mut conn);
     assert_eq!(row(&conn), ("plan".into(), Some("s1".into()), Some(T + 30)));
-    let count: i64 = conn.query_row("SELECT count(*) FROM agents", [], |r| r.get(0)).unwrap();
+    let count: i64 = conn.query_row("SELECT count(*) FROM harness_processes", [], |r| r.get(0)).unwrap();
     assert_eq!(count, 1);
 }
 
@@ -349,7 +349,7 @@ fn should_write_nothing_new_when_the_same_settled_rows_are_written_again() {
     let settled = take_settled(&mut board);
     history::write_settled(&mut conn, &settled).unwrap();
     let count = |conn: &rusqlite::Connection| -> Vec<i64> {
-        ["agents", "runs", "child_attention", "activity_edges"]
+        ["harness_processes", "harness_sessions", "bindings", "runs", "child_attention", "activity_edges"]
             .iter()
             .map(|table| {
                 conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()

@@ -3,7 +3,7 @@ use crate::model::events::{Action, Event, EventKind};
 use crate::model::location::Location;
 use crate::model::agents::AgentKey;
 use crate::model::status::Status;
-use crate::settled::{AgentRow, ClosedAttention, RunRow, Settled};
+use crate::settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 const MAX_UNBOUND: usize = 4096;
@@ -72,6 +72,9 @@ pub struct Switchboard {
     sightings: HashMap<AgentKey, Sighting>,
     unbound: UnboundHooks,
     last_hooks: HashMap<AgentKey, i64>,
+    bindings: Vec<BindingChange>,
+    parents: HashMap<String, String>,
+    seen: HashMap<AgentKey, i64>,
 }
 
 impl Switchboard {
@@ -122,6 +125,8 @@ impl Switchboard {
         let mut changed = self.apply_inner(event);
         if let Some(key) = affected.filter(|_| changed) {
             self.dirty.insert(key);
+            let seen = self.seen.entry(key).or_insert(at);
+            *seen = (*seen).max(at);
         }
         if changed && affected.is_some() {
             changed |= self.sync_claims(affected, at);
@@ -176,8 +181,12 @@ impl Switchboard {
         if a.ended_at.is_some() {
             return false;
         }
-        a.ended_at = Some(at.max(a.observed_at));
+        let end = at.max(a.observed_at);
+        a.ended_at = Some(end);
         a.spans.close(at);
+        if let (Some(session), Some(_)) = (a.session.clone(), key.process()) {
+            self.bindings.push(BindingChange::Close { session, key, end });
+        }
         true
     }
 
@@ -447,6 +456,9 @@ impl Switchboard {
                     agent.provider = Some(provider);
                     changed = true;
                 }
+                if changed {
+                    self.dirty.insert(agent.key());
+                }
                 changed
             }
             EventKind::ToolCallObserved(_)
@@ -545,9 +557,39 @@ impl Switchboard {
                 session: agent.session.clone(),
                 observed_at: agent.observed_at,
                 ended_at: agent.ended_at,
+                cwd: agent.cwd.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                parent: agent.parent.map(AgentKey::Process),
             });
+            let seen = agent
+                .ended_at
+                .or_else(|| self.seen.get(&key).copied())
+                .unwrap_or(agent.observed_at)
+                .max(agent.observed_at);
+            for (session, spans) in &agent.previous {
+                let ended = spans.runs_sent.iter().filter_map(|run| run.end).max();
+                out.sessions.push(self.session_row(agent, session, true, ended.unwrap_or(agent.observed_at)));
+            }
+            if let Some(session) = &agent.session {
+                out.sessions.push(self.session_row(agent, session, false, seen));
+            }
         }
+        out.bindings = std::mem::take(&mut self.bindings);
         out
+    }
+
+    fn session_row(&self, agent: &Agent, session: &str, previous: bool, seen: i64) -> SessionRow {
+        let parent_session = self.parents.get(session).cloned();
+        SessionRow {
+            session: session.into(),
+            harness: agent.harness.name().into(),
+            provider: agent.provider.clone().filter(|_| !previous),
+            model: agent.model.clone().filter(|_| !previous),
+            parent_kind: parent_session.as_ref().map(|_| "nested".into()),
+            parent_session,
+            project: if previous { String::new() } else { agent.project.clone() },
+            title: if previous { String::new() } else { agent.title.clone() },
+            seen,
+        }
     }
 
     pub fn holder(&self, session: &str) -> Option<AgentKey> {
@@ -559,6 +601,14 @@ impl Switchboard {
     }
 
     fn bind(&mut self, key: AgentKey, session: &str, at: i64, evidence: Evidence) -> Bound {
+        let source = match &evidence {
+            Evidence::Hook(_) => "hook",
+            Evidence::Snapshot { .. } => "codex_recovery",
+            Evidence::Link => match self.index.get(&key).map(|i| self.agents[*i].harness) {
+                Some(crate::harness::Harness::External(_)) => "provider_claim",
+                _ => "session_file",
+            },
+        };
         let binds = match evidence {
             Evidence::Link => true,
             Evidence::Hook(hook) => match self.hook_binds(key, hook, at) {
@@ -581,7 +631,7 @@ impl Switchboard {
         if !binds {
             return Bound::Unchanged;
         }
-        if !self.rebind(key, session, at) {
+        if !self.rebind(key, session, at, source) {
             return Bound::Unchanged;
         }
         self.dirty.insert(key);
@@ -665,7 +715,7 @@ impl Switchboard {
         true
     }
 
-    fn rebind(&mut self, key: AgentKey, session: &str, at: i64) -> bool {
+    fn rebind(&mut self, key: AgentKey, session: &str, at: i64, source: &'static str) -> bool {
         let Some(target) = self
             .agents
             .iter()
@@ -692,6 +742,9 @@ impl Switchboard {
                 return false;
             }
             self.dirty.insert(other);
+            if other.process().is_some() {
+                self.bindings.push(BindingChange::Close { session: session.to_string(), key: other, end: at });
+            }
             let mut archived = old.spans.rotate(at);
             archived.project(old.session_started_at, Some(at), self.horizon);
             old.previous.push((session.to_string(), archived));
@@ -700,6 +753,7 @@ impl Switchboard {
             old.session_bound_at = at;
             old.spans.project(at, None, self.horizon);
         }
+        let parent_session = target_parent_session(&self.agents, &self.index, key, session);
         let Some(a) = self
             .agents
             .iter_mut()
@@ -717,6 +771,9 @@ impl Switchboard {
             if self.sessions.get(&old) == Some(&key) {
                 self.sessions.remove(&old);
             }
+            if key.process().is_some() {
+                self.bindings.push(BindingChange::Close { session: old.clone(), key, end: at });
+            }
             let mut archived = a.spans.rotate(at);
             archived.project(a.session_started_at, Some(at), self.horizon);
             a.previous.push((old, archived));
@@ -726,6 +783,12 @@ impl Switchboard {
         self.sessions.insert(session.to_string(), key);
         a.session = Some(session.to_string());
         a.session_bound_at = at;
+        if key.process().is_some() {
+            self.bindings.push(BindingChange::Open { session: session.to_string(), key, start: at, source });
+            if let Some(parent) = parent_session {
+                self.parents.entry(session.to_string()).or_insert(parent);
+            }
+        }
         true
     }
 
@@ -955,8 +1018,25 @@ impl Switchboard {
         self.sessions.retain(|_, key| index.contains_key(key));
         self.dirty.retain(|key| index.contains_key(key));
         self.last_hooks.retain(|key, _| index.contains_key(key));
+        self.seen.retain(|key, _| index.contains_key(key));
+        let sessions = &self.sessions;
+        self.parents.retain(|session, _| sessions.contains_key(session));
         removed
     }
+}
+
+fn target_parent_session(
+    agents: &[Agent],
+    index: &HashMap<AgentKey, usize>,
+    key: AgentKey,
+    session: &str,
+) -> Option<String> {
+    let parent = agents.iter().find(|a| a.key() == key)?.parent?;
+    let parent = &agents[*index.get(&AgentKey::Process(parent))?];
+    if parent.ended_at.is_some() {
+        return None;
+    }
+    parent.session.clone().filter(|s| s != session)
 }
 
 fn drain_runs(

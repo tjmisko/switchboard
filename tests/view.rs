@@ -194,6 +194,8 @@ fn should_label_a_history_ghost_with_its_source_when_the_stored_harness_is_exter
             session: Some("s".into()),
             observed_at: 10,
             ended_at: None,
+            cwd: None,
+            parent: None,
         });
         stored.runs.push(switchboard::settled::RunRow {
             key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 }.into(),

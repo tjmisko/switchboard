@@ -17,7 +17,7 @@ fn db(name: &str) -> (Connection, PathBuf) {
 fn seed(conn: &Connection) {
     for (pid, session, project, end) in [(10, "sess-a", "alpha", 200), (11, "sess-b", "beta", 300), (12, "sess-c", "alpha", 400)] {
         conn.execute(
-            "INSERT INTO agents (pid, starttime, boot, harness, project, title, session, observed_at) VALUES (?1, 1, x'0a0b', 'claude', ?2, 't', ?3, 1000)",
+            "INSERT INTO harness_processes (pid, starttime, boot, harness, project, title, session, observed_at) VALUES (?1, 1, x'0a0b', 'claude', ?2, 't', ?3, 1000)",
             rusqlite::params![pid, project, session],
         )
         .unwrap();

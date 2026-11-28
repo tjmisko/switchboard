@@ -9,6 +9,27 @@ pub struct AgentRow {
     pub session: Option<String>,
     pub observed_at: i64,
     pub ended_at: Option<i64>,
+    pub cwd: Option<String>,
+    pub parent: Option<AgentKey>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionRow {
+    pub session: String,
+    pub harness: String,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub parent_session: Option<String>,
+    pub parent_kind: Option<String>,
+    pub project: String,
+    pub title: String,
+    pub seen: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum BindingChange {
+    Open { session: String, key: AgentKey, start: i64, source: &'static str },
+    Close { session: String, key: AgentKey, end: i64 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +64,8 @@ pub struct Settled {
     pub workflows: Vec<crate::workflows::Run>,
     pub workers: Vec<crate::workflows::Worker>,
     pub agents: Vec<AgentRow>,
+    pub sessions: Vec<SessionRow>,
+    pub bindings: Vec<BindingChange>,
     pub runs: Vec<RunRow>,
     pub revised: Vec<(AgentKey, String, i64)>,
     pub attention: Vec<ClosedAttention>,
@@ -56,6 +79,8 @@ pub struct Settled {
 impl Settled {
     pub fn is_empty(&self) -> bool {
         self.agents.is_empty()
+            && self.sessions.is_empty()
+            && self.bindings.is_empty()
             && self.workflows.is_empty()
             && self.workers.is_empty()
             && self.runs.is_empty()

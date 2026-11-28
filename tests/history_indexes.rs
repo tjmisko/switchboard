@@ -19,10 +19,10 @@ fn open(name: &str) -> Connection {
 }
 
 #[test]
-fn should_use_the_agents_session_index_when_looking_up_one_session() {
+fn should_use_the_harness_processes_session_index_when_looking_up_one_session() {
     let conn = open("indexes-agents-session");
-    let plan = plan(&conn, "SELECT * FROM agents WHERE session = 'abc'");
-    assert!(plan.contains("USING INDEX agents_session"), "{plan}");
+    let plan = plan(&conn, "SELECT * FROM harness_processes WHERE session = 'abc'");
+    assert!(plan.contains("USING INDEX harness_processes_session"), "{plan}");
 }
 
 #[test]
@@ -33,10 +33,10 @@ fn should_use_the_runs_session_index_when_looking_up_one_session() {
 }
 
 #[test]
-fn should_use_the_agents_observed_at_index_when_ordering_by_observation_time() {
+fn should_use_the_harness_processes_observed_at_index_when_ordering_by_observation_time() {
     let conn = open("indexes-agents-observed");
-    let plan = plan(&conn, "SELECT * FROM agents ORDER BY observed_at");
-    assert!(plan.contains("USING INDEX agents_observed_at"), "{plan}");
+    let plan = plan(&conn, "SELECT * FROM harness_processes ORDER BY observed_at");
+    assert!(plan.contains("USING INDEX harness_processes_observed_at"), "{plan}");
     assert!(!plan.contains("TEMP B-TREE"), "{plan}");
 }
 
@@ -54,7 +54,7 @@ fn should_keep_the_indexes_and_the_data_when_the_schema_is_applied_twice() {
     let count: i64 = conn
         .query_row(
             "SELECT count(*) FROM sqlite_master WHERE type = 'index'
-             AND name IN ('agents_session', 'runs_session', 'agents_observed_at')",
+             AND name IN ('harness_processes_session', 'runs_session', 'harness_processes_observed_at')",
             [],
             |row| row.get(0),
         )
@@ -65,8 +65,8 @@ fn should_keep_the_indexes_and_the_data_when_the_schema_is_applied_twice() {
 }
 
 #[test]
-fn should_not_bump_the_schema_version_when_the_indexes_are_added() {
+fn should_report_schema_version_11_when_a_fresh_database_is_opened() {
     let conn = open("indexes-version");
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-    assert_eq!(version, 10);
+    assert_eq!(version, 11);
 }

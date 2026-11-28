@@ -89,6 +89,7 @@ pub struct Agent {
     pub provider: Option<String>,
     pub model: Option<String>,
     pub model_from_usage: bool,
+    pub parent: Option<ProcessKey>,
 }
 
 impl Agent {
@@ -136,6 +137,7 @@ impl Agent {
             provider: None,
             model: None,
             model_from_usage: false,
+            parent: None,
         }
     }
 

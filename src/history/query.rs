@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 
 pub const VERSION: u32 = 1;
-pub const OLDEST_SCHEMA: i64 = 9;
+pub const OLDEST_SCHEMA: i64 = 11;
 pub const DEFAULT_LIMIT: usize = 50;
 pub const MAX_LIMIT: usize = 1000;
 pub const SESSION_ENV: [(&str, &str); 3] = [
@@ -88,10 +88,10 @@ fn parse_target(text: &str) -> Result<Target, String> {
 fn session_exists(conn: &Connection, session: &str) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM runs WHERE session = ?1)
-            OR EXISTS(SELECT 1 FROM agents WHERE session = ?1)
+            OR EXISTS(SELECT 1 FROM harness_processes WHERE session = ?1)
             OR EXISTS(SELECT 1 FROM usage WHERE session = ?1)
             OR EXISTS(SELECT 1 FROM tool_calls WHERE session = ?1)
-            OR EXISTS(SELECT 1 FROM children WHERE session = ?1)",
+            OR EXISTS(SELECT 1 FROM subagents WHERE session = ?1)",
         [session],
         |row| row.get(0),
     )
@@ -102,7 +102,7 @@ type ProcessRow = (i64, i64, Vec<u8>);
 fn process_value(conn: &Connection, key: &ProcessRow) -> rusqlite::Result<Value> {
     let agent = conn
         .query_row(
-            "SELECT harness, project, title, observed_at, ended_at FROM agents
+            "SELECT harness, project, title, observed_at, ended_at FROM harness_processes
             WHERE pid = ?1 AND starttime = ?2 AND boot = ?3",
             params![key.0, key.1, key.2],
             |row| {
@@ -147,7 +147,7 @@ fn latest_process(conn: &Connection, session: &str) -> rusqlite::Result<Option<P
         return Ok(by_run);
     }
     conn.query_row(
-        "SELECT pid, starttime, boot FROM agents WHERE session = ?1 ORDER BY observed_at DESC LIMIT 1",
+        "SELECT pid, starttime, boot FROM harness_processes WHERE session = ?1 ORDER BY observed_at DESC LIMIT 1",
         [session],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )
@@ -188,7 +188,7 @@ fn lookup_inner(conn: &Connection, target: &str) -> Result<Value, String> {
                         WHERE pid = ?1 AND (?2 IS NULL OR starttime = ?2)
                         GROUP BY pid, starttime, boot
                         UNION ALL
-                        SELECT pid, starttime, boot, observed_at FROM agents
+                        SELECT pid, starttime, boot, observed_at FROM harness_processes
                         WHERE pid = ?1 AND (?2 IS NULL OR starttime = ?2)
                     ) ORDER BY seen DESC LIMIT 1",
                     params![pid, starttime],
@@ -203,7 +203,7 @@ fn lookup_inner(conn: &Connection, target: &str) -> Result<Value, String> {
                 Some(latest) => Some(latest),
                 None => conn
                     .query_row(
-                        "SELECT session FROM agents WHERE pid = ?1 AND starttime = ?2 AND boot = ?3",
+                        "SELECT session FROM harness_processes WHERE pid = ?1 AND starttime = ?2 AND boot = ?3",
                         params![key.0, key.1, key.2],
                         |row| row.get::<_, Option<String>>(0),
                     )
@@ -338,7 +338,7 @@ fn tools_value(conn: &Connection, session: &str) -> rusqlite::Result<Value> {
 }
 
 fn children_value(conn: &Connection, session: &str) -> rusqlite::Result<Value> {
-    let mut stmt = conn.prepare("SELECT id, label, start, end FROM children WHERE session = ?1 ORDER BY start, id")?;
+    let mut stmt = conn.prepare("SELECT id, type, start, end FROM subagents WHERE session = ?1 ORDER BY start, id")?;
     let rows: Vec<Value> = stmt
         .query_map([session], |row| {
             Ok(json!({"id": row.get::<_, String>(0)?, "label": row.get::<_, String>(1)?, "start": row.get::<_, i64>(2)?, "end": row.get::<_, i64>(3)?}))
@@ -446,7 +446,7 @@ fn list_inner(conn: &Connection, query: &ListQuery) -> Result<Value, String> {
             ), t AS (
                 SELECT l.session, l.first_seen, l.last_seen, l.status, a.harness, a.project,
                     l.pid || ':' || l.starttime || ':' || hex(l.boot) AS process
-                FROM l LEFT JOIN agents a ON a.pid = l.pid AND a.starttime = l.starttime AND a.boot = l.boot
+                FROM l LEFT JOIN harness_processes a ON a.pid = l.pid AND a.starttime = l.starttime AND a.boot = l.boot
                 WHERE l.rn = 1
                     AND (?1 IS NULL OR l.last_seen >= ?1) AND (?2 IS NULL OR l.first_seen <= ?2)
                     AND (?3 IS NULL OR (l.last_seen, l.session) < (?3, ?4))
