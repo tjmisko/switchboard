@@ -1,8 +1,9 @@
 # Query API
 
 A read-only way to ask what switchboard knows about a session. Three commands,
-`whoami`, `session` and `list`, with HTTP mirrors for the last two. Every JSON
-response carries `"v": 1`. Times are epoch milliseconds.
+`whoami`, `session` and `list`, with HTTP mirrors. `session` and `list` carry
+`"v": 2` (`--v1` and `?v=1` give the v1 shape, see Stability); `whoami` is always
+`"v": 1`. Times are epoch milliseconds.
 
 ## whoami
 
@@ -52,7 +53,7 @@ ceiling.
 ## session
 
 ```
-switchboard query session <session-id | pid[:starttime]> [--json]
+switchboard query session <session-id | pid[:starttime]> [--json] [--v1]
 ```
 
 Identity and totals for one session. A target that is all digits (optionally
@@ -62,11 +63,14 @@ latest session and lists all of its sessions in `sessions`.
 Without `--json` the output is a plain-text summary. With it:
 
 ```json
-{"v":1,"found":true,"session":"6f1c...",
+{"v":2,"found":true,"session":"6f1c...",
+ "harness":"claude","provider":"anthropic","model":"claude-opus-4-5",
+ "parent":{"session":"a0b1...","kind":"resume"},"cwd":"/home/me/switchboard",
  "sessions":[{"session":"6f1c...","first_start":1730900000000,"last_end":1730903600000}],
  "process":{"pid":1234,"starttime":5678,"boot":"<hex>","harness":"claude",
-            "project":"switchboard","title":"...","observed_at":1730900000000,"ended_at":null},
- "usage":{"models":[{"model":"claude-opus-4-5","messages":12,"input":1000,"output":500,
+            "project":"switchboard","title":"...","observed_at":1730900000000,"ended_at":null,
+            "cwd":"/home/me/switchboard","parent":{"pid":1200,"starttime":5000,"boot":"<hex>"}},
+ "usage":{"models":[{"model":"claude-opus-4-5","provider":"anthropic","messages":12,"input":1000,"output":500,
                      "cache_read":9000,"cache_create":300,"cost_micros":420000,
                      "cost_complete":true,"reported_messages":0}],
           "input":1000,"output":500,"cache_read":9000,"cache_create":300,
@@ -80,32 +84,43 @@ Without `--json` the output is a plain-text summary. With it:
          "by_status":[{"status":"working","count":2,"ms":50000}]}}
 ```
 
-`process` is null when no process is known for the session. `cost_micros` is
+`process` is null when no process is known for the session. `harness`, `provider`,
+`model` and `parent` come from the session record and are null when unknown;
+`parent` is `{session, kind}`. `process.parent` is null when the parent process is
+unknown. `sessions` comes from the process's bindings, with a null `last_end` for a
+session still bound; a process with no bindings falls back to its runs. `usage`
+models are grouped by model and provider, and a message is priced with its own
+provider, else the session's. `cost_micros` is
 millionths of a dollar, from the reported cost when present, else the cached price
 catalog; it is null when nothing could be priced, and `cost_complete` is false when
 some messages were not. The price catalog is read from its cache file only, never
 the network.
 
-Not found is `{"v":1,"found":false,"query":"<target>"}`.
+Not found is `{"v":2,"found":false,"query":"<target>"}`.
 
 ## list
 
 ```
-switchboard query list [--project P] [--harness H] [--status S]
-                       [--since T] [--until T] [--after CURSOR] [--limit N] [--json]
+switchboard query list [--project P] [--harness H] [--provider P]
+                       [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1]
 ```
 
 Sessions newest first by last seen:
 
 ```json
-{"v":1,"limit":50,
+{"v":2,"limit":50,
  "sessions":[{"session":"6f1c...","first_seen":1,"last_seen":2,"status":"idle",
-              "harness":"claude","project":"switchboard","process":"1234:5678:<boot hex>"}],
+              "harness":"claude","project":"switchboard","process":"1234:5678:<boot hex>",
+              "provider":"anthropic","model":"claude-opus-4-5",
+              "parent":null,"cwd":"/home/me/switchboard"}],
  "next":"1730903600000:6f1c..."}
 ```
 
 - `status` is the status of the session's latest run; `harness`, `project` and
   `process` are null when the process is not in the database.
+- `provider`, `model` and `parent` come from the session record, `cwd` from the
+  process. `harness` prefers the session record. `--provider` matches the session's
+  provider; `--harness` matches `harness`. `--provider` is an error with `--v1`.
 - `--since` keeps sessions last seen at or after T; `--until` keeps sessions first
   seen at or before T. T is epoch milliseconds, RFC 3339 or `YYYY-MM-DD` (UTC).
   Over HTTP only epoch milliseconds are accepted.
@@ -116,7 +131,7 @@ Sessions newest first by last seen:
 
 ## Errors and exit codes
 
-Every error is `{"v":1,"error":"message"}`. `session` and `list` print it on stdout
+Every error is `{"v":2,"error":"message"}`, or `"v":1` for `whoami` and under `--v1`. `session` and `list` print it on stdout
 with `--json` and as `error: message` on stderr without. `whoami` always prints
 JSON on stdout for errors.
 
@@ -145,21 +160,23 @@ prints.
 
 - `GET /api/query/session/<id>`: percent-encoded session id. Takes a session id
   only, not a pid.
-- `GET /api/query/list?project=&harness=&status=&since=&until=&after=&limit=`.
+- `GET /api/query/list?project=&harness=&provider=&status=&since=&until=&after=&limit=`.
+- `GET /api/query/whoami?pid=`: pid is required and must be a positive integer.
+  Runs the `--pid` lookup, so no environment or database fallback.
+
+Add `v=1` to `session` and `list` for the v1 shape; `v` must be 1 or 2.
 
 | Status | Meaning |
 | --- | --- |
 | 200 | ok, including `"found":false` |
 | 400 | bad parameter or argument; unknown parameters are rejected |
-| 404 | unknown route |
+| 404 | unknown route; `whoami`: not inside a known session (exit 3) |
 | 500 | the query failed |
-| 503 | the database is missing, unreadable or has an unsupported schema |
-
-There is no HTTP mirror for `whoami`.
+| 503 | the database is missing, unreadable or has an unsupported schema; `whoami`: switchboard unavailable (exit 4) |
 
 ## Stability
 
-v1 field names and meanings do not change; fields may be added. A v2 envelope is
-planned, adding harness, provider, model and parent fields to `session` and `list`
-and `provider` and `harness` filters. `--v1` will keep the v1 output for one
-release after v2 ships. `whoami` stays v1. Events are not part of the API.
+v2 field names and meanings do not change; fields may be added. `--v1` and `?v=1`
+keep the v1 output (no identity fields, no `provider` filter, usage priced without
+the persisted provider, `sessions` from runs) for one release. `whoami` stays v1.
+Events are not part of the API.
