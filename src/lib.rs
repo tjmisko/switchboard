@@ -30,6 +30,7 @@ pub mod present;
 pub mod pricing;
 pub mod process;
 pub mod provider;
+pub mod query_cli;
 pub mod reattach;
 #[cfg(feature = "attention")]
 pub mod readers;
