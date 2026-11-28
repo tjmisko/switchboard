@@ -95,3 +95,105 @@ fn should_exit_nonzero_without_writing_when_switchboard_bin_is_unset_and_nothing
     assert!(!out.status.success());
     assert!(!dir.join("switchboard").exists());
 }
+
+fn picker_dir(name: &str, live: &str, choice: Option<&str>) -> PathBuf {
+    let dir = temp(name);
+    fs::write(dir.join("run/live.json"), live).unwrap();
+    fs::write(dir.join("run/display.json"), r#"{"sessions":[]}"#).unwrap();
+    let menu = dir.join("menu");
+    let pick = choice.map(|c| format!("echo {c}")).unwrap_or("exit 1".into());
+    fake_rofi(&dir, &format!("cat > {}\n{pick}", menu.display()));
+    let record = dir.join("bin/record");
+    fs::write(&record, format!("#!/bin/sh\necho \"$@\" > {}\n", dir.join("ran").display())).unwrap();
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o755)).unwrap();
+    dir
+}
+
+fn picker(dir: &Path) -> (Vec<String>, Option<String>) {
+    let path = format!("{}:{}", dir.join("bin").display(), std::env::var("PATH").unwrap());
+    let out = Command::new("python3")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/waybar-actions.py"))
+        .arg("picker")
+        .env("SWITCHBOARD_BIN", dir.join("bin/record"))
+        .env("SWITCHBOARD_RUNTIME_DIR", dir.join("run"))
+        .env("HOME", dir)
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let menu = fs::read_to_string(dir.join("menu")).unwrap_or_default();
+    let ran = fs::read_to_string(dir.join("ran")).ok().map(|text| text.trim().to_owned());
+    (menu.lines().map(String::from).collect(), ran)
+}
+
+const TWO_AGENTS: &str = r#"{"targets":[
+  {"boot":"b","pid":1,"starttime":10,"project":"alpha","cwd":"/tmp/a","focused":true,
+   "readers":[{"pid":501,"name":"limpid","since":0,"focused":false},{"pid":502,"name":"limpid","since":0,"focused":true}]},
+  {"boot":"b","pid":2,"starttime":20,"project":"beta","cwd":"/tmp/b","readers":[]}],
+ "unattached_readers":[{"pid":900,"name":"limpid","since":0,"focused":false}]}"#;
+
+#[test]
+fn should_indent_reader_rows_under_their_agent_row_when_the_target_has_readers() {
+    let dir = picker_dir("picker-nest", TWO_AGENTS, None);
+    let (lines, _) = picker(&dir);
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    assert!(lines[0].contains("alpha") && !lines[0].contains('\u{21b3}'), "{}", lines[0]);
+    assert!(lines[1].contains("\u{21b3}") && lines[1].contains("limpid") && lines[1].contains("pid 501"), "{}", lines[1]);
+    assert!(lines[2].contains("\u{21b3}") && lines[2].contains("pid 502"), "{}", lines[2]);
+    assert!(lines[3].contains("beta"), "{}", lines[3]);
+}
+
+#[test]
+fn should_mark_the_focused_reader_row_when_the_reader_is_focused() {
+    let dir = picker_dir("picker-focus", TWO_AGENTS, None);
+    let (lines, _) = picker(&dir);
+    assert!(lines[1].starts_with("<span foreground=\"#2a2a3d\">.</span>"), "{}", lines[1]);
+    assert!(lines[2].starts_with("<span foreground=\"#fab387\">*</span>"), "{}", lines[2]);
+}
+
+#[test]
+fn should_list_unattached_readers_last_when_there_are_attached_ones() {
+    let dir = picker_dir("picker-last", TWO_AGENTS, None);
+    let (lines, _) = picker(&dir);
+    let last = lines.last().unwrap();
+    assert!(last.contains("pid 900") && !last.contains('\u{21b3}'), "{last}");
+}
+
+#[test]
+fn should_show_the_picker_when_only_unattached_readers_exist() {
+    let live = r#"{"targets":[],"unattached_readers":[{"pid":900,"name":"limpid","since":0,"focused":false}]}"#;
+    let dir = picker_dir("picker-only", live, None);
+    let (lines, _) = picker(&dir);
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].contains("pid 900"));
+}
+
+#[test]
+fn should_list_agent_rows_unchanged_when_live_json_has_no_reader_fields() {
+    let live = r#"{"targets":[{"boot":"b","pid":1,"starttime":10,"project":"alpha","cwd":"/tmp/a"}]}"#;
+    let dir = picker_dir("picker-old", live, Some("0"));
+    let (lines, ran) = picker(&dir);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(ran.as_deref(), Some("focus boot:b:pid:1:start:10"));
+}
+
+#[test]
+fn should_run_focus_reader_with_the_pid_when_a_reader_row_is_chosen() {
+    let dir = picker_dir("picker-choose", TWO_AGENTS, Some("2"));
+    let (_, ran) = picker(&dir);
+    assert_eq!(ran.as_deref(), Some("focus-reader 502"));
+}
+
+#[test]
+fn should_run_focus_reader_when_an_unattached_reader_is_chosen() {
+    let dir = picker_dir("picker-loose", TWO_AGENTS, Some("4"));
+    let (_, ran) = picker(&dir);
+    assert_eq!(ran.as_deref(), Some("focus-reader 900"));
+}
+
+#[test]
+fn should_run_nothing_when_the_picker_is_cancelled() {
+    let dir = picker_dir("picker-cancel", TWO_AGENTS, None);
+    let (_, ran) = picker(&dir);
+    assert_eq!(ran, None);
+}
