@@ -185,137 +185,184 @@
     <section class="guide" id="guide" aria-label="Guide">
       <nav class="toc" id="guide-tabs" role="tablist" aria-label="Sections">
         <button type="button" role="tab" id="tab-statuses" data-tab="statuses" aria-controls="statuses" aria-selected="false" tabindex="-1">Statuses</button>
-        <button type="button" role="tab" id="tab-precedence" data-tab="precedence" aria-controls="precedence" aria-selected="false" tabindex="-1">Precedence</button>
+        <button type="button" role="tab" id="tab-how" data-tab="how" aria-controls="how" aria-selected="false" tabindex="-1">How status is set</button>
         <button type="button" role="tab" id="tab-sessions" data-tab="sessions" aria-controls="sessions" aria-selected="false" tabindex="-1">Sessions</button>
         <button type="button" role="tab" id="tab-evidence" data-tab="evidence" aria-controls="evidence" aria-selected="false" tabindex="-1">Evidence</button>
-        <button type="button" role="tab" id="tab-timeouts" data-tab="timeouts" aria-controls="timeouts" aria-selected="false" tabindex="-1">Timeouts</button>
         <button type="button" role="tab" id="tab-definitions" data-tab="definitions" aria-controls="definitions" aria-selected="false" tabindex="-1">Definitions</button>
       </nav>
 
       <section id="statuses" role="tabpanel" aria-labelledby="tab-statuses" hidden>
         <h2>Statuses</h2>
-        <p>Every session has one status. The dashboard, the board and the bars all show the same one. The main agent is the session's own agent, as opposed to the subagents it starts.</p>
-        <table class="kv-table">
-          <tr><td><span class="sw" style="background:var(--c-working)"></span>Working</td><td>The main agent is in the middle of a turn.</td></tr>
-          <tr><td><span class="sw" style="background:var(--c-working);opacity:.4"></span>Delegating</td><td>A subagent, workflow or background task is running and the main agent is not doing the work itself. Drawn faded. The timeline and history call it Dormant.</td></tr>
-          <tr><td><span class="sw" style="background:var(--c-permission)"></span>Permission</td><td>Some agent in the session is waiting for you to approve a tool or answer a question.</td></tr>
+        <table class="kv-table prose">
+          <tr><td><span class="sw" style="background:var(--c-working)"></span>Working</td><td>The main agent is mid-turn.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-working);opacity:.4"></span>Delegating</td><td>A subagent, workflow or background task is running. Drawn faded; history calls it Dormant.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-permission)"></span>Permission</td><td>An agent is waiting for you to approve or answer.</td></tr>
           <tr><td><span class="sw" style="background:var(--c-idle)"></span>Idle</td><td>The last turn ended and nothing else is running.</td></tr>
-          <tr><td><span class="sw sw-limited"></span>Limited</td><td>The session hit a usage limit. It stays Limited until its next turn starts.</td></tr>
-          <tr><td><span class="sw sw-ring"></span>Suspended</td><td>The process is paused, for example by Ctrl+Z or a stop signal (state <code>T</code> in <code>/proc</code>). It is shown over whatever status the session paused in.</td></tr>
-          <tr><td><span class="sw" style="background:var(--c-unknown)"></span>Unknown</td><td>No evidence yet, such as a new session before its first prompt.</td></tr>
+          <tr><td><span class="sw sw-limited"></span>Limited</td><td>A usage limit was hit. Lasts until the next turn starts.</td></tr>
+          <tr><td><span class="sw sw-ring"></span>Suspended</td><td>The process is paused (Ctrl+Z). Shown over the status it paused in.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-unknown)"></span>Unknown</td><td>No evidence yet, such as before the first prompt.</td></tr>
         </table>
-        <p class="hint">When the process exits, the session leaves the live view as soon as the daemon sees it exit, normally at once. Its history stays.</p>
       </section>
 
-      <section id="precedence" role="tabpanel" aria-labelledby="tab-precedence" hidden>
-        <h2>Precedence</h2>
-        <p>Several things can be true at once. The first rule below that matches sets the status. <code>src/model/spans.rs</code>, <code>status()</code> and <code>status_underlying()</code>.</p>
-        <ol class="rules">
-          <li><b>Suspended</b>: the process is paused. This beats everything, so a paused session never shows Working.</li>
-          <li><b>Claimed</b>: herdr reports a status for the session's pane. Working is used as is, Blocked becomes Permission, and Idle or Done becomes Idle. Herdr is the only source of claims today. A claimed Idle is ignored while a workflow or counted background task is running.</li>
-          <li><b>Permission</b>: any agent, main or subagent, has an open request.</li>
-          <li><b>Working</b>: the main agent is running a turn and no subagent that blocks it is running. Only Pi reports blocking subagents.</li>
-          <li><b>Delegating</b>: a subagent, workflow or background task is running. A background shell command counts for its first 60 s, or while a long tool wait is open.</li>
-          <li><b>Limited</b>: a usage limit is open.</li>
-          <li><b>Idle</b>: the main agent's last turn ended.</li>
-          <li><b>Unknown</b>: none of the above.</li>
+      <section id="how" role="tabpanel" aria-labelledby="tab-how" hidden>
+        <h2>How status is set</h2>
+        <h3>Precedence</h3>
+        <p class="prose">Top to bottom. The first rule that matches wins.</p>
+        <ol class="ladder" aria-label="Precedence, first match wins">
+          <li><span class="n">1</span><span class="cond">Process paused (Ctrl+Z)</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw sw-ring"></span>Suspended</span></span></li>
+          <li><span class="n">2</span><span class="cond">herdr reports a pane status<sup>1</sup></span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-working)"></span>Working</span><span class="chip"><span class="sw" style="background:var(--c-permission)"></span>Permission</span><span class="chip"><span class="sw" style="background:var(--c-idle)"></span>Idle</span></span></li>
+          <li><span class="n">3</span><span class="cond">Any agent has an open request</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-permission)"></span>Permission</span></span></li>
+          <li><span class="n">4</span><span class="cond">Main agent is in a turn<sup>2</sup></span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-working)"></span>Working</span></span></li>
+          <li><span class="n">5</span><span class="cond">Subagent, workflow or background task<sup>3</sup></span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-working);opacity:.4"></span>Delegating</span></span></li>
+          <li><span class="n">6</span><span class="cond">Usage limit open</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw sw-limited"></span>Limited</span></span></li>
+          <li><span class="n">7</span><span class="cond">Last turn ended</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-idle)"></span>Idle</span></span></li>
+          <li><span class="n">8</span><span class="cond">Nothing matched</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-unknown)"></span>Unknown</span></span></li>
         </ol>
+        <ol class="notes">
+          <li>herdr Blocked becomes Permission, Idle and Done become Idle. A claimed Idle is ignored while a workflow or background task runs.</li>
+          <li>Only if no subagent that blocks it is running. Only Pi reports blocking subagents.</li>
+          <li>A background shell command counts for 60 s, or while a long tool wait is open.</li>
+        </ol>
+
+        <h3>Timeouts</h3>
+        <p class="prose">Limits so a missing signal cannot hold a status forever.</p>
+        <svg class="timeline" viewBox="0 0 780 410" role="img" aria-label="Timeline of when each kind of evidence expires, on a log time scale">
+          <g class="grid">
+            <line x1="185" y1="20" x2="185" y2="348"/><line x1="297" y1="20" x2="297" y2="348"/><line x1="354" y1="20" x2="354" y2="348"/><line x1="574" y1="20" x2="574" y2="348"/><line x1="687" y1="20" x2="687" y2="348"/>
+          </g>
+          <g class="axis">
+            <line x1="152" y1="348" x2="760" y2="348"/>
+            <text x="185" y="370" text-anchor="middle">15 s</text><text x="297" y="370" text-anchor="middle">1 min</text><text x="354" y="370" text-anchor="middle">2 min</text><text x="574" y="370" text-anchor="middle">30 min</text><text x="687" y="370" text-anchor="middle">2 h</text>
+          </g>
+          <text class="cap" x="152" y="400">Log scale. Time since last activity; for shell and tool wait, since start.</text>
+
+          <text class="lbl" x="0" y="56">Main agent</text>
+          <text class="note" x="152" y="32">never expires; a lost Stop is ended by the idle title after 15 s</text>
+          <line class="bar-open" x1="152" y1="52" x2="754" y2="52"/><path class="arrowhead" d="M754 47 L762 52 L754 57 Z"/>
+          <circle class="dot" cx="185" cy="52" r="5"/>
+
+          <text class="lbl" x="0" y="134">Subagent</text>
+          <text class="note" x="152" y="92">closes 120 s after its last activity</text>
+          <text class="note" x="152" y="110">held open while a tool call under 30 min is pending</text>
+          <rect class="bar" x="152" y="124" width="202" height="16" rx="2"/>
+          <line class="bar-ext" x1="354" y1="132" x2="574" y2="132"/>
+
+          <text class="lbl" x="0" y="212">Workflow</text>
+          <text class="note" x="152" y="170">stalls after 120 s without activity</text>
+          <text class="note" x="152" y="188">activity within 30 min revives it</text>
+          <rect class="bar" x="152" y="202" width="202" height="16" rx="2"/>
+          <line class="bar-ext" x1="354" y1="210" x2="574" y2="210"/>
+
+          <text class="lbl" x="0" y="274">Background shell</text>
+          <rect class="bar" x="152" y="266" width="145" height="16" rx="2"/>
+          <text class="note" x="307" y="279">counts for 60 s</text>
+
+          <text class="lbl" x="0" y="320">Tool wait</text>
+          <rect class="bar" x="152" y="312" width="535" height="16" rx="2"/>
+          <text class="note on-bar" x="164" y="325">capped at 2 h</text>
+        </svg>
       </section>
 
       <section id="sessions" role="tabpanel" aria-labelledby="tab-sessions" hidden>
         <h2>Sessions</h2>
-        <ul>
-          <li>A session is one interactive harness process, keyed by <code>(pid, start time, boot)</code>. Discovery polls <code>/proc</code> every 2 s and needs a tty.</li>
-          <li>Skipped: daemons and app-servers, non-interactive verbs (<code>claude mcp</code>, <code>codex exec</code>, and the like), and a harness whose parent is also a harness. <code>claude -p</code> is kept.</li>
-          <li>A hook finds its process by walking up its ancestors to the nearest harness. For Claude and other non-Codex harnesses it falls back to the one harness process in the same directory.</li>
-          <li>The harness session ID is bound from hooks, from <code>~/.claude/sessions/&lt;pid&gt;.json</code>, or from Codex recovery. One live process holds a session ID at a time.</li>
-          <li>Agents reported over <code>providers.sock</code> have no process. They end after 30 s of silence.</li>
+        <p class="prose">A session is one interactive harness process with a tty, found by polling <code>/proc</code> every 2 s.</p>
+        <ul class="tree" aria-label="Which processes count as a session">
+          <li class="node"><span class="name">terminal</span>
+            <ul>
+              <li class="node"><span class="name">shell</span>
+                <ul>
+                  <li class="node"><code class="name">claude</code><span class="mark yes">session</span></li>
+                  <li class="node"><code class="name">claude -p</code><span class="mark yes">session</span></li>
+                  <li class="node"><code class="name">codex</code> / <code class="name">pi</code><span class="mark yes">session</span></li>
+                  <li class="node"><code class="name">codex exec</code> <code class="name">claude mcp</code> &hellip;<span class="mark no">skipped</span><span class="why">non-interactive verb</span></li>
+                  <li class="node"><code class="name">codex app-server</code> <code class="name">--daemon</code><span class="mark no">skipped</span><span class="why">daemon</span></li>
+                  <li class="node"><code class="name">claude</code><span class="mark no">skipped</span><span class="why">started by another harness</span></li>
+                </ul>
+              </li>
+            </ul>
+          </li>
+          <li class="node apart"><code class="name">providers.sock</code><span class="why">agent</span><span class="mark yes">session</span><span class="why">no process; ends after 30 s silent</span></li>
         </ul>
       </section>
 
       <section id="evidence" role="tabpanel" aria-labelledby="tab-evidence" hidden>
         <h2>Evidence</h2>
-        <p>What each harness tells the daemon, and how it is used to set the status.</p>
-        <div class="cols">
-          <article>
-            <h3>Claude</h3>
-            <ul>
-              <li><b>Hooks.</b> <code>UserPromptSubmit</code> starts a turn. <code>Stop</code> ends it, and the session becomes Idle if nothing else is running.</li>
-              <li><code>PermissionRequest</code> opens a permission request. <code>PreToolUse</code> opens one too when the tool is <code>AskUserQuestion</code> or <code>ExitPlanMode</code>, because both wait for you.</li>
-              <li><code>PostToolUse</code>, <code>PostToolUseFailure</code> and <code>PermissionDenied</code> close the request for that tool call. A new tool call or the end of the turn also closes it.</li>
-              <li><code>StopFailure</code> ends the turn like <code>Stop</code>. If the error is a usage limit, the session becomes Limited.</li>
-              <li><code>SessionStart</code> ties the process to a session ID. A different ID archives the old session and starts a fresh status.</li>
-              <li><code>SubagentStart</code> and <code>SubagentStop</code> make the daemon rescan the transcripts straight away.</li>
-              <li><b>Transcripts</b>, rescanned every 5 s, supply subagents, workflows, tool calls, long tool waits and token usage.</li>
-              <li><b>Pane title.</b> A terminal title starting with <code>✳</code> for 15 s while the session shows Working ends the turn. This covers a lost <code>Stop</code>.</li>
-            </ul>
-          </article>
-          <article>
-            <h3>Codex</h3>
-            <ul>
-              <li><b>Hooks.</b> <code>SessionStart</code>, <code>SessionEnd</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PermissionRequest</code>, <code>PostToolUse</code>, <code>Stop</code> and <code>Interrupt</code>. A prompt starts a turn, <code>Stop</code> and <code>Interrupt</code> end it, <code>PermissionRequest</code> opens a request and <code>PostToolUse</code> closes it.</li>
-              <li><b>App-server poll.</b> Every 5 s the daemon asks Codex's app-server for each session's newest turn. A completed, interrupted or failed turn ends the turn. A usage-limit failure makes the session Limited. Only read-only requests are sent.</li>
-              <li><b>Recovery</b> lists the threads Codex has loaded, matches each to its process through its local connection, and reads its status: idle, working, or waiting on approval or input. It binds the session unless a hook is newer.</li>
-              <li><b>Rollout files</b> (Codex's session logs) supply turn starts and ends, usage-limit failures and session names.</li>
-              <li><b>Pane title.</b> A title containing "action required" or "waiting for approval" means a request is still open. When the title stops saying so, the open request is closed.</li>
-              <li>Codex subagents are not tracked.</li>
-            </ul>
-          </article>
-          <article>
-            <h3>Pi</h3>
-            <ul>
-              <li><b>Extension.</b> <code>integrations/pi/switchboard.ts</code> is linked into <code>~/.pi/agent/extensions/</code> by <code>scripts/install-hooks.sh pi</code>. It runs <code>switchboard-hook pi &lt;event&gt;</code> for each event. Only interactive sessions report.</li>
-              <li><code>agent_start</code> starts a turn. <code>agent_settled</code> ends it, and the session becomes Idle if nothing else is running. If the last reply was an error the turn fails, and a usage-limit error makes the session Limited.</li>
-              <li><b>Permission.</b> A prompt Pi shows you, or a <code>herdr:blocked</code> notice, opens a request. It closes when the prompt ends.</li>
-              <li><b>Subagents.</b> Each run of Pi's <code>subagent</code> tool is reported as a subagent that blocks the main agent, with a heartbeat every 60 s while it runs. Chained steps run one at a time.</li>
-              <li>Each reply reports its token usage and cost. Pi's session name becomes the title.</li>
-              <li>Pi has no transcript scan or tool hooks, so it has no tool-call or tool-wait figures.</li>
-            </ul>
-          </article>
+        <div class="subtabs" id="guide-evidence-tabs" role="tablist" aria-label="Harness">
+          <button type="button" role="tab" id="subtab-claude" data-sub="claude" aria-controls="evidence-claude" aria-selected="false" tabindex="-1">Claude</button>
+          <button type="button" role="tab" id="subtab-codex" data-sub="codex" aria-controls="evidence-codex" aria-selected="false" tabindex="-1">Codex</button>
+          <button type="button" role="tab" id="subtab-pi" data-sub="pi" aria-controls="evidence-pi" aria-selected="false" tabindex="-1">Pi</button>
         </div>
-        <p class="hint">Process, hook, subagent, wait and snapshot events are written to a journal, kept for 14 days and replayed when the daemon restarts.</p>
-      </section>
-
-      <section id="timeouts" role="tabpanel" aria-labelledby="tab-timeouts" hidden>
-        <h2>Timeouts</h2>
-        <p>Some evidence can go missing, such as a hook that never fires. These limits stop a missing signal from keeping a status on forever.</p>
-        <ul>
-          <li><b>Main agent: no timeout.</b> A turn stays Working until something ends it: the <code>Stop</code> hook, a failure, or the process exiting. If the <code>Stop</code> hook is lost, the session stays Working. For Claude, a terminal title showing the idle marker <code>✳</code> for 15 s ends the turn.</li>
-          <li><b>Subagent: 120 s of silence.</b> A subagent is closed 2 min after its last sign of activity, so one that crashed does not keep the session busy. It stays open while it has a tool call that started less than 30 min ago and has not finished.</li>
-          <li><b>Workflow: 120 s of silence.</b> A workflow is a multi-step run started in the background. It is marked stalled 2 min after its last activity and stops counting as running. New activity from its workers within 30 min revives it.</li>
-          <li><b>Background shell command: 60 s.</b> A shell command left running in the background keeps the session Delegating for its first minute. After that it counts only while a long tool wait is open.</li>
-          <li><b>Tool wait: 2 h at most.</b> A tool wait is time an agent spends blocked on one tool call of 30 s or more, such as a build or a sleep. A single wait is cut off after 2 hours, so a forgotten command cannot inflate the totals.</li>
-        </ul>
+        <div id="evidence-claude" role="tabpanel" aria-labelledby="subtab-claude" hidden>
+          <table class="kv-table sig">
+            <tr><th>Signal</th><th>Effect on status</th></tr>
+            <tr><td><code>UserPromptSubmit</code></td><td>Starts a turn.</td></tr>
+            <tr><td><code>Stop</code></td><td>Ends the turn. Idle if nothing else is running.</td></tr>
+            <tr><td><code>StopFailure</code></td><td>Ends the turn. A usage limit makes it Limited.</td></tr>
+            <tr><td><code>PermissionRequest</code></td><td>Opens a request. Permission.</td></tr>
+            <tr><td><code>PreToolUse</code></td><td>Opens a request, only for <code>AskUserQuestion</code> and <code>ExitPlanMode</code>.</td></tr>
+            <tr><td><code>PostToolUse</code> <code>PostToolUseFailure</code> <code>PermissionDenied</code></td><td>Close that tool call's request.</td></tr>
+            <tr><td><code>SessionStart</code></td><td>Binds the session ID. A different ID archives the old session.</td></tr>
+            <tr><td><code>SubagentStart</code> <code>SubagentStop</code></td><td>Rescan transcripts now.</td></tr>
+            <tr><td>Transcripts, every 5 s</td><td>Subagents, workflows, tool calls, long tool waits, token usage.</td></tr>
+            <tr><td>Pane title <code>✳</code> for 15 s</td><td>Ends a Working turn. Covers a lost <code>Stop</code>.</td></tr>
+          </table>
+        </div>
+        <div id="evidence-codex" role="tabpanel" aria-labelledby="subtab-codex" hidden>
+          <table class="kv-table sig">
+            <tr><th>Signal</th><th>Effect on status</th></tr>
+            <tr><td><code>UserPromptSubmit</code></td><td>Starts a turn.</td></tr>
+            <tr><td><code>Stop</code> <code>Interrupt</code></td><td>End the turn.</td></tr>
+            <tr><td><code>PermissionRequest</code></td><td>Opens a request. Permission.</td></tr>
+            <tr><td><code>PostToolUse</code></td><td>Closes the request.</td></tr>
+            <tr><td><code>SessionStart</code> <code>SessionEnd</code></td><td>Bind the session; close its open spans.</td></tr>
+            <tr><td>App-server poll, every 5 s</td><td>A completed, interrupted or failed turn ends it. A usage-limit failure makes it Limited. Read-only.</td></tr>
+            <tr><td>Recovery</td><td>Reads each loaded thread's status and binds the session, unless a hook is newer.</td></tr>
+            <tr><td>Rollout files</td><td>Turn starts and ends, usage-limit failures, session names.</td></tr>
+            <tr><td>Pane title &ldquo;action required&rdquo; or &ldquo;waiting for approval&rdquo;</td><td>Request stays open. Closed when the title stops saying so.</td></tr>
+            <tr><td>Subagents</td><td>Not tracked.</td></tr>
+          </table>
+        </div>
+        <div id="evidence-pi" role="tabpanel" aria-labelledby="subtab-pi" hidden>
+          <table class="kv-table sig">
+            <tr><th>Signal</th><th>Effect on status</th></tr>
+            <tr><td><code>agent_start</code></td><td>Starts a turn.</td></tr>
+            <tr><td><code>agent_settled</code></td><td>Ends the turn. Idle if nothing else is running. An error reply fails it; a usage-limit error makes it Limited.</td></tr>
+            <tr><td>Prompt shown, <code>herdr:blocked</code></td><td>Opens a request until the prompt ends.</td></tr>
+            <tr><td><code>subagent</code> tool run</td><td>A subagent that blocks the main agent. Heartbeat every 60 s.</td></tr>
+            <tr><td>Each reply</td><td>Token usage and cost. Pi's session name becomes the title.</td></tr>
+            <tr><td>No transcripts or tool hooks</td><td>No tool-call or tool-wait figures.</td></tr>
+          </table>
+          <p class="hint prose">Sent by <code>integrations/pi/switchboard.ts</code>, linked by <code>scripts/install-hooks.sh pi</code>. Interactive sessions only.</p>
+        </div>
       </section>
 
       <section id="definitions" role="tabpanel" aria-labelledby="tab-definitions" hidden>
         <h2>Definitions</h2>
-        <p>What each number on the dashboard means, how it is worked out, and when it helps. Times are for the day shown.</p>
         <h3>Topline</h3>
-        <table class="kv-table">
-          <tr><td>Cumulative session time</td><td>The total time agents spent inside a turn, added up across every session and subagent. Two agents running at once count twice. It includes time spent waiting on a tool or on you. Use it as the total amount of agent labour.</td></tr>
-          <tr><td>Tool wait</td><td>Time an agent was stuck on a single tool call of 30 s or more, such as a build, a test run or a sleep. The agent was busy but not thinking. Time you were asked for permission during the call counts as Permission wait instead. The Tools view breaks it down.</td></tr>
-          <tr><td>Permission wait</td><td>Time an agent waited for you to approve something or answer a question. It is counted per agent, so a subagent and its blocked parent each count. A high number means agents were often held up on you.</td></tr>
-          <tr><td>Useful agent time</td><td>Cumulative session time minus Tool wait, Permission wait and unverified time. Unverified time is the end of a session after its last sign of life, which the dashboard fills in but cannot confirm. This is the time agents spent thinking and acting. It is added across agents, so it can be longer than the clock.</td></tr>
-          <tr><td>Agent uptime</td><td>Wall-clock time during which at least one agent was working, not counting tool waits or waits on you. Two agents working at once count once. It tells you how much of the day something was moving.</td></tr>
-          <tr><td>User steering time</td><td>Wall-clock time you spent on agents while any were running: Prompting plus Re-focusing, below. It shows — when there is no focus data.</td></tr>
-          <tr><td>Average parallelism</td><td>Useful agent time divided by Agent uptime. It is the average number of agents working at once, over the time at least one was. 1.0× means one at a time; 3.0× means three at a time. It is the average of the Agents aloft chart.</td></tr>
-          <tr><td>Force multiplier</td><td>Useful agent time divided by User steering time. It is how much agent work you got for each unit of your own time. 10× means ten minutes of agent work for every minute you spent steering. It shows — when steering time is zero or unknown.</td></tr>
+        <table class="kv-table prose">
+          <tr><td>Cumulative session time</td><td>Time agents spent inside a turn, summed over every session and subagent. Agents running at once count twice.</td></tr>
+          <tr><td>Tool wait</td><td>Time stuck on one tool call of 30 s or more, such as a build or a sleep. Permission time during the call is Permission wait instead.</td></tr>
+          <tr><td>Permission wait</td><td>Time an agent waited for you to approve or answer, counted per agent.</td></tr>
+          <tr><td>Useful agent time</td><td>Cumulative session time minus Tool wait, Permission wait and unverified time. Unverified is the stretch after a session's last sign of life. Summed over agents, so it can exceed the clock.</td></tr>
+          <tr><td>Agent uptime</td><td>Wall-clock time with at least one agent working, excluding tool waits and waits on you.</td></tr>
+          <tr><td>User steering time</td><td>Wall-clock time you spent on agents while any were running: Prompting plus Re-focusing. Shows &mdash; without focus data.</td></tr>
+          <tr><td>Average parallelism</td><td>Useful agent time divided by Agent uptime. 3.0&times; means three agents at once.</td></tr>
+          <tr><td>Force multiplier</td><td>Useful agent time divided by User steering time. 10&times; means ten minutes of agent work per minute of yours. Shows &mdash; when steering time is zero or unknown.</td></tr>
         </table>
         <h3>Operator attention</h3>
-        <p>This card splits the time agents were running into three parts that never overlap. Running here means a session was Working or Delegating. It includes long tool calls, so it can be longer than Agent uptime.</p>
-        <table class="kv-table">
-          <tr><td>Prompting</td><td>You were at an agent's window and present: reading, typing or watching it work. It is counted after any Re-focusing.</td></tr>
-          <tr><td>Re-focusing</td><td>Time lost to a context switch. It lasts 60 s after you switch to another session, or until you submit a prompt there if that comes first. Switches that overlap merge into one.</td></tr>
-          <tr><td>Uninterrupted</td><td>Agents were running and you were neither at a window nor recovering from a switch. This says nothing about what you were doing. You may have been asleep.</td></tr>
-          <tr><td>Context switch</td><td>Moving to a different session's window and engaging with it. A visit engages when it lasts 2 s or more, or when you submit a prompt during it. Shorter visits cost nothing. The first engaged visit is not a switch. Coming back to the same session after more than 10 min away counts as one.</td></tr>
-          <tr><td>At a window</td><td>You were focused on an agent's window for at least 15 s. A shorter focus is not time at a window.</td></tr>
-          <tr><td>Away</td><td>You count as away 2 min after your last input. Arriving at a window counts as being present for 2 min. Time at a window while away is not Prompting.</td></tr>
-          <tr><td>Uninterrupted stretches</td><td>The Uninterrupted time cut into unbroken runs, grouped by length: under 5 min, 5–15 min, 15 min to 1 h, and over 1 h. Longer runs mean agents needed you less often.</td></tr>
-          <tr><td>Idle (away)</td><td>Idle time while you were away, usually overnight. It is drawn darker and left out of the Idle total, because no one was waiting on anyone.</td></tr>
-          <tr><td>No focus data</td><td>Without a window-focus record for the day, the three-way split, User steering time and Force multiplier cannot be measured. They show —.</td></tr>
+        <p class="prose">Splits the time agents were running (Working or Delegating, including long tool calls) into three parts that never overlap.</p>
+        <table class="kv-table prose">
+          <tr><td>Prompting</td><td>You were present at an agent's window. Counted after Re-focusing.</td></tr>
+          <tr><td>Re-focusing</td><td>Time lost to a context switch: 60 s after you switch, or until you submit a prompt there. Overlapping switches merge.</td></tr>
+          <tr><td>Uninterrupted</td><td>Agents were running and you were neither at a window nor re-focusing. You may have been asleep.</td></tr>
+          <tr><td>Context switch</td><td>Moving to another session's window and engaging: 2 s or more, or a prompt submitted. The first engaged visit is not a switch. Returning to the same session after more than 10 min away counts.</td></tr>
+          <tr><td>At a window</td><td>Focused on an agent's window for at least 15 s.</td></tr>
+          <tr><td>Away</td><td>2 min after your last input. Arriving at a window counts as present for 2 min. Time at a window while away is not Prompting.</td></tr>
+          <tr><td>Uninterrupted stretches</td><td>Uninterrupted time cut into unbroken runs, grouped as under 5 min, 5&ndash;15 min, 15 min to 1 h, over 1 h.</td></tr>
+          <tr><td>Idle (away)</td><td>Idle time while you were away, usually overnight. Drawn darker and left out of the Idle total.</td></tr>
+          <tr><td>No focus data</td><td>Without a focus record for the day, the three-way split, User steering time and Force multiplier show &mdash;.</td></tr>
         </table>
-        <p class="hint">The 2 min, 15 s, 60 s, 2 s and 10 min figures are defaults. The dashboard settings file can change them.</p>
+        <p class="hint prose">The 2 min, 15 s, 60 s, 2 s and 10 min figures are defaults. The dashboard settings file can change them.</p>
       </section>
     </section>
   </dialog>

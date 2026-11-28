@@ -3844,6 +3844,7 @@ function toggleTheme() {
 }
 
 const GUIDE_TAB_KEY = "switchboard.guideTab";
+const GUIDE_EVIDENCE_KEY = "switchboard.guideEvidenceTab";
 let guideSelect = null;
 let guideStep = null;
 let guideReturnFocus = null;
@@ -3878,6 +3879,39 @@ function toggleGuide() {
   if (guideIsOpen()) closeGuide(); else openGuide();
 }
 
+function initGuideEvidence() {
+  const strip = document.getElementById("guide-evidence-tabs");
+  if (!strip) return;
+  const tabs = Array.from(strip.querySelectorAll('[role="tab"]'));
+  const ids = tabs.map((t) => t.dataset.sub);
+  const select = (id, focus) => {
+    for (const tab of tabs) {
+      const on = tab.dataset.sub === id;
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      document.getElementById(tab.getAttribute("aria-controls")).hidden = !on;
+      if (on && focus) tab.focus();
+    }
+    try { localStorage.setItem(GUIDE_EVIDENCE_KEY, id); } catch (e) {}
+    const body = document.getElementById("guide");
+    if (body) body.scrollTop = 0;
+  };
+  let stored = null;
+  try { stored = localStorage.getItem(GUIDE_EVIDENCE_KEY); } catch (e) {}
+  select(resolveEvidenceTab(stored, ids), false);
+  strip.addEventListener("click", (ev) => {
+    const tab = ev.target.closest('[role="tab"]');
+    if (tab) select(tab.dataset.sub, false);
+  });
+  strip.addEventListener("keydown", (ev) => {
+    if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+    const current = tabs.find((t) => t.getAttribute("aria-selected") === "true");
+    ev.preventDefault();
+    ev.stopPropagation();
+    select(stepGuideTab(current && current.dataset.sub, ids, ev.key === "ArrowRight" ? +1 : -1), true);
+  });
+}
+
 function initGuideTabs() {
   const strip = document.getElementById("guide-tabs");
   const dialog = document.getElementById("guide-dialog");
@@ -3904,7 +3938,7 @@ function initGuideTabs() {
   let stored = null;
   try { stored = localStorage.getItem(GUIDE_TAB_KEY); } catch (e) {}
   const hashName = location.hash.slice(1);
-  const fromHash = ids.includes(hashName) || hashName === "figures" ? location.hash : null;
+  const fromHash = ids.includes(hashName) || ["figures", "precedence", "timeouts"].includes(hashName) ? location.hash : null;
   select(resolveGuideTab(fromHash || stored, ids), false);
   strip.addEventListener("click", (ev) => {
     const tab = ev.target.closest('[role="tab"]');
@@ -3916,6 +3950,7 @@ function initGuideTabs() {
     ev.preventDefault();
     select(stepGuideTab(current && current.dataset.tab, ids, ev.key === "ArrowRight" ? +1 : -1), true);
   });
+  initGuideEvidence();
   document.addEventListener("click", (ev) => {
     const link = ev.target.closest && ev.target.closest('a[href^="#"]');
     if (!link) return;

@@ -1376,8 +1376,12 @@
   function resolveGuideTab(value, ids) {
     if (!Array.isArray(ids) || !ids.length) return null;
     const raw = typeof value === "string" ? value.replace(/^#/, "") : "";
-    const name = raw === "figures" ? "definitions" : raw;
+    const name = raw === "figures" ? "definitions" : raw === "precedence" || raw === "timeouts" ? "how" : raw;
     return ids.includes(name) ? name : ids[0];
+  }
+
+  function resolveEvidenceTab(value, ids) {
+    return typeof value === "string" && ids.includes(value) ? value : "claude";
   }
 
   function stepGuideTab(current, ids, dir) {
@@ -1399,7 +1403,7 @@
   }
 
   return {
-    restoreToggle, guideKeyAction, callsOverlappingMs, rankWaitCategories, truncateText, resolveGuideTab, stepGuideTab,
+    restoreToggle, guideKeyAction, callsOverlappingMs, rankWaitCategories, truncateText, resolveGuideTab, resolveEvidenceTab, stepGuideTab,
     scaleGeometry,
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
