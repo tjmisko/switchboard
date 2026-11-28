@@ -16,4 +16,18 @@ pub struct Stored {
     pub tool_calls: Vec<crate::model::events::ToolCall>,
     pub activity: Vec<(i64, bool)>,
     pub focus: Vec<(i64, Focus)>,
+    #[cfg(feature = "attention")]
+    pub operator: Vec<crate::model::operator::OperatorRow>,
+}
+
+#[cfg(feature = "attention")]
+impl Stored {
+    pub fn with_live_operator(mut self, live: Vec<crate::model::operator::OperatorRow>) -> Self {
+        for row in live {
+            if !self.operator.contains(&row) {
+                self.operator.push(row);
+            }
+        }
+        self
+    }
 }

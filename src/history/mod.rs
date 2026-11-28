@@ -1,4 +1,6 @@
 mod edges;
+#[cfg(feature = "attention")]
+pub mod operator;
 #[cfg(feature = "history")]
 pub mod query;
 #[cfg(feature = "history")]
@@ -19,6 +21,7 @@ pub use edges::{Edge, EdgeLog, Edges};
 pub use sqlite::*;
 use std::path::PathBuf;
 
+#[cfg_attr(feature = "attention", allow(clippy::large_enum_variant))]
 pub enum History {
     Off,
     #[cfg(feature = "history")]
@@ -77,6 +80,26 @@ impl History {
         }
         #[cfg(not(feature = "history"))]
         let _ = (at, edge);
+    }
+
+    #[cfg(feature = "attention")]
+    pub fn operator(&mut self, rows: Vec<crate::model::operator::OperatorRow>) {
+        if rows.is_empty() {
+            return;
+        }
+        if let History::On(writer) = self
+            && !writer.operator(rows)
+        {
+            self.turn_off();
+        }
+    }
+
+    #[cfg(feature = "attention")]
+    pub fn operator_recent(&self) -> Vec<crate::model::operator::OperatorRow> {
+        match self {
+            History::On(writer) => writer.recent_operator(),
+            History::Off => Vec::new(),
+        }
     }
 
     pub fn usage(&mut self, at: i64, usage: Usage) {

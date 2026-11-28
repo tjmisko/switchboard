@@ -349,7 +349,7 @@ impl Rig {
         self.barrier().await;
         let (reply, answer) = oneshot::channel();
         let window = Window::utc(self.now - 1000, self.now + 600_000).unwrap();
-        self.queries.send(ingest::Query { window, reply }).await.unwrap();
+        self.queries.send(ingest::Query::new(window, reply)).await.unwrap();
         let mut agents: Vec<_> = answer
             .await
             .unwrap()

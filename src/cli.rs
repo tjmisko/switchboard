@@ -40,6 +40,10 @@ pub async fn run(args: &[String]) -> io::Result<()> {
         ["config", ..] => Err(io::Error::other("config record nothing|history|dashboard")),
         #[cfg(feature = "history")]
         ["history", "rebuild"] => history_rebuild(),
+        #[cfg(feature = "attention")]
+        ["rebuild", "operator", "--since", date] => rebuild_operator(date),
+        #[cfg(feature = "attention")]
+        ["rebuild", ..] => Err(io::Error::other("rebuild operator --since YYYY-MM-DD")),
         ["summarize", session] => crate::summary::cli(session).await,
         ["summarize", ..] => Err(io::Error::other("summarize SESSION")),
         ["stream"] => crate::stream::run().await,
@@ -154,5 +158,16 @@ fn history_rebuild() -> io::Result<()> {
         "rebuilt {} sessions: {} subagents into {} bursts, {} tool waits; {} workflow workers kept; {} legacy rows left without a transcript",
         report.sessions, report.children, report.bursts, report.waits, report.workers, report.missing
     );
+    Ok(())
+}
+
+#[cfg(feature = "attention")]
+fn rebuild_operator(date: &str) -> io::Result<()> {
+    let window = crate::view::Window::local(date).ok_or_else(|| io::Error::other("date must be YYYY-MM-DD"))?;
+    let mut conn = crate::history::open(&config::history_path()).map_err(io::Error::other)?;
+    conn.busy_timeout(std::time::Duration::from_secs(10)).map_err(io::Error::other)?;
+    let settings = crate::model::ingest::operator_rules();
+    let report = crate::history::operator::rebuild(&mut conn, window.start, now(), settings).map_err(io::Error::other)?;
+    println!("rebuilt {} operator rows over {} days", report.rows, report.days);
     Ok(())
 }

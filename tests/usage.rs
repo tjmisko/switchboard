@@ -156,7 +156,7 @@ async fn should_not_grow_the_log_or_the_board_when_usage_events_arrive() {
     }
     let (reply, answer) = tokio::sync::oneshot::channel();
     let window = Window::utc(0, 1000).unwrap();
-    queries.send(switchboard::model::ingest::Query { window, reply }).await.unwrap();
+    queries.send(switchboard::model::ingest::Query::new(window, reply)).await.unwrap();
     assert!(answer.await.unwrap().usage.is_empty());
     drop(events);
     task.await.unwrap().unwrap();

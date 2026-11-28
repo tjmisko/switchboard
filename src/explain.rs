@@ -195,7 +195,7 @@ pub async fn run(queries: &mpsc::Sender<Query>, argument: &str, classifier: &Cla
         start: 0,
         end: i64::MAX,
     };
-    if queries.send(Query { window, reply }).await.is_err() {
+    if queries.send(Query::new(window, reply)).await.is_err() {
         return "error: store unavailable\n".into();
     }
     let Ok(history) = response.await else {

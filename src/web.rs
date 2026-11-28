@@ -164,14 +164,20 @@ async fn connection(
             }
         };
         let (reply, response) = oneshot::channel();
+        #[cfg(feature = "attention")]
+        let (operator, live) = oneshot::channel();
         queries
             .send(Query {
                 window: window.clone(),
                 reply,
+                #[cfg(feature = "attention")]
+                operator: Some(operator),
             })
             .await
             .map_err(io::Error::other)?;
         let mut history = response.await.map_err(io::Error::other)?;
+        #[cfg(feature = "attention")]
+        let live = live.await.unwrap_or_default();
         let prices = prices.current();
         tokio::task::spawn_blocking(move || {
             history.usage = crate::history::read_usage_file(
@@ -184,6 +190,8 @@ async fn connection(
                 window.start,
                 window.end,
             );
+            #[cfg(feature = "attention")]
+            let stored = stored.with_live_operator(live);
             let plan = crate::history::read_plan_file(
                 &crate::config::history_path(),
                 window.start - PLAN_LOOKBACK_MS,

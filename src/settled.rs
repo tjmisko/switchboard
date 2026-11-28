@@ -74,6 +74,8 @@ pub struct Settled {
     pub focus: Vec<(i64, Focus)>,
     #[cfg(feature = "attention")]
     pub attention_edges: Vec<(i64, crate::history::Edge)>,
+    #[cfg(feature = "attention")]
+    pub operator: Vec<crate::model::operator::OperatorRow>,
 }
 
 impl Settled {
@@ -90,6 +92,14 @@ impl Settled {
             && self.activity.is_empty()
             && self.focus.is_empty()
             && self.attention_edges_empty()
+            && self.operator_empty()
+    }
+
+    fn operator_empty(&self) -> bool {
+        #[cfg(feature = "attention")]
+        return self.operator.is_empty();
+        #[cfg(not(feature = "attention"))]
+        true
     }
 
     fn attention_edges_empty(&self) -> bool {

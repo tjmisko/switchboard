@@ -490,7 +490,7 @@ async fn settle(run: &mut Ingest, pid: i32, at: i64) {
 async fn ask(queries: &tokio::sync::mpsc::Sender<switchboard::model::ingest::Query>, start: i64, end: i64) -> switchboard::view::History {
     let (reply, answer) = tokio::sync::oneshot::channel();
     let window = Window::utc(start, end).unwrap();
-    queries.send(switchboard::model::ingest::Query { window, reply }).await.unwrap();
+    queries.send(switchboard::model::ingest::Query::new(window, reply)).await.unwrap();
     answer.await.unwrap()
 }
 

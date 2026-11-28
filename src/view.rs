@@ -171,7 +171,8 @@ pub fn envelope(history: History, window: &Window) -> Value {
 }
 
 pub fn envelope_with(history: History, window: &Window, finished: &[Closed]) -> Value {
-    build(history, window, finished, &[], &[], &[], &[], &[], None, &[])
+    let value = build(history, window, finished, &[], &[], &[], &[], &[], None, &[]);
+    with_operator(value, &Stored::default(), window)
 }
 
 pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Value {
@@ -217,7 +218,19 @@ pub fn envelope_priced(
         activity: edges,
         focus: focus_edges,
     };
-    build(history, window, &stored.children, &stored.attention, &stored.tool_waits, &stored.tool_calls, &stored.workflows, &stored.workers, prices, plan)
+    let value = build(history, window, &stored.children, &stored.attention, &stored.tool_waits, &stored.tool_calls, &stored.workflows, &stored.workers, prices, plan);
+    with_operator(value, stored, window)
+}
+
+#[cfg(feature = "attention")]
+fn with_operator(mut value: Value, stored: &Stored, window: &Window) -> Value {
+    value["operator"] = operator_json(&stored.operator, window);
+    value
+}
+
+#[cfg(not(feature = "attention"))]
+fn with_operator(value: Value, _: &Stored, _: &Window) -> Value {
+    value
 }
 
 fn pid_id(agent: &Agent) -> String {
@@ -920,4 +933,72 @@ fn build(
             "plan": {"limits": limits, "unattributed": shares.unattributed},
             "prices_fetched_at": prices.map(|p| p.fetched_at)},
         "detail": {"sessions": sessions, "agents": agent_detail} })
+}
+
+#[cfg(feature = "attention")]
+fn who_json(who: &crate::model::operator::Who) -> String {
+    match who {
+        crate::model::operator::Who::Local(key) => {
+            let (pid, starttime, _) = key.parts();
+            format!("{pid}:{starttime}")
+        }
+        crate::model::operator::Who::Remote(key) => key.selector(),
+    }
+}
+
+#[cfg(feature = "attention")]
+fn ctx_json(ctx: &crate::model::operator::Ctx) -> Value {
+    use crate::model::operator::Ctx;
+    match ctx {
+        Ctx::Session(who) => json!(["session", who_json(who)]),
+        Ctx::Project(path) => json!(["project", path.to_string_lossy()]),
+        Ctx::Elsewhere => json!(["elsewhere"]),
+    }
+}
+
+#[cfg(feature = "attention")]
+pub fn operator_json(rows: &[crate::model::operator::OperatorRow], window: &Window) -> Value {
+    use crate::model::operator::{OperatorRow, Reason};
+    let mut contexts = Vec::new();
+    let mut switches = Vec::new();
+    let mut recovery = Vec::new();
+    let mut away = Vec::new();
+    let clipped = |start: i64, end: i64| {
+        let (a, b) = (start.max(window.start), end.min(window.end));
+        (b > a).then_some((a, b))
+    };
+    for row in rows {
+        match row {
+            OperatorRow::Context { start, end, ctx } => {
+                if let Some((a, b)) = clipped(*start, *end) {
+                    contexts.push((a, json!([a - window.start, b - a, ctx_json(ctx)])));
+                }
+            }
+            OperatorRow::Switch { at, from, to, reason } => {
+                if *at >= window.start && *at < window.end {
+                    let reason = match reason {
+                        Reason::Session => "session",
+                        Reason::Project => "project",
+                        Reason::Resumed => "resumed",
+                    };
+                    switches.push((*at, json!([at - window.start, ctx_json(from), ctx_json(to), reason])));
+                }
+            }
+            OperatorRow::Recovery { start, end } => {
+                if let Some((a, b)) = clipped(*start, *end) {
+                    recovery.push((a, json!([a - window.start, b - a])));
+                }
+            }
+            OperatorRow::Away { start, end } => {
+                if let Some((a, b)) = clipped(*start, *end) {
+                    away.push((a, json!([a - window.start, b - a])));
+                }
+            }
+        }
+    }
+    let ordered = |mut spans: Vec<(i64, Value)>| -> Vec<Value> {
+        spans.sort_by_key(|(at, _)| *at);
+        spans.into_iter().map(|(_, value)| value).collect()
+    };
+    json!({"contexts": ordered(contexts), "switches": ordered(switches), "recovery": ordered(recovery), "away": ordered(away)})
 }

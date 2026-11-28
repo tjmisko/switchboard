@@ -7,6 +7,8 @@ use crate::{
     stored::Stored,
 };
 use super::edges::{Edge, EdgeLog};
+#[cfg(feature = "attention")]
+use crate::model::operator::OperatorRow;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
     collections::HashMap,
@@ -273,7 +275,38 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             session TEXT NOT NULL DEFAULT '',
             UNIQUE (at, attached, pid, starttime, agent, session)
         );
-        CREATE INDEX IF NOT EXISTS reader_edges_at ON reader_edges (at);",
+        CREATE INDEX IF NOT EXISTS reader_edges_at ON reader_edges (at);
+        CREATE TABLE IF NOT EXISTS operator_contexts (
+            start INTEGER NOT NULL,
+            end INTEGER NOT NULL,
+            ctx TEXT NOT NULL,
+            rules INTEGER NOT NULL,
+            UNIQUE (start, end, ctx)
+        );
+        CREATE INDEX IF NOT EXISTS operator_contexts_start ON operator_contexts (start);
+        CREATE TABLE IF NOT EXISTS operator_switches (
+            at INTEGER NOT NULL,
+            from_ctx TEXT NOT NULL,
+            to_ctx TEXT NOT NULL,
+            reason INTEGER NOT NULL,
+            rules INTEGER NOT NULL,
+            UNIQUE (at, from_ctx, to_ctx, reason)
+        );
+        CREATE INDEX IF NOT EXISTS operator_switches_at ON operator_switches (at);
+        CREATE TABLE IF NOT EXISTS operator_recovery (
+            start INTEGER NOT NULL,
+            end INTEGER NOT NULL,
+            rules INTEGER NOT NULL,
+            UNIQUE (start, end)
+        );
+        CREATE INDEX IF NOT EXISTS operator_recovery_start ON operator_recovery (start);
+        CREATE TABLE IF NOT EXISTS operator_away (
+            start INTEGER NOT NULL,
+            end INTEGER NOT NULL,
+            rules INTEGER NOT NULL,
+            UNIQUE (start, end)
+        );
+        CREATE INDEX IF NOT EXISTS operator_away_start ON operator_away (start);",
     )?;
     migrate(&conn)?;
     Ok(conn)
@@ -633,7 +666,7 @@ fn boot_blob(key: AgentKey) -> Vec<u8> {
     key.parts().2.to_le_bytes().to_vec()
 }
 
-fn key_from(pid: i32, starttime: i64, boot: Vec<u8>) -> AgentKey {
+pub(super) fn key_from(pid: i32, starttime: i64, boot: Vec<u8>) -> AgentKey {
     AgentKey::from_parts(pid, starttime.max(0) as u64, boot_from(boot))
 }
 
@@ -663,7 +696,7 @@ fn focus_columns(target: &Focus) -> (i64, i64, i64, Vec<u8>, String, String) {
     }
 }
 
-fn focus_from(row: &rusqlite::Row) -> rusqlite::Result<(i64, Focus)> {
+pub(super) fn focus_from(row: &rusqlite::Row) -> rusqlite::Result<(i64, Focus)> {
     let at = row.get(0)?;
     let target = match row.get::<_, i64>(1)? {
         1 => Focus::Local(key_from(row.get(2)?, row.get(3)?, row.get(4)?)),
@@ -791,6 +824,8 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
         }
         #[cfg(feature = "attention")]
         write_attention_edges(&tx, &settled.attention_edges)?;
+        #[cfg(feature = "attention")]
+        super::operator::write_in(&tx, &settled.operator, crate::model::operator::RULES)?;
     }
     tx.commit()
 }
@@ -1159,6 +1194,12 @@ pub fn read_stored(
         .query_map(params![window_end], focus_from)?
         .collect::<rusqlite::Result<_>>()?;
     focus.extend(after);
+    #[cfg(feature = "attention")]
+    let operator = if has_table("operator_contexts")? {
+        super::operator::read(conn, window_start, window_end)?
+    } else {
+        Vec::new()
+    };
     Ok(Stored {
         workflows: workflows.into_values().collect(),
         workers,
@@ -1170,6 +1211,8 @@ pub fn read_stored(
         tool_calls,
         activity,
         focus,
+        #[cfg(feature = "attention")]
+        operator,
     })
 }
 
@@ -1544,6 +1587,8 @@ struct Pending {
     focus: Vec<(i64, Focus)>,
     #[cfg(feature = "attention")]
     attention_edges: Vec<(i64, Edge)>,
+    #[cfg(feature = "attention")]
+    operator: Vec<OperatorRow>,
     journal: Vec<journal::Entry>,
 }
 
@@ -1564,7 +1609,15 @@ impl Pending {
             && self.activity.is_empty()
             && self.focus.is_empty()
             && self.attention_edges_empty()
+            && self.operator_empty()
             && self.journal.is_empty()
+    }
+
+    fn operator_empty(&self) -> bool {
+        #[cfg(feature = "attention")]
+        return self.operator.is_empty();
+        #[cfg(not(feature = "attention"))]
+        true
     }
 
     fn attention_edges_empty(&self) -> bool {
@@ -1643,6 +1696,8 @@ impl Pending {
         self.focus.extend(settled.focus);
         #[cfg(feature = "attention")]
         self.attention_edges.extend(settled.attention_edges);
+        #[cfg(feature = "attention")]
+        self.operator.extend(settled.operator);
     }
 
     fn merge_call(&mut self, call: ToolCall) {
@@ -1726,6 +1781,8 @@ fn flush_into(
         focus: pending.focus.clone(),
         #[cfg(feature = "attention")]
         attention_edges: pending.attention_edges.clone(),
+        #[cfg(feature = "attention")]
+        operator: pending.operator.clone(),
     };
     write_settled(db, &settled)?;
     if let Some(at) = pending.activity.iter().map(|edge| edge.0).max() {
@@ -1744,10 +1801,14 @@ pub struct Writer {
     flushed: Flushed,
     pub(super) log: EdgeLog,
     pub(super) entries: Vec<journal::Entry>,
+    #[cfg(feature = "attention")]
+    recent: Vec<(Instant, OperatorRow)>,
 }
 
 const HISTORY_RETRY: Duration = Duration::from_secs(1);
 const HISTORY_DRAIN: Duration = Duration::from_secs(2);
+#[cfg(feature = "attention")]
+const OPERATOR_RECENT: Duration = Duration::from_secs(10);
 
 impl Writer {
     pub(super) fn open(path: PathBuf) -> io::Result<(Writer, Vec<Event>)> {
@@ -1760,6 +1821,8 @@ impl Writer {
             flushed,
             log: EdgeLog::new(),
             entries: Vec::new(),
+            #[cfg(feature = "attention")]
+            recent: Vec::new(),
         };
         Ok((writer, events))
     }
@@ -1771,7 +1834,28 @@ impl Writer {
             flushed: Flushed::default(),
             log: EdgeLog::new(),
             entries: Vec::new(),
+            #[cfg(feature = "attention")]
+            recent: Vec::new(),
         }
+    }
+
+    #[cfg(feature = "attention")]
+    pub(super) fn operator(&mut self, rows: Vec<OperatorRow>) -> bool {
+        let now = Instant::now();
+        self.recent.retain(|(at, _)| now.duration_since(*at) < OPERATOR_RECENT);
+        self.recent.extend(rows.iter().cloned().map(|row| (now, row)));
+        let settled = Settled { operator: rows, ..Settled::default() };
+        self.sender.send(Message::Settled(settled)).is_ok()
+    }
+
+    #[cfg(feature = "attention")]
+    pub(super) fn recent_operator(&self) -> Vec<OperatorRow> {
+        let now = Instant::now();
+        self.recent
+            .iter()
+            .filter(|(at, _)| now.duration_since(*at) < OPERATOR_RECENT)
+            .map(|(_, row)| row.clone())
+            .collect()
     }
 
     pub(super) fn record(&mut self, settled: Settled, closed: Vec<Closed>) -> bool {
