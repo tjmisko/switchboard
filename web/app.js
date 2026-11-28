@@ -1103,66 +1103,76 @@ function renderTopline(data, op) {
 
   const equation = fig(durHTML(sessionMs), "agent session time", {
       title: "Agent session time",
-      formula: "Σ working + permission time, per session and subagent",
+      def: "Time agents spent mid-turn",
       result: dur(sessionMs),
-      why: "Time agents spent mid-turn. Parallel sessions and subagents each count.",
+      note: "Parallel sessions and subagents each count.",
     })
     + op_("−")
     + fig(durHTML(toolMs), "tool wait", {
       title: "Tool wait",
-      formula: "tool calls of 30 s or more, minus permission holds",
+      def: "Agents blocked on long tool calls",
       result: dur(toolMs),
-      why: "Agents blocked on long-running commands: builds, tests, sleeps. The tools tab breaks it down.",
+      note: "Calls of 30 s or more, minus permission holds. The tools tab breaks it down.",
     })
     + op_("−")
     + fig(durHTML(permissionMs), "permission wait", {
       title: "Permission wait",
-      formula: "time an agent waited on your approval or answer",
+      def: "Agents waiting on your approval or answer",
       result: dur(permissionMs),
-      why: "Counted per agent, so a subagent and its blocked parent both count.",
+      note: "Counted per agent, so a subagent and its blocked parent both count.",
       color: "var(--c-permission)",
     })
     + op_("=")
     + fig(durHTML(usefulMs), "useful agent time", {
       title: "Useful agent time",
-      formula: "session time − tool wait − permission wait" + (unverifiedMs > 0 ? " − unverified" : ""),
-      substitution: `${dur(sessionMs)} − ${dur(toolMs)} − ${dur(permissionMs)}`
-        + (unverifiedMs > 0 ? ` − ${dur(unverifiedMs)}` : ""),
-      result: dur(usefulMs),
-      why: "Agent time spent thinking and acting. Unverified time is a session's synthesized tail after its evidence stops.",
+      def: "Agent time spent thinking and acting",
+      terms: [
+        { name: "session", value: dur(sessionMs) },
+        { name: "tool wait", value: dur(toolMs), op: "−" },
+        { name: "permission", value: dur(permissionMs), op: "−" },
+        ...(unverifiedMs > 0 ? [{ name: "unverified", value: dur(unverifiedMs), op: "−" }] : []),
+      ],
+      result: { name: "useful", value: dur(usefulMs) },
+      note: "Unverified time is a session's synthesized tail after its evidence stops.",
       color: "var(--c-working)",
     }, "green");
 
   const attentionGroup = fig(durHTML(activeMs), "active time", {
       title: "Active time",
-      formula: "wall clock with at least one agent working",
+      def: "Wall clock with at least one agent working",
       result: dur(activeMs),
     })
     + fig(durHTML(steerMs), "active user steering", {
       title: "Active user steering",
-      formula: "(prompting ∪ switch recovery) ∩ agents running",
-      substitution: steerMs == null ? null
-        : `${humanDurationMs(op.promptMs)} + ${humanDurationMs(op.refocusMs)}`,
-      result: steerStr,
-      why: steerMs == null
+      def: "Your time spent on agents while they ran",
+      terms: steerMs == null ? null : [
+        { name: "prompting", value: humanDurationMs(op.promptMs) },
+        { name: "re-focusing", value: humanDurationMs(op.refocusMs), op: "+" },
+      ],
+      result: { name: "steering", value: steerStr },
+      note: steerMs == null
         ? "No focus stream for this window, so your time can't be measured."
-        : `Your time spent on agents while they ran. Each context switch costs up to ${humanDurationMs(OP.switchRecoveryMs)}, less if you submit sooner; overlapping switches merge.`,
+        : `Each context switch costs up to ${humanDurationMs(OP.switchRecoveryMs)}, less if you submit sooner; overlapping switches merge.`,
       color: "var(--c-permission)",
     }, "red");
 
   const leverageGroup = fig(ratio(parallel), "average parallelism", {
       title: "Average parallelism",
-      formula: "useful agent time ÷ active time",
-      substitution: `${dur(usefulMs)} ÷ ${dur(activeMs)}`,
-      result: ratio(parallel),
-      why: "Average number of agents working while any were.",
+      def: "Average number of agents working while any were",
+      terms: [
+        { name: "useful", value: dur(usefulMs) },
+        { name: "active", value: dur(activeMs), op: "÷" },
+      ],
+      result: { name: "parallelism", value: ratio(parallel) },
     })
     + fig(ratio(mult), "force multiplier", {
       title: "Force multiplier",
-      formula: "useful agent time ÷ active user steering",
-      substitution: steerMs == null ? null : `${dur(usefulMs)} ÷ ${steerStr}`,
-      result: ratio(mult),
-      why: "Useful agent time per unit of your attention.",
+      def: "Useful agent time per unit of your attention",
+      terms: steerMs == null ? null : [
+        { name: "useful", value: dur(usefulMs) },
+        { name: "steering", value: steerStr, op: "÷" },
+      ],
+      result: { name: "multiplier", value: ratio(mult) },
       color: "var(--c-working)",
     }, "green");
 
@@ -1197,14 +1207,13 @@ function renderStatusKey(summary, awayIdleNs) {
     const shown = splitIdle ? (byStatus[k] || 0) - away : byStatus[k] || 0;
     const tip = formulaTipHTML({
       title: statusLabel(k),
-      formula: splitIdle
-        ? `Σ time in 'idle' across all sessions − idle while you were away`
-        : `Σ time in '${k || "unknown"}' across all sessions`,
-      substitution: splitIdle
-        ? `${humanDuration(byStatus[k] || 0)} − ${humanDuration(away)}`
-        : undefined,
-      result: humanDuration(shown),
-      why: STATUS_MEANING[k] || "",
+      def: STATUS_MEANING[k] || "",
+      terms: splitIdle ? [
+        { name: "idle", value: humanDuration(byStatus[k] || 0) },
+        { name: "away", value: humanDuration(away), op: "−" },
+      ] : null,
+      result: { name: "idle (present)", value: humanDuration(shown) },
+      note: "Summed across all sessions.",
       color: statusColor(k),
     });
     const row = `<span class="sk has-tip" data-tip="${escapeHTML(tip)}">
@@ -1217,9 +1226,9 @@ function renderStatusKey(summary, awayIdleNs) {
     if (!splitIdle) return row;
     const awayTip = formulaTipHTML({
       title: "Idle (away)",
-      formula: "Σ idle time while you were inferred away",
+      def: "Idle time while you were away from the machine",
       result: humanDuration(away),
-      why: "Sessions parked while you were away from the machine (overnight, typically). Drawn darkened on the timeline and excluded from the idle clock above — nothing was waiting on anyone.",
+      note: "Overnight, typically. Drawn darkened on the timeline and left out of the idle clock; nothing was waiting on anyone.",
       color: statusColor("idle"),
     });
     return row + `<span class="sk sk-away has-tip" data-tip="${escapeHTML(awayTip)}">
@@ -2580,29 +2589,34 @@ function projectSegTipHTML(entry, part) {
         ? `<div class="t-more">${escapeHTML(summaryHintText(sum))}</div>` : "");
 }
 
-function formulaTipHTML({ title, formula, substitution, result, why, color } = {}) {
+function formulaTipHTML({ title, def, terms, result, note, color } = {}) {
   let html = "";
-  if (title) html += `<div class="t-status"${color ? ` style="color:${color}"` : ""}>${escapeHTML(title)}</div>`;
-  if (formula) {
-    html += `<div class="t-formula">${escapeHTML(formula)}`
-      + (substitution ? `<span class="t-subst">${escapeHTML(substitution)}</span>` : "")
-      + `</div>`;
+  if (title) html += `<div class="t-title"${color ? ` style="color:${color}"` : ""}>${escapeHTML(title)}</div>`;
+  if (def) html += `<div class="t-def">${escapeHTML(def)}</div>`;
+  const hasResult = result != null && result !== "";
+  const res = hasResult && typeof result === "object" ? result : { name: title, value: result };
+  if (Array.isArray(terms) && terms.length && hasResult) {
+    html += formulaRowsHTML(terms, { name: String(res.name || "").toLowerCase(), value: String(res.value) });
+  } else if (hasResult) {
+    html += `<div class="t-result">${escapeHTML(String(res.value))}</div>`;
   }
-  if (result != null && result !== "") html += `<div class="t-result">= <b>${escapeHTML(String(result))}</b></div>`;
-  if (why) html += `<div class="t-why">${escapeHTML(why)}</div>`;
+  if (note) html += `<div class="t-fnote">${escapeHTML(note)}</div>`;
   return html;
 }
 
 function operatorTipHTML(op) {
   const pct = op.freeFrac == null ? "—" : Math.round(op.freeFrac * 100) + "%";
-  return `<div class="t-status" style="color:${OP_FREE_COLOR}">Operator free time</div>`
-    + `<div class="t-row">Free <b>${humanDurationMs(op.freeMs)}</b> · ${pct} of run</div>`
-    + `<div class="t-row">Occupied ${humanDurationMs(op.occupiedMs)}</div>`
-    + `<div class="t-row">Agents running ${humanDurationMs(op.runningMs)}</div>`
-    + `<div class="t-row">${op.switches} context switch${op.switches === 1 ? "" : "es"}</div>`
-    + `<div class="t-formula">free = running − (attending ∪ recovery)`
-    + `<span class="t-subst">${humanDurationMs(op.runningMs)} − ${humanDurationMs(op.occupiedMs)}</span></div>`
-    + `<div class="t-why">Time you had free while agents ran and you were neither attending an agent window nor recovering from a context switch. Attending needs activity within ${humanDurationMs(OP.awayAfterMs)} — a focused window you haven't touched since then reads as you having walked away.</div>`;
+  return formulaTipHTML({
+    title: "Operator free time",
+    def: "Time you had free while agents ran",
+    terms: [
+      { name: "running", value: humanDurationMs(op.runningMs) },
+      { name: "occupied", value: humanDurationMs(op.occupiedMs), op: "−" },
+    ],
+    result: { name: `free · ${pct}`, value: humanDurationMs(op.freeMs) },
+    note: `${op.switches} context switch${op.switches === 1 ? "" : "es"}. Attending needs activity within ${humanDurationMs(OP.awayAfterMs)}; an untouched focused window reads as you having walked away.`,
+    color: OP_FREE_COLOR,
+  });
 }
 
 function tipHead(statusHTML, color, clockHTML, durMs, body) {
@@ -2626,7 +2640,7 @@ function opSegTipHTML(kind, s, e) {
   const free = kind === "free";
   return tipHead(free ? "Free" : "Occupied", free ? OP_FREE_COLOR : "#e5534b",
       `${fmtClock(new Date(s).toISOString())} – ${fmtClock(new Date(e).toISOString())}`, e - s)
-    + `<div class="t-why">${free
+    + `<div class="t-fnote">${free
         ? "Agents were running but you weren't attending one or recovering from a switch."
         : `You were attending an agent window, or within ${humanDurationMs(OP.switchRecoveryMs)} of a context switch, while agents ran.`}</div>`;
 }
@@ -2965,24 +2979,27 @@ function wallSplitHTML(op) {
   const recovStr = humanDurationMs(OP.switchRecoveryMs);
   const parts = [
     { k: "Uninterrupted", ms: op.freeMs, c: "var(--c-working)",
-      f: "running − prompting − re-focusing",
-      w: "Agents ran and you weren't at a window. Says nothing about what you were doing instead, including sleeping. The plot below breaks this time into stretches." },
+      d: "Agents ran and you weren't at a window",
+      w: "Says nothing about what you were doing instead, including sleeping. The plot below breaks it into stretches." },
     { k: "Prompting", ms: op.promptMs, c: "var(--accent)",
-      f: "at an agent window while present − re-focusing",
-      w: "At an agent window after any re-focusing: typing, reading, watching it work." },
+      d: "At an agent window: typing, reading, watching it work",
+      w: "Counted after any re-focusing." },
     { k: "Re-focusing", ms: op.refocusMs, c: "var(--c-refocus)",
-      f: `⋃ min(${recovStr}, time to first submit) per switch, merged, ∩ running`,
-      w: `Each switch costs ${recovStr} before you can do useful work, cut short if you submit to that agent sooner. ${op.switches} switch${op.switches === 1 ? "" : "es"}; overlapping recoveries merge.` },
+      d: "Time lost to context switches",
+      w: `Each switch costs ${recovStr}, cut short if you submit sooner. ${op.switches} switch${op.switches === 1 ? "" : "es"}; overlapping recoveries merge.` },
   ].filter((p) => p.ms > 0);
 
   const pctOf = (ms) => Math.round((ms / total) * 100);
   const width = (p) => ((p.ms / total) * 100).toFixed(3) + "%";
   const partTip = (p) => tip({
     title: p.k,
-    formula: p.f,
-    substitution: `${humanDurationMs(p.ms)} ÷ ${humanDurationMs(total)}`,
-    result: `${pctOf(p.ms)}% · ${humanDurationMs(p.ms)}`,
-    why: p.w,
+    def: p.d,
+    terms: [
+      { name: p.k.toLowerCase(), value: humanDurationMs(p.ms) },
+      { name: "running", value: humanDurationMs(total), op: "÷" },
+    ],
+    result: { name: "share", value: `${pctOf(p.ms)}%` },
+    note: p.w,
     color: p.c,
   });
   const segs = parts.map((p) =>
@@ -3047,10 +3064,9 @@ function freeShapeHTML(op) {
     b.blocksMs.forEach((ms, i) => {
       const t = tip({
         title: `${humanDurationMs(ms)} · ${b.label}`,
-        formula: "Agents running, you not at a window",
-        substitution: `stretch ${i + 1} of ${b.count} in this bucket · ${s.count} in the day`,
+        def: "One stretch of agents running without you at a window",
         result: humanDurationMs(ms),
-        why: b.gloss.charAt(0).toUpperCase() + b.gloss.slice(1) + " — " + b.note + ".",
+        note: `Stretch ${i + 1} of ${b.count} in this bucket, ${s.count} in the day. ${b.note.charAt(0).toUpperCase() + b.note.slice(1)}.`,
         color: `var(--fb-${b.key})`,
       });
       segs.push(`<span class="fb-b fb-${b.key}${i === 0 ? first : ""} has-tip" data-tip="${t}"`
@@ -3079,16 +3095,14 @@ function freeShapeHTML(op) {
   const stats =
       stat("longest", `<b>${humanDurationCoarseMs(s.longestMs)}</b>`, {
         title: "Longest stretch",
-        formula: "max uninterrupted stretch",
+        def: "The longest agents ran without needing you",
         result: humanDurationMs(s.longestMs),
-        why: "The longest agents ran without needing you.",
       })
     + stat("median", `<b>${humanDurationCoarseMs(s.medianMs)}</b>`, {
         title: "Median stretch",
-        formula: "middle stretch by length",
-        substitution: `${s.count} stretches · mean ${humanDurationCoarseMs(s.meanMs)}`,
+        def: "The typical stretch, by length",
         result: humanDurationMs(s.medianMs),
-        why: "The typical stretch. Median, so one long run doesn't hide many short gaps.",
+        note: `${s.count} stretches, mean ${humanDurationCoarseMs(s.meanMs)}. Median, so one long run doesn't hide many short gaps.`,
       });
 
   const aria = `uninterrupted stretches by length: `
@@ -3109,14 +3123,14 @@ function bucketTip(b, s) {
     : `${humanDurationCoarseMs(b.minMs)} – ${humanDurationCoarseMs(b.maxMs)}`;
   return {
     title: `${b.label} · ${b.gloss}`,
-    formula: `Σ stretches ${range} ÷ all uninterrupted time`,
-    substitution: b.count
-      ? `${humanDurationCoarseMs(b.ms)} ÷ ${humanDurationCoarseMs(s.totalMs)}`
-      : null,
-    result: b.count
-      ? `${pct}% · ${b.count}× · ${humanDurationCoarseMs(b.ms)}`
-      : "none",
-    why: b.note.charAt(0).toUpperCase() + b.note.slice(1) + ".",
+    def: `Stretches of ${range}`,
+    terms: b.count ? [
+      { name: "in range", value: humanDurationCoarseMs(b.ms) },
+      { name: "all stretches", value: humanDurationCoarseMs(s.totalMs), op: "÷" },
+    ] : null,
+    result: b.count ? { name: "share", value: `${pct}%` } : "none",
+    note: (b.count ? `${b.count} stretch${b.count === 1 ? "" : "es"}. ` : "")
+      + b.note.charAt(0).toUpperCase() + b.note.slice(1) + ".",
     color: `var(--fb-${b.key})`,
   };
 }
@@ -3222,7 +3236,7 @@ function costDetailTipHTML(cost, planCost) {
   const row = (label, value) => `<div class="t-row"><span class="dim">${escapeHTML(label)}</span> ${escapeHTML(value)}</div>`;
   let html = formulaTipHTML({
     title: "API-equivalent cost",
-    formula: "Σ per-turn billable usage × sourced on-demand rate",
+    def: "Usage priced at public on-demand API rates",
     result: fmtUSD(cost.apiEquivalentUsd),
   });
   html += `<div class="t-hist">estimate details</div>`;
@@ -3247,21 +3261,21 @@ function costDetailTipHTML(cost, planCost) {
   if (planCost.vendorEstimatedUsd != null) html += row("5h vendor estimate", fmtUSD(planCost.vendorEstimatedUsd));
   if (planCost.planCredits != null) html += row("5h plan usage", fmtCredits(planCost.planCredits));
   for (const reason of cost.unpricedReasons) html += row("Unpriced", reason);
-  html += `<div class="t-why">The asterisk marks a public on-demand API comparison, not necessarily the amount billed. Subscription inclusion, negotiated rates, vendor credits, and incomplete usage coverage can make actual spend differ.</div>`;
+  html += `<div class="t-fnote">The asterisk marks a public API price, not necessarily what was billed. Subscriptions, negotiated rates, credits and incomplete coverage can make actual spend differ.</div>`;
   return html;
 }
 
 function officialPlanGaugeHTML(label, pct, bucket, plan, stacked) {
-  const detail = ["Official utilization from the read-only plan-usage cache."];
+  const detail = [];
   if (bucket && bucket.resets_at) detail.push(resetCountdown(bucket.resets_at) + ".");
   const mtime = plan && plan.mtime ? Date.parse(plan.mtime) : NaN;
   if (Number.isFinite(mtime)) detail.push(`Updated ${agoString(mtime)}.`);
   if (plan && plan.stale) detail.push("The cached utilization is stale.");
   const hover = escapeHTML(formulaTipHTML({
     title: `${label} plan usage`,
-    formula: "official plan utilization",
+    def: "Official utilization from the plan-usage cache",
     result: fmtPct(pct),
-    why: detail.join(" "),
+    note: detail.join(" "),
   }));
   return `<div class="plan-gauge has-tip" data-tip="${hover}">
     <div class="gauge-head${stacked ? " week" : ""}">
@@ -3356,19 +3370,23 @@ function tokensBlockHTML(totals) {
     + `<span class="fs-head-l">Input<span class="fs-head-gloss"> · read + written + fresh</span></span>`
     + `<span class="fs-head-r has-tip" data-tip="${tip({
         title: "Billed input tokens",
-        formula: "cache read + cache written + fresh",
-        substitution: `${fmtTokens(read)} + ${fmtTokens(written)} + ${fmtTokens(fresh)}`,
-        result: fmtTokens(billedIn) + ` (${billedIn.toLocaleString()})`,
-        why: "What the dollars above are computed from. Every turn resends the whole conversation, so billed input counts the cache reads too — the uncached remainder alone would understate it by orders of magnitude.",
+        def: "What the dollars above are computed from",
+        terms: [
+          { name: "cache read", value: fmtTokens(read) },
+          { name: "cache written", value: fmtTokens(written), op: "+" },
+          { name: "fresh", value: fmtTokens(fresh), op: "+" },
+        ],
+        result: { name: "billed input", value: fmtTokens(billedIn) },
+        note: `Exactly ${billedIn.toLocaleString()}. Every turn resends the conversation, so cache reads count too.`,
       })}">${fmtTokens(billedIn)}</span></div>`;
 
   return `<div class="card-label">tokens</div>
     <div class="tk-figs tk-out">
       ${bigFig(fmtTokens(out), "output · generated", {
         title: "Output tokens",
-        formula: "Σ output over every session in the window",
-        result: fmtTokens(out) + ` (${out.toLocaleString()})`,
-        why: "Everything the agents actually wrote this window — the expensive half of the bill, per token.",
+        def: "Everything the agents wrote this window",
+        result: fmtTokens(out),
+        note: `Exactly ${out.toLocaleString()}. The expensive half of the bill, per token.`,
       })}
     </div>
     <div class="tk-input">
@@ -3377,24 +3395,33 @@ function tokensBlockHTML(totals) {
       <div class="tk-figs tk-parts">
         ${bigFig(fmtTokens(read), `cache read${cachedPct != null ? ` · ${cachedPct}%` : ""}`, {
           title: "Cache reads",
-          formula: "cache read ÷ billed input",
-          substitution: `${fmtTokens(read)} ÷ ${fmtTokens(billedIn)}`,
-          result: `${fmtTokens(read)} · ${cachedPct == null ? "—" : cachedPct + "%"} of input`,
-          why: "Every turn resends the whole conversation, and this is the part of it the cache already held — billed at roughly a tenth of fresh. High is good: it is the same context re-sent cheaply.",
+          def: "Input the cache already held",
+          terms: billedIn > 0 ? [
+            { name: "cache read", value: fmtTokens(read) },
+            { name: "billed input", value: fmtTokens(billedIn), op: "÷" },
+          ] : null,
+          result: { name: "share", value: cachedPct == null ? "—" : cachedPct + "%" },
+          note: "Billed at roughly a tenth of fresh. High is good: the same context, re-sent cheaply.",
         })}
         ${bigFig(fmtTokens(written), "cache written", {
           title: "Cache writes",
-          formula: "cache creation ÷ billed input",
-          substitution: `${fmtTokens(written)} ÷ ${fmtTokens(billedIn)}`,
-          result: `${fmtTokens(written)} · ${shareOf(written) == null ? "—" : shareOf(written) + "%"} of input`,
-          why: "What it cost to put context INTO the cache — priced above fresh input, and the reason a cache only pays for itself once it is read back.",
+          def: "Input put into the cache",
+          terms: billedIn > 0 ? [
+            { name: "cache written", value: fmtTokens(written) },
+            { name: "billed input", value: fmtTokens(billedIn), op: "÷" },
+          ] : null,
+          result: { name: "share", value: shareOf(written) == null ? "—" : shareOf(written) + "%" },
+          note: "Priced above fresh input; it pays off only once it is read back.",
         })}
         ${bigFig(fmtTokens(fresh), "fresh · uncached", {
           title: "Fresh input",
-          formula: "uncached input ÷ billed input",
-          substitution: `${fmtTokens(fresh)} ÷ ${fmtTokens(billedIn)}`,
-          result: `${fmtTokens(fresh)} · ${shareOf(fresh) == null ? "—" : shareOf(fresh) + "%"} of input`,
-          why: "Genuinely new tokens, never cached at all. On this workload it is a sliver — which is why quoting billed input as one number said almost nothing about what was actually new.",
+          def: "New input, never cached",
+          terms: billedIn > 0 ? [
+            { name: "fresh", value: fmtTokens(fresh) },
+            { name: "billed input", value: fmtTokens(billedIn), op: "÷" },
+          ] : null,
+          result: { name: "share", value: shareOf(fresh) == null ? "—" : shareOf(fresh) + "%" },
+          note: "Usually a sliver of billed input.",
         })}
       </div>
     </div>`;

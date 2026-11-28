@@ -1110,6 +1110,18 @@
       ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
+  function formulaRowsHTML(terms, result) {
+    if (!Array.isArray(terms) || !terms.length) return "";
+    const col = (name, value, bold) =>
+      `<span class="t-col"><span class="t-tn">${escapeHTML(name)}</span>`
+      + `<span class="t-tv">${bold ? "<b>" : ""}${escapeHTML(value)}${bold ? "</b>" : ""}</span></span>`;
+    const unit = (op, body) =>
+      `<span class="t-term">${op ? `<span class="t-op">${escapeHTML(op)}</span>` : ""}${body}</span>`;
+    let html = terms.map((t, i) => unit(i === 0 ? "" : (t.op || "+"), col(t.name, t.value))).join("");
+    if (result) html += unit("=", col(result.name, result.value, true));
+    return `<div class="t-eq">${html}</div>`;
+  }
+
   function summaryTasks(summary) {
     const tasks = summary && summary.tasks;
     if (!Array.isArray(tasks)) return [];
@@ -1368,7 +1380,7 @@
     freeBlockStats, FREE_BLOCK_DEEP_MS, FREE_BLOCK_FRAG_MS,
     freeBucketStats, FREE_BUCKETS,
     fmtToplineDuration, fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
-    summaryTasks, summaryBodyHTML, summaryHintText, normalizeView,
+    formulaRowsHTML, summaryTasks, summaryBodyHTML, summaryHintText, normalizeView,
     fmtTokens, shortModel, tokenBilled, tokenTotals, tokenRowsHTML,
     VIEW_ORDER, stepView,
     parseISODate, stepISODate, stepISOMonth, clampISODate, monthGrid,

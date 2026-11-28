@@ -14,7 +14,7 @@ const {
   freeBucketStats, FREE_BUCKETS,
   suspectTailMs, normalizeView, VIEW_ORDER, stepView, scaleGeometry,
   parseISODate, stepISODate, stepISOMonth, clampISODate, monthGrid,
-  localDayBoundsMs, dayWindowMs,
+  localDayBoundsMs, dayWindowMs, formulaRowsHTML,
   fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
   summaryTasks, summaryBodyHTML, summaryHintText,
   fmtTokens, shortModel, tokenBilled, tokenTotals, tokenRowsHTML,
@@ -2934,4 +2934,37 @@ test("should find the last focus end at or before the switch when blocks follow 
   assert.equal(lastFocusEndBefore(lane, baseMs + 5 * 60000), baseMs + 3 * 60000);
   assert.equal(lastFocusEndBefore(lane, baseMs - 1), null);
   assert.equal(lastFocusEndBefore(null, baseMs), null);
+});
+
+test("formulaRowsHTML should render operators between terms when an equation has three terms", () => {
+  const html = formulaRowsHTML([
+    { name: "session", value: "35h 39m" },
+    { name: "tool wait", value: "4h 00m", op: "\u2212" },
+    { name: "permission", value: "14m", op: "\u2212" },
+  ], { name: "useful", value: "31h 26m" });
+  assert.equal((html.match(/class="t-op"/g) || []).length, 3);
+  assert.equal((html.match(/\u2212/g) || []).length, 2);
+  assert.ok(html.includes(">=<"));
+  assert.ok(html.indexOf("session") < html.indexOf("tool wait"));
+  assert.ok(html.indexOf("permission") < html.indexOf("useful"));
+  assert.ok(html.includes("<b>31h 26m</b>"));
+});
+
+test("formulaRowsHTML should omit the equation when terms are empty", () => {
+  assert.equal(formulaRowsHTML([], { name: "x", value: "1" }), "");
+  assert.equal(formulaRowsHTML(null, null), "");
+  assert.equal(formulaRowsHTML(undefined), "");
+});
+
+test("formulaRowsHTML should escape names and values when they contain markup", () => {
+  const html = formulaRowsHTML([
+    { name: "<img src=x>", value: "\"a\" & 'b'" },
+    { name: "<b>", value: "<script>", op: "+" },
+  ], { name: "<i>", value: "</div>" });
+  assert.ok(!html.includes("<img"));
+  assert.ok(!html.includes("<script"));
+  assert.ok(!html.includes("<i>"));
+  assert.ok(html.includes("&lt;img src=x&gt;"));
+  assert.ok(html.includes("&amp;"));
+  assert.ok(html.includes("&lt;/div&gt;"));
 });
