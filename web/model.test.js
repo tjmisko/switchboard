@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const {
   laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
   normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
-  collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, contextSwitches, laneUnblocks, switchRecoveries,
+  collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, contextSwitches, switchArrows, lastFocusEndBefore, laneUnblocks, switchRecoveries,
   deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
   presenceSplitMs, awayIdleMs, packLanes,
   aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
@@ -2835,4 +2835,103 @@ test("should fall back to default rules when rules are missing", () => {
   const a = swLane("a", [[0, 60], [60 + 601, 800]]);
   assert.deepEqual(swSummary(contextSwitches([a])), [[661, "a", "a", "resumed"]]);
   assert.deepEqual(swSummary(contextSwitches([a], {})), [[661, "a", "a", "resumed"]]);
+});
+
+const ARROW_CTX = {
+  laneY: { a: 100, b: 200, c: 300 },
+  endOf: (key, at) => at - 50,
+  x: (ms) => ms,
+  t0: 0, t1: 10000,
+};
+const sw = (at, fromLane, toLane, reason = "session") => ({ at, fromLane, toLane, reason });
+
+test("should route the arrow downward when the target lane is below", () => {
+  const { arrows } = switchArrows([sw(1000, "a", "b")], ARROW_CTX);
+  assert.equal(arrows.length, 1);
+  const pts = arrows[0].points;
+  assert.equal(arrows[0].kind, "zigzag");
+  assert.equal(arrows[0].dir, "down");
+  assert.deepEqual(pts[0], [950, 100]);
+  assert.deepEqual(pts[pts.length - 1], [1000, 200]);
+  assert.equal(pts.length, 4);
+  assert.deepEqual(pts[1][0], pts[2][0]);
+  assert.ok(pts[2][1] > pts[1][1]);
+});
+
+test("should route upward when the target lane is above", () => {
+  const { arrows } = switchArrows([sw(1000, "c", "a")], ARROW_CTX);
+  const pts = arrows[0].points;
+  assert.equal(arrows[0].dir, "up");
+  assert.deepEqual(pts[0], [950, 300]);
+  assert.deepEqual(pts[pts.length - 1], [1000, 100]);
+  assert.ok(pts[2][1] < pts[1][1]);
+});
+
+test("should draw an arc when the switch returns to the same lane", () => {
+  const { arrows } = switchArrows([sw(1000, "a", "a", "resumed")], { ...ARROW_CTX, half: 5 });
+  assert.equal(arrows[0].kind, "arc");
+  const pts = arrows[0].points;
+  assert.equal(pts.length, 3);
+  assert.deepEqual(pts[0], [950, 95]);
+  assert.deepEqual(pts[2], [1000, 95]);
+  assert.ok(pts[1][1] < 95);
+  assert.equal(pts[1][0], 975);
+});
+
+test("should drop all arrows when the cap is exceeded", () => {
+  const list = [];
+  for (let i = 0; i < 5; i++) list.push(sw(1000 + i * 100, "a", "b"));
+  const res = switchArrows(list, { ...ARROW_CTX, cap: 4 });
+  assert.deepEqual(res.arrows, []);
+  assert.equal(res.capped, true);
+  assert.equal(res.total, 5);
+  assert.equal(switchArrows(list, { ...ARROW_CTX, cap: 5 }).arrows.length, 5);
+});
+
+test("should skip the arrow when a lane is missing from the layout", () => {
+  const res = switchArrows([sw(1000, "a", "zz"), sw(2000, "zz", "a"), sw(3000, "a", "b")], ARROW_CTX);
+  assert.equal(res.arrows.length, 1);
+  assert.equal(res.arrows[0].at, 3000);
+});
+
+test("should skip the arrow when no earlier focus block exists", () => {
+  const res = switchArrows([sw(1000, "a", "b")], { ...ARROW_CTX, endOf: () => null });
+  assert.deepEqual(res.arrows, []);
+});
+
+test("should keep the path finite when the gap has zero width", () => {
+  const res = switchArrows([sw(1000, "a", "b")], { ...ARROW_CTX, endOf: (k, at) => at });
+  const pts = res.arrows[0].points;
+  for (const [px, py] of pts) assert.ok(Number.isFinite(px) && Number.isFinite(py));
+  assert.deepEqual(pts[0], [1000, 100]);
+  assert.deepEqual(pts[pts.length - 1], [1000, 200]);
+  assert.ok(pts.every(([px]) => px === 1000));
+});
+
+test("should skip the arrow when both ends are outside the visible range", () => {
+  const ctx = { ...ARROW_CTX, t0: 2000, t1: 3000 };
+  const res = switchArrows([sw(1000, "a", "b"), sw(2010, "a", "b"), sw(2990, "b", "a"), sw(5000, "a", "b")], ctx);
+  assert.deepEqual(res.arrows.map((a) => a.at), [2010, 2990]);
+});
+
+test("should not count skipped arrows toward the cap", () => {
+  const list = [sw(1000, "a", "zz"), sw(1100, "a", "b"), sw(1200, "a", "b")];
+  const res = switchArrows(list, { ...ARROW_CTX, cap: 2 });
+  assert.equal(res.capped, false);
+  assert.equal(res.arrows.length, 2);
+});
+
+test("should end the arrowhead at the target pointing along the last segment", () => {
+  const { arrows } = switchArrows([sw(1000, "a", "b")], ARROW_CTX);
+  const [tip, l, r] = arrows[0].head;
+  assert.deepEqual(tip, [1000, 200]);
+  assert.ok(l[0] < 1000 && r[0] < 1000);
+  assert.ok(l[1] < 200 && r[1] > 200 || l[1] > 200 && r[1] < 200);
+});
+
+test("should find the last focus end at or before the switch when blocks follow it", () => {
+  const lane = { focus: [{ start: at(0), end: at(1) }, { start: at(2), end: at(3) }, { start: at(5), end: at(6) }] };
+  assert.equal(lastFocusEndBefore(lane, baseMs + 5 * 60000), baseMs + 3 * 60000);
+  assert.equal(lastFocusEndBefore(lane, baseMs - 1), null);
+  assert.equal(lastFocusEndBefore(null, baseMs), null);
 });

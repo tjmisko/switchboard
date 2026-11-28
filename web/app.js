@@ -36,7 +36,6 @@ const SUSPENDED_OPACITY = 0.4;
 const DORMANT_OPACITY = 0.3;
 const IDLE_AWAY_OPACITY = 0.35;
 const SUBAGENT_COLOR = "#3fb950";
-const FOCUS_STROKE = "#58a6ff";
 
 const STATUS_ORDER = ["working", "dormant", "idle", "limited", "permission", "suspended", ""];
 
@@ -1589,12 +1588,42 @@ function renderTimeline(data) {
     drawRow(row, x, W, haveActivity, activeGlobal, presentGlobal);
   }
 
+  drawSwitchArrows(op.switchList, data.lanes, groups, x, t0, t1);
+
   closeGutter(H);
   syncGutterFreeze();
 
   drawSweepCurtain(W, H, GEO.PLOT_TOP, plotBottom);
 
   anchorWindowScroll(x, dataT0);
+}
+
+function drawSwitchArrows(switchList, dataLanes, groups, x, t0, t1) {
+  const label = el.optCtxSwitches && el.optCtxSwitches.closest("label");
+  if (label) label.title = "Toggle with Shift+C";
+  if (!(el.optCtxSwitches && el.optCtxSwitches.checked) || !switchList.length) return;
+  const laneY = {};
+  for (const g of groups) for (const row of g.rows) {
+    const mid = row.top + GEO.PAD_TOP + GEO.NAME_H + GEO.BAR_H / 2;
+    for (const lane of row.lanes) laneY[laneIdentity(lane)] = mid;
+  }
+  const laneByKey = new Map((dataLanes || []).map((lane) => [laneIdentity(lane), lane]));
+  const { arrows, capped, total } = switchArrows(switchList, {
+    laneY, x, t0, t1, half: GEO.BAR_H / 2,
+    endOf: (key, atMs) => lastFocusEndBefore(laneByKey.get(key), atMs),
+  });
+  if (capped && label) label.title = `Toggle with Shift+C. ${total} switches in view, over the 400 limit, so no arrows are drawn. Zoom in to see them.`;
+  if (!arrows.length) return;
+  const layer = svgEl("g", { class: "switch-arrows", "aria-hidden": "true" });
+  for (const a of arrows) {
+    const [p0, p1, p2] = a.points;
+    const d = a.kind === "arc"
+      ? `M${p0[0]},${p0[1]} Q${p1[0]},${2 * p1[1] - p0[1]} ${p2[0]},${p2[1]}`
+      : `M${a.points.map((p) => p.join(",")).join(" L")}`;
+    layer.appendChild(svgEl("path", { class: "switch-arrow", d }));
+    layer.appendChild(svgEl("polygon", { class: "switch-arrow-head", points: a.head.map((p) => p.join(",")).join(" ") }));
+  }
+  el.svg.appendChild(layer);
 }
 
 let sweepCurtain = null;
@@ -1893,7 +1922,7 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal)
         const ox = x(s), ow = Math.max(1, x(e) - ox);
         el.svg.appendChild(svgEl("rect", {
           class: "focus-overlay", x: ox, y: barY - 1.5, width: ow, height: GEO.BAR_H + 3, rx: 2,
-          fill: "url(#hatch)", stroke: FOCUS_STROKE,
+          fill: "url(#hatch)",
         }));
       }
     }

@@ -518,6 +518,60 @@
     return out;
   }
 
+  function lastFocusEndBefore(lane, atMs) {
+    let best = null;
+    for (const f of (lane && lane.focus) || []) {
+      const e = Date.parse(f.end);
+      if (isFinite(e) && e <= atMs && (best == null || e > best)) best = e;
+    }
+    return best;
+  }
+
+  function switchArrows(switches, ctx) {
+    const { laneY, endOf, x, t0, t1 } = ctx;
+    const cap = isFinite(ctx.cap) ? ctx.cap : 400;
+    const out = isFinite(ctx.out) ? ctx.out : 6;
+    const half = isFinite(ctx.half) ? ctx.half : 0;
+    const head = 4;
+    const arrows = [];
+    for (const s of switches || []) {
+      const yFrom = laneY[s.fromLane], yTo = laneY[s.toLane];
+      if (!isFinite(yFrom) || !isFinite(yTo)) continue;
+      const fromMs = endOf(s.fromLane, s.at);
+      if (fromMs == null || !isFinite(fromMs)) continue;
+      const inView = (t) => t >= t0 && t <= t1;
+      if (!inView(fromMs) && !inView(s.at)) continue;
+      const x1 = x(fromMs), x2 = x(s.at);
+      let kind, dir, points;
+      if (s.fromLane === s.toLane) {
+        kind = "arc";
+        dir = "same";
+        const y = yFrom - half;
+        const rise = Math.min(10, Math.max(3, Math.abs(x2 - x1) / 4));
+        points = [[x1, y], [(x1 + x2) / 2, y - rise], [x2, y]];
+      } else {
+        kind = "zigzag";
+        dir = yTo > yFrom ? "down" : "up";
+        const run = x2 - x1 >= 2 * out ? x1 + out : (x1 + x2) / 2;
+        points = [[x1, yFrom], [run, yFrom], [run, yTo], [x2, yTo]];
+      }
+      const tip = points[points.length - 1];
+      let from = points[points.length - 2];
+      for (let i = points.length - 2; i >= 0; i--) {
+        from = points[i];
+        if (from[0] !== tip[0] || from[1] !== tip[1]) break;
+      }
+      let dx = tip[0] - from[0], dy = tip[1] - from[1];
+      const len = Math.hypot(dx, dy);
+      if (len === 0) { dx = 1; dy = 0; } else { dx /= len; dy /= len; }
+      const bx = tip[0] - dx * head, by = tip[1] - dy * head;
+      const arrowhead = [tip, [bx - dy * head / 2, by + dx * head / 2], [bx + dy * head / 2, by - dx * head / 2]];
+      arrows.push({ at: s.at, kind, dir, reason: s.reason, points, head: arrowhead });
+    }
+    if (arrows.length > cap) return { arrows: [], capped: true, total: arrows.length };
+    return { arrows, capped: false, total: arrows.length };
+  }
+
   // A submit shows up as a lane going to working from a status that was not running.
   function laneUnblocks(intervals) {
     const running = new Set(["working", "delegating", "dormant"]);
@@ -1306,7 +1360,7 @@
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,
-    spanInefficiency, switchArrivals, contextSwitches, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
+    spanInefficiency, switchArrivals, contextSwitches, switchArrows, lastFocusEndBefore, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
     deflickerIntervals, deflickerLanes, shownStatus, collapsedStatus, FLICKER_MS,
     packLanes, aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention,
     alignLiveTail,

@@ -30,7 +30,8 @@
   --fg-dim: #6e7681;
   --accent: #58a6ff;
 
-  --hatch-line: #e6edf3;
+  --hatch-line: #0d1117;
+  --focus-stroke: #1158c7;
   --suspect: #d29922;
   --flag: #db61a2;
   --hover-stroke: #ffffff;
@@ -60,7 +61,8 @@
     --fg-dim: #818b98;
     --accent: #0969da;
 
-    --hatch-line: #1f2328;
+    --hatch-line: #0d1117;
+    --focus-stroke: #0550ae;
     --suspect: #9a6700;
     --flag: #bf3989;
     --hover-stroke: #1f2328;
@@ -90,7 +92,8 @@
   --fg-dim: #818b98;
   --accent: #0969da;
 
-  --hatch-line: #1f2328;
+  --hatch-line: #0d1117;
+  --focus-stroke: #0550ae;
   --suspect: #9a6700;
   --flag: #bf3989;
   --hover-stroke: #1f2328;
@@ -511,8 +514,10 @@ main { padding: 16px 18px 36px; }
 .bar { stroke: rgba(0, 0, 0, 0.25); stroke-width: 0.5; cursor: pointer; }
 .bar:hover { stroke: var(--hover-stroke); stroke-width: 1; }
 
-.focus-overlay { stroke-width: 1.1; stroke-opacity: 0.8; fill-opacity: 1; pointer-events: none; }
+.focus-overlay { stroke: var(--focus-stroke); stroke-width: 1.1; stroke-opacity: 0.8; fill-opacity: 1; pointer-events: none; }
 
+.switch-arrow { fill: none; stroke: var(--focus-stroke); stroke-width: 1; stroke-linejoin: round; pointer-events: none; }
+.switch-arrow-head { fill: var(--focus-stroke); stroke: none; pointer-events: none; }
 .ctx-switch { stroke: #8b1a1a; stroke-width: 0.8; stroke-opacity: 0.5; pointer-events: none; }
 
 .subagent-bar { stroke: rgba(0, 0, 0, 0.3); stroke-width: 0.4; cursor: pointer; }
