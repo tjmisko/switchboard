@@ -12,7 +12,7 @@ const {
   projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs,
   freeBlockStats, FREE_BLOCK_DEEP_MS, FREE_BLOCK_FRAG_MS,
   freeBucketStats, FREE_BUCKETS,
-  suspectTailMs, normalizeView, VIEW_ORDER, stepView, scaleGeometry,
+  suspectTailMs, normalizeView, VIEW_ORDER, stepView, scaleGeometry, fitAloftSpan,
   parseISODate, stepISODate, stepISOMonth, clampISODate, monthGrid,
   localDayBoundsMs, dayWindowMs, formulaRowsHTML,
   fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
@@ -3171,4 +3171,32 @@ test("should count overlapping agents once when measuring agent uptime", () => {
   const lanes = [{ intervals: [interval("working", ms(0), ms(10))], subagents: [{ start: at(2), end: at(8) }] }];
   assert.equal(agentUptimeMs(lanes), 10 * 60000);
   assert.equal(agentUptimeMs([]), 0);
+});
+
+const FIT_H = 3600e3;
+const fitWindow = [baseMs, baseMs + 24 * FIT_H];
+
+test("should fit the aloft span into the plot width with a margin when fitting", () => {
+  const spans = [{ s: baseMs + 10 * FIT_H, e: baseMs + 12 * FIT_H }, { s: baseMs + 13 * FIT_H, e: baseMs + 14 * FIT_H }];
+  const fit = fitAloftSpan(spans, fitWindow[0], fitWindow[1], 1000, 0.03, 60, 1200);
+  assert.ok(Math.abs(fit.pxPerHour - 235) < 1e-9, "4h span fills 94% of the plot");
+  assert.ok(Math.abs(fit.scrollLeft - (12 * 235 - 500)) < 1e-9, "the span centre sits at the plot centre");
+});
+
+test("should centre the span when it is narrower than the plot at the minimum zoom", () => {
+  const spans = [{ s: baseMs + 11.9 * FIT_H, e: baseMs + 12.1 * FIT_H }];
+  const fit = fitAloftSpan(spans, fitWindow[0], fitWindow[1], 1000, 0.03, 60, 1200);
+  assert.equal(fit.pxPerHour, 1200, "the zoom stops at its limit");
+  assert.ok(Math.abs(fit.scrollLeft - (12 * 1200 - 500)) < 1e-9);
+});
+
+test("should clamp the scroll offset to the drawn plot when fitting a span near the window edge", () => {
+  const spans = [{ s: baseMs, e: baseMs + 2 * FIT_H }];
+  const fit = fitAloftSpan(spans, fitWindow[0], fitWindow[1], 1000, 0.03, 60, 1200);
+  assert.equal(fit.scrollLeft, 0);
+});
+
+test("should do nothing when there is no aloft time", () => {
+  assert.equal(fitAloftSpan([], fitWindow[0], fitWindow[1], 1000, 0.03, 60, 1200), null);
+  assert.equal(fitAloftSpan([{ s: baseMs, e: baseMs }], fitWindow[0], fitWindow[1], 1000, 0.03, 60, 1200), null);
 });

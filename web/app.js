@@ -1067,6 +1067,12 @@ function handleShortcutKey(ev) {
   if (key === "t" && ev.shiftKey) { ev.preventDefault(); commitWindow(todayLocal()); return; }
   if (key === "w") { ev.preventDefault(); toggleControl(el.optWorking, "line"); return; }
   if (key === "3") { ev.preventDefault(); toggleControl(el.optSmooth, "line"); return; }
+  if (key === "0") {
+    if (currentView === "projects" || currentView === "tools") return;
+    ev.preventDefault();
+    fitAloftToWindow();
+    return;
+  }
 
   // "=" is the unshifted + on most layouts.
   if (key === "+" || key === "=" || key === "-") {
@@ -1416,6 +1422,25 @@ function setZoom(next) {
     const nsw = wrap.scrollWidth;
     if (nsw > wrap.clientWidth) wrap.scrollLeft = centerFrac * nsw - wrap.clientWidth / 2;
   }
+  updateZoomReadout();
+}
+
+const FIT_MARGIN = 0.03;
+
+function fitAloftToWindow() {
+  if (!lastData || win.pending) return;
+  const lanes = renderableLanes(lastData.lanes);
+  const { t0, t1 } = windowBounds(lastData, lanes);
+  const geo = scaleNow();
+  const hours = (t1 - t0) / 3600e3;
+  if (!(geo.fit > 0 && hours > 0)) return;
+  const fit = fitAloftSpan(aloftFlightSpans(lanes), t0, t1, geo.fit * hours, FIT_MARGIN, ZOOM_MIN, ZOOM_MAX);
+  if (!fit) return;
+  pxPerHour = clampZoom(fit.pxPerHour);
+  try { localStorage.setItem(ZOOM_KEY, String(pxPerHour)); } catch (e) {}
+  renderChartArea(lastData);
+  el.wrap.scrollLeft = fit.scrollLeft;
+  syncGutterFreeze();
   updateZoomReadout();
 }
 

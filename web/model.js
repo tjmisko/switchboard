@@ -1373,6 +1373,23 @@
     };
   }
 
+  function fitAloftSpan(spans, windowStartMs, windowEndMs, plotWidth, margin, min, max) {
+    let first = Infinity, last = -Infinity;
+    for (const x of spans || []) {
+      if (!(x.e > x.s)) continue;
+      first = Math.min(first, x.s);
+      last = Math.max(last, x.e);
+    }
+    if (!(last > first) || !(plotWidth > 0)) return null;
+    const spanHours = (last - first) / 3600e3;
+    const pxPerHour = Math.min(max, Math.max(min, (plotWidth * (1 - 2 * margin)) / spanHours));
+    const windowHours = Math.max(0, windowEndMs - windowStartMs) / 3600e3;
+    const drawnW = Math.max(plotWidth, windowHours * pxPerHour);
+    const centre = (((first + last) / 2 - windowStartMs) / 3600e3) * pxPerHour;
+    const scrollLeft = Math.min(drawnW - plotWidth, Math.max(0, centre - plotWidth / 2));
+    return { pxPerHour, scrollLeft };
+  }
+
   function callsOverlappingMs(calls, startMs, endMs, limit = 3) {
     if (!Array.isArray(calls)) return [];
     const hits = [];
@@ -1432,7 +1449,7 @@
 
   return {
     restoreToggle, guideKeyAction, callsOverlappingMs, rankWaitCategories, truncateText, resolveGuideTab, resolveEvidenceTab, stepGuideTab,
-    scaleGeometry,
+    scaleGeometry, fitAloftSpan,
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,
