@@ -1635,8 +1635,9 @@ function drawSwitchArrows(switchList, dataLanes, groups, x, t0, t1) {
   }
   const laneByKey = new Map((dataLanes || []).map((lane) => [laneIdentity(lane), lane]));
   const { arrows, capped, total } = switchArrows(switchList, {
-    laneY, x, t0, t1, half: GEO.BAR_H / 2,
-    endOf: (key, atMs) => lastFocusEndBefore(laneByKey.get(key), atMs),
+    laneY, x, t0, t1,
+    spanFrom: (key, atMs) => lastFocusSpanBefore(laneByKey.get(key), atMs),
+    spanTo: (key, atMs) => focusSpanAt(laneByKey.get(key), atMs),
   });
   if (capped && label) label.title = `Toggle with Shift+C. ${total} switches in view, over the 400 limit, so no arrows are drawn. Zoom in to see them.`;
   if (!arrows.length) return;
@@ -1948,7 +1949,6 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal)
         const ox = x(s), ow = Math.max(1, x(e) - ox);
         el.svg.appendChild(svgEl("rect", {
           class: "focus-overlay", x: ox, y: barY - 1.5, width: ow, height: GEO.BAR_H + 3, rx: 2,
-          fill: "url(#hatch)",
         }));
       }
     }

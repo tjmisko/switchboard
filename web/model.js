@@ -518,50 +518,59 @@
     return out;
   }
 
-  function lastFocusEndBefore(lane, atMs) {
+  function lastFocusSpanBefore(lane, atMs) {
     let best = null;
     for (const f of (lane && lane.focus) || []) {
-      const e = Date.parse(f.end);
-      if (isFinite(e) && e <= atMs && (best == null || e > best)) best = e;
+      const s = Date.parse(f.start), e = Date.parse(f.end);
+      if (!isFinite(s) || !isFinite(e) || e > atMs) continue;
+      if (best == null || e > best[1]) best = [s, e];
+    }
+    return best;
+  }
+
+  function focusSpanAt(lane, atMs) {
+    let best = null;
+    for (const f of (lane && lane.focus) || []) {
+      const s = Date.parse(f.start), e = Date.parse(f.end);
+      if (!isFinite(s) || !isFinite(e)) continue;
+      if (best == null || Math.abs(s - atMs) < Math.abs(best[0] - atMs)) best = [s, e];
     }
     return best;
   }
 
   function switchArrows(switches, ctx) {
-    const { laneY, endOf, x, t0, t1 } = ctx;
+    const { laneY, spanFrom, spanTo, x, t0, t1 } = ctx;
     const cap = isFinite(ctx.cap) ? ctx.cap : 400;
-    const out = isFinite(ctx.out) ? ctx.out : 6;
-    const half = isFinite(ctx.half) ? ctx.half : 0;
     const head = 4;
     const arrows = [];
     for (const s of switches || []) {
       const yFrom = laneY[s.fromLane], yTo = laneY[s.toLane];
       if (!isFinite(yFrom) || !isFinite(yTo)) continue;
-      const fromMs = endOf(s.fromLane, s.at);
-      if (fromMs == null || !isFinite(fromMs)) continue;
+      const from = spanFrom(s.fromLane, s.at), to = spanTo(s.toLane, s.at);
+      if (!from || !to) continue;
+      const fromMs = (from[0] + from[1]) / 2, toMs = (to[0] + to[1]) / 2;
+      if (!isFinite(fromMs) || !isFinite(toMs)) continue;
       const inView = (t) => t >= t0 && t <= t1;
-      if (!inView(fromMs) && !inView(s.at)) continue;
-      const x1 = x(fromMs), x2 = x(s.at);
+      if (!inView(fromMs) && !inView(toMs)) continue;
+      const x1 = x(fromMs), x2 = x(toMs);
       let kind, dir, points;
       if (s.fromLane === s.toLane) {
         kind = "arc";
         dir = "same";
-        const y = yFrom - half;
         const rise = Math.min(10, Math.max(3, Math.abs(x2 - x1) / 4));
-        points = [[x1, y], [(x1 + x2) / 2, y - rise], [x2, y]];
+        points = [[x1, yFrom], [(x1 + x2) / 2, yFrom - rise], [x2, yFrom]];
       } else {
-        kind = "zigzag";
+        kind = "line";
         dir = yTo > yFrom ? "down" : "up";
-        const run = x2 - x1 >= 2 * out ? x1 + out : (x1 + x2) / 2;
-        points = [[x1, yFrom], [run, yFrom], [run, yTo], [x2, yTo]];
+        points = [[x1, yFrom], [x2, yTo]];
       }
       const tip = points[points.length - 1];
-      let from = points[points.length - 2];
+      let tail = points[points.length - 2];
       for (let i = points.length - 2; i >= 0; i--) {
-        from = points[i];
-        if (from[0] !== tip[0] || from[1] !== tip[1]) break;
+        tail = points[i];
+        if (tail[0] !== tip[0] || tail[1] !== tip[1]) break;
       }
-      let dx = tip[0] - from[0], dy = tip[1] - from[1];
+      let dx = tip[0] - tail[0], dy = tip[1] - tail[1];
       const len = Math.hypot(dx, dy);
       if (len === 0) { dx = 1; dy = 0; } else { dx /= len; dy /= len; }
       const bx = tip[0] - dx * head, by = tip[1] - dy * head;
@@ -1384,7 +1393,7 @@
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,
-    spanInefficiency, switchArrivals, contextSwitches, switchArrows, lastFocusEndBefore, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
+    spanInefficiency, switchArrivals, contextSwitches, switchArrows, lastFocusSpanBefore, focusSpanAt, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
     deflickerIntervals, deflickerLanes, shownStatus, collapsedStatus, FLICKER_MS,
     packLanes, aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention,
     alignLiveTail,
