@@ -2999,9 +2999,23 @@ test("should toggle the guide when F1 is pressed whether it is open or closed", 
 });
 
 test("should ignore shortcut keys when the guide is open", () => {
-  for (const key of ["c", "Tab", "ArrowLeft", "+", "3", "F", ""]) {
+  for (const key of ["c", "ArrowLeft", "+", "3", "F", ""]) {
     assert.equal(guideKeyAction(key, true), "ignore");
   }
+});
+
+test("should step to the next tab when Tab is pressed in the open guide", () => {
+  assert.equal(guideKeyAction("Tab", true, false), "next");
+  assert.equal(guideKeyAction("Tab", true), "next");
+});
+
+test("should step to the previous tab when Shift+Tab is pressed in the open guide", () => {
+  assert.equal(guideKeyAction("Tab", true, true), "prev");
+});
+
+test("should pass Tab through when the guide is closed whether Shift is held or not", () => {
+  assert.equal(guideKeyAction("Tab", false, false), "pass");
+  assert.equal(guideKeyAction("Tab", false, true), "pass");
 });
 
 test("should let Escape reach the dialog when the guide is open", () => {

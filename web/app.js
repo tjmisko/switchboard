@@ -1032,8 +1032,9 @@ function handleShortcutKey(ev) {
   if (ev.defaultPrevented || ev.altKey || ev.metaKey) return;
   const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
 
-  const guideAction = guideKeyAction(ev.key, guideIsOpen());
+  const guideAction = ev.ctrlKey && ev.key === "Tab" ? "ignore" : guideKeyAction(ev.key, guideIsOpen(), ev.shiftKey);
   if (guideAction === "toggle") { ev.preventDefault(); toggleGuide(); return; }
+  if (guideAction === "next" || guideAction === "prev") { ev.preventDefault(); stepGuide(guideAction === "next" ? +1 : -1); return; }
   if (guideAction === "ignore") return;
 
   if (ev.ctrlKey) {
@@ -3833,6 +3834,7 @@ function toggleTheme() {
 
 const GUIDE_TAB_KEY = "switchboard.guideTab";
 let guideSelect = null;
+let guideStep = null;
 let guideReturnFocus = null;
 
 function guideIsOpen() {
@@ -3855,6 +3857,10 @@ function openGuide(tabId) {
 function closeGuide() {
   const dialog = document.getElementById("guide-dialog");
   if (dialog && dialog.open) dialog.close();
+}
+
+function stepGuide(dir) {
+  if (guideStep) guideStep(dir);
 }
 
 function toggleGuide() {
@@ -3880,6 +3886,10 @@ function initGuideTabs() {
     if (body) body.scrollTop = 0;
   };
   guideSelect = select;
+  guideStep = (dir) => {
+    const current = tabs.find((t) => t.getAttribute("aria-selected") === "true");
+    select(stepGuideTab(current && current.dataset.tab, ids, dir), true);
+  };
   let stored = null;
   try { stored = localStorage.getItem(GUIDE_TAB_KEY); } catch (e) {}
   const fromHash = ids.includes(location.hash.slice(1)) ? location.hash : null;

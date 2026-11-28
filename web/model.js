@@ -1381,9 +1381,10 @@
     return fallback;
   }
 
-  function guideKeyAction(key, open) {
+  function guideKeyAction(key, open, shift) {
     if (key === "F1") return "toggle";
     if (!open) return "pass";
+    if (key === "Tab") return shift ? "prev" : "next";
     return key === "Escape" ? "pass" : "ignore";
   }
 
