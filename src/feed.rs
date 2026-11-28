@@ -17,12 +17,37 @@ pub fn capabilities() -> serde_json::Value {
     serde_json::json!({"terminals": terminals, "wm": wm})
 }
 
+#[cfg(feature = "attention")]
+pub type ReadersRx = Option<watch::Receiver<Arc<crate::readers::Snapshot>>>;
+#[cfg(not(feature = "attention"))]
+pub type ReadersRx = ();
+
+#[cfg(feature = "attention")]
+const NO_READERS: ReadersRx = None;
+#[cfg(not(feature = "attention"))]
+const NO_READERS: ReadersRx = ();
+
+#[cfg(feature = "attention")]
+async fn readers_changed(readers: &mut ReadersRx) {
+    let Some(rx) = readers.as_mut() else {
+        return std::future::pending().await;
+    };
+    if rx.changed().await.is_err() {
+        *readers = None;
+    }
+}
+
+#[cfg(not(feature = "attention"))]
+async fn readers_changed(_readers: &mut ReadersRx) {
+    std::future::pending().await
+}
+
 pub async fn publish(
     rx: watch::Receiver<Arc<LiveView>>,
     focused: watch::Receiver<Focus>,
     path: PathBuf,
 ) {
-    publish_with(rx, focused, path, None).await
+    publish_with(rx, focused, path, None, NO_READERS).await
 }
 
 pub fn combine(
@@ -62,6 +87,7 @@ pub async fn publish_with(
     mut focused: watch::Receiver<Focus>,
     path: PathBuf,
     mut remote: Option<watch::Receiver<Arc<crate::federation::RemoteView>>>,
+    mut readers: ReadersRx,
 ) {
     let owner = crate::process::key_for_pid(std::process::id() as i32).expect("publisher identity");
     let capabilities = capabilities();
@@ -74,6 +100,8 @@ pub async fn publish_with(
             Focus::None
         };
         let remote_view = remote.as_mut().map(|r| r.borrow_and_update().clone());
+        #[cfg(feature = "attention")]
+        let reader_rows = readers.as_mut().map(|r| r.borrow_and_update().clone());
         let dest = path.clone();
         let capabilities = capabilities.clone();
         let result = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
@@ -91,6 +119,10 @@ pub async fn publish_with(
             {
                 row["focused"] = (focus == Focus::Local(target.key)).into();
             }
+            #[cfg(feature = "attention")]
+            if let Some(rows) = reader_rows {
+                crate::readers::annotate(&mut json, &view.targets, &rows);
+            }
             if let Some(remote_view) = remote_view {
                 combine(&mut json, &view, &remote_view, &focus);
             }
@@ -104,6 +136,7 @@ pub async fn publish_with(
                     result = rx.changed() => if result.is_err() { return; },
                     result = focused.changed(), if focus_open => if result.is_err() { focus_open = false; },
                     result = async { remote.as_mut().unwrap().changed().await }, if remote.is_some() => if result.is_err() { remote = None; },
+                    _ = readers_changed(&mut readers) => {},
                 }
             }
             error => {

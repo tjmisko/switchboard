@@ -31,18 +31,48 @@ const IDENTITY_MAX: usize = 128;
 const SESSION_MAX: usize = 200;
 const PREFIXED_MAX: usize = 256;
 
-pub fn parse(bytes: &[u8], now: i64) -> Result<Event, &'static str> {
+pub enum Datagram {
+    Provider(Box<Event>),
+    #[cfg(feature = "attention")]
+    Reader(crate::readers::Message, Option<i32>),
+    Ignored,
+}
+
+fn decode(bytes: &[u8]) -> Result<serde_json::Map<String, Value>, &'static str> {
     if bytes.len() > PROVIDER_MAX {
         return Err("datagram too large");
     }
     let text = std::str::from_utf8(bytes).map_err(|_| "not utf-8")?;
     let value: Value = serde_json::from_str(text).map_err(|_| "not json")?;
-    let Some(object) = value.as_object() else {
+    let Value::Object(object) = value else {
         return Err("not an object");
     };
     if object.get("v").and_then(Value::as_u64) != Some(1) {
         return Err("unsupported version");
     }
+    Ok(object)
+}
+
+pub fn dispatch(bytes: &[u8], now: i64) -> Result<Datagram, &'static str> {
+    let object = decode(bytes)?;
+    match object.get("kind") {
+        None => provided(&object, now).map(|event| Datagram::Provider(Box::new(event))),
+        Some(Value::String(kind)) if kind == "provider" => provided(&object, now).map(|event| Datagram::Provider(Box::new(event))),
+        #[cfg(feature = "attention")]
+        Some(Value::String(kind)) if kind == "reader" => {
+            crate::readers::parse(&object).map(|(message, claimed)| Datagram::Reader(message, claimed))
+        }
+        #[cfg(not(feature = "attention"))]
+        Some(Value::String(kind)) if kind == "reader" => Ok(Datagram::Ignored),
+        Some(_) => Err("bad kind"),
+    }
+}
+
+pub fn parse(bytes: &[u8], now: i64) -> Result<Event, &'static str> {
+    provided(&decode(bytes)?, now)
+}
+
+fn provided(object: &serde_json::Map<String, Value>, now: i64) -> Result<Event, &'static str> {
     let source = object
         .get("source")
         .and_then(Value::as_str)
@@ -303,22 +333,72 @@ fn reject(reason: &str) {
     }
 }
 
+#[cfg(all(feature = "attention", target_os = "linux"))]
+async fn receive(socket: &UnixDatagram, bytes: &mut [u8]) -> io::Result<(usize, Option<i32>)> {
+    use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
+    use std::{io::IoSliceMut, mem::MaybeUninit};
+    use tokio::io::Interest;
+    loop {
+        socket.readable().await?;
+        let got = socket.try_io(Interest::READABLE, || {
+            let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmCredentials(1))];
+            let mut ancillary = RecvAncillaryBuffer::new(&mut space);
+            let mut iov = [IoSliceMut::new(&mut *bytes)];
+            let received = recvmsg(socket, &mut iov, &mut ancillary, RecvFlags::empty()).map_err(io::Error::from)?;
+            let pid = ancillary.drain().find_map(|message| match message {
+                RecvAncillaryMessage::ScmCredentials(credentials) => Some(credentials.pid.as_raw_nonzero().get()),
+                _ => None,
+            });
+            Ok((received.bytes, pid))
+        });
+        match got {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+            got => return got,
+        }
+    }
+}
+
+#[cfg(not(all(feature = "attention", target_os = "linux")))]
+async fn receive(socket: &UnixDatagram, bytes: &mut [u8]) -> io::Result<(usize, Option<i32>)> {
+    Ok((socket.recv(bytes).await?, None))
+}
+
 pub async fn listen(
     socket: UnixDatagram,
     tx: mpsc::Sender<Event>,
     customs: &'static [Custom],
+    #[cfg(feature = "attention")] readers: mpsc::Sender<crate::readers::Report>,
 ) -> io::Result<()> {
+    #[cfg(all(feature = "attention", target_os = "linux"))]
+    if let Err(error) = rustix::net::sockopt::set_socket_passcred(&socket, true) {
+        eprintln!("switchboard: reader credentials unavailable: {error}");
+    }
     let mut bytes = vec![0; PROVIDER_MAX + 1];
     loop {
-        let n = socket.recv(&mut bytes).await?;
+        let (n, sender) = receive(&socket, &mut bytes).await?;
         RECEIVED.fetch_add(1, Ordering::Relaxed);
-        let mut event = match parse(&bytes[..n], chrono::Utc::now().timestamp_millis()) {
-            Ok(event) => event,
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut event = match dispatch(&bytes[..n], now) {
+            Ok(Datagram::Provider(event)) => *event,
+            #[cfg(feature = "attention")]
+            Ok(Datagram::Reader(message, claimed)) => {
+                let Some(pid) = crate::readers::resolve_pid(sender, claimed) else {
+                    reject("reader sender unknown");
+                    continue;
+                };
+                let report = crate::readers::Report { pid, at: now, message };
+                if readers.try_send(report).is_err() {
+                    reject("reader queue full");
+                }
+                continue;
+            }
+            Ok(Datagram::Ignored) => continue,
             Err(reason) => {
                 reject(reason);
                 continue;
             }
         };
+        let _ = sender;
         if let EventKind::Provided(provided) = &mut event.kind
             && let Some((pid, starttime)) = provided.claim.take()
         {

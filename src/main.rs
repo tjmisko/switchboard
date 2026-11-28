@@ -25,6 +25,8 @@ use tokio::{
 
 const EVENT_QUEUE: usize = 256;
 const QUERY_QUEUE: usize = 8;
+#[cfg(feature = "attention")]
+const READER_QUEUE: usize = 64;
 const CLOCK_TICK: Duration = Duration::from_secs(20);
 const RENDER_TICK: Duration = Duration::from_millis(250);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -86,7 +88,25 @@ async fn daemon() -> io::Result<()> {
 
     let (link, remotes) = switchboard::remote::start(federation::load_hosts()?);
     let (samples_tx, samples) = watch::channel(Arc::new(switchboard::nav::PaneSample::empty()));
-    let mut sources = spawn_sources(hooks, providers, &board, &events, &live, &rescan, customs);
+    #[cfg(feature = "attention")]
+    let (reader_reports, reader_inbox) = mpsc::channel(READER_QUEUE);
+    #[cfg(feature = "attention")]
+    let (reader_view, reader_snapshots) = watch::channel(Arc::new(switchboard::readers::Snapshot::default()));
+    let mut sources = spawn_sources(hooks, &board, &events, &live, &rescan, customs);
+    sources.push(
+        tokio::spawn(switchboard::provider::listen(
+            providers,
+            events.clone(),
+            customs,
+            #[cfg(feature = "attention")]
+            reader_reports,
+        ))
+        .abort_handle(),
+    );
+    #[cfg(feature = "attention")]
+    sources.push(
+        tokio::spawn(switchboard::readers::run(reader_inbox, events.clone(), reader_view, config::readers()?)).abort_handle(),
+    );
     sources.extend(spawn_observers(&live, &samples, &events));
     #[cfg(all(target_os = "linux", feature = "attention"))]
     switchboard::sys::idle::spawn(events.clone());
@@ -103,7 +123,11 @@ async fn daemon() -> io::Result<()> {
         history,
         customs,
     ));
-    spawn_readers(commands, &live, queries, &events, link, samples_tx, record).await?;
+    #[cfg(feature = "attention")]
+    let reader_feed = Some(reader_snapshots);
+    #[cfg(not(feature = "attention"))]
+    let reader_feed = ();
+    spawn_readers(commands, &live, queries, &events, link, samples_tx, record, reader_feed).await?;
 
     // Receive events or render
     tokio::select! {
@@ -171,7 +195,6 @@ fn remove_stale(path: &Path) -> io::Result<()> {
 
 fn spawn_sources(
     hooks: UnixDatagram,
-    providers: UnixDatagram,
     board: &Switchboard,
     events: &mpsc::Sender<Event>,
     live: &watch::Receiver<Arc<LiveView>>,
@@ -187,7 +210,6 @@ fn spawn_sources(
     let (hints_tx, hints) = mpsc::channel(16);
     vec![
         tokio::spawn(collector::run(hooks, events.clone(), hints_tx)).abort_handle(),
-        tokio::spawn(switchboard::provider::listen(providers, events.clone(), customs)).abort_handle(),
         tokio::spawn(process::poll_processes(
             events.clone(),
             restored,
@@ -242,6 +264,7 @@ async fn clock(events: mpsc::Sender<Event>) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn spawn_readers(
     commands: UnixListener,
     live: &watch::Receiver<Arc<LiveView>>,
@@ -250,6 +273,7 @@ async fn spawn_readers(
     link: switchboard::remote::Link,
     samples: watch::Sender<Arc<switchboard::nav::PaneSample>>,
     record: config::Record,
+    reader_feed: feed::ReadersRx,
 ) -> io::Result<()> {
     #[cfg(not(feature = "dashboard"))]
     let _ = record;
@@ -279,6 +303,7 @@ async fn spawn_readers(
         focus,
         config::feed_path(),
         Some(link.view),
+        reader_feed,
     ));
     #[cfg(feature = "dashboard")]
     if let config::Record::Dashboard(address) = record {

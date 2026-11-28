@@ -31,6 +31,8 @@ pub mod pricing;
 pub mod process;
 pub mod provider;
 pub mod reattach;
+#[cfg(feature = "attention")]
+pub mod readers;
 pub mod remote;
 pub mod route;
 pub mod scan;

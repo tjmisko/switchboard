@@ -21,6 +21,10 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             Ok(())
         }
         ["activity", state] => activity(state),
+        #[cfg(feature = "attention")]
+        ["focus-reader", pid] => crate::readers::focus(crate::readers::parse_pid(pid)?).await,
+        #[cfg(feature = "attention")]
+        ["focus-reader", ..] => Err(io::Error::other("focus-reader PID")),
         ["config", "record", value] => {
             let path = config::set_record(value)?;
             println!("record {value} written to {}; restart the daemon to apply it", path.display());
