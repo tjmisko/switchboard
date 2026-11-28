@@ -359,8 +359,10 @@ pub fn build_scan(server: &Server, found: Vec<(HerdrPane, i32)>, scan: &mut Scan
     }
 }
 
+type SocketCacheKey = Vec<(i32, u64, Vec<u64>)>;
+
 // The socket table from `ss`, kept until the herdr processes or their sockets change.
-static SOCKETS: Mutex<Option<(Vec<(i32, u64, Vec<u64>)>, Vec<UnixSocket>)>> = Mutex::new(None);
+static SOCKETS: Mutex<Option<(SocketCacheKey, Vec<UnixSocket>)>> = Mutex::new(None);
 
 async fn sockets(procs: &[HerdrProc]) -> io::Result<Vec<UnixSocket>> {
     let mut key: Vec<_> = procs
