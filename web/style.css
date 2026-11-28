@@ -522,6 +522,7 @@ main { padding: 16px 18px 36px; }
 
 .focus-overlay { fill: var(--focus-stroke); fill-opacity: 0.4; stroke: var(--focus-stroke); stroke-width: 1.4; stroke-opacity: 1; pointer-events: none; }
 
+.reader-overlay { fill: none; stroke: var(--focus-stroke); stroke-width: 1.4; stroke-dasharray: 3 2; pointer-events: none; }
 .switch-arrow { fill: none; stroke: var(--focus-stroke); stroke-width: 1; stroke-linejoin: round; pointer-events: none; }
 .switch-arrow-head { fill: var(--focus-stroke); stroke: none; pointer-events: none; }
 .ctx-switch { stroke: #8b1a1a; stroke-width: 0.8; stroke-opacity: 0.5; pointer-events: none; }

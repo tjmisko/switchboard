@@ -584,6 +584,7 @@
     const head = 4;
     const arrows = [];
     for (const s of switches || []) {
+      if (s.reason === "resumed" || s.fromLane == null || s.toLane == null) continue;
       const fromHit = spanFrom(s.fromLane, s.at), toHit = spanTo(s.toLane, s.at);
       if (!fromHit || !toHit) continue;
       const from = Array.isArray(fromHit) ? fromHit : fromHit.span;
@@ -643,6 +644,222 @@
       if (end > at) out.push([at, end]);
     }
     return out;
+  }
+
+  function spansToMs(spans) {
+    return (spans || [])
+      .map((s) => [Date.parse(s.start), Date.parse(s.end)])
+      .filter(([a, b]) => isFinite(a) && isFinite(b) && b > a);
+  }
+  function unionMs(pairs) {
+    if (!pairs.length) return [];
+    const a = pairs.slice().sort((x, y) => x[0] - y[0]);
+    const out = [a[0].slice()];
+    for (let i = 1; i < a.length; i++) {
+      const last = out[out.length - 1];
+      if (a[i][0] > last[1]) out.push(a[i].slice());
+      else if (a[i][1] > last[1]) last[1] = a[i][1];
+    }
+    return out;
+  }
+  function intersectMs(A, B) {
+    const out = [];
+    for (const [as, ae] of A) for (const [bs, be] of B) {
+      const s = Math.max(as, bs), e = Math.min(ae, be);
+      if (e > s) out.push([s, e]);
+    }
+    return unionMs(out);
+  }
+  function subtractMs(A, B) {
+    const a = unionMs(A), b = unionMs(B);
+    if (!b.length) return a;
+    const out = [];
+    for (let [s, e] of a) {
+      let cur = s;
+      for (const [bs, be] of b) {
+        if (be <= cur) continue;
+        if (bs >= e) break;
+        if (bs > cur) out.push([cur, Math.min(bs, e)]);
+        cur = Math.max(cur, be);
+        if (cur >= e) break;
+      }
+      if (cur < e) out.push([cur, e]);
+    }
+    return out;
+  }
+
+  const READER_MIN_MS = 1000;
+
+  function sumMs(pairs) {
+    return pairs.reduce((a, [s, e]) => a + (e - s), 0);
+  }
+
+  function processKey(lane) {
+    return lane && lane.pid != null && lane.starttime != null ? `${lane.pid}:${lane.starttime}` : null;
+  }
+
+  // A process can hold several lanes, so the lane that held the time is the one whose span covers it.
+  function operatorLanesOf(ctx, lanes) {
+    if (!ctx || ctx.kind !== "session") return [];
+    const mine = ctx.who ? (lanes || []).filter((lane) => processKey(lane) === ctx.who) : [];
+    if (mine.length) return mine;
+    return ctx.session_id ? (lanes || []).filter((lane) => laneIdentity(lane) === ctx.session_id) : [];
+  }
+
+  function laneHolding(group, atMs) {
+    return group.find((lane) => Date.parse(lane.start) <= atMs && atMs < Date.parse(lane.end)) || group[group.length - 1];
+  }
+
+  // Only a session context with a matching lane has a lane; projects and strangers have none.
+  function operatorSwitchList(rows, lanes) {
+    const side = (ctx, at) => {
+      if (!ctx || ctx.kind !== "session") return null;
+      const group = operatorLanesOf(ctx, lanes);
+      return group.length ? laneIdentity(laneHolding(group, at)) : ctx.session_id || null;
+    };
+    return (Array.isArray(rows) ? rows : [])
+      .map((row) => {
+        const at = Date.parse(row && row.at);
+        return { at, fromLane: side(row && row.from, at), toLane: side(row && row.to, at), reason: row && row.reason };
+      })
+      .filter((s) => isFinite(s.at))
+      .sort((a, b) => a.at - b.at);
+  }
+
+  function switchReasonCounts(list) {
+    const out = { session: 0, project: 0, resumed: 0 };
+    for (const s of list || []) {
+      if (s && Object.prototype.hasOwnProperty.call(out, s.reason)) out[s.reason]++;
+    }
+    return out;
+  }
+
+  function switchReasonsLabel(counts) {
+    if (!counts) return "";
+    const parts = [];
+    if (counts.session) parts.push(`${counts.session} session${counts.session === 1 ? "" : "s"}`);
+    if (counts.project) parts.push(`${counts.project} project${counts.project === 1 ? "" : "s"}`);
+    if (counts.resumed) parts.push(`${counts.resumed} resumed`);
+    return parts.join(" · ");
+  }
+
+  // Reader focus is session context time that the lane's own agent focus does not cover.
+  function operatorReaderFocus(contexts, lanes) {
+    const out = new Map();
+    for (const row of contexts || []) {
+      const group = operatorLanesOf(row.ctx, lanes);
+      if (!group.length) continue;
+      const own = unionMs(group.flatMap((lane) => spansToMs(lane.focus)));
+      for (const piece of subtractMs(spansToMs([row]), own)) {
+        if (piece[1] - piece[0] < READER_MIN_MS) continue;
+        const key = laneInstanceKey(laneHolding(group, piece[0]));
+        if (!out.has(key)) out.set(key, []);
+        out.get(key).push(piece);
+      }
+    }
+    for (const [key, pairs] of out) out.set(key, unionMs(pairs));
+    return out;
+  }
+
+  // Takes switches, recovery and away from data.operator when the server sent it, else from focus and activity.
+  function operatorTime(data, lanes, rules) {
+    const runPairs = [], focusPairs = [], focusSpans = [];
+    for (const lane of lanes) {
+      const cut = suspectSinceMs(lane);
+      for (const iv of lane.intervals || []) {
+        if (!RUNNING_STATUSES.has(iv.status)) continue;
+        const span = clipSpanMs(Date.parse(iv.start), Date.parse(iv.end), cut);
+        if (span) runPairs.push(span);
+      }
+      for (const f of lane.focus || []) {
+        const s = Date.parse(f.start), e = Date.parse(f.end);
+        if (!(isFinite(s) && isFinite(e) && e > s)) continue;
+        focusSpans.push(f);
+        if (e - s >= rules.minEngageMs) focusPairs.push([s, e]);
+      }
+    }
+    const running = unionMs(runPairs);
+    const raw = data && data.operator;
+    const served = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : null;
+
+    let switchList, ctxRecovery, attending, present, hasActivity, hasAttention, readerFocus = new Map();
+    if (served) {
+      switchList = operatorSwitchList(served.switches, lanes);
+      ctxRecovery = unionMs(spansToMs(served.recovery));
+      const away = unionMs(spansToMs(served.away));
+      const contexts = (served.contexts || []).filter((row) => row && row.ctx && (row.ctx.kind === "session" || row.ctx.kind === "project"));
+      const engagedCtx = unionMs(spansToMs(contexts));
+      attending = subtractMs(engagedCtx, away);
+      const edges = lanes.flatMap((lane) => [Date.parse(lane.start), Date.parse(lane.end)]).concat(away.flat()).filter(isFinite);
+      present = edges.length ? subtractMs([[Math.min(...edges), Math.max(...edges)]], away) : [];
+      hasActivity = true;
+      hasAttention = focusSpans.length > 0 || engagedCtx.length > 0;
+      readerFocus = operatorReaderFocus(contexts, lanes);
+    } else {
+      const engaged = unionMs(focusPairs);
+      const switchStarts = switchArrivals(focusSpans, rules.switchFlickerMs);
+      switchList = contextSwitches(lanes, {
+        switch_engage_ms: rules.switchEngageMs, excursion_limit_ms: rules.excursionLimitMs,
+      });
+      const lanesByKey = new Map();
+      for (const lane of lanes) {
+        const key = laneIdentity(lane);
+        if (!lanesByKey.has(key)) lanesByKey.set(key, []);
+        lanesByKey.get(key).push(lane);
+      }
+      const arrivals = switchList.map(({ at, toLane }) => {
+        const group = lanesByKey.get(toLane) || [];
+        let until = Infinity;
+        const unblocks = [];
+        for (const lane of group) {
+          const visit = (lane.focus || []).find((f) => Date.parse(f.start) <= at && at < Date.parse(f.end));
+          if (visit) until = until === Infinity ? Date.parse(visit.end) : Math.max(until, Date.parse(visit.end));
+          unblocks.push(...laneUnblocks(lane.intervals));
+        }
+        return { at, until, unblocks: unblocks.sort((p, q) => p - q) };
+      });
+      // switchRecoveries skips its first arrival, so a placeholder goes first.
+      ctxRecovery = unionMs(switchRecoveries([{ at: -Infinity, until: -Infinity, unblocks: [] }, ...arrivals], rules.switchRecoveryMs));
+
+      const active = spansToMs(((data && data.activity) || []).filter((a) => a.state === "active"));
+      const haveActivityStream = ((data && data.activity) || []).length > 0;
+      present = unionMs([
+        ...active.map(([s, e]) => [s, e + rules.awayAfterMs]),
+        ...(haveActivityStream ? switchStarts.map((t) => [t, t + rules.awayAfterMs]) : []),
+      ]);
+      attending = present.length ? intersectMs(engaged, present) : engaged;
+      hasActivity = haveActivityStream;
+      hasAttention = focusSpans.length > 0;
+    }
+
+    const occupiedAll = unionMs([...ctxRecovery, ...attending]);
+    const occupied = intersectMs(occupiedAll, running);
+    const free = subtractMs(running, occupiedAll);
+    const runningMs = sumMs(running);
+    const freeMs = sumMs(free);
+
+    // The three parts are disjoint and sum to runningMs; recovery wins its overlap with attending.
+    const recoverSpans = intersectMs(ctxRecovery, running);
+    const promptSpans = subtractMs(intersectMs(attending, running), ctxRecovery);
+    const reading = unionMs([...readerFocus.values()].flat());
+    return {
+      running, occupied, free,
+      runningMs, freeMs,
+      occupiedMs: sumMs(occupied),
+      // hasActivity false means no evidence you left, so consumers must fail open.
+      present,
+      hasActivity,
+      hasAttention,
+      switches: switchList.length,
+      switchTimes: switchList.map((sw) => sw.at),
+      switchList,
+      switchReasons: switchReasonCounts(switchList),
+      promptMs: sumMs(promptSpans),
+      readMs: sumMs(intersectMs(reading, promptSpans)),
+      refocusMs: sumMs(recoverSpans),
+      readerFocus,
+      freeFrac: runningMs > 0 ? freeMs / runningMs : null,
+    };
   }
 
   function packRows(lanes) {
@@ -1514,6 +1731,7 @@
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,
     spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneInstanceKey, incomingFocus, outgoingFocus, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
+    spansToMs, unionMs, intersectMs, subtractMs, operatorTime, operatorSwitchList, switchReasonCounts, switchReasonsLabel,
     deflickerIntervals, deflickerLanes, shownStatus, collapsedStatus, FLICKER_MS,
     packLanes, workingSpans, aloftFlightSpans, agentUptimeMs, workIntervalsMs, concurrencyProfile, graphAwareAttention,
     alignLiveTail,

@@ -184,48 +184,6 @@ function escapeHTML(s) {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-function spansToMs(spans) {
-  return (spans || [])
-    .map((s) => [Date.parse(s.start), Date.parse(s.end)])
-    .filter(([a, b]) => isFinite(a) && isFinite(b) && b > a);
-}
-function unionMs(pairs) {
-  if (!pairs.length) return [];
-  const a = pairs.slice().sort((x, y) => x[0] - y[0]);
-  const out = [a[0].slice()];
-  for (let i = 1; i < a.length; i++) {
-    const last = out[out.length - 1];
-    if (a[i][0] > last[1]) out.push(a[i].slice());
-    else if (a[i][1] > last[1]) last[1] = a[i][1];
-  }
-  return out;
-}
-function intersectMs(A, B) {
-  const out = [];
-  for (const [as, ae] of A) for (const [bs, be] of B) {
-    const s = Math.max(as, bs), e = Math.min(ae, be);
-    if (e > s) out.push([s, e]);
-  }
-  return unionMs(out);
-}
-function subtractMs(A, B) {
-  const a = unionMs(A), b = unionMs(B);
-  if (!b.length) return a;
-  const out = [];
-  for (let [s, e] of a) {
-    let cur = s;
-    for (const [bs, be] of b) {
-      if (be <= cur) continue;
-      if (bs >= e) break;
-      if (bs > cur) out.push([cur, Math.min(bs, e)]);
-      cur = Math.max(cur, be);
-      if (cur >= e) break;
-    }
-    if (cur < e) out.push([cur, e]);
-  }
-  return out;
-}
-
 const el = {
   day: document.getElementById("day"),
   dayDisplay: document.getElementById("day-display"),
@@ -800,8 +758,6 @@ function isLiveWindow() {
   return !el.day.value || el.day.value === todayLocal();
 }
 
-const RUNNING_STATUSES = new Set(["working", "delegating", "dormant"]);
-
 const MIN_SESSION_MS = 60000;
 
 function renderableLanes(lanes) {
@@ -813,87 +769,7 @@ function renderableLanes(lanes) {
 }
 
 function computeOperatorTime(data) {
-  const lanes = renderableLanes((data && data.lanes) || []);
-  const runPairs = [], focusPairs = [], focusSpans = [];
-  for (const lane of lanes) {
-    const cut = suspectSinceMs(lane);
-    const unblocks = laneUnblocks(lane.intervals);
-    for (const iv of lane.intervals || []) {
-      if (!RUNNING_STATUSES.has(iv.status)) continue;
-      const span = clipSpanMs(Date.parse(iv.start), Date.parse(iv.end), cut);
-      if (span) runPairs.push(span);
-    }
-    for (const f of lane.focus || []) {
-      const s = Date.parse(f.start), e = Date.parse(f.end);
-      if (!(isFinite(s) && isFinite(e) && e > s)) continue;
-      focusSpans.push(f);
-      if (e - s >= OP.minEngageMs) focusPairs.push([s, e]);
-    }
-  }
-  const running = unionMs(runPairs);
-  const engaged = unionMs(focusPairs);
-
-  const switchStarts = switchArrivals(focusSpans, OP.switchFlickerMs);
-  const switchList = contextSwitches(lanes, {
-    switch_engage_ms: OP.switchEngageMs, excursion_limit_ms: OP.excursionLimitMs,
-  });
-  const lanesByKey = new Map();
-  for (const lane of lanes) {
-    const key = laneIdentity(lane);
-    if (!lanesByKey.has(key)) lanesByKey.set(key, []);
-    lanesByKey.get(key).push(lane);
-  }
-  const arrivals = switchList.map(({ at, toLane }) => {
-    const group = lanesByKey.get(toLane) || [];
-    let until = Infinity;
-    const unblocks = [];
-    for (const lane of group) {
-      const visit = (lane.focus || []).find((f) => Date.parse(f.start) <= at && at < Date.parse(f.end));
-      if (visit) until = until === Infinity ? Date.parse(visit.end) : Math.max(until, Date.parse(visit.end));
-      unblocks.push(...laneUnblocks(lane.intervals));
-    }
-    return { at, until, unblocks: unblocks.sort((p, q) => p - q) };
-  });
-  // switchRecoveries skips its first arrival, so a placeholder goes first.
-  const ctxRecovery = unionMs(switchRecoveries([{ at: -Infinity, until: -Infinity, unblocks: [] }, ...arrivals], OP.switchRecoveryMs));
-
-  const active = spansToMs((data.activity || []).filter((a) => a.state === "active"));
-  const haveActivityStream = (data.activity || []).length > 0;
-  const present = unionMs([
-    ...active.map(([s, e]) => [s, e + OP.awayAfterMs]),
-    ...(haveActivityStream ? switchStarts.map((t) => [t, t + OP.awayAfterMs]) : []),
-  ]);
-  const attending = present.length ? intersectMs(engaged, present) : engaged;
-
-  const occupiedAll = unionMs([...ctxRecovery, ...attending]);
-  const occupied = intersectMs(occupiedAll, running);
-  const free = subtractMs(running, occupiedAll);
-
-  const sum = (pairs) => pairs.reduce((a, [s, e]) => a + (e - s), 0);
-  const runningMs = sum(running);
-  const freeMs = sum(free);
-
-  // The three parts are disjoint and sum to runningMs; recovery wins its overlap with attending.
-  const recoverSpans = intersectMs(ctxRecovery, running);
-  const promptSpans = subtractMs(intersectMs(attending, running), ctxRecovery);
-
-  const switchTimes = switchList.map((sw) => sw.at);
-  const switches = switchList.length;
-  return {
-    running, occupied, free,
-    runningMs, freeMs,
-    occupiedMs: sum(occupied),
-    // hasActivity false means no evidence you left, so consumers must fail open.
-    present,
-    hasActivity: ((data && data.activity) || []).length > 0,
-    hasAttention: focusSpans.length > 0,
-    switches,
-    switchTimes,
-    switchList,
-    promptMs: sum(promptSpans),
-    refocusMs: sum(recoverSpans),
-    freeFrac: runningMs > 0 ? freeMs / runningMs : null,
-  };
+  return operatorTime(data, renderableLanes((data && data.lanes) || []), OP);
 }
 
 function render(data) {
@@ -1716,7 +1592,7 @@ function renderTimeline(data) {
   drawOperatorLane(op, opTop, x, W);
 
   for (const g of groups) for (const row of g.rows) {
-    drawRow(row, x, W, haveActivity, activeGlobal, presentGlobal);
+    drawRow(row, x, W, haveActivity, activeGlobal, presentGlobal, op.readerFocus);
   }
 
   fillSwitchRulers(rulerLayer, op.switchTimes, x, plotBottom);
@@ -1977,16 +1853,16 @@ function drawOperatorLane(op, rowTop, x, W) {
   }
 }
 
-function drawRow(row, x, W, haveActivity, activeGlobal, presentGlobal) {
+function drawRow(row, x, W, haveActivity, activeGlobal, presentGlobal, readerFocus) {
   const rowTop = row.top;
 
   addSplitBand(row.idx % 2 ? "lane-bg odd" : "lane-bg", rowTop, row.height, W);
   if (!row.firstInGroup) addSplitRule("lane-sep", rowTop, W);
 
-  for (const lane of row.lanes) drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal);
+  for (const lane of row.lanes) drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal, readerFocus);
 }
 
-function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal) {
+function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal, readerFocus) {
   const nameY = rowTop + GEO.PAD_TOP;
   const barY = nameY + GEO.NAME_H;
   const subTop = barY + GEO.BAR_H + GEO.GAP;
@@ -2112,6 +1988,16 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal)
         const ox = x(s), ow = Math.max(1, x(e) - ox);
         el.svg.appendChild(svgEl("rect", {
           class: "focus-overlay", x: ox, y: barY - 1.5, width: ow, height: GEO.BAR_H + 3, rx: 2,
+        }));
+      }
+    }
+    const reading = readerFocus && readerFocus.get(laneInstanceKey(lane));
+    if (reading) {
+      const shown = haveActivity ? intersectMs(reading, activeGlobal) : reading;
+      for (const [s, e] of shown) {
+        const ox = x(s), ow = Math.max(1, x(e) - ox);
+        el.svg.appendChild(svgEl("rect", {
+          class: "reader-overlay", x: ox, y: barY - 1.5, width: ow, height: GEO.BAR_H + 3, rx: 2, fill: "none",
         }));
       }
     }
@@ -2907,7 +2793,7 @@ function operatorTipHTML(op) {
       { name: "occupied", value: humanDurationMs(op.occupiedMs), op: "−" },
     ],
     result: { name: `free · ${pct}`, value: humanDurationMs(op.freeMs) },
-    note: `${op.switches} context switch${op.switches === 1 ? "" : "es"}. Attending needs activity within ${humanDurationMs(OP.awayAfterMs)}; an untouched focused window reads as you having walked away.`,
+    note: `${op.switches} context switch${op.switches === 1 ? "" : "es"}${op.switches ? ` (${switchReasonsLabel(op.switchReasons)})` : ""}. Attending needs activity within ${humanDurationMs(OP.awayAfterMs)}; an untouched focused window reads as you having walked away.`,
     color: OP_FREE_COLOR,
   });
 }
@@ -3276,10 +3162,10 @@ function wallSplitHTML(op) {
       w: "Says nothing about what you were doing instead, including sleeping. The plot below breaks it into stretches." },
     { k: "Prompting", ms: op.promptMs, c: "var(--accent)",
       d: "At an agent window: typing, reading, watching it work",
-      w: "Counted after any re-focusing." },
+      w: op.readMs > 0 ? `Counted after any re-focusing. Reading ${humanDurationMs(op.readMs)}.` : "Counted after any re-focusing." },
     { k: "Re-focusing", ms: op.refocusMs, c: "var(--c-refocus)",
       d: "Time lost to context switches",
-      w: `Each switch costs ${recovStr}, cut short if you submit sooner. ${op.switches} switch${op.switches === 1 ? "" : "es"}; overlapping recoveries merge.` },
+      w: `Each switch costs ${recovStr}, cut short if you submit sooner. ${switchReasonsLabel(op.switchReasons) || `${op.switches} switch${op.switches === 1 ? "" : "es"}`}; overlapping recoveries merge.` },
   ].filter((p) => p.ms > 0);
 
   const pctOf = (ms) => Math.round((ms / total) * 100);

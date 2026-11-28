@@ -7,6 +7,7 @@ const {
   normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
   collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneInstanceKey, incomingFocus, outgoingFocus, laneUnblocks, switchRecoveries,
   deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
+  operatorTime, operatorSwitchList, switchReasonCounts, switchReasonsLabel,
   presenceSplitMs, awayIdleMs, packLanes,
   workingSpans, aloftFlightSpans, agentUptimeMs, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
   projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs,
@@ -3308,4 +3309,230 @@ test("aloftFlightSpans should keep a subagent aloft while its lead is in the wai
   }];
   assert.equal(level(aloftFlightSpans(lanes), 4), 1);
   assert.equal(level(aloftFlightSpans(lanes), 8), 0);
+});
+
+const OPR_RULES = { awayAfterMs: 120000, switchRecoveryMs: 60000, switchFlickerMs: 500, minEngageMs: 15000, switchEngageMs: 2000, excursionLimitMs: 600000 };
+const sec = (s) => new Date(baseMs + s * 1000).toISOString();
+const secSpan = ([a, b]) => ({ start: sec(a), end: sec(b) });
+function opLane(id, focus, running, extra) {
+  return {
+    session_id: id, pid: 1, start: sec(0), end: sec(3600),
+    intervals: running.map(([a, b]) => ({ start: sec(a), end: sec(b), status: "working" })),
+    focus: focus.map(secSpan), ...extra,
+  };
+}
+const sessionCtx = (id) => ({ kind: "session", who: id + ":1", session_id: id });
+function operatorRows(parts) {
+  return {
+    contexts: (parts.contexts || []).map(([a, b, ctx]) => ({ ...secSpan([a, b]), ctx })),
+    switches: (parts.switches || []).map(([at, from, to, reason]) => ({ at: sec(at), from, to, reason })),
+    recovery: (parts.recovery || []).map(secSpan),
+    away: (parts.away || []).map(secSpan),
+  };
+}
+const opSplit = (t) => ({ promptMs: t.promptMs, refocusMs: t.refocusMs, freeMs: t.freeMs, runningMs: t.runningMs, switches: t.switches });
+
+test("should give the same split when the operator rows hold only agent focus", () => {
+  const a = opLane("a", [[0, 300], [700, 900]], [[0, 1000]]);
+  const b = opLane("b", [[300, 700]], [[100, 1000]], { pid: 2 });
+  const lanes = [a, b];
+  const operator = operatorRows({
+    contexts: [[0, 300, sessionCtx("a")], [300, 700, sessionCtx("b")], [700, 900, sessionCtx("a")]],
+    switches: [[300, sessionCtx("a"), sessionCtx("b"), "session"], [700, sessionCtx("b"), sessionCtx("a"), "session"]],
+    recovery: [[300, 360], [700, 760]],
+  });
+  const fallback = operatorTime({ lanes }, lanes, OPR_RULES);
+  const served = operatorTime({ lanes, operator }, lanes, OPR_RULES);
+  assert.deepEqual(opSplit(served), opSplit(fallback));
+  assert.deepEqual(served.occupied, fallback.occupied);
+  assert.deepEqual(served.free, fallback.free);
+  assert.equal(served.switches, 2);
+});
+
+test("should give the same split when away follows the last input by the away limit", () => {
+  const a = opLane("a", [[0, 600]], [[0, 1000]]);
+  const data = { lanes: [a], activity: [{ ...secSpan([0, 100]), state: "active" }, { ...secSpan([100, 1000]), state: "idle" }] };
+  const operator = operatorRows({ contexts: [[0, 600, sessionCtx("a")]], away: [[220, 1000]] });
+  const fallback = operatorTime(data, [a], OPR_RULES);
+  const served = operatorTime({ ...data, operator }, [a], OPR_RULES);
+  assert.deepEqual(opSplit(served), opSplit(fallback));
+  assert.equal(served.promptMs, 220000);
+});
+
+test("should keep the fallback path when operator is missing or not an object", () => {
+  const a = opLane("a", [[0, 300]], [[0, 1000]]);
+  const plain = operatorTime({ lanes: [a] }, [a], OPR_RULES);
+  assert.deepEqual(opSplit(operatorTime({ lanes: [a], operator: null }, [a], OPR_RULES)), opSplit(plain));
+  assert.deepEqual(opSplit(operatorTime({ lanes: [a], operator: "x" }, [a], OPR_RULES)), opSplit(plain));
+  assert.equal(plain.promptMs, 300000);
+});
+
+test("should count no attending time when operator rows are empty", () => {
+  const a = opLane("a", [[0, 300]], [[0, 1000]]);
+  const t = operatorTime({ lanes: [a], operator: operatorRows({}) }, [a], OPR_RULES);
+  assert.equal(t.promptMs, 0);
+  assert.equal(t.freeMs, 1000000);
+});
+
+test("should count project context time as prompting when agents run", () => {
+  const a = opLane("a", [], [[0, 1000]]);
+  const operator = operatorRows({ contexts: [[100, 400, { kind: "project", project: "/work/a" }]] });
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  assert.equal(t.promptMs, 300000);
+  assert.equal(t.hasAttention, true);
+});
+
+test("should take prompting as engaged time minus recovery when a switch lands in a project", () => {
+  const a = opLane("a", [], [[0, 1000]]);
+  const proj = { kind: "project", project: "/work/b" };
+  const operator = operatorRows({
+    contexts: [[100, 400, proj]],
+    switches: [[100, sessionCtx("a"), proj, "project"]],
+    recovery: [[100, 160]],
+  });
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  assert.equal(t.refocusMs, 60000);
+  assert.equal(t.promptMs, 240000);
+});
+
+test("should leave away time out of prompting when the operator reports away", () => {
+  const a = opLane("a", [], [[0, 1000]]);
+  const operator = operatorRows({ contexts: [[0, 500, sessionCtx("a")]], away: [[200, 300]] });
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  assert.equal(t.promptMs, 400000);
+  assert.deepEqual(t.present, [[baseMs, baseMs + 200000], [baseMs + 300000, baseMs + 3600000]]);
+});
+
+test("should fail open with no away rows when the operator has no input edges", () => {
+  const a = opLane("a", [], [[0, 1000]]);
+  const t = operatorTime({ lanes: [a], operator: operatorRows({ contexts: [[0, 500, sessionCtx("a")]] }) }, [a], OPR_RULES);
+  assert.equal(t.promptMs, 500000);
+  assert.deepEqual(t.present, [[baseMs, baseMs + 3600000]]);
+});
+
+test("should map session contexts to lane ids and leave project contexts without a lane when listing switches", () => {
+  const proj = { kind: "project", project: "/work/b" };
+  const list = operatorSwitchList([
+    { at: sec(50), from: sessionCtx("a"), to: proj, reason: "project" },
+    { at: sec(10), from: sessionCtx("a"), to: sessionCtx("b"), reason: "session" },
+    { at: sec(90), from: { kind: "session", who: "9:9", session_id: null }, to: sessionCtx("a"), reason: "session" },
+  ]);
+  assert.deepEqual(list.map((s) => [(s.at - baseMs) / 1000, s.fromLane, s.toLane, s.reason]), [
+    [10, "a", "b", "session"], [50, "a", null, "project"], [90, null, "a", "session"],
+  ]);
+});
+
+test("should list no switches when the operator rows are missing or malformed", () => {
+  assert.deepEqual(operatorSwitchList(undefined), []);
+  assert.deepEqual(operatorSwitchList([{ at: "bad", from: null, to: null, reason: "session" }]), []);
+});
+
+test("should keep a resumed switch in the list and the count but draw no arrow", () => {
+  const a = opLane("a", [[0, 100]], [[0, 1000]]);
+  const operator = operatorRows({ switches: [[800, sessionCtx("a"), sessionCtx("a"), "resumed"]] });
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  assert.equal(t.switches, 1);
+  assert.deepEqual(t.switchTimes, [baseMs + 800000]);
+  const res = switchArrows([sw(1000, "a", "b", "resumed")], ARROW_CTX);
+  assert.deepEqual(res.arrows, []);
+  assert.equal(res.total, 0);
+});
+
+test("should draw no arrow when a switch goes to or from a project", () => {
+  const list = [sw(1000, "a", null, "project"), sw(2000, null, "b", "project")];
+  const res = switchArrows(list, ARROW_CTX);
+  assert.deepEqual(res.arrows, []);
+  assert.equal(res.total, 0);
+});
+
+test("should still drop all arrows when more than 600 operator switches are in view", () => {
+  const list = [];
+  for (let i = 0; i < 601; i++) list.push(sw(1000 + i * 10, "a", "b"));
+  const res = switchArrows(list, ARROW_CTX);
+  assert.equal(res.capped, true);
+  assert.deepEqual(res.arrows, []);
+  assert.equal(switchArrows(list.slice(0, 600), ARROW_CTX).arrows.length, 600);
+});
+
+test("should count switch reasons in the order sessions projects resumed", () => {
+  const list = [
+    ...[1, 2, 3].map((i) => sw(i, "a", "b", "session")), sw(4, "a", null, "project"), sw(5, "a", "a", "resumed"),
+  ];
+  assert.deepEqual(switchReasonCounts(list), { session: 3, project: 1, resumed: 1 });
+  assert.equal(switchReasonsLabel({ session: 3, project: 1, resumed: 1 }), "3 sessions · 1 project · 1 resumed");
+});
+
+test("should use singular words and skip zero reasons when labelling", () => {
+  assert.equal(switchReasonsLabel({ session: 1, project: 0, resumed: 0 }), "1 session");
+  assert.equal(switchReasonsLabel({ session: 0, project: 2, resumed: 1 }), "2 projects · 1 resumed");
+  assert.equal(switchReasonsLabel({ session: 0, project: 0, resumed: 0 }), "");
+  assert.equal(switchReasonsLabel(null), "");
+});
+
+test("should ignore unknown switch reasons when counting", () => {
+  assert.deepEqual(switchReasonCounts([sw(1, "a", "b", "weird"), sw(2, "a", "b", "session")]), { session: 1, project: 0, resumed: 0 });
+});
+
+test("should place reader focus on the attached lane when the context is not agent focus", () => {
+  const a = opLane("a", [[0, 100]], [[0, 1000]]);
+  const operator = operatorRows({ contexts: [[0, 100, sessionCtx("a")], [100, 250, sessionCtx("a")]] });
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  assert.deepEqual([...t.readerFocus.entries()], [[laneInstanceKey(a), [[baseMs + 100000, baseMs + 250000]]]]);
+  assert.equal(t.readMs, 150000);
+});
+
+test("should place no reader focus when the context is covered by the lane's own focus", () => {
+  const a = opLane("a", [[0, 300]], [[0, 1000]]);
+  const operator = operatorRows({ contexts: [[0, 300, sessionCtx("a")]] });
+  assert.equal(operatorTime({ lanes: [a], operator }, [a], OPR_RULES).readerFocus.size, 0);
+});
+
+test("should drop reader slivers under a second when focus edges differ slightly", () => {
+  const a = opLane("a", [[0.4, 300]], [[0, 1000]]);
+  const operator = operatorRows({ contexts: [[0, 300, sessionCtx("a")]] });
+  assert.equal(operatorTime({ lanes: [a], operator }, [a], OPR_RULES).readerFocus.size, 0);
+});
+
+test("should put reader focus on the lane instance whose span holds it when a session has two lanes", () => {
+  const first = opLane("a", [], [[0, 500]], { pid: 1, start: sec(0), end: sec(500) });
+  const second = opLane("a", [], [[600, 1000]], { pid: 2, start: sec(600), end: sec(1000) });
+  const operator = operatorRows({ contexts: [[700, 800, sessionCtx("a")]] });
+  const t = operatorTime({ lanes: [first, second], operator }, [first, second], OPR_RULES);
+  assert.deepEqual([...t.readerFocus.keys()], [laneInstanceKey(second)]);
+});
+
+test("should ignore reader focus for a context with no matching lane", () => {
+  const a = opLane("a", [], [[0, 1000]]);
+  const operator = operatorRows({ contexts: [[0, 100, { kind: "session", who: "x:1", session_id: null }], [0, 100, sessionCtx("zz")], [0, 100, { kind: "elsewhere" }]] });
+  assert.equal(operatorTime({ lanes: [a], operator }, [a], OPR_RULES).readerFocus.size, 0);
+});
+
+test("should count reading inside prompting and leave it out of recovery", () => {
+  const a = opLane("a", [], [[0, 1000]]);
+  const operator = operatorRows({ contexts: [[0, 200, sessionCtx("a")]], recovery: [[0, 60]] });
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  assert.equal(t.promptMs, 140000);
+  assert.equal(t.readMs, 140000);
+});
+
+test("should resolve a switch to the lane of the process that held the time when a process has several lanes", () => {
+  const early = opLane("s1", [], [[0, 500]], { pid: 7, starttime: 70, start: sec(0), end: sec(500) });
+  const late = opLane("s2", [], [[500, 1000]], { pid: 7, starttime: 70, start: sec(500), end: sec(1000) });
+  const other = opLane("o", [], [[0, 1000]], { pid: 8, starttime: 80 });
+  const here = { kind: "session", who: "7:70", session_id: "s1" };
+  const there = { kind: "session", who: "8:80", session_id: "o" };
+  const list = operatorSwitchList([
+    { at: sec(100), from: there, to: here, reason: "session" },
+    { at: sec(700), from: there, to: here, reason: "session" },
+  ], [early, late, other]);
+  assert.deepEqual(list.map((s) => [s.fromLane, s.toLane]), [["o", "s1"], ["o", "s2"]]);
+});
+
+test("should not call a process's other lane focus reading when a process has several lanes", () => {
+  const early = opLane("s1", [[0, 300]], [[0, 500]], { pid: 7, starttime: 70, start: sec(0), end: sec(500) });
+  const late = opLane("s2", [[500, 800]], [[500, 1000]], { pid: 7, starttime: 70, start: sec(500), end: sec(1000) });
+  const here = { kind: "session", who: "7:70", session_id: "s1" };
+  const operator = operatorRows({ contexts: [[0, 300, here], [500, 800, here], [850, 950, here]] });
+  const t = operatorTime({ lanes: [early, late], operator }, [early, late], OPR_RULES);
+  assert.deepEqual([...t.readerFocus.entries()], [[laneInstanceKey(late), [[baseMs + 850000, baseMs + 950000]]]]);
 });
