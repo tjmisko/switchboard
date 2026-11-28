@@ -157,6 +157,8 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             ended_at INTEGER,
             PRIMARY KEY (pid, starttime, boot)
         );
+        CREATE INDEX IF NOT EXISTS agents_session ON agents (session);
+        CREATE INDEX IF NOT EXISTS agents_observed_at ON agents (observed_at);
         CREATE TABLE IF NOT EXISTS runs (
             pid INTEGER NOT NULL,
             starttime INTEGER NOT NULL,
@@ -167,6 +169,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             status INTEGER NOT NULL,
             PRIMARY KEY (pid, starttime, boot, session, start)
         );
+        CREATE INDEX IF NOT EXISTS runs_session ON runs (session);
         CREATE INDEX IF NOT EXISTS runs_start ON runs (start);
         CREATE INDEX IF NOT EXISTS runs_end ON runs (end);
         CREATE TABLE IF NOT EXISTS child_attention (
