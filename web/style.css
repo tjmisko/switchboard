@@ -205,20 +205,20 @@ button.icon:disabled:hover { border-color: var(--border); }
 
 main { padding: 16px 18px 36px; }
 
-.topline { --th-key: 11px; --th-val: 32px; --th-gap: 32px; --th-eq-gap: 16px; display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: nowrap; gap: 18px clamp(16px, 3vw, 48px); margin: 6px 6px 22px; }
+.topline { --th-key: 11px; --th-val: 32px; --th-gap: 32px; --th-eq-gap: 11px; display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: nowrap; gap: 18px clamp(16px, 3vw, 48px); margin: 6px 6px 22px; }
 .topline .th-group { display: flex; align-items: flex-end; gap: var(--th-gap); }
-.topline .th-group.th-eq { gap: var(--th-eq-gap); }
-.topline .th-block { text-align: center; }
+.topline .th-group.th-eq { gap: var(--th-eq-gap); padding-left: calc(var(--th-key) * 3.6); }
+.topline .th-block { display: flex; flex-direction: column; align-items: center; text-align: center; }
 .topline .th-op { align-self: flex-start; font-size: calc(var(--th-val) * 0.9); line-height: var(--th-val); font-weight: 300; color: var(--fg-dim); }
-.topline .th-op.th-minus { margin: 0 calc(var(--th-eq-gap) * -0.45); }
 .topline .th-val { font-family: var(--mono); font-size: var(--th-val); font-weight: 700; letter-spacing: -0.9px; line-height: 1; font-variant-numeric: tabular-nums; }
 .topline .th-val .th-m:not(:first-child) { margin-left: 0.15em; }
 .topline .th-val.green { color: var(--c-working); }
 .topline .th-val.red { color: var(--c-permission); }
 .topline .th-key { font-size: var(--th-key); color: var(--fg-muted); margin-top: 7px; text-transform: uppercase; letter-spacing: 0.7px; }
 .topline .th-key { white-space: nowrap; }
-@media (max-width: 1399px) { .topline { --th-val: 28px; --th-key: 10px; --th-gap: 22px; --th-eq-gap: 10px; } }
-@media (max-width: 1199px) { .topline { --th-val: 25px; --th-key: 9.5px; --th-gap: 16px; --th-eq-gap: 7px; } }
+.topline .th-eq .th-key { width: 0; display: flex; justify-content: center; }
+@media (max-width: 1399px) { .topline { --th-val: 28px; --th-key: 10px; --th-gap: 22px; --th-eq-gap: 8px; } }
+@media (max-width: 1199px) { .topline { --th-val: 25px; --th-key: 9.5px; --th-gap: 16px; --th-eq-gap: 6px; } }
 @media (max-width: 1169px) { .topline .th-calc { display: none; } .topline { --th-val: 30px; --th-key: 11px; --th-gap: 28px; } }
 @media (max-width: 759px) { .topline .th-opt1 { display: none; } }
 @media (max-width: 599px) { .topline .th-opt2 { display: none; } .topline { justify-content: space-around; } }
