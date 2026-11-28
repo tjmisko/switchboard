@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const {
   laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
   normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
-  leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, laneUnblocks, switchRecoveries,
+  collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, laneUnblocks, switchRecoveries,
   deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
   presenceSplitMs, awayIdleMs, packLanes,
   aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
@@ -2686,4 +2686,29 @@ test("should wrap to the last tab when Left is pressed on the first", () => {
 
 test("should start from the first tab when stepping from an unknown tab", () => {
   assert.equal(stepGuideTab("nope", GUIDE_IDS, +1), "precedence");
+});
+
+test("should draw delegating as working when subagents are hidden", () => {
+  assert.equal(collapsedStatus("delegating", false), "working");
+});
+
+test("should draw dormant as working when subagents are hidden", () => {
+  assert.equal(collapsedStatus("dormant", false), "working");
+});
+
+test("should keep delegating when subagents are shown", () => {
+  assert.equal(collapsedStatus("delegating", true), "delegating");
+  assert.equal(collapsedStatus("dormant", true), "dormant");
+});
+
+test("should leave permission and idle unchanged when subagents are hidden", () => {
+  assert.equal(collapsedStatus("permission", false), "permission");
+  assert.equal(collapsedStatus("idle", false), "idle");
+  assert.equal(collapsedStatus("working", false), "working");
+});
+
+test("should pass unknown and undefined statuses through when subagents are hidden", () => {
+  assert.equal(collapsedStatus("bogus", false), "bogus");
+  assert.equal(collapsedStatus(undefined, false), undefined);
+  assert.equal(collapsedStatus(null, false), null);
 });

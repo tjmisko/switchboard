@@ -262,6 +262,7 @@ const el = {
   cardTokens: document.getElementById("card-tokens"),
   optCtxSwitches: document.getElementById("opt-ctx-switches"),
   optFocus: document.getElementById("opt-focus"),
+  optSubagents: document.getElementById("opt-subagents"),
   optSmooth: document.getElementById("opt-smooth"),
   viewSessions: document.getElementById("view-sessions"),
   viewLine: document.getElementById("view-line"),
@@ -278,6 +279,10 @@ const el = {
 
 function focusEnabled() {
   return !el.optFocus || el.optFocus.checked;
+}
+
+function subagentsShown() {
+  return !el.optSubagents || el.optSubagents.checked;
 }
 
 let lastData = null;
@@ -1030,6 +1035,7 @@ function handleShortcutKey(ev) {
     return;
   }
   if (key === "f" && ev.shiftKey) { ev.preventDefault(); toggleControl(el.optFocus, "sessions"); return; }
+  if (key === "s" && ev.shiftKey) { ev.preventDefault(); toggleControl(el.optSubagents, "sessions"); return; }
   if (key === "t" && ev.shiftKey) { ev.preventDefault(); commitWindow(todayLocal()); return; }
   if (key === "3") { ev.preventDefault(); toggleControl(el.optSmooth, "line"); return; }
 
@@ -1815,9 +1821,11 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal)
     const bw = Math.max(1, x(end) - bx);
     const attrs = {
       class: "bar", x: bx, y: barY, width: bw, height: GEO.BAR_H, rx: 2,
-      fill: statusColor(shownStatus(iv)),
+      fill: statusColor(collapsedStatus(shownStatus(iv), subagentsShown())),
     };
-    if (iv.status === "suspended" && iv.underlying) {
+    if (!subagentsShown() && (iv.status === "delegating" || iv.status === "dormant")) {
+      // Drawn as plain working; the tooltip still reports the real status.
+    } else if (iv.status === "suspended" && iv.underlying) {
       attrs["fill-opacity"] = iv.underlying === "dormant" ? DORMANT_OPACITY : SUSPENDED_OPACITY;
       attrs.stroke = STATUS_COLORS.suspended;
       attrs["stroke-width"] = 1;
@@ -1965,6 +1973,7 @@ function clusterSubagents(rowSubs, x) {
 }
 
 function packSubagents(lane) {
+  if (!subagentsShown()) return { subs: [], rows: 0 };
   const subs = (lane.subagents || [])
     .map((sa) => ({ ...sa, s: Date.parse(sa.start), e: Date.parse(sa.end) }))
     .filter((sa) => isFinite(sa.s) && isFinite(sa.e) && sa.e > sa.s)
@@ -3803,6 +3812,7 @@ function init() {
   el.calToday.addEventListener("click", () => commitDay(todayLocal()));
   el.optCtxSwitches.addEventListener("change", () => { if (lastData && !win.pending) renderTimeline(lastData); });
   el.optFocus.addEventListener("change", () => { if (lastData && !win.pending) renderTimeline(lastData); });
+  el.optSubagents.addEventListener("change", () => { if (lastData && !win.pending) renderTimeline(lastData); });
   el.optSmooth.addEventListener("change", () => {
     syncSmoothLegend();
     if (lastData && currentView === "line") renderConcurrencyChart(lastData);

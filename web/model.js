@@ -414,6 +414,11 @@
     return iv.status === "suspended" && iv.underlying ? iv.underlying : iv.status;
   }
 
+  function collapsedStatus(status, showSubagents) {
+    if (showSubagents) return status;
+    return status === "delegating" || status === "dormant" ? "working" : status;
+  }
+
   function deflickerLanes(lanes, minMs) {
     return (lanes || []).map((lane) => {
       if (!lane || !lane.intervals || lane.intervals.length < 3) return lane;
@@ -1257,7 +1262,7 @@
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,
     spanInefficiency, switchArrivals, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
-    deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
+    deflickerIntervals, deflickerLanes, shownStatus, collapsedStatus, FLICKER_MS,
     packLanes, aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention,
     alignLiveTail,
     projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs, suspectTailMs,
