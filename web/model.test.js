@@ -3264,3 +3264,29 @@ test("should not refit the live day on refresh", () => {
 test("should leave the view alone when the day has no aloft time", () => {
   assert.equal(dayViewAction({ isNewDay: true, saved: null, hasAloft: false }), "leave");
 });
+
+function nestedSpan(id, pid, fromMin, toMin, parentPid) {
+  const lane = { ...laneSpan(id, fromMin, toMin), pid, starttime: 7 };
+  if (parentPid != null) lane.parent = { pid: parentPid, starttime: 7 };
+  return lane;
+}
+
+test("packLanes puts a nested lane on the row right under its parent", () => {
+  const rows = packLanes([nestedSpan("A", 1, 0, 30), nestedSpan("B", 2, 5, 40), nestedSpan("N", 3, 10, 20, 1)]);
+  assert.deepEqual(idsOf(rows), [["A"], ["N"], ["B"]]);
+});
+
+test("packLanes keeps two levels of nesting under each parent", () => {
+  const rows = packLanes([nestedSpan("A", 1, 0, 50), nestedSpan("B", 2, 5, 60), nestedSpan("N2", 4, 20, 30, 3), nestedSpan("N1", 3, 10, 40, 1)]);
+  assert.deepEqual(idsOf(rows), [["A"], ["N1"], ["N2"], ["B"]]);
+});
+
+test("packLanes treats a nested lane as a root when its parent has no lane", () => {
+  const rows = packLanes([nestedSpan("A", 1, 0, 30), nestedSpan("N", 3, 10, 20, 99)]);
+  assert.deepEqual(idsOf(rows), [["A"], ["N"]]);
+});
+
+test("packLanes keeps every lane when parents form a cycle", () => {
+  const rows = packLanes([nestedSpan("A", 1, 0, 30, 2), nestedSpan("B", 2, 5, 40, 1)]);
+  assert.deepEqual(idsOf(rows).flat().sort(), ["A", "B"]);
+});

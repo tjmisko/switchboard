@@ -645,7 +645,7 @@
     return out;
   }
 
-  function packLanes(lanes) {
+  function packRows(lanes) {
     const bounded = [], unbounded = [];
     for (const lane of lanes || []) {
       const s = Date.parse(lane.start), e = Date.parse(lane.end);
@@ -666,6 +666,27 @@
     }
     for (const lane of unbounded) rows.push([lane]);
     return rows;
+  }
+
+  function packLanes(lanes) {
+    const own = (l) => (l.pid != null && l.starttime != null ? l.pid + ":" + l.starttime : null);
+    const outer = (l) => (l.parent && l.parent.pid != null ? l.parent.pid + ":" + l.parent.starttime : null);
+    const all = lanes || [];
+    const present = new Set(all.map(own).filter(Boolean));
+    const nested = (l) => outer(l) !== null && present.has(outer(l)) && outer(l) !== own(l);
+    let waiting = all.filter(nested);
+    const out = [];
+    const emit = (row) => {
+      out.push(row);
+      const keys = new Set(row.map(own).filter(Boolean));
+      const kids = waiting.filter((l) => keys.has(outer(l)));
+      if (kids.length === 0) return;
+      waiting = waiting.filter((l) => !kids.includes(l));
+      for (const kidRow of packRows(kids)) emit(kidRow);
+    };
+    for (const row of packRows(all.filter((l) => !nested(l)))) emit(row);
+    for (const row of packRows(waiting)) out.push(row);
+    return out;
   }
 
   function withoutWaitsMs(s, e, waits) {
