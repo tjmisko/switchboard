@@ -67,6 +67,8 @@ async fn serve(args: &[String]) -> io::Result<()> {
 }
 
 async fn daemon() -> io::Result<()> {
+    #[cfg(feature = "attention")]
+    let started = chrono::Utc::now().timestamp_millis();
     let (customs, skipped) = switchboard::harness::load_customs()?;
     for (line, reason) in skipped {
         eprintln!("switchboard: providers line {line} skipped: {reason}");
@@ -79,6 +81,10 @@ async fn daemon() -> io::Result<()> {
     let commands = bind_listener(&config::commands_socket())?;
     let record = config::record()?;
     let (history, board) = recover(record).await?;
+    #[cfg(feature = "attention")]
+    if record != config::Record::Nothing {
+        rebuild_operator(started);
+    }
 
     let (events, inbox) = mpsc::channel::<Event>(EVENT_QUEUE);
     let now = chrono::Utc::now().timestamp_millis();
@@ -160,6 +166,34 @@ async fn recover(record: config::Record) -> io::Result<(History, Switchboard)> {
     })
     .await
     .map_err(io::Error::other)
+}
+
+#[cfg(feature = "attention")]
+fn rebuild_operator(started: i64) {
+    let spawned = std::thread::Builder::new()
+        .name("operator-rebuild".into())
+        .spawn(move || {
+            switchboard::sys::lower_thread_priority();
+            let clock = std::time::Instant::now();
+            let path = config::history_path();
+            match switchboard::history::operator::rebuild_before_start(
+                &path,
+                started,
+                ingest::operator_rules(),
+            ) {
+                Ok(Some(report)) => eprintln!(
+                    "switchboard: rebuilt {} operator rows over {} days in {} ms",
+                    report.rows,
+                    report.days,
+                    clock.elapsed().as_millis()
+                ),
+                Ok(None) => {}
+                Err(error) => eprintln!("switchboard: operator rebuild failed: {error}"),
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("switchboard: operator rebuild not started: {error}");
+    }
 }
 
 fn claim(dir: &Path) -> io::Result<File> {

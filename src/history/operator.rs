@@ -9,7 +9,11 @@ use crate::{
     },
 };
 use rusqlite::{Connection, Transaction, params};
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 const DAY_MS: i64 = 86_400_000;
 const READER_LOOKBACK_MS: i64 = DAY_MS;
@@ -368,9 +372,10 @@ pub fn rebuild(
         ("reader_edges", "at"),
         ("runs", "start"),
     ] {
-        let sql =
-            format!("SELECT DISTINCT (?2 + {column}) / {DAY_MS} FROM {table} WHERE {column} >= ?1");
-        edge_days.extend(days(conn, &sql, &[since, offset])?);
+        let sql = format!(
+            "SELECT DISTINCT (?2 + {column}) / {DAY_MS} FROM {table} WHERE {column} >= ?1 AND {column} < ?3"
+        );
+        edge_days.extend(days(conn, &sql, &[since, offset, now])?);
     }
     let mut have = BTreeSet::new();
     let mut old = BTreeSet::new();
@@ -380,13 +385,14 @@ pub fn rebuild(
         ("operator_recovery", "start"),
         ("operator_away", "start"),
     ] {
-        let sql =
-            format!("SELECT DISTINCT (?2 + {column}) / {DAY_MS} FROM {table} WHERE {column} >= ?1");
-        have.extend(days(conn, &sql, &[since, offset])?);
         let sql = format!(
-            "SELECT DISTINCT (?2 + {column}) / {DAY_MS} FROM {table} WHERE {column} >= ?1 AND rules < ?3"
+            "SELECT DISTINCT (?2 + {column}) / {DAY_MS} FROM {table} WHERE {column} >= ?1 AND {column} < ?3"
         );
-        old.extend(days(conn, &sql, &[since, offset, RULES.into()])?);
+        have.extend(days(conn, &sql, &[since, offset, now])?);
+        let sql = format!(
+            "SELECT DISTINCT (?2 + {column}) / {DAY_MS} FROM {table} WHERE {column} >= ?1 AND {column} < ?3 AND rules < ?4"
+        );
+        old.extend(days(conn, &sql, &[since, offset, now, RULES.into()])?);
     }
     let stale: BTreeSet<i64> = old
         .into_iter()
@@ -400,11 +406,14 @@ pub fn rebuild(
     let rows = replay(conn, from, now, settings)?;
     let kept: Vec<OperatorRow> = rows
         .into_iter()
-        .filter(|row| stale.contains(&day_of(anchor(row))))
+        .filter(|row| anchor(row) < now && stale.contains(&day_of(anchor(row))))
         .collect();
     let tx = conn.transaction()?;
     for day in &stale {
-        let (low, high) = (day * DAY_MS - offset, (day + 1) * DAY_MS - offset);
+        let (low, high) = (
+            day * DAY_MS - offset,
+            ((day + 1) * DAY_MS - offset).min(now),
+        );
         for (table, column) in [
             ("operator_contexts", "start"),
             ("operator_switches", "at"),
@@ -423,4 +432,30 @@ pub fn rebuild(
         days: stale.len(),
         rows: kept.len(),
     })
+}
+
+pub fn first_edge(conn: &Connection) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT min(at) FROM (SELECT min(at) AS at FROM focus_edges UNION ALL SELECT min(at) FROM window_edges
+        UNION ALL SELECT min(at) FROM input_edges UNION ALL SELECT min(at) FROM reader_edges)",
+        [],
+        |row| row.get(0),
+    )
+}
+
+// Live rows start at or after the daemon's start, so rebuilding only before it cannot meet them.
+pub fn rebuild_before_start(
+    path: &Path,
+    started: i64,
+    settings: OperatorRules,
+) -> rusqlite::Result<Option<Report>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let mut conn = Connection::open(path)?;
+    conn.busy_timeout(Duration::from_secs(10))?;
+    let Some(since) = first_edge(&conn)? else {
+        return Ok(None);
+    };
+    rebuild(&mut conn, since, started, settings).map(Some)
 }

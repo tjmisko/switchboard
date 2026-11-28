@@ -8,7 +8,8 @@ use switchboard::{
     history::{
         Edge, open,
         operator::{
-            Report, ctx_parse, ctx_text, read, rebuild, replay, who_parse, who_text, write,
+            Report, ctx_parse, ctx_text, first_edge, read, rebuild, rebuild_before_start, replay,
+            who_parse, who_text, write,
         },
         write_settled,
     },
@@ -593,6 +594,168 @@ fn should_replay_a_focus_edge_when_the_session_was_focused_before_the_window_edg
             ctx: Ctx::Session(Who::Local(key))
         }]
     );
+}
+
+fn startup_db(name: &str) -> (PathBuf, Connection) {
+    let path = common::temp(name).join("history.sqlite");
+    let conn = open(&path).unwrap();
+    (path, conn)
+}
+
+fn run_row(conn: &Connection, start: i64, end: i64) {
+    conn.execute(
+        "INSERT INTO runs (pid, starttime, boot, session, start, end, status) VALUES (10, 5, x'07', 's', ?1, ?2, 1)",
+        [start, end],
+    )
+    .unwrap();
+}
+
+#[test]
+fn should_fill_missing_days_when_the_startup_rebuild_runs() {
+    let (path, mut conn) = startup_db("operator-start-missing");
+    scenario(&mut conn, D1 + 10 * 3_600_000);
+    scenario(&mut conn, D2 + 10 * 3_600_000);
+    let report = rebuild_before_start(&path, D3, OperatorRules::default()).unwrap();
+    assert_eq!(report.map(|report| report.days), Some(2));
+    for (start, end) in [(D1, D2), (D2, D3)] {
+        let switch = scenario_rows(start + 10 * 3_600_000)[1].clone();
+        assert!(read(&conn, start, end).unwrap().contains(&switch));
+    }
+}
+
+#[test]
+fn should_change_nothing_when_the_startup_rebuild_runs_at_steady_state() {
+    let (path, mut conn) = startup_db("operator-start-steady");
+    scenario(&mut conn, D1 + 10 * 3_600_000);
+    rebuild_before_start(&path, D2, OperatorRules::default()).unwrap();
+    let first = read(&conn, D1, D2).unwrap();
+    let again = rebuild_before_start(&path, D2 + 5 * SEC, OperatorRules::default()).unwrap();
+    assert_eq!(again, Some(Report::default()));
+    assert_eq!(read(&conn, D1, D2).unwrap(), first);
+}
+
+#[test]
+fn should_rebuild_days_with_old_rules_when_the_startup_rebuild_runs() {
+    let (path, mut conn) = startup_db("operator-start-rules");
+    let base = D1 + 10 * 3_600_000;
+    scenario(&mut conn, base);
+    write(&mut conn, &scenario_rows(base), RULES - 1).unwrap();
+    let report = rebuild_before_start(&path, D2, OperatorRules::default()).unwrap();
+    assert_eq!(report, Some(Report { days: 1, rows: 3 }));
+    assert_eq!(count(&conn, "operator_contexts", &format!("< {RULES}")), 0);
+    assert_eq!(read(&conn, D1, D2).unwrap(), scenario_rows(base));
+}
+
+#[test]
+fn should_ignore_runs_only_history_when_it_predates_the_first_attention_edge() {
+    let (path, mut conn) = startup_db("operator-start-runs");
+    run_row(&conn, D1 + 3_600_000, D1 + 2 * 3_600_000);
+    let base = D2 + 10 * 3_600_000;
+    scenario(&mut conn, base);
+    assert_eq!(first_edge(&conn).unwrap(), Some(base));
+    let report = rebuild_before_start(&path, D3, OperatorRules::default()).unwrap();
+    assert_eq!(report, Some(Report { days: 1, rows: 3 }));
+    let again = rebuild_before_start(&path, D3, OperatorRules::default()).unwrap();
+    assert_eq!(again, Some(Report::default()));
+    assert!(read(&conn, D1, D2).unwrap().is_empty());
+}
+
+#[test]
+fn should_skip_the_startup_rebuild_when_there_are_no_attention_edges() {
+    let (path, conn) = startup_db("operator-start-none");
+    run_row(&conn, D1 + 3_600_000, D1 + 2 * 3_600_000);
+    assert_eq!(first_edge(&conn).unwrap(), None);
+    assert_eq!(
+        rebuild_before_start(&path, D3, OperatorRules::default()).unwrap(),
+        None
+    );
+    assert_eq!(count(&conn, "operator_contexts", "> -1"), 0);
+}
+
+#[test]
+fn should_skip_the_startup_rebuild_without_creating_a_file_when_the_database_is_missing() {
+    let path = common::temp("operator-start-missing-file").join("history.sqlite");
+    assert_eq!(
+        rebuild_before_start(&path, D3, OperatorRules::default()).unwrap(),
+        None
+    );
+    assert!(!path.exists());
+}
+
+#[test]
+fn should_return_an_error_when_the_startup_rebuild_finds_no_operator_tables() {
+    let path = common::temp("operator-start-broken").join("history.sqlite");
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE focus_edges (at INTEGER); CREATE TABLE window_edges (at INTEGER);
+        CREATE TABLE input_edges (at INTEGER, active INTEGER); CREATE TABLE reader_edges (at INTEGER);
+        INSERT INTO input_edges VALUES (1799971200000, 1);",
+    )
+    .unwrap();
+    assert!(rebuild_before_start(&path, D3, OperatorRules::default()).is_err());
+}
+
+#[test]
+fn should_keep_live_rows_and_add_no_duplicates_when_today_is_rebuilt_at_startup() {
+    let (path, mut conn) = startup_db("operator-start-today");
+    let base = D1 + 10 * 3_600_000;
+    let started = D1 + 12 * 3_600_000;
+    scenario(&mut conn, base);
+    write(
+        &mut conn,
+        &[OperatorRow::Away {
+            start: base + 100 * SEC,
+            end: base + 200 * SEC,
+        }],
+        RULES - 1,
+    )
+    .unwrap();
+    // The live writer flushes edges and rows from after the start before the rebuild commits.
+    edges(
+        &mut conn,
+        vec![
+            window(started + 60 * SEC, 3, Some("/c")),
+            (started + 61 * SEC, Edge::Input(true)),
+            window(started + 600 * SEC, 3, Some("/d")),
+        ],
+    );
+    let live = vec![
+        OperatorRow::Context {
+            start: started + 60 * SEC,
+            end: started + 600 * SEC,
+            ctx: project("/c"),
+        },
+        OperatorRow::Switch {
+            at: started + 600 * SEC,
+            from: project("/c"),
+            to: project("/d"),
+            reason: Reason::Project,
+        },
+    ];
+    write(&mut conn, &live, RULES).unwrap();
+    let report = rebuild_before_start(&path, started, OperatorRules::default()).unwrap();
+    assert_eq!(report, Some(Report { days: 1, rows: 3 }));
+    let mut expected = scenario_rows(base);
+    expected.insert(1, live[0].clone());
+    expected.insert(3, live[1].clone());
+    assert_eq!(read(&conn, D1, D2).unwrap(), expected);
+    assert_eq!(count(&conn, "operator_away", "> -1"), 0);
+    let again = rebuild_before_start(&path, started, OperatorRules::default()).unwrap();
+    assert_eq!(again, Some(Report::default()));
+    assert_eq!(read(&conn, D1, D2).unwrap(), expected);
+}
+
+#[test]
+fn should_not_count_live_edges_as_a_missing_day_when_the_daemon_starts_on_a_new_day() {
+    let (path, mut conn) = startup_db("operator-start-new-day");
+    let base = D1 + 10 * 3_600_000;
+    scenario(&mut conn, base);
+    write(&mut conn, &scenario_rows(base), RULES).unwrap();
+    let started = D2 + 8 * 3_600_000;
+    edges(&mut conn, vec![window(started + SEC, 3, Some("/c"))]);
+    let report = rebuild_before_start(&path, started, OperatorRules::default()).unwrap();
+    assert_eq!(report, Some(Report::default()));
+    assert!(read(&conn, D2, D3).unwrap().is_empty());
 }
 
 #[test]
