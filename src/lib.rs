@@ -8,6 +8,7 @@ pub mod claude;
 pub mod cli;
 pub mod codex;
 pub mod collector;
+pub mod commodore;
 pub mod counters;
 pub mod config;
 pub mod explain;

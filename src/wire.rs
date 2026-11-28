@@ -194,6 +194,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         | EventKind::Named { .. }
         | EventKind::StatusClaims(_)
         | EventKind::Focus(_)
+        | EventKind::CommodoreTasks(_)
         | EventKind::Provided(_) => {
             return Err(invalid());
         }
@@ -286,6 +287,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         | EventKind::Named { .. }
         | EventKind::StatusClaims(_)
         | EventKind::Focus(_)
+        | EventKind::CommodoreTasks(_)
         | EventKind::Provided(_) => {}
         EventKind::Activity { active } => out.push(u8::from(*active)),
         EventKind::ProcessSuspend { key: k, suspended } => {

@@ -132,6 +132,12 @@ fn held(held: &crate::model::tasks::Held) -> serde_json::Value {
     if let Some(command) = &held.command {
         row["command"] = command.clone().into();
     }
+    if let Some(service) = &held.service {
+        row["name"] = service.name.clone().into();
+        row["port"] = service.port.into();
+        row["state"] = service.state.name().into();
+        row["source"] = "commodore".into();
+    }
     row
 }
 

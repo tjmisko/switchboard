@@ -108,6 +108,9 @@ async fn daemon() -> io::Result<()> {
         tokio::spawn(switchboard::readers::run(reader_inbox, events.clone(), reader_view, config::readers()?)).abort_handle(),
     );
     sources.extend(spawn_observers(&live, &samples, &events));
+    if let Some(path) = config::commodore_tasks_path() {
+        sources.push(tokio::spawn(switchboard::commodore::run(path, events.clone(), switchboard::commodore::POLL)).abort_handle());
+    }
     #[cfg(all(target_os = "linux", feature = "attention"))]
     switchboard::sys::idle::spawn(events.clone());
     sources.extend(remotes);

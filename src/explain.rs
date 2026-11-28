@@ -149,8 +149,11 @@ fn tasks_section(spans: &Spans, wakes: bool, classifier: &Classifier, now: i64) 
         };
         let (role, signal) = tasks.role(task, classifier);
         let command = task.command.as_deref().map_or(String::new(), |c| format!("  \"{}\"", printable(c)));
+        let source = task.service.as_ref().map_or(String::new(), |service| {
+            format!(" source commodore {} {}", printable(&service.name), service.state.name())
+        });
         out += &format!(
-            "  {} {:?} {:?}{pid} {state}  role {role:?} by {signal:?}{command}\n",
+            "  {} {:?} {:?}{pid} {state}  role {role:?} by {signal:?}{source}{command}\n",
             task_id(&task.id),
             task.kind,
             task.origin

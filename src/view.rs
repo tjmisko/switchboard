@@ -451,6 +451,17 @@ fn wait_spans(
         .collect()
 }
 
+fn service_chips(spans: &Spans) -> Vec<Value> {
+    spans
+        .tasks
+        .tasks()
+        .iter()
+        .filter(|task| task.end.is_none())
+        .filter_map(|task| task.service.as_ref())
+        .map(|service| json!({"name": service.name, "port": service.port, "state": service.state.name()}))
+        .collect()
+}
+
 fn task_spans(spans: &Spans, window: &Window) -> Vec<Value> {
     use crate::model::tasks::{Role, TaskKind};
     spans
@@ -926,7 +937,7 @@ fn build(
                 "start": start - window.start, "end": end.map(|end| end - window.start),
                 "segments": segments, "children": children, "workflows": lane_workflows, "focus": focus, "suspect": false,
                 "tool_waits": wait_spans(spans, finished_waits, id, "", window, &held),
-                "tool_calls": call_spans(finished_calls, id, "", window), "tasks": task_spans(spans, window) });
+                "tool_calls": call_spans(finished_calls, id, "", window), "tasks": task_spans(spans, window), "services": service_chips(spans) });
             if let Some(status) = before {
                 lane["before"] = json!(status as u8);
             }

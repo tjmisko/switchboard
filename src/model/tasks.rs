@@ -1,5 +1,5 @@
 use crate::model::commands;
-use crate::model::events::{TaskDeclared, TreeDiff};
+use crate::model::events::{CommodoreTask, TaskDeclared, TreeDiff};
 use crate::process::ProcessKey;
 use std::collections::{HashMap, HashSet};
 
@@ -83,11 +83,44 @@ pub enum Decided {
     NoTasks,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ServiceState {
+    Starting,
+    Ready,
+    Stopping,
+    Exited,
+    Failed,
+}
+
+impl ServiceState {
+    pub fn name(self) -> &'static str {
+        match self {
+            ServiceState::Starting => "starting",
+            ServiceState::Ready => "ready",
+            ServiceState::Stopping => "stopping",
+            ServiceState::Exited => "exited",
+            ServiceState::Failed => "failed",
+        }
+    }
+
+    fn over(self) -> bool {
+        matches!(self, ServiceState::Exited | ServiceState::Failed)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Service {
+    pub name: String,
+    pub port: Option<u16>,
+    pub state: ServiceState,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     pub kind: &'static str,
     pub command: Option<String>,
     pub since: i64,
+    pub service: Option<Service>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -110,6 +143,7 @@ pub struct Task {
     pub listed: bool,
     pub evident: bool,
     pub listened: bool,
+    pub service: Option<Service>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -216,6 +250,7 @@ impl Tasks {
                 listed: false,
                 evident: false,
                 listened: false,
+                service: None,
             });
         }
         self.remember_listening();
@@ -256,6 +291,7 @@ impl Tasks {
             listed: false,
             evident,
             listened: false,
+            service: None,
         });
         self.bind();
         self.remember_listening();
@@ -281,6 +317,42 @@ impl Tasks {
             if let Some(task) = self.tasks.iter_mut().find(|task| task.id == declared.id) {
                 task.listed = true;
             }
+        }
+        self.trim();
+    }
+
+    pub fn commodore(&mut self, listed: &[CommodoreTask], at: i64) {
+        let id = |entry: &CommodoreTask| TaskId::Harness(format!("commodore:{}", entry.id));
+        for task in self.tasks.iter_mut().filter(|task| task.end.is_none() && task.service.is_some()) {
+            let Some(entry) = listed.iter().find(|entry| id(entry) == task.id) else {
+                task.end = Some((at.max(task.start), EndReason::Withdrawn));
+                continue;
+            };
+            if entry.state.over() {
+                task.end = Some((at.max(task.start), EndReason::Exited));
+                continue;
+            }
+            task.service = Some(Service { name: entry.name.clone(), port: entry.port, state: entry.state });
+        }
+        for entry in listed.iter().filter(|entry| !entry.state.over()) {
+            if self.tasks.iter().any(|task| task.end.is_none() && task.id == id(entry)) {
+                continue;
+            }
+            self.tasks.push(Task {
+                id: id(entry),
+                kind: TaskKind::Process,
+                command: entry.command.clone(),
+                origin: Origin::Declared,
+                pid: None,
+                start: entry.start,
+                end: None,
+                role: Some(Role::Service),
+                turn: entry.start,
+                listed: false,
+                evident: true,
+                listened: false,
+                service: Some(Service { name: entry.name.clone(), port: entry.port, state: entry.state }),
+            });
         }
         self.trim();
     }
@@ -331,7 +403,7 @@ impl Tasks {
     }
 
     pub fn expire(&mut self, at: i64) {
-        for task in self.tasks.iter_mut().filter(|task| task.end.is_none() && task.pid.is_none()) {
+        for task in self.tasks.iter_mut().filter(|task| task.end.is_none() && task.pid.is_none() && task.service.is_none()) {
             if at.saturating_sub(task.start) < TASK_EXPIRE_MS {
                 continue;
             }
@@ -436,6 +508,7 @@ impl Tasks {
                 kind: if task.kind == TaskKind::Timer { "timer" } else { "process" },
                 command: task.command.clone(),
                 since: task.start,
+                service: task.service.clone(),
             })
             .collect()
     }
@@ -502,7 +575,7 @@ impl Tasks {
         let mut merged: Vec<ProcessKey> = Vec::new();
         for i in 0..self.tasks.len() {
             let task = &self.tasks[i];
-            if task.end.is_some() || task.pid.is_some() || task.origin != Origin::Declared {
+            if task.end.is_some() || task.pid.is_some() || task.origin != Origin::Declared || task.service.is_some() {
                 continue;
             }
             let Some(command) = task.command.as_deref() else {

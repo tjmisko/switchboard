@@ -61,6 +61,11 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
+pub fn commodore_tasks_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).or_else(crate::sys::runtime_base)?;
+    Some(base.join("commodore").join("tasks.json"))
+}
+
 pub fn feed_path() -> PathBuf {
     runtime_dir().join("live.json")
 }

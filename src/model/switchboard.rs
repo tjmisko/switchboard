@@ -120,6 +120,7 @@ impl Switchboard {
             | EventKind::StatusClaims(_)
             | EventKind::Activity { .. }
             | EventKind::Focus(_)
+            | EventKind::CommodoreTasks(_)
             | EventKind::Provided(_) => None,
             #[cfg(feature = "attention")]
             EventKind::Window(_)
@@ -429,6 +430,24 @@ impl Switchboard {
                 let before = agent.spans.status_underlying();
                 agent.spans.tasks.snapshot(&tasks, event.at);
                 before != agent.spans.status_underlying()
+            }
+            EventKind::CommodoreTasks(listed) => {
+                let mut changed = false;
+                for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
+                    let Some(session) = agent.session.as_deref() else {
+                        continue;
+                    };
+                    let mine: Vec<_> = listed.iter().filter(|task| task.session == session).cloned().collect();
+                    let before = (agent.spans.status_underlying(), agent.spans.services());
+                    agent.spans.tasks.commodore(&mine, event.at);
+                    if before == (agent.spans.status_underlying(), agent.spans.services()) {
+                        continue;
+                    }
+                    agent.spans.project(agent.session_started_at, agent.ended_at, self.horizon);
+                    self.dirty.insert(agent.key());
+                    changed = true;
+                }
+                changed
             }
             EventKind::ProcessTreeObserved(diff) => {
                 let key = AgentKey::Process(diff.harness);

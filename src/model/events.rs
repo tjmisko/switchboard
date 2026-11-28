@@ -1,5 +1,5 @@
 use crate::model::agents::AgentKey;
-use crate::model::tasks::{EndReason, ProcessOrigin, Role, TaskId, TaskKind};
+use crate::model::tasks::{EndReason, ProcessOrigin, Role, ServiceState, TaskId, TaskKind};
 use crate::process::{Process, ProcessKey};
 
 #[derive(Debug, Clone)]
@@ -78,6 +78,7 @@ pub enum EventKind {
         tasks: Vec<TaskDeclared>,
     },
     ProcessTreeObserved(TreeDiff),
+    CommodoreTasks(Vec<CommodoreTask>),
     #[cfg(feature = "attention")]
     Window(WindowContext),
     #[cfg(feature = "attention")]
@@ -114,6 +115,17 @@ pub struct TaskDeclared {
     pub command: Option<String>,
     pub role: Option<Role>,
     pub start: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommodoreTask {
+    pub id: String,
+    pub name: String,
+    pub session: String,
+    pub command: Option<String>,
+    pub start: i64,
+    pub port: Option<u16>,
+    pub state: ServiceState,
 }
 
 #[derive(Debug, Clone, PartialEq)]
