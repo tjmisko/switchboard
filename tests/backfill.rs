@@ -244,7 +244,7 @@ async fn should_accept_a_child_observed_datagram_and_reject_other_kinds_in_the_c
         label: "x".into(),
         start: 1,
         last_activity: 2,
-        end: Some(2), blocking: false,
+        end: Some(2), blocking: false, in_flight: false,
     }));
     for event in [&tick, &death, &child] {
         client
@@ -281,7 +281,7 @@ fn observed(id: &str, start: i64, last: i64, end: Option<i64>) -> ChildObservati
         label: "x".into(),
         start,
         last_activity: last,
-        end, blocking: false,
+        end, blocking: false, in_flight: false,
     }
 }
 

@@ -90,6 +90,11 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
         at: last + 120_000,
         kind: EventKind::Tick,
     });
+    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
+    board.apply(Event {
+        at: last + 30 * 60_000,
+        kind: EventKind::Tick,
+    });
     assert_eq!(board.agents().next().unwrap().spans.status(), Status::Idle);
     for path in [
         project.join("session.jsonl"),
@@ -682,13 +687,13 @@ fn board_with_run(tag: &str) -> (std::path::PathBuf, Switchboard, switchboard::p
             label: "workflow".into(),
             start: 1_000,
             last_activity: 1_000,
-            end: None, blocking: false,
+            end: None, blocking: false, in_flight: false,
         }),
     });
     for id in ["a0123456789abcdef", "agent"] {
         board.apply(Event { at: 1_000, kind: EventKind::WorkerObserved {
             child: switchboard::model::events::ChildObservation { key: key.into(), session: "session".into(), id: id.into(),
-                label: "workflow-subagent".into(), start: 1_000, last_activity: 1_000, end: Some(1_000), blocking: false, },
+                label: "workflow-subagent".into(), start: 1_000, last_activity: 1_000, end: Some(1_000), blocking: false, in_flight: false, },
             worker: switchboard::workflows::Worker { session: "session".into(), id: id.into(), workflow: "wf_run".into(),
                 description: "impl:task".into(), phase: "Implement".into() } } });
     }
@@ -769,7 +774,7 @@ fn child(key: switchboard::process::ProcessKey, id: &str, last: i64, end: Option
             label: "agent".into(),
             start: last,
             last_activity: last,
-            end, blocking: false,
+            end, blocking: false, in_flight: false,
         }),
     }
 }

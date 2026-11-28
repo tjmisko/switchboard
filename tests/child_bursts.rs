@@ -15,7 +15,7 @@ fn burst(start: i64, last: i64, end: Option<i64>) -> ChildObservation {
         label: "implementer".into(),
         start: start * MIN,
         last_activity: last * MIN,
-        end: end.map(|end| end * MIN), blocking: false,
+        end: end.map(|end| end * MIN), blocking: false, in_flight: false,
     }
 }
 

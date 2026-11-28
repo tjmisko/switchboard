@@ -183,7 +183,7 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
         bounds = Some(bounds.map_or((start, last_activity), |(a,b)| (a.min(start), b.max(last_activity))));
         let child = ChildObservation {
             key: request.key.into(), session: request.session.clone(), label: agent_label(dir, &id), id: id.clone(),
-            start, last_activity, end: Some(last_activity), blocking: false,
+            start, last_activity, end: Some(last_activity), blocking: false, in_flight: false,
         };
         if let Some(run) = run_id {
             let mut worker = crate::workflows::metadata(dir, &request.session, run, &id);

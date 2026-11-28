@@ -53,6 +53,7 @@ pub struct Child {
     pub placeholder: bool,
     pub ended: bool,
     pub blocking: bool,
+    pub in_flight: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -432,6 +433,7 @@ impl Spans {
                     placeholder: true,
                     ended: false,
                     blocking: false,
+                    in_flight: false,
                 },
             );
         }
@@ -786,6 +788,7 @@ impl Spans {
                 && c.activity_observed == record.last_activity
                 && c.label == record.label
                 && c.ended == record.end.is_some()
+                && c.in_flight == record.in_flight
         }) {
             return false;
         }
@@ -812,6 +815,7 @@ impl Spans {
                 placeholder: false,
                 ended: record.end.is_some(),
                 blocking: record.blocking,
+                in_flight: record.in_flight,
             },
         );
         if let Some(span) = matched.map(|i| &mut self.activity[i]) {
@@ -972,7 +976,7 @@ impl Spans {
                     .iter()
                     .any(|(_, _, started)| at - started < 30 * 60_000)
             });
-            if call_open {
+            if call_open || (child.in_flight && at - child.last_activity < 30 * 60_000) {
                 continue;
             }
             for span in self

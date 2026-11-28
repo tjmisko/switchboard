@@ -422,7 +422,7 @@ fn should_admit_the_live_run_when_the_children_map_is_full_of_stale_children() {
                 label: "workflow-subagent".into(),
                 start: ms(1),
                 last_activity: ms(5),
-                end: None, blocking: false,
+                end: None, blocking: false, in_flight: false,
             }),
         });
     }

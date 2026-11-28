@@ -19,7 +19,7 @@ fn observation(id: &str, start: i64, last_activity: i64, end: Option<i64>) -> Ch
         label: "workflow-subagent".into(),
         start,
         last_activity,
-        end, blocking: false,
+        end, blocking: false, in_flight: false,
     }
 }
 

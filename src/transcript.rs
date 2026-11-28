@@ -724,8 +724,9 @@ pub fn segment_events(
     if let Some(label) = writer.label {
         for burst in &next.bursts {
             let open = burst.end.is_none();
+            let in_flight = open && next.in_flight;
             let seen = previous.bursts.contains(burst);
-            if seen && !(open && next.last != previous.last) {
+            if seen && !(open && (next.last != previous.last || next.in_flight != previous.in_flight)) {
                 continue;
             }
             out.push(Event {
@@ -739,6 +740,7 @@ pub fn segment_events(
                     last_activity: burst.end.unwrap_or(last.max(burst.start)),
                     end: burst.end,
                     blocking: false,
+                    in_flight,
                 }),
             });
         }

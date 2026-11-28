@@ -42,6 +42,7 @@ pub struct Segments {
     pub waits: Vec<Segment>,
     pub calls: Vec<Call>,
     pub last: Option<i64>,
+    pub in_flight: bool,
 }
 
 #[derive(Default)]
@@ -49,6 +50,7 @@ struct State {
     burst: Option<i64>,
     last: i64,
     ended: bool,
+    model_last: bool,
     finishing: Option<String>,
     calls: HashMap<String, (i64, bool)>,
     tasks: HashMap<String, i64>,
@@ -114,8 +116,12 @@ fn run(entries: &[Entry], now: i64) -> (Segments, State) {
         if state.burst.is_none() {
             state.burst = Some(entry.at);
             state.ended = false;
+            state.model_last = false;
         }
         apply(&mut state, &mut out, entry);
+        if entry.mark != Mark::Activity {
+            state.model_last = entry.mark == Mark::Model;
+        }
         state.last = state.last.max(entry.at);
         out.last = Some(state.last);
     }
@@ -129,6 +135,7 @@ fn run(entries: &[Entry], now: i64) -> (Segments, State) {
         return (out, state);
     }
     out.bursts.push(Segment { start, end: None });
+    out.in_flight = state.model_last && state.calls.is_empty();
     let open_calls = state
         .calls
         .iter()

@@ -259,6 +259,7 @@ fn child(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
             last_activity,
             end,
             blocking: payload.get("blocking").and_then(Value::as_bool) == Some(true),
+            in_flight: false,
         }),
     })
 }

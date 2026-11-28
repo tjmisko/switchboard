@@ -274,6 +274,9 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             if c.blocking {
                 field(&mut out, 6, &[])?;
             }
+            if c.in_flight {
+                field(&mut out, 7, &[])?;
+            }
         }
         EventKind::ToolWaitObserved(w) => {
             key(&mut out, w.key);
@@ -815,6 +818,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 last_activity,
                 end,
                 blocking: fields.contains_key(&6),
+                in_flight: fields.contains_key(&7),
             })
         }
         14 => {

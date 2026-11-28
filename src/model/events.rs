@@ -154,6 +154,7 @@ pub struct ChildObservation {
     pub last_activity: i64,
     pub end: Option<i64>,
     pub blocking: bool,
+    pub in_flight: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

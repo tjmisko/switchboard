@@ -747,7 +747,7 @@ impl Scanner {
                                         start,
                                         last_activity: last,
                                         end: ended.then_some(last),
-                                        blocking: false,
+                                        blocking: false, in_flight: false,
                                     },
                                     worker,
                                 },

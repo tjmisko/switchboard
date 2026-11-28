@@ -139,7 +139,7 @@ fn inferred_child_expiry_keeps_observed_attention() {
         label: "test".into(),
         start: 10,
         last_activity: 20,
-        end: None, blocking: false,
+        end: None, blocking: false, in_flight: false,
     });
     spans.apply(&hook("child", Action::AttentionRaise, Some("call")), 30);
     spans.expire(200_000);
@@ -467,6 +467,7 @@ fn should_delegate_while_a_blocking_child_runs() {
         last_activity: end.unwrap_or(20),
         end,
         blocking,
+        in_flight: false,
     };
     let mut spans = Spans::default();
     spans.apply(&hook("", Action::RunStart, None), 10);

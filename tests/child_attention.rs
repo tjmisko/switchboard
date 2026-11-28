@@ -66,7 +66,7 @@ fn worker_seen(at: i64, last_activity: i64, ended: bool) -> Event {
                 label: "workflow-subagent".into(),
                 start: WORKER_START,
                 last_activity,
-                end: ended.then_some(last_activity), blocking: false,
+                end: ended.then_some(last_activity), blocking: false, in_flight: false,
             },
             worker: Worker {
                 session: SESSION.into(),
