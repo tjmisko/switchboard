@@ -538,6 +538,20 @@
     return best;
   }
 
+  function rulerSegments(y1, y2, covers) {
+    const sorted = (covers || []).filter((c) => isFinite(c[0]) && isFinite(c[1]) && c[1] > c[0]).sort((a, b) => a[0] - b[0]);
+    const out = [];
+    let cur = y1;
+    for (const [a, b] of sorted) {
+      if (b <= cur) continue;
+      if (a >= y2) break;
+      if (a > cur) out.push([cur, a]);
+      cur = b;
+    }
+    if (cur < y2) out.push([cur, y2]);
+    return out;
+  }
+
   function switchArrows(switches, ctx) {
     const { laneY, spanFrom, spanTo, x, t0, t1 } = ctx;
     const halfH = isFinite(ctx.halfH) ? ctx.halfH : 0;
@@ -1390,7 +1404,7 @@
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,
-    spanInefficiency, switchArrivals, contextSwitches, switchArrows, lastFocusSpanBefore, focusSpanAt, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
+    spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
     deflickerIntervals, deflickerLanes, shownStatus, collapsedStatus, FLICKER_MS,
     packLanes, aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention,
     alignLiveTail,

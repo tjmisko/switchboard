@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const {
   laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
   normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
-  collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, contextSwitches, switchArrows, lastFocusSpanBefore, focusSpanAt, laneUnblocks, switchRecoveries,
+  collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneUnblocks, switchRecoveries,
   deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
   presenceSplitMs, awayIdleMs, packLanes,
   aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
@@ -2947,6 +2947,27 @@ test("should end the arrowhead at the target pointing along the line", () => {
   const [tip, l, r] = arrows[0].head;
   assert.deepEqual(tip, [1100, 195]);
   assert.ok(l[1] < 195 && r[1] < 195);
+});
+
+test("should return the whole ruler when nothing covers it", () => {
+  assert.deepEqual(rulerSegments(0, 100, []), [[0, 100]]);
+  assert.deepEqual(rulerSegments(0, 100, null), [[0, 100]]);
+});
+
+test("should leave only the gaps when bars cover parts of the ruler", () => {
+  assert.deepEqual(rulerSegments(0, 100, [[60, 80], [10, 30]]), [[0, 10], [30, 60], [80, 100]]);
+});
+
+test("should merge overlapping covers and ignore ones outside the ruler", () => {
+  assert.deepEqual(rulerSegments(0, 100, [[10, 50], [40, 70], [-20, -5], [120, 130]]), [[0, 10], [70, 100]]);
+});
+
+test("should return nothing when the ruler is fully covered", () => {
+  assert.deepEqual(rulerSegments(0, 100, [[-5, 105]]), []);
+});
+
+test("should skip empty and non-finite covers when computing ruler gaps", () => {
+  assert.deepEqual(rulerSegments(0, 100, [[50, 50], [NaN, 70], [20, 10]]), [[0, 100]]);
 });
 
 test("should find the last focus span ending at or before the switch when spans follow it", () => {

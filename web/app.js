@@ -1595,13 +1595,8 @@ function renderTimeline(data) {
   el.svg.appendChild(svgEl("line", { class: "axis-line", x1: GEO.GUTTER, y1: plotBottom, x2: GEO.GUTTER + plotW, y2: plotBottom }));
 
   // Drawn before the lanes so the markers sit behind the bars.
-  if (el.optCtxSwitches && el.optCtxSwitches.checked) {
-    for (const t of op.switchTimes) {
-      el.svg.appendChild(svgEl("line", {
-        class: "ctx-switch", x1: x(t), y1: GEO.PLOT_TOP, x2: x(t), y2: plotBottom,
-      }));
-    }
-  }
+  const rulerLayer = svgEl("g", { class: "ctx-switches", "aria-hidden": "true" });
+  el.svg.appendChild(rulerLayer);
 
   for (const g of groups) {
     if (g.collapsed) drawCollapsedGroup(g, x, W);
@@ -1614,6 +1609,7 @@ function renderTimeline(data) {
     drawRow(row, x, W, haveActivity, activeGlobal, presentGlobal);
   }
 
+  fillSwitchRulers(rulerLayer, op.switchTimes, x, plotBottom);
   drawSwitchArrows(op.switchList, data.lanes, groups, x, t0, t1);
 
   closeGutter(H);
@@ -1622,6 +1618,25 @@ function renderTimeline(data) {
   drawSweepCurtain(W, H, GEO.PLOT_TOP, plotBottom);
 
   anchorWindowScroll(x, dataT0);
+}
+
+function fillSwitchRulers(layer, switchTimes, x, plotBottom) {
+  if (!(el.optCtxSwitches && el.optCtxSwitches.checked)) return;
+  const covers = [];
+  const sel = ".bar, .subagent-bar, .subagent-cluster, .focus-overlay, .name-seg, .provider-spine, .op-bar";
+  for (const r of el.svg.querySelectorAll(sel)) {
+    if (r.getAttribute("fill") === "none") continue;
+    const rx = parseFloat(r.getAttribute("x")), ry = parseFloat(r.getAttribute("y"));
+    const rw = parseFloat(r.getAttribute("width")), rh = parseFloat(r.getAttribute("height"));
+    covers.push([rx, rx + rw, ry, ry + rh]);
+  }
+  for (const t of switchTimes) {
+    const px = x(t);
+    const here = covers.filter((c) => c[0] <= px && px <= c[1]).map((c) => [c[2], c[3]]);
+    for (const [ya, yb] of rulerSegments(GEO.PLOT_TOP, plotBottom, here)) {
+      layer.appendChild(svgEl("line", { class: "ctx-switch", x1: px, y1: ya, x2: px, y2: yb }));
+    }
+  }
 }
 
 function drawSwitchArrows(switchList, dataLanes, groups, x, t0, t1) {
