@@ -177,6 +177,7 @@ fn should_not_overwrite_a_child_label_when_a_hook_carries_an_agent_type() {
             last_activity: 12,
             end: None,
             blocking: false,
+            in_flight: false,
         }),
     });
     board.apply(hook(Action::RunStart, "a1", None, None, Some("Explore")));
@@ -198,6 +199,7 @@ fn should_expose_subagents_with_id_and_type_in_live_json() {
             last_activity: 12,
             end: Some(13),
             blocking: false,
+            in_flight: false,
         }),
     });
     let subs = target(&board)["subagents"].clone();
