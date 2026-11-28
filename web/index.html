@@ -89,7 +89,7 @@
             </pattern>
           </defs>
         </svg>
-        <canvas id="concurrency" role="img" aria-label="Number of agents working over time"></canvas>
+        <canvas id="concurrency" role="img" aria-label="Number of agents aloft and working over time"></canvas>
         <div id="waiting-on" class="waiting-on" aria-label="What agents waited on" hidden></div>
         <div id="projects" class="projects" aria-label="Hours of work per project"></div>
         <div id="empty" class="empty" hidden>No activity for this window.</div>
@@ -98,7 +98,7 @@
         <div class="viewseg" id="viewseg" role="group" aria-label="Chart view — Tab and Shift+Tab cycle the views" title="Tab / Shift+Tab to cycle views">
           <span class="viewseg-glider" id="viewseg-glider" aria-hidden="true"></span>
           <button id="view-sessions" class="viewseg-btn" type="button" aria-pressed="true" title="Session swimlanes">sessions</button>
-          <button id="view-line" class="viewseg-btn" type="button" aria-pressed="false" title="Agents working over time">agents aloft</button>
+          <button id="view-line" class="viewseg-btn" type="button" aria-pressed="false" title="Agents aloft and working over time">agents</button>
           <button id="view-projects" class="viewseg-btn" type="button" aria-pressed="false" title="Hours of work per project">projects</button>
           <button id="view-tools" class="viewseg-btn" type="button" aria-pressed="false" title="Time agents spent waiting on tools">tools</button>
         </div>
@@ -110,7 +110,8 @@
         </div>
         <div class="chart-caption" id="chart-caption">
           <div class="chart-legend">
-            <span class="cl-item"><span class="cl-swatch inst"></span>Instantaneous</span>
+            <span class="cl-item"><span class="cl-swatch inst"></span>Aloft</span>
+            <span class="cl-item cl-working"><span class="cl-swatch working"></span>Working</span>
             <span class="cl-item cl-smooth"><span class="cl-swatch smooth"></span>30-min average</span>
             <span class="cl-item"><span class="cl-swatch avgline"></span>Day average</span>
           </div>
@@ -135,6 +136,11 @@
           <input type="checkbox" id="opt-smooth" class="toggle-input" checked />
           <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
           <span class="toggle-label">30-min average</span>
+        </label>
+        <label class="toggle line-only" for="opt-working" title="Toggle with W">
+          <input type="checkbox" id="opt-working" class="toggle-input" />
+          <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+          <span class="toggle-label">Show working</span>
         </label>
       </div>
     </section>

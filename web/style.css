@@ -377,7 +377,7 @@ main { padding: 16px 18px 36px; }
 .cl-swatch.inst { border-top: 2px solid var(--c-working); }
 .cl-swatch.smooth { border-top: 2px solid var(--accent); }
 .cl-swatch.avgline { border-top: 2px dashed var(--fg-muted); }
-.chart-stats { display: flex; align-items: baseline; gap: 18px; }
+.chart-stats { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; justify-content: center; }
 .chart-stats .cs-item { display: inline-flex; align-items: baseline; gap: 6px; }
 .chart-stats .cs-k { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--fg-dim); }
 .chart-stats .cs-v { font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--fg); }
@@ -1210,3 +1210,8 @@ html.guide-open { overflow: hidden; }
   .guide .ladder .to { display: none; }
   .guide .ladder .chips { grid-column: 2; }
 }
+
+.chart-caption.working-off .cl-working { display: none; }
+.cl-swatch.working { height: 8px; width: 15px; background: color-mix(in srgb, var(--c-working) 40%, transparent); border-top: 2px solid var(--c-working); }
+.chart-stats .cs-k, .chart-stats .cs-v { white-space: nowrap; }
+.cs-sub { color: var(--fg-dim); font-size: 0.75em; font-weight: 400; }

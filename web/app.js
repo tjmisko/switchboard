@@ -263,6 +263,7 @@ const el = {
   optFocus: document.getElementById("opt-focus"),
   optSubagents: document.getElementById("opt-subagents"),
   optSmooth: document.getElementById("opt-smooth"),
+  optWorking: document.getElementById("opt-working"),
   viewSessions: document.getElementById("view-sessions"),
   viewLine: document.getElementById("view-line"),
   viewProjects: document.getElementById("view-projects"),
@@ -280,6 +281,7 @@ const TOGGLE_KEYS = [
   [el.optFocus, "switchboard.showFocus"],
   [el.optCtxSwitches, "switchboard.showSwitches"],
   [el.optSubagents, "switchboard.showSubagents"],
+  [el.optWorking, "switchboard.showWorking"],
 ];
 for (const [input, key] of TOGGLE_KEYS) {
   if (!input) continue;
@@ -343,9 +345,11 @@ let currentView = (function () {
   return "sessions";
 })();
 function smoothEnabled() { return !el.optSmooth || el.optSmooth.checked; }
+function workingEnabled() { return !!el.optWorking && el.optWorking.checked; }
 
 function syncSmoothLegend() {
   el.chartCaption.classList.toggle("smooth-off", !smoothEnabled());
+  el.chartCaption.classList.toggle("working-off", !workingEnabled());
 }
 
 function cacheableDay(day) {
@@ -1063,6 +1067,7 @@ function handleShortcutKey(ev) {
   if (key === "f" && ev.shiftKey) { ev.preventDefault(); toggleControl(el.optFocus, "sessions"); return; }
   if (key === "s" && ev.shiftKey) { ev.preventDefault(); toggleControl(el.optSubagents, "sessions"); return; }
   if (key === "t" && ev.shiftKey) { ev.preventDefault(); commitWindow(todayLocal()); return; }
+  if (key === "w") { ev.preventDefault(); toggleControl(el.optWorking, "line"); return; }
   if (key === "3") { ev.preventDefault(); toggleControl(el.optSmooth, "line"); return; }
 
   // "=" is the unshifted + on most layouts.
@@ -1093,7 +1098,9 @@ let toplineToolMs = null;
 function renderTopline(data, op) {
   const summary = data.summary || {};
   const attention = graphAwareAttention(summary, data.lanes || []);
-  const prof = concurrencyProfile(workIntervalsMs(renderableLanes(data.lanes)));
+  const renderable = renderableLanes(data.lanes);
+  const prof = concurrencyProfile(workIntervalsMs(renderable));
+  const aloftProf = concurrencyProfile(aloftFlightSpans(renderable).map((x) => [x.s, x.e]));
   const usefulMs = prof.integralMs;
   const activeMs = prof.activeMs;
   const hasSplit = summary.agent_session != null;
@@ -1102,7 +1109,9 @@ function renderTopline(data, op) {
   const permissionMs = hasSplit ? summary.permission_wait / 1e6 : 0;
   const unverifiedMs = Math.max(0, sessionMs - toolMs - permissionMs - usefulMs);
   const steerMs = op && op.hasAttention ? op.occupiedMs : null;
-  const parallel = prof.avgActive;
+  const aloftMs = aloftProf.integralMs;
+  const aloftWallMs = aloftProf.activeMs;
+  const parallel = aloftProf.avgActive;
   const mult = steerMs > 0 ? usefulMs / steerMs : null;
   toplineToolMs = hasSplit ? toolMs : null;
 
@@ -1175,11 +1184,12 @@ function renderTopline(data, op) {
 
   const leverageGroup = fig(ratio(parallel), "average parallelism", {
       title: "Average parallelism",
-      def: "Average number of agents working while any were",
+      def: "Average number of agents aloft while any were",
       terms: [
-        { name: "useful", value: dur(usefulMs) },
-        { name: "active", value: dur(activeMs), op: "÷" },
+        { name: "session − permission", value: dur(aloftMs) },
+        { name: "wall clock aloft", value: dur(aloftWallMs), op: "÷" },
       ],
+      note: "Aloft counts tool waits but not permission waits.",
       result: { name: "parallelism", value: ratio(parallel) },
     }, "", "th-opt1")
     + fig(ratio(mult), "force multiplier", {
@@ -2110,16 +2120,87 @@ function cssVar(name, fallback) {
   return v || fallback;
 }
 
-function renderConcurrencyChart(data) {
-  const canvas = el.canvas;
-  el.empty.hidden = true;
-  const lanes = renderableLanes(data.lanes);
-  const spans = aloftSpans(lanes);
+function makeConcurrencySeries(spans) {
   const prof = concurrencyProfile(spans.map((x) => [x.s, x.e]));
   const aligned = alignLiveTail(spans, Date.now(), isLiveWindow());
   const live = aligned.tail;
   const drawProf = live ? concurrencyProfile(aligned.intervals) : prof;
   const pts = drawProf.points;
+  const cum = new Array(pts.length);
+  if (pts.length) {
+    cum[0] = 0;
+    for (let k = 1; k < pts.length; k++) cum[k] = cum[k - 1] + pts[k - 1].n * (pts[k].t - pts[k - 1].t);
+  }
+  const firstT = pts.length ? pts[0].t : 0;
+  const lastT = pts.length ? pts[pts.length - 1].t : 0;
+  // largest index k with pts[k].t <= t (or -1 before the first breakpoint)
+  function segAt(t) {
+    if (!pts.length || t < pts[0].t) return -1;
+    let lo = 0, hi = pts.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (pts[mid].t <= t) lo = mid; else hi = mid - 1; }
+    return lo;
+  }
+  function levelAt(t) {
+    if (t >= lastT) return live ? live.n : 0;
+    const k = segAt(t);
+    return k < 0 ? 0 : pts[k].n;
+  }
+  function integralAt(t) {
+    if (!pts.length || t <= firstT) return 0;
+    if (t >= lastT) return cum[pts.length - 1];
+    const k = segAt(t);
+    return cum[k] + pts[k].n * (t - pts[k].t);
+  }
+  function windowedAvg(t, t0, t1) {
+    let a = t - SMOOTH_WINDOW_MS / 2, b = t + SMOOTH_WINDOW_MS / 2;
+    if (a < t0) a = t0;
+    if (b > t1) b = t1;
+    const w = b - a;
+    return w > 0 ? (integralAt(b) - integralAt(a)) / w : 0;
+  }
+  return { prof, drawProf, pts, live, levelAt, windowedAvg };
+}
+
+// Segments of the step levels of upper and lower over the merged breakpoints; a null lower is zero.
+function stepBand(upper, lower) {
+  const times = [...new Set([...upper.pts, ...(lower ? lower.pts : [])].map((p) => p.t))].sort((x, y) => x - y);
+  const stepLevel = (series, t) => {
+    if (!series) return 0;
+    const k = series.pts.findLastIndex((p) => p.t <= t);
+    return k < 0 || k === series.pts.length - 1 ? 0 : series.pts[k].n;
+  };
+  const out = [];
+  for (let i = 0; i + 1 < times.length; i++) {
+    const hi = stepLevel(upper, times[i]), lo = stepLevel(lower, times[i]);
+    if (hi > lo) out.push({ a: times[i], b: times[i + 1], hi, lo });
+  }
+  return out;
+}
+
+function workingHatch(ctx, color, ground) {
+  const tile = document.createElement("canvas");
+  const dpr = window.devicePixelRatio || 1;
+  const size = 3.5;
+  tile.width = tile.height = Math.max(1, Math.round(size * dpr));
+  const t = tile.getContext("2d");
+  t.scale(dpr, dpr);
+  t.fillStyle = ground; t.fillRect(0, 0, size, size);
+  t.strokeStyle = color; t.lineWidth = 1.4;
+  t.beginPath(); t.moveTo(0, size); t.lineTo(size, 0); t.stroke();
+  const pattern = ctx.createPattern(tile, "repeat");
+  pattern.setTransform(new DOMMatrix().scale(1 / dpr, 1 / dpr));
+  return pattern;
+}
+
+function renderConcurrencyChart(data) {
+  const canvas = el.canvas;
+  el.empty.hidden = true;
+  const lanes = renderableLanes(data.lanes);
+  const workOn = workingEnabled();
+  const aloft = makeConcurrencySeries(aloftFlightSpans(lanes));
+  const working = makeConcurrencySeries(workingSpans(lanes));
+  const prof = aloft.prof, drawProf = aloft.drawProf;
+  const pts = aloft.pts, live = aloft.live;
 
   const C = {
     inst: cssVar("--c-working", "#3fb950"),
@@ -2157,42 +2238,36 @@ function renderConcurrencyChart(data) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   lastAloftW = W;
 
-  updateChartStats(prof);
+  updateChartStats(aloft.prof, working.prof);
 
-  const cum = new Array(pts.length);
-  if (pts.length) {
-    cum[0] = 0;
-    for (let k = 1; k < pts.length; k++) cum[k] = cum[k - 1] + pts[k - 1].n * (pts[k].t - pts[k - 1].t);
-  }
-  const firstT = pts.length ? pts[0].t : t0;
-  const lastT = pts.length ? pts[pts.length - 1].t : t0;
-  // largest index k with pts[k].t <= t (or -1 before the first breakpoint)
-  function segAt(t) {
-    if (!pts.length || t < pts[0].t) return -1;
-    let lo = 0, hi = pts.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (pts[mid].t <= t) lo = mid; else hi = mid - 1; }
-    return lo;
-  }
-  function levelAt(t) {
-    if (t >= lastT) return live ? live.n : 0;
-    const k = segAt(t);
-    return k < 0 ? 0 : pts[k].n;
-  }
-  function integralAt(t) {
-    if (!pts.length || t <= firstT) return 0;
-    if (t >= lastT) return cum[pts.length - 1];
-    const k = segAt(t);
-    return cum[k] + pts[k].n * (t - pts[k].t);
-  }
-  function windowedAvg(t) {
-    let a = t - SMOOTH_WINDOW_MS / 2, b = t + SMOOTH_WINDOW_MS / 2;
-    if (a < t0) a = t0;
-    if (b > t1) b = t1;
-    const w = b - a;
-    return w > 0 ? (integralAt(b) - integralAt(a)) / w : 0;
-  }
+  const hatch = workOn ? workingHatch(ctx, C.inst, C.bg) : null;
 
   const smoothOn = smoothEnabled();
+  const levelAt = aloft.levelAt;
+  const windowedAvg = (t) => aloft.windowedAvg(t, t0, t1);
+
+  // The lower average label hangs under its line so the two stay apart.
+  function drawAvgLines(labelX, labelsOnly) {
+    const rows = [{ v: prof.avgActive, tag: workOn ? "aloft" : "", dash: [6, 4] }];
+    if (workOn) rows.push({ v: working.prof.avgActive, tag: "working", dash: [2, 3] });
+    const live_ = rows.filter((r) => r.v != null);
+    if (!live_.length) return;
+    live_.forEach((r, i) => {
+      const yy = labelsOnly ? Math.round(Y(r.v)) + 0.5 : Y(r.v);
+      const below = live_.length > 1 && r.v < live_[1 - i].v;
+      ctx.save();
+      if (!labelsOnly) {
+        ctx.globalAlpha = ramp(sweepProgress(), 0.55, 1);
+        ctx.setLineDash(r.dash);
+        ctx.strokeStyle = C.avg; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(CGEO.LEFT, yy); ctx.lineTo(CGEO.LEFT + plotW, yy); ctx.stroke();
+      }
+      ctx.fillStyle = C.avg; ctx.font = "11px " + MONO;
+      ctx.textAlign = "left"; ctx.textBaseline = below ? "top" : "bottom";
+      ctx.fillText("Avg " + r.v.toFixed(1) + "×" + (r.tag ? " " + r.tag : ""), labelX, below ? yy + 3 : yy - 3);
+      ctx.restore();
+    });
+  }
 
   let lastHoverT = null;
   function paint(hoverT) {
@@ -2261,11 +2336,34 @@ function renderConcurrencyChart(data) {
     stepPath(true);
     ctx.lineTo(X(pts[pts.length - 1].t), Y(0));
     ctx.closePath();
-    ctx.globalAlpha = 0.12; ctx.fillStyle = C.inst; ctx.fill(); ctx.globalAlpha = 1;
+    if (workOn) {
+      ctx.fillStyle = hatch;
+      ctx.beginPath();
+      for (const seg of stepBand(aloft, working)) ctx.rect(X(seg.a), Y(seg.hi), X(seg.b) - X(seg.a), Y(seg.lo) - Y(seg.hi));
+      ctx.fill();
+      ctx.globalAlpha = 0.4; ctx.fillStyle = C.inst;
+      ctx.beginPath();
+      for (const seg of stepBand(working, null)) ctx.rect(X(seg.a), Y(seg.hi), X(seg.b) - X(seg.a), Y(0) - Y(seg.hi));
+      ctx.fill(); ctx.globalAlpha = 1;
+    } else {
+      ctx.globalAlpha = 0.12; ctx.fillStyle = C.inst; ctx.fill(); ctx.globalAlpha = 1;
+    }
 
     ctx.beginPath();
     stepPath();
     ctx.strokeStyle = C.inst; ctx.lineWidth = 1.4; ctx.lineJoin = "round"; ctx.stroke();
+
+    if (workOn && working.pts.length) {
+      ctx.beginPath();
+      const wp = working.pts;
+      ctx.moveTo(X(wp[0].t), Y(wp[0].n));
+      for (let k = 1; k < wp.length; k++) {
+        ctx.lineTo(X(wp[k].t), Y(wp[k - 1].n));
+        if (working.live && k === wp.length - 1) break;
+        ctx.lineTo(X(wp[k].t), Y(wp[k].n));
+      }
+      ctx.strokeStyle = C.inst; ctx.lineWidth = 1.4; ctx.stroke();
+    }
 
     if (live) {
       const lx = X(live.t), ly = Y(live.n);
@@ -2299,18 +2397,7 @@ function renderConcurrencyChart(data) {
       ctx.strokeStyle = C.smooth; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
     }
 
-    if (prof.avgActive != null) {
-      const yy = Y(prof.avgActive);
-      ctx.save();
-      ctx.globalAlpha = ramp(reveal, 0.55, 1);
-      ctx.setLineDash([6, 4]);
-      ctx.strokeStyle = C.avg; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.moveTo(CGEO.LEFT, yy); ctx.lineTo(CGEO.LEFT + plotW, yy); ctx.stroke();
-      ctx.fillStyle = C.avg; ctx.font = "11px " + MONO;
-      ctx.textAlign = "left"; ctx.textBaseline = "bottom";
-      ctx.fillText("Avg " + prof.avgActive.toFixed(1) + "×", CGEO.LEFT + 6, yy - 3);
-      ctx.restore();
-    }
+    drawAvgLines(CGEO.LEFT + 6, false);
 
     if (reveal < 1) {
       ctx.restore();
@@ -2331,6 +2418,9 @@ function renderConcurrencyChart(data) {
       ctx.restore();
       ctx.fillStyle = C.inst;
       ctx.beginPath(); ctx.arc(X(hoverT), Y(levelAt(hoverT)), 3, 0, 2 * Math.PI); ctx.fill();
+      if (workOn) {
+        ctx.beginPath(); ctx.arc(X(hoverT), Y(working.levelAt(hoverT)), 3, 0, 2 * Math.PI); ctx.fill();
+      }
       if (smoothOn) {
         ctx.fillStyle = C.smooth;
         ctx.beginPath(); ctx.arc(X(hoverT), Y(windowedAvg(hoverT)), 3, 0, 2 * Math.PI); ctx.fill();
@@ -2360,11 +2450,7 @@ function renderConcurrencyChart(data) {
       ctx.beginPath();
       ctx.moveTo(axisX + 0.5, plotTop); ctx.lineTo(axisX + 0.5, plotBottom);
       ctx.stroke();
-      if (prof.avgActive != null) {
-        const yy = Math.round(Y(prof.avgActive)) + 0.5;
-        ctx.fillStyle = C.avg; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
-        ctx.fillText("Avg " + prof.avgActive.toFixed(1) + "×", axisX + 6, yy - 3);
-      }
+      drawAvgLines(axisX + 6, true);
       ctx.restore();
     }
   }
@@ -2372,6 +2458,7 @@ function renderConcurrencyChart(data) {
   paint(null);
   chartHover = {
     paint, t0, t1, span, plotW, plotLeft: CGEO.LEFT, prof, levelAt, windowedAvg, smoothOn,
+    working, workingLevelAt: working.levelAt,
     repaint: () => paint(lastHoverT),
   };
   anchorWindowScroll(X, dataT0);
@@ -2388,25 +2475,26 @@ function scheduleAloftFreeze() {
 
 function repaintAloft() { if (chartHover) chartHover.paint(null); }
 
-function updateChartStats(prof) {
-  if (!prof) {
-    el.chartStats.innerHTML =
-        `<span class="cs-item"><span class="cs-k">peak</span><span class="cs-v">—</span></span>`
-      + `<span class="cs-item"><span class="cs-k">avg over active</span><span class="cs-v">—</span></span>`
-      + `<span class="cs-item"><span class="cs-k">active</span><span class="cs-v">—</span></span>`;
+function updateChartStats(prof, workProf) {
+  const item = (k, v) => `<span class="cs-item"><span class="cs-k">${k}</span><span class="cs-v">${v}</span></span>`;
+  if (!prof || !workProf) {
+    el.chartStats.innerHTML = item("peak", "—") + item("avg over active", "—") + item("active", "—");
     return;
   }
-  const avg = prof.avgActive == null ? "—" : prof.avgActive.toFixed(1) + "×";
+  const avg = (p) => (p.avgActive == null ? "—" : p.avgActive.toFixed(1) + "×");
+  const pair = (a, w) => `${a}<span class="cs-sub"> aloft</span> · ${w}<span class="cs-sub"> working</span>`;
   el.chartStats.innerHTML =
-      `<span class="cs-item"><span class="cs-k">peak</span><span class="cs-v">${prof.maxN}</span></span>`
-    + `<span class="cs-item"><span class="cs-k">avg over active</span><span class="cs-v">${avg}</span></span>`
-    + `<span class="cs-item"><span class="cs-k">active</span><span class="cs-v">${humanDurationCoarseMs(prof.activeMs)}</span></span>`;
+      item("peak", pair(prof.maxN, workProf.maxN))
+    + item("avg over active", pair(avg(prof), avg(workProf)))
+    + item("active", pair(humanDurationCoarseMs(prof.activeMs), humanDurationCoarseMs(workProf.activeMs)));
 }
 
 function concurrencyTipHTML(h, t) {
   const n = h.levelAt(t);
+  const w = h.workingLevelAt(t);
   const avg = h.prof.avgActive;
   let html = `<div class="t-status" style="color:var(--c-working)">${n} agent${n === 1 ? "" : "s"} aloft</div>`
+    + `<div class="t-row">${w} working</div>`
     + `<div class="t-row">${fmtClock(new Date(t).toISOString())}</div>`;
   if (h.smoothOn) html += `<div class="t-row" style="color:var(--accent)">30-min avg ${h.windowedAvg(t).toFixed(1)}</div>`;
   if (avg != null) html += `<div class="t-row">day avg ${avg.toFixed(1)}×</div>`;
@@ -3997,6 +4085,10 @@ function init() {
   el.optFocus.addEventListener("change", () => { if (lastData && !win.pending) renderTimeline(lastData); });
   el.optSubagents.addEventListener("change", () => { if (lastData && !win.pending) renderTimeline(lastData); });
   el.optSmooth.addEventListener("change", () => {
+    syncSmoothLegend();
+    if (lastData && currentView === "line") renderConcurrencyChart(lastData);
+  });
+  el.optWorking.addEventListener("change", () => {
     syncSmoothLegend();
     if (lastData && currentView === "line") renderConcurrencyChart(lastData);
   });
