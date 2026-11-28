@@ -26,7 +26,7 @@ Each target:
 | `serial` | Only on a row reported over `providers.sock` without a process: the daemon's number for it. The row has no `pid`, `starttime` or `boot`, and is not navigable. |
 | `tty` | Controlling tty number. `0` when the row has no terminal. |
 | `title`, `project`, `session`, `cwd`, `agent` | Names. `session` and `cwd` may be null. |
-| `status` | Code: 0 unknown, 1 working, 2 idle, 3 permission, 4 delegating, 5 suspended, 6 limited (usage limit reached). The daemon does not write 5 here: a stopped session keeps the status it had and sets `suspended`. Readers still accept 5. |
+| `status` | Code: 0 unknown, 1 working, 2 idle, 3 permission, 4 delegating, 5 suspended, 6 limited (usage limit reached), 7 waiting (between turns, background work running), 8 scheduled (between turns, only a timer pending). The daemon does not write 5 here: a stopped session keeps the status it had and sets `suspended`. Readers still accept 5. |
 | `status_name` | The name for `status`. Prefer this. |
 | `suspended` | True while the process is stopped by job control (Ctrl-Z). |
 | `status_since`, `observed_at` | Milliseconds since the epoch. |

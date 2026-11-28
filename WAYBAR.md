@@ -21,6 +21,9 @@ feed through an independent latest-value channel.
 
 Circles and chips share CSS classes, order, tooltips, focus highlight, click
 navigation, scroll navigation, picker, and abbreviation editor.
+The first class is the tone: `working`, `idle`, `permission` or `unknown`. A status
+that differs from its tone follows as a second class, such as `working waiting` or
+`idle scheduled`.
 Selectors include boot identity, PID, and starttime. Project abbreviations come
 from `projects.json` in the config directory (`switchboard names path` prints it). Labels fit a shared width budget;
 `SWITCHBOARD_WAYBAR_WIDTH` overrides its conservative 1,400-pixel default.
