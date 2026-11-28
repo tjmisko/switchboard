@@ -23,6 +23,7 @@ fn detect(pid: i32, harness: Harness) -> Event {
             state: switchboard::sys::ProcState::Sleeping,
             starttime: 7,
             boot: 1,
+            parent: None,
         }),
     }
 }

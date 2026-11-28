@@ -176,6 +176,7 @@ fn target(agent: &Agent) -> Target {
         provider: None,
         model: None,
         subagents: Vec::new(),
+        parent: None,
     }
 }
 

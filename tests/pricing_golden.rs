@@ -17,6 +17,7 @@ fn board(at: i64) -> Switchboard {
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
+        parent: None,
     };
     let mut board = Switchboard::new();
     board.apply(Event { at, kind: EventKind::ProcessDetect(process.clone()) });

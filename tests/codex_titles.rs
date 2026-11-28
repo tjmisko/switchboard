@@ -62,6 +62,7 @@ fn detect() -> Event {
             harness: Harness::Codex,
             cwd: None,
             state: switchboard::sys::ProcState::Sleeping,
+            parent: None,
         }),
     }
 }

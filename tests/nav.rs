@@ -56,6 +56,7 @@ fn waybar_selectors_reject_a_different_boot() {
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 100,
         boot: 1,
+        parent: None,
     };
     let key = process.process_key();
     board.apply(Event {
@@ -419,6 +420,7 @@ fn target(pid: i32, status: u8) -> switchboard::model::live::Target {
         provider: None,
         model: None,
         subagents: Vec::new(),
+        parent: None,
     }
 }
 

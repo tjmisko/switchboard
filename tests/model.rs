@@ -17,6 +17,7 @@ fn process(pid: i32, starttime: u64) -> Process {
         state: switchboard::sys::ProcState::Running,
         starttime,
         boot: 1,
+        parent: None,
     }
 }
 

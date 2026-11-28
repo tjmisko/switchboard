@@ -22,6 +22,7 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             state: switchboard::sys::ProcState::Sleeping,
             starttime: 100,
             boot: 1,
+            parent: None,
         }),
         EventKind::ProcessDeath(key),
         EventKind::SessionStart {
@@ -217,6 +218,7 @@ fn should_round_trip_every_process_state_when_encoding_a_detect() {
                 state,
                 starttime: 100,
                 boot: 1,
+                parent: None,
             }),
         };
         let bytes = wire::encode(&event).unwrap();
@@ -274,6 +276,7 @@ fn external_detect(source: &str) -> Event {
             state: switchboard::sys::ProcState::Sleeping,
             starttime: 100,
             boot: 1,
+            parent: None,
         }),
     }
 }
@@ -332,6 +335,7 @@ fn should_decode_old_rows_when_harness_is_a_builtin_without_a_source_tag() {
             state: switchboard::sys::ProcState::Sleeping,
             starttime: 100,
             boot: 1,
+            parent: None,
         }),
     };
     let bytes = wire::encode(&event).unwrap();

@@ -51,6 +51,7 @@ fn target(pid: i32) -> Target {
         provider: None,
         model: None,
         subagents: Vec::new(),
+        parent: None,
     }
 }
 

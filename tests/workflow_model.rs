@@ -52,6 +52,7 @@ fn board() -> Switchboard {
             state: switchboard::sys::ProcState::Sleeping,
             starttime: KEY.starttime,
             boot: KEY.boot,
+            parent: None,
         }),
     });
     board.apply(root(Action::RunEnd, 2));

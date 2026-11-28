@@ -27,6 +27,7 @@ fn process() -> Process {
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 6249439,
         boot: 1,
+        parent: None,
     }
 }
 

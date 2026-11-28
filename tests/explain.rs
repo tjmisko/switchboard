@@ -39,6 +39,7 @@ fn agent(pid: i32, starttime: u64, at: i64) -> Agent {
             state: switchboard::sys::ProcState::Sleeping,
             starttime,
             boot: 1,
+            parent: None,
         },
         at,
     )

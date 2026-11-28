@@ -23,6 +23,7 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
+        parent: None,
     };
     let key = p.process_key();
     let mut board = Switchboard::new();
@@ -124,6 +125,7 @@ fn named_board_for(tag: &str, harness: Harness) -> (std::path::PathBuf, Switchbo
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
+        parent: None,
     };
     let key = p.process_key();
     let mut board = Switchboard::new();
@@ -858,6 +860,7 @@ fn detected_board(tag: &str) -> (std::path::PathBuf, Switchboard) {
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
+        parent: None,
     };
     let mut board = Switchboard::new();
     board.apply(Event {

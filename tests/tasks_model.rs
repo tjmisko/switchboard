@@ -703,6 +703,7 @@ fn board() -> Switchboard {
             state: switchboard::sys::ProcState::Sleeping,
             starttime: 1,
             boot: 1,
+            parent: None,
         }),
     });
     board

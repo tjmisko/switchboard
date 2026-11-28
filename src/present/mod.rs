@@ -34,6 +34,7 @@ pub struct Row {
     pub focused: bool,
     pub remote: bool,
     pub navigable: bool,
+    pub nested: bool,
     pub pid: Option<i64>,
     pub observed_at: Option<i64>,
     pub status_since: Option<i64>,
@@ -78,6 +79,7 @@ impl Row {
             navigable: row["navigable"]
                 .as_bool()
                 .unwrap_or_else(|| row["tty"].as_i64().is_some_and(|tty| tty != 0)),
+            nested: row["parent"].is_object(),
             pid: row["pid"].as_i64(),
             observed_at: row["observed_at"].as_i64(),
             status_since: row["status_since"].as_i64(),
@@ -168,7 +170,7 @@ pub struct Cell {
 }
 
 pub fn cells(feed: &Feed, projects: &Projects, now: i64) -> Vec<Cell> {
-    feed.rows.iter().map(|row| cell(row, projects, now)).collect()
+    feed.rows.iter().filter(|row| !row.nested).map(|row| cell(row, projects, now)).collect()
 }
 
 fn cell(row: &Row, projects: &Projects, now: i64) -> Cell {

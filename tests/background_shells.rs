@@ -32,6 +32,7 @@ fn board() -> Switchboard {
             state: sys::ProcState::Sleeping,
             starttime: key.starttime,
             boot: key.boot,
+            parent: None,
         }),
     });
     board

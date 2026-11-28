@@ -106,6 +106,7 @@ mod sample {
             provider: None,
             model: None,
             subagents: Vec::new(),
+            parent: None,
         }
     }
 

@@ -319,6 +319,7 @@ impl Rig {
             state: switchboard::sys::ProcState::Sleeping,
             starttime: 1,
             boot: 1,
+            parent: None,
         };
         self.events
             .send(Event { at: self.now, kind: EventKind::ProcessDetect(process) })
@@ -540,6 +541,7 @@ fn bound(pid: i32, source: &str) -> Process {
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 77,
         boot: 1,
+        parent: None,
     }
 }
 
@@ -613,6 +615,7 @@ fn local_row() -> Switchboard {
         state: switchboard::sys::ProcState::Sleeping,
         starttime: own.starttime,
         boot: own.boot,
+        parent: None,
     };
     let key = process.process_key();
     board.apply(Event { at: 1, kind: EventKind::ProcessDetect(process) });

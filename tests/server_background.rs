@@ -168,6 +168,7 @@ mod liveness {
                 state: sys::ProcState::Sleeping,
                 starttime: key.starttime,
                 boot: key.boot,
+                parent: None,
             }),
         });
         board.apply(hook(Action::RunStart, Background::None, 10));

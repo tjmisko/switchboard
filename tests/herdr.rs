@@ -526,6 +526,7 @@ fn process(pid: i32, tty: i32) -> Process {
         state: switchboard::sys::ProcState::Running,
         starttime: 1,
         boot: 1,
+        parent: None,
     }
 }
 

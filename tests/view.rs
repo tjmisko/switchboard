@@ -16,6 +16,7 @@ fn maintained_projection_clips_midnight_and_preserves_open_tails() {
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
+        parent: None,
     };
     let key = p.process_key();
     board.apply(Event {
@@ -100,6 +101,7 @@ fn suspended_lane(window: Window, early_suspend: bool) -> serde_json::Value {
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
+        parent: None,
     };
     let key = p.process_key();
     board.apply(Event {

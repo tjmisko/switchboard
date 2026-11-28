@@ -40,6 +40,7 @@ fn agent(harness: Harness) -> Agent {
             state: switchboard::sys::ProcState::Sleeping,
             starttime: 1,
             boot: 1,
+            parent: None,
         },
         0,
     );

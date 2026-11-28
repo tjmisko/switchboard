@@ -46,6 +46,7 @@ fn watched() -> Switchboard {
             state: crate::sys::ProcState::Sleeping,
             starttime: 7,
             boot: 1,
+            parent: None,
         }),
     ));
     board.apply(hook("s", Action::RunStart, 10));

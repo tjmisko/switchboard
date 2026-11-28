@@ -28,6 +28,7 @@ fn codex(pid: i32, session: Option<&str>) -> Target {
         provider: None,
         model: None,
         subagents: Vec::new(),
+        parent: None,
     }
 }
 

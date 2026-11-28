@@ -19,6 +19,7 @@ fn process(pid: i32, state: ProcState) -> Process {
         state,
         starttime: 1,
         boot: 1,
+        parent: None,
     }
 }
 

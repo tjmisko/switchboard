@@ -203,6 +203,9 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             if let Harness::External(source) = &p.harness {
                 field(&mut out, 2, source.as_str().as_bytes())?;
             }
+            if let Some(parent) = p.parent {
+                field(&mut out, 3, &AgentKey::Process(parent).to_bytes())?;
+            }
         }
         EventKind::ProcessDeath(k) | EventKind::ShellsGone(k) => key(&mut out, AgentKey::Process(*k)),
         EventKind::ReportedEnd { serial } => key(&mut out, AgentKey::Reported { serial: *serial }),
@@ -639,6 +642,13 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let cwd = fields
                 .get(&1)
                 .map(|b| PathBuf::from(std::ffi::OsString::from_vec(b.to_vec())));
+            let parent = match fields.get(&3) {
+                None => None,
+                Some(bytes) => match AgentKey::from_bytes((*bytes).try_into().map_err(|_| invalid())?) {
+                    AgentKey::Process(parent) => Some(parent),
+                    AgentKey::Reported { .. } => return Err(invalid()),
+                },
+            };
             match k {
                 AgentKey::Process(k) => EventKind::ProcessDetect(Process {
                     pid: k.pid,
@@ -649,6 +659,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                     harness,
                     state,
                     cwd,
+                    parent,
                 }),
                 AgentKey::Reported { serial } => {
                     let Harness::External(source) = harness else {

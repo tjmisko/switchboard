@@ -22,6 +22,7 @@ pub struct Target {
     pub provider: Option<String>,
     pub model: Option<String>,
     pub subagents: Vec<(String, String, bool)>,
+    pub parent: Option<crate::process::ProcessKey>,
 }
 
 impl Target {
@@ -66,6 +67,7 @@ impl LiveView {
                 provider: a.provider.clone(),
                 model: a.model.clone(),
                 subagents: a.spans.subagents(),
+                parent: a.process().and_then(|p| p.parent),
             })
             .collect();
         targets.sort_by_key(order);
@@ -101,6 +103,7 @@ impl Target {
                 .map(|(id, kind, open)| serde_json::json!({"id": id, "type": kind, "open": open}))
                 .collect::<Vec<_>>(),
             "navigable": self.navigable(), "children": self.children, "children_seen": self.children_seen,
+            "parent": self.parent.map(|p| serde_json::json!({"pid": p.pid, "starttime": p.starttime, "boot": format!("{:032x}", p.boot)})),
             "cwd": self.cwd,
             "workspace": self.place.map(|p| p.workspace),
         });

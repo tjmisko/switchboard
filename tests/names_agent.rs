@@ -12,6 +12,7 @@ fn process(cwd: &str) -> Process {
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
+        parent: None,
     }
 }
 

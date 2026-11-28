@@ -251,6 +251,41 @@ fn merge_runs(spans: &mut Spans, runs: &[&RunRow]) {
     spans.settled = all;
 }
 
+fn lane_identity(field: &serde_json::Value) -> Option<(i64, i64)> {
+    Some((field["pid"].as_i64()?, field["starttime"].as_i64()?))
+}
+
+pub fn nest_lanes(lanes: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+    let own: Vec<Option<(i64, i64)>> = lanes.iter().map(lane_identity).collect();
+    let parent: Vec<Option<(i64, i64)>> = lanes.iter().map(|l| lane_identity(&l["parent"])).collect();
+    let present: std::collections::HashSet<(i64, i64)> = own.iter().flatten().copied().collect();
+    let mut last: std::collections::HashMap<(i64, i64), usize> = std::collections::HashMap::new();
+    let mut under: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
+    for i in 0..lanes.len() {
+        if let Some(key) = own[i] {
+            last.insert(key, i);
+        }
+        if let Some(key) = parent[i].filter(|key| present.contains(key) && Some(*key) != own[i]) {
+            under.entry(key).or_default().push(i);
+        }
+    }
+    let nested = |i: usize| parent[i].is_some_and(|key| present.contains(&key) && Some(key) != own[i]);
+    let mut order = Vec::with_capacity(lanes.len());
+    let mut placed = vec![false; lanes.len()];
+    let mut stack: Vec<usize> = (0..lanes.len()).rev().filter(|i| !nested(*i)).collect();
+    while let Some(i) = stack.pop() {
+        if std::mem::replace(&mut placed[i], true) {
+            continue;
+        }
+        order.push(i);
+        let Some(key) = own[i].filter(|key| last.get(key) == Some(&i)) else { continue };
+        stack.extend(under.get(&key).into_iter().flatten().rev().filter(|c| !placed[**c]));
+    }
+    order.extend((0..lanes.len()).filter(|i| !placed[*i]));
+    let mut lanes: Vec<Option<serde_json::Value>> = lanes.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|i| lanes[i].take()).collect()
+}
+
 type Episodes<'a> = Vec<(String, Vec<&'a RunRow>)>;
 
 fn ghost(row: &crate::settled::AgentRow, episodes: &Episodes) -> Option<Agent> {
@@ -266,6 +301,7 @@ fn ghost(row: &crate::settled::AgentRow, episodes: &Episodes) -> Option<Agent> {
                 state: crate::sys::ProcState::Sleeping,
                 starttime: key.starttime,
                 boot: key.boot,
+                parent: None,
             };
             Agent::new(process, row.observed_at)
         }
@@ -849,9 +885,13 @@ fn build(
             if let Some(status) = before {
                 lane["before"] = json!(status as u8);
             }
+            if let Some(parent) = agent.process().and_then(|p| p.parent) {
+                lane["parent"] = json!({"pid": parent.pid, "starttime": parent.starttime});
+            }
             lanes.push(lane);
         }
     }
+    let lanes = nest_lanes(lanes);
     attention.sort_unstable();
     let mut merged: Vec<(i64, i64)> = Vec::new();
     for (a, b) in attention {

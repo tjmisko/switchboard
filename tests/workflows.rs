@@ -36,6 +36,7 @@ impl Fixture {
             state: switchboard::sys::ProcState::Sleeping,
             starttime: 1,
             boot: 1,
+            parent: None,
         };
         let key = p.process_key();
         let mut board = Switchboard::new();

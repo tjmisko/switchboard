@@ -144,6 +144,7 @@ fn board() -> Switchboard {
             state: switchboard::sys::ProcState::Sleeping,
             starttime: 7,
             boot: 9,
+            parent: None,
         }),
     });
     board.apply(Event {

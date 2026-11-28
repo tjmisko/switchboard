@@ -49,6 +49,7 @@ async fn should_read_back_every_field_the_daemon_writes_when_a_row_goes_through_
         provider: None,
         model: None,
         subagents: Vec::new(),
+        parent: None,
     };
     let (_views, receiver) = tokio::sync::watch::channel(Arc::new(LiveView {
         version: 11,

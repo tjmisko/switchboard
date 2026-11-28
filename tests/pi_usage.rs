@@ -103,6 +103,7 @@ fn should_keep_the_agent_unchanged_when_only_usage_arrives() {
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
+        parent: None,
     };
     board.apply(Event {
         at: 1,

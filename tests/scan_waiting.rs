@@ -65,6 +65,7 @@ async fn first_clear_after(env: &mut common::env::Env, waiting: bool) -> Duratio
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
         boot: 1,
+        parent: None,
     };
     let key = process.process_key();
     let mut board = Switchboard::new();

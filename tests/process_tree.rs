@@ -26,6 +26,7 @@ fn harness(pid: i32, kind: Harness) -> Process {
         state: ProcState::Sleeping,
         starttime: 10,
         boot: BOOT,
+        parent: None,
     }
 }
 
@@ -533,4 +534,30 @@ mod linux {
         let now = chrono::Utc::now().timestamp_millis();
         assert!((now - started).abs() < 3_000, "started {started}, now {now}");
     }
+}
+
+#[test]
+fn should_not_count_the_nested_harnesss_tools_as_the_parents_tasks() {
+    let fake = Fake::with(&[(100, words("claude")), (101, claude_shell("claude -p hi")), (102, words("claude -p hi")), (103, words("cargo test"))]);
+    let stats = [harness_stat(100, "claude"), stat(101, 100, 20, "bash"), stat(102, 101, 21, "claude"), stat(103, 102, 22, "cargo")];
+    let nested = Process { pid: 102, starttime: 21, tty: 0, parent: Some(key(100, 10)), ..harness(102, Harness::Claude) };
+    let diffs = fake.observe(&mut Trees::default(), &[harness(100, Harness::Claude), nested], &stats, NOW);
+    let outer: Vec<_> = diffs.iter().filter(|d| d.harness == key(100, 10)).cloned().collect();
+    let inner: Vec<_> = diffs.iter().filter(|d| d.harness == key(102, 21)).cloned().collect();
+    assert_eq!(pids(&outer), HashSet::from([101]));
+    assert_eq!(pids(&inner), HashSet::from([103]));
+}
+
+#[test]
+fn should_drop_a_descendant_already_counted_when_it_later_becomes_a_nested_harness() {
+    let fake = Fake::with(&[(100, words("claude")), (101, claude_shell("claude")), (102, words("claude --resume"))]);
+    let stats = [harness_stat(100, "claude"), stat(101, 100, 20, "bash"), stat(102, 101, 21, "claude")];
+    let mut trees = Trees::default();
+    let outer = harness(100, Harness::Claude);
+    let first = fake.observe(&mut trees, std::slice::from_ref(&outer), &stats, NOW);
+    assert_eq!(pids(&first), HashSet::from([101, 102]));
+    let nested = Process { pid: 102, starttime: 21, tty: 0, parent: Some(key(100, 10)), ..harness(102, Harness::Claude) };
+    let second = fake.observe(&mut trees, &[outer, nested], &stats, NOW + 2000);
+    let ended: HashSet<i32> = second.iter().filter(|d| d.harness == key(100, 10)).flat_map(|d| d.ended.iter().map(|k| k.pid)).collect();
+    assert_eq!(ended, HashSet::from([102]));
 }

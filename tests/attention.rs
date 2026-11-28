@@ -34,6 +34,7 @@ fn rows(statuses: &[u8]) -> Vec<Target> {
             provider: None,
             model: None,
             subagents: Vec::new(),
+            parent: None,
         })
         .collect()
 }

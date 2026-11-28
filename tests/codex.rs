@@ -66,6 +66,7 @@ fn root(harness: Harness, session: Option<&str>) -> Target {
         provider: None,
         model: None,
         subagents: Vec::new(),
+        parent: None,
     }
 }
 
@@ -494,6 +495,7 @@ fn board_with_running_codex() -> switchboard::Switchboard {
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 7,
         boot: 1,
+        parent: None,
     };
     board.apply(Event {
         at: 1,

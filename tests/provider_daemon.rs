@@ -217,6 +217,7 @@ fn should_never_publish_a_process_event_when_a_datagram_is_crafted_as_a_wire_pro
             state: switchboard::sys::ProcState::Sleeping,
             starttime: own.starttime,
             boot: own.boot,
+            parent: None,
         }),
     };
     let bytes = wire::encode(&detect).unwrap();
