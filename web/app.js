@@ -251,7 +251,6 @@ const el = {
   wrap: document.getElementById("timeline-wrap"),
   section: document.getElementById("timeline-section"),
   chartCaption: document.getElementById("chart-caption"),
-  chartStats: document.getElementById("chart-stats"),
   empty: document.getElementById("empty"),
   tooltip: document.getElementById("tooltip"),
   popout: document.getElementById("popout"),
@@ -631,7 +630,6 @@ function renderAloftSkeleton() {
   ctx.moveTo(CGEO.LEFT, plotBottom + 0.5);
   ctx.lineTo(W - CGEO.RIGHT, plotBottom + 0.5);
   ctx.stroke();
-  updateChartStats(null);
 }
 
 function renderProjectsSkeleton() {
@@ -2238,8 +2236,6 @@ function renderConcurrencyChart(data) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   lastAloftW = W;
 
-  updateChartStats(aloft.prof, working.prof);
-
   const hatch = workOn ? workingHatch(ctx, C.inst, C.bg) : null;
 
   const smoothOn = smoothEnabled();
@@ -2523,20 +2519,6 @@ function scheduleAloftFreeze() {
 }
 
 function repaintAloft() { if (chartHover) chartHover.paint(null); }
-
-function updateChartStats(prof, workProf) {
-  const item = (k, v) => `<span class="cs-item"><span class="cs-k">${k}</span><span class="cs-v">${v}</span></span>`;
-  if (!prof || !workProf) {
-    el.chartStats.innerHTML = item("peak", "—") + item("avg over active", "—") + item("active", "—");
-    return;
-  }
-  const avg = (p) => (p.avgActive == null ? "—" : p.avgActive.toFixed(1) + "×");
-  const pair = (a, w) => `${a}<span class="cs-sub"> aloft</span> · ${w}<span class="cs-sub"> working</span>`;
-  el.chartStats.innerHTML =
-      item("peak", pair(prof.maxN, workProf.maxN))
-    + item("avg over active", pair(avg(prof), avg(workProf)))
-    + item("active", pair(humanDurationCoarseMs(prof.activeMs), humanDurationCoarseMs(workProf.activeMs)));
-}
 
 function concurrencyTipHTML(h, t) {
   const n = h.levelAt(t);
