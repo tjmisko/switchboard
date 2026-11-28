@@ -1423,6 +1423,12 @@
     return { pxPerHour, scrollLeft };
   }
 
+  function dayViewAction({ isNewDay, saved, hasAloft }) {
+    if (!isNewDay) return "leave";
+    if (saved) return "restore";
+    return hasAloft ? "fit" : "leave";
+  }
+
   function callsOverlappingMs(calls, startMs, endMs, limit = 3) {
     if (!Array.isArray(calls)) return [];
     const hits = [];
@@ -1482,7 +1488,7 @@
 
   return {
     restoreToggle, guideKeyAction, callsOverlappingMs, rankWaitCategories, truncateText, toplineTermShown, resolveGuideTab, resolveEvidenceTab, stepGuideTab,
-    scaleGeometry, fitAloftSpan,
+    scaleGeometry, fitAloftSpan, dayViewAction,
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,

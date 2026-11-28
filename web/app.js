@@ -446,6 +446,7 @@ function settleTimeline(day, text, opts) {
   if (!wasPending && day === dataDay && text === lastTimelineText && flagsText === lastFlagsText) { tickLive(); return; }
   lastTimelineText = text;
   lastFlagsText = flagsText;
+  const isNewDay = day !== dataDay;
   dataDay = day;
   lastData = adaptProviderTimeline(JSON.parse(text));
   const providerErrors = Array.isArray(lastData.provider_errors) ? lastData.provider_errors : [];
@@ -464,6 +465,7 @@ function settleTimeline(day, text, opts) {
   } else {
     render(lastData);
   }
+  applyDayView(isNewDay);
   tickLive();
   if (opts && opts.fromCache) {
     schedulePrefetch(day);
@@ -1105,6 +1107,7 @@ function handleShortcutKey(ev) {
     ev.preventDefault();
     const dx = Math.max(40, wrap.clientWidth * 0.2);
     wrap.scrollLeft += key === "ArrowLeft" ? -dx : dx;
+    rememberDayView();
   }
 }
 
@@ -1436,6 +1439,15 @@ let pxPerHour = (function () {
   return clampZoom(isFinite(v) && v > 0 ? v : GEO.PX_PER_HOUR);
 })();
 
+let preferredPx = pxPerHour;
+const dayViews = new Map();
+let userScrollUntil = 0;
+let pointerHeld = false;
+
+function rememberDayView() {
+  if (dataDay) dayViews.set(dataDay, { px: pxPerHour, scrollLeft: el.wrap.scrollLeft });
+}
+
 let scaleGeo = null;
 const scaleNow = () => scaleGeo || scaleGeometry(0, 0, pxPerHour, ZOOM_MIN, ZOOM_MAX);
 
@@ -1451,6 +1463,7 @@ function setZoom(next) {
   const sw = wrap.scrollWidth, cw = wrap.clientWidth;
   const centerFrac = sw > cw ? (wrap.scrollLeft + cw / 2) / sw : 0.5;
   pxPerHour = next;
+  preferredPx = next;
   try { localStorage.setItem(ZOOM_KEY, String(next)); } catch (e) {}
   if (win.pending) { renderSkeleton(); updateZoomReadout(); return; }
   if (lastData) {
@@ -1458,12 +1471,13 @@ function setZoom(next) {
     const nsw = wrap.scrollWidth;
     if (nsw > wrap.clientWidth) wrap.scrollLeft = centerFrac * nsw - wrap.clientWidth / 2;
   }
+  rememberDayView();
   updateZoomReadout();
 }
 
 const FIT_MARGIN = 0.03;
 
-function fitAloftToWindow() {
+function fitAloftToWindow(auto) {
   if (!lastData || win.pending) return;
   const lanes = renderableLanes(lastData.lanes);
   const { t0, t1 } = windowBounds(lastData, lanes);
@@ -1473,11 +1487,36 @@ function fitAloftToWindow() {
   const fit = fitAloftSpan(aloftFlightSpans(lanes), t0, t1, geo.fit * hours, FIT_MARGIN, ZOOM_MIN, ZOOM_MAX);
   if (!fit) return;
   pxPerHour = clampZoom(fit.pxPerHour);
-  try { localStorage.setItem(ZOOM_KEY, String(pxPerHour)); } catch (e) {}
+  if (!auto) {
+    preferredPx = pxPerHour;
+    try { localStorage.setItem(ZOOM_KEY, String(pxPerHour)); } catch (e) {}
+  }
   renderChartArea(lastData);
   el.wrap.scrollLeft = fit.scrollLeft;
   syncGutterFreeze();
+  if (!auto) rememberDayView();
   updateZoomReadout();
+}
+
+function applyDayView(isNewDay) {
+  if (!lastData || !isNewDay || (currentView !== "sessions" && currentView !== "line")) return;
+  const hasAloft = aloftFlightSpans(renderableLanes(lastData.lanes)).some((x) => x.e > x.s);
+  const saved = dayViews.get(dataDay) || null;
+  const action = dayViewAction({ isNewDay, saved, hasAloft });
+  if (action === "fit") { fitAloftToWindow(true); return; }
+  if (action === "restore") {
+    pxPerHour = saved.px;
+    renderChartArea(lastData);
+    el.wrap.scrollLeft = saved.scrollLeft;
+    syncGutterFreeze();
+    updateZoomReadout();
+    return;
+  }
+  if (pxPerHour !== preferredPx) {
+    pxPerHour = preferredPx;
+    renderChartArea(lastData);
+    updateZoomReadout();
+  }
 }
 
 function updateZoomReadout() {
@@ -4203,7 +4242,11 @@ function init() {
   }, { passive: true });
 
   let resizeTimer = null;
+  el.wrap.addEventListener("wheel", () => { userScrollUntil = Date.now() + 400; }, { passive: true });
+  el.wrap.addEventListener("pointerdown", () => { pointerHeld = true; });
+  document.addEventListener("pointerup", () => { pointerHeld = false; });
   el.wrap.addEventListener("scroll", () => {
+    if (pointerHeld || Date.now() < userScrollUntil) rememberDayView();
     syncGutterFreeze();
     if (currentView === "line") scheduleAloftFreeze();
   }, { passive: true });

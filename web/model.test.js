@@ -12,7 +12,7 @@ const {
   projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs,
   freeBlockStats, FREE_BLOCK_DEEP_MS, FREE_BLOCK_FRAG_MS,
   freeBucketStats, FREE_BUCKETS,
-  suspectTailMs, normalizeView, VIEW_ORDER, stepView, scaleGeometry, fitAloftSpan,
+  suspectTailMs, normalizeView, VIEW_ORDER, stepView, scaleGeometry, fitAloftSpan, dayViewAction,
   parseISODate, stepISODate, stepISOMonth, clampISODate, monthGrid,
   localDayBoundsMs, dayWindowMs, formulaRowsHTML,
   fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
@@ -3244,4 +3244,23 @@ test("should place the arrow on the row of the lane that holds the span", () => 
   const { arrows } = switchArrows([sw(1000, "a", "b")], ctx);
   assert.equal(arrows[0].points[0][1], 155);
   assert.equal(arrows[0].points[1][1], 245);
+});
+
+test("should fit when a day is shown for the first time", () => {
+  assert.equal(dayViewAction({ isNewDay: true, saved: null, hasAloft: true }), "fit");
+});
+
+test("should restore the saved view when the user navigated that day before", () => {
+  const saved = { px: 300, scrollLeft: 1200 };
+  assert.equal(dayViewAction({ isNewDay: true, saved, hasAloft: true }), "restore");
+  assert.equal(dayViewAction({ isNewDay: true, saved, hasAloft: false }), "restore");
+});
+
+test("should not refit the live day on refresh", () => {
+  assert.equal(dayViewAction({ isNewDay: false, saved: null, hasAloft: true }), "leave");
+  assert.equal(dayViewAction({ isNewDay: false, saved: { px: 300, scrollLeft: 0 }, hasAloft: true }), "leave");
+});
+
+test("should leave the view alone when the day has no aloft time", () => {
+  assert.equal(dayViewAction({ isNewDay: true, saved: null, hasAloft: false }), "leave");
 });
