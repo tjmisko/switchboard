@@ -1636,7 +1636,7 @@ function drawSwitchArrows(switchList, dataLanes, groups, x, t0, t1) {
   }
   const laneByKey = new Map((dataLanes || []).map((lane) => [laneIdentity(lane), lane]));
   const { arrows, capped, total } = switchArrows(switchList, {
-    laneY, x, t0, t1,
+    laneY, x, t0, t1, halfH: GEO.BAR_H / 2 + 1.5,
     spanFrom: (key, atMs) => lastFocusSpanBefore(laneByKey.get(key), atMs),
     spanTo: (key, atMs) => focusSpanAt(laneByKey.get(key), atMs),
   });
@@ -1644,10 +1644,7 @@ function drawSwitchArrows(switchList, dataLanes, groups, x, t0, t1) {
   if (!arrows.length) return;
   const layer = svgEl("g", { class: "switch-arrows", "aria-hidden": "true" });
   for (const a of arrows) {
-    const [p0, p1, p2] = a.points;
-    const d = a.kind === "arc"
-      ? `M${p0[0]},${p0[1]} Q${p1[0]},${2 * p1[1] - p0[1]} ${p2[0]},${p2[1]}`
-      : `M${a.points.map((p) => p.join(",")).join(" L")}`;
+    const d = `M${a.points.map((p) => p.join(",")).join(" L")}`;
     layer.appendChild(svgEl("path", { class: "switch-arrow", d }));
     layer.appendChild(svgEl("polygon", { class: "switch-arrow-head", points: a.head.map((p) => p.join(",")).join(" ") }));
   }

@@ -540,6 +540,7 @@
 
   function switchArrows(switches, ctx) {
     const { laneY, spanFrom, spanTo, x, t0, t1 } = ctx;
+    const halfH = isFinite(ctx.halfH) ? ctx.halfH : 0;
     const cap = isFinite(ctx.cap) ? ctx.cap : 400;
     const head = 4;
     const arrows = [];
@@ -552,18 +553,12 @@
       if (!isFinite(fromMs) || !isFinite(toMs)) continue;
       const inView = (t) => t >= t0 && t <= t1;
       if (!inView(fromMs) && !inView(toMs)) continue;
+      if (s.fromLane === s.toLane) continue;
       const x1 = x(fromMs), x2 = x(toMs);
-      let kind, dir, points;
-      if (s.fromLane === s.toLane) {
-        kind = "arc";
-        dir = "same";
-        const rise = Math.min(10, Math.max(3, Math.abs(x2 - x1) / 4));
-        points = [[x1, yFrom], [(x1 + x2) / 2, yFrom - rise], [x2, yFrom]];
-      } else {
-        kind = "line";
-        dir = yTo > yFrom ? "down" : "up";
-        points = [[x1, yFrom], [x2, yTo]];
-      }
+      const kind = "line";
+      const dir = yTo > yFrom ? "down" : "up";
+      const sign = dir === "down" ? 1 : -1;
+      const points = [[x1, yFrom + sign * halfH], [x2, yTo - sign * halfH]];
       const tip = points[points.length - 1];
       let tail = points[points.length - 2];
       for (let i = points.length - 2; i >= 0; i--) {

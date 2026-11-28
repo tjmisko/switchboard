@@ -2852,33 +2852,47 @@ const ARROW_CTX = {
   spanTo: (key, at) => [at, at + 200],
   x: (ms) => ms,
   t0: 0, t1: 10000,
+  halfH: 5,
 };
 const sw = (at, fromLane, toLane, reason = "session") => ({ at, fromLane, toLane, reason });
 
-test("should start the arrow at the centre of the outgoing span when switching lanes", () => {
+test("should start at the bottom edge midpoint of the source span when the target lane is below", () => {
   const { arrows } = switchArrows([sw(1000, "a", "b")], ARROW_CTX);
   assert.equal(arrows.length, 1);
   assert.equal(arrows[0].kind, "line");
-  assert.deepEqual(arrows[0].points[0], [940, 100]);
+  assert.deepEqual(arrows[0].points[0], [940, 105]);
 });
 
-test("should end the arrow at the centre of the incoming span when switching lanes", () => {
+test("should end at the top edge midpoint of the target span when the target lane is below", () => {
+  const { arrows } = switchArrows([sw(1000, "a", "b")], ARROW_CTX);
+  assert.deepEqual(arrows[0].points[1], [1100, 195]);
+  assert.deepEqual(arrows[0].head[0], [1100, 195]);
+});
+
+test("should start at the top edge midpoint of the source span when the target lane is above", () => {
+  const { arrows } = switchArrows([sw(1000, "c", "a")], ARROW_CTX);
+  assert.deepEqual(arrows[0].points[0], [940, 295]);
+});
+
+test("should end at the bottom edge midpoint of the target span when the target lane is above", () => {
   const { arrows } = switchArrows([sw(1000, "c", "a")], ARROW_CTX);
   const pts = arrows[0].points;
   assert.equal(pts.length, 2);
-  assert.deepEqual(pts[1], [1100, 100]);
-  assert.deepEqual(arrows[0].head[0], [1100, 100]);
+  assert.deepEqual(pts[1], [1100, 105]);
+  assert.deepEqual(arrows[0].head[0], [1100, 105]);
 });
 
-test("should draw an arc between span centres when the switch returns to the same lane", () => {
-  const { arrows } = switchArrows([sw(1000, "a", "a", "resumed")], ARROW_CTX);
-  assert.equal(arrows[0].kind, "arc");
-  const pts = arrows[0].points;
-  assert.equal(pts.length, 3);
-  assert.deepEqual(pts[0], [940, 100]);
-  assert.deepEqual(pts[2], [1100, 100]);
-  assert.ok(pts[1][1] < 100);
-  assert.equal(pts[1][0], 1020);
+test("should draw no arrow when the switch returns to the same lane", () => {
+  const res = switchArrows([sw(1000, "a", "a", "resumed")], ARROW_CTX);
+  assert.deepEqual(res.arrows, []);
+  assert.equal(res.total, 0);
+});
+
+test("should not count same-lane switches toward the cap", () => {
+  const list = [sw(1000, "a", "a", "resumed"), sw(1100, "a", "a", "resumed"), sw(1200, "a", "b"), sw(1300, "a", "b")];
+  const res = switchArrows(list, { ...ARROW_CTX, cap: 2 });
+  assert.equal(res.capped, false);
+  assert.equal(res.arrows.length, 2);
 });
 
 test("should drop all arrows when the cap is exceeded", () => {
@@ -2911,13 +2925,8 @@ test("should keep the path finite when both spans have zero length", () => {
   const res = switchArrows([sw(1000, "a", "b")], { ...ARROW_CTX, spanFrom: (k, at) => [at, at], spanTo: (k, at) => [at, at] });
   const { points, head } = res.arrows[0];
   for (const [px, py] of [...points, ...head]) assert.ok(Number.isFinite(px) && Number.isFinite(py));
-  assert.deepEqual(points[0], [1000, 100]);
-  assert.deepEqual(points[1], [1000, 200]);
-});
-
-test("should keep the arc finite when both spans share one centre", () => {
-  const res = switchArrows([sw(1000, "a", "a", "resumed")], { ...ARROW_CTX, spanFrom: () => [1000, 1000], spanTo: () => [1000, 1000] });
-  for (const [px, py] of [...res.arrows[0].points, ...res.arrows[0].head]) assert.ok(Number.isFinite(px) && Number.isFinite(py));
+  assert.deepEqual(points[0], [1000, 105]);
+  assert.deepEqual(points[1], [1000, 195]);
 });
 
 test("should skip the arrow when both ends are outside the visible range", () => {
@@ -2936,8 +2945,8 @@ test("should not count skipped arrows toward the cap", () => {
 test("should end the arrowhead at the target pointing along the line", () => {
   const { arrows } = switchArrows([sw(1000, "a", "b")], ARROW_CTX);
   const [tip, l, r] = arrows[0].head;
-  assert.deepEqual(tip, [1100, 200]);
-  assert.ok(l[1] < 200 && r[1] < 200);
+  assert.deepEqual(tip, [1100, 195]);
+  assert.ok(l[1] < 195 && r[1] < 195);
 });
 
 test("should find the last focus span ending at or before the switch when spans follow it", () => {
