@@ -580,7 +580,7 @@
   function switchArrows(switches, ctx) {
     const { laneY, spanFrom, spanTo, x, t0, t1 } = ctx;
     const halfH = isFinite(ctx.halfH) ? ctx.halfH : 0;
-    const cap = isFinite(ctx.cap) ? ctx.cap : 400;
+    const cap = isFinite(ctx.cap) ? ctx.cap : 600;
     const head = 4;
     const arrows = [];
     for (const s of switches || []) {

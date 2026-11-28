@@ -1793,7 +1793,7 @@ function paintSwitchArrows() {
   });
   if (c.label) {
     c.label.title = capped
-      ? `Toggle with Shift+C. ${total} switches in view, over the 400 limit, so no arrows are drawn. Zoom in to see them.`
+      ? `Toggle with Shift+C. ${total} switches in view, over the 600 limit, so no arrows are drawn. Zoom in to see them.`
       : "Toggle with Shift+C";
   }
   let layer = null;
