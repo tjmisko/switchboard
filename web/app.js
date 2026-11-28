@@ -2269,6 +2269,54 @@ function renderConcurrencyChart(data) {
     });
   }
 
+  function avgLabelBoxes() {
+    const rows = [prof.avgActive];
+    if (workOn) rows.push(working.prof.avgActive);
+    const vals = rows.filter((v) => v != null);
+    ctx.font = "11px " + MONO;
+    return vals.map((v, i) => {
+      const below = vals.length > 1 && v < vals[1 - i];
+      const w = ctx.measureText("Avg " + v.toFixed(1) + "×" + (workOn ? " working" : "")).width;
+      const yy = Y(v);
+      return { x: CGEO.LEFT + 6, y: below ? yy + 3 : yy - 17, w, h: 14 };
+    });
+  }
+
+  function drawPeakMarks() {
+    const boxes = avgLabelBoxes();
+    const marks = [{ s: aloft, n: prof.maxN, ser: pts }];
+    if (workOn && working.pts.length && working.prof.maxN !== prof.maxN) {
+      marks.push({ s: working, n: working.prof.maxN, ser: working.pts });
+    }
+    const left = CGEO.LEFT + 4, right = CGEO.LEFT + plotW - 4;
+    const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    for (const m of marks) {
+      if (!(m.n > 0)) continue;
+      const pk = m.ser.find((q) => q.n === m.n);
+      if (!pk) continue;
+      const px = X(pk.t), py = Y(pk.n);
+      ctx.save();
+      ctx.font = "11px " + MONO;
+      const text = "peak " + m.n;
+      const w = ctx.measureText(text).width, h = 12;
+      const cands = [
+        { x: px - w / 2, y: py - 6 - h },
+        { x: px - w / 2, y: py + 6 },
+        { x: px + 6, y: py - h / 2 },
+        { x: px - 6 - w, y: py - h / 2 },
+      ].map((c) => ({ x: Math.min(Math.max(c.x, left), right - w), y: Math.min(Math.max(c.y, plotTop), plotBottom - h - 2), w, h }));
+      const box = cands.find((c) => !boxes.some((b) => hit(c, b))) || cands[0];
+      boxes.push(box);
+      ctx.beginPath(); ctx.arc(px, py, 3, 0, 2 * Math.PI);
+      ctx.fillStyle = C.inst; ctx.fill();
+      ctx.strokeStyle = C.bg; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = C.text;
+      ctx.textAlign = "left"; ctx.textBaseline = "top";
+      ctx.fillText(text, box.x, box.y);
+      ctx.restore();
+    }
+  }
+
   let lastHoverT = null;
   function paint(hoverT) {
     lastHoverT = hoverT;
@@ -2398,6 +2446,7 @@ function renderConcurrencyChart(data) {
     }
 
     drawAvgLines(CGEO.LEFT + 6, false);
+    drawPeakMarks();
 
     if (reveal < 1) {
       ctx.restore();
