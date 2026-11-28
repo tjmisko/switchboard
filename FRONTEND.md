@@ -29,11 +29,21 @@ memory collectors are not reintroduced. Session summaries are optional and come 
   disjoint parts that sum to the running time. Recovery wins its overlap with
   attending. A full recovery once buried real typing; ending it at the first
   submit is what keeps prompting honest.
-- A context switch is a focus arrival lasting at least `switchFlickerMs`. Each
-  switch after the first charges `switchRecoveryMs` (60 s) forward, or until the
-  first submit to the focused lane if sooner; overlapping charges merge. A submit
-  is the lane going to working from a status that was not running. The count,
-  the overlay and the steering figure use the same set.
+- A context is a session (an agent window, or a reader window attached to it),
+  a project (a terminal or editor whose foreground process is in a known
+  project), or elsewhere (everything else, which costs nothing). A session and
+  its own project are compatible. A visit engages after `switch_engage_ms`
+  (2 s), or on input while focused, or on a submit to it. The anchor is the last
+  engaged context.
+- Engaging an incompatible context is a switch (`session` or `project`).
+  Engaging the anchor again after more than `excursion_limit_ms` (10 min) is a
+  `resumed` switch. A project anchor narrows to a session, never the reverse. The
+  first engagement of a local day is never a switch.
+- Each switch charges `switch_recovery_ms` (60 s) forward, or until the first
+  submit to the target if sooner; a project target has no submits, so it pays
+  all 60 s. A submit is the lane going to working from a status that was not
+  running. The daemon's rule is `src/model/operator.rs`. Until the dashboard
+  reads its rows, `contextSwitches` applies the session part to the focus data.
 - Presence is activity plus focus arrivals, each extended by `awayAfterMs`. With
   no activity stream nobody is assumed away. With no focus stream, steering and
   the wall-clock split show — rather than a flattering guess.

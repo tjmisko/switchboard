@@ -356,10 +356,11 @@
         <h3>Operator attention</h3>
         <p class="prose">Splits the time agents were running (Working or Delegating, including long tool calls) into three parts that never overlap.</p>
         <table class="kv-table prose">
-          <tr><td>Prompting</td><td>You were present at an agent's window. Counted after Re-focusing.</td></tr>
-          <tr><td>Re-focusing</td><td>Time lost to a context switch: 60 s after you switch, or until you submit a prompt there. Overlapping switches merge.</td></tr>
+          <tr><td>Prompting</td><td>You were present at an agent's window or its reader. Counted after Re-focusing.</td></tr>
+          <tr><td>Re-focusing</td><td>Time lost to a context switch: 60 s after it, or until you submit a prompt there. A project target has no prompt, so it costs the full 60 s. Overlaps merge.</td></tr>
+          <tr><td>Reading</td><td>Time at a reader window, such as limpid, attached to a session. It counts as attention to that session.</td></tr>
           <tr><td>Uninterrupted</td><td>Agents were running and you were neither at a window nor re-focusing. You may have been asleep.</td></tr>
-          <tr><td>Context switch</td><td>Moving to another session's window and engaging: 2 s or more, or a prompt submitted. The first engaged visit is not a switch. Returning to the same session after more than 10 min away counts.</td></tr>
+          <tr><td>Context switch</td><td>Engaging another session, or another project's editor or terminal: 2 s or more, input, or a prompt. Browsers and other apps cost nothing. The first visit of the day is free. Returning to the same session after over 10 min counts.</td></tr>
           <tr><td>At a window</td><td>Focused on an agent's window for at least 15 s.</td></tr>
           <tr><td>Away</td><td>2 min after your last input. Arriving at a window counts as present for 2 min. Time at a window while away is not Prompting.</td></tr>
           <tr><td>Uninterrupted stretches</td><td>Uninterrupted time cut into unbroken runs, grouped as under 5 min, 5&ndash;15 min, 15 min to 1 h, over 1 h.</td></tr>
