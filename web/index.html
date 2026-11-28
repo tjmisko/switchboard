@@ -235,30 +235,45 @@
 
       <section id="evidence" role="tabpanel" aria-labelledby="tab-evidence" hidden>
         <h2>Evidence</h2>
+        <p>What each harness tells the daemon, and how it is used to set the status.</p>
         <div class="cols">
           <article>
             <h3>Claude</h3>
             <ul>
-              <li><code>UserPromptSubmit</code> starts a turn. <code>Stop</code> ends it and sets idle.</li>
-              <li><code>PermissionRequest</code> raises a request. <code>PreToolUse</code> for <code>AskUserQuestion</code> or <code>ExitPlanMode</code> raises one too.</li>
-              <li><code>PostToolUse</code>, <code>PostToolUseFailure</code> and <code>PermissionDenied</code> clear the matching request.</li>
-              <li><code>StopFailure</code> ends the turn, or opens a limit when the payload is a usage limit.</li>
-              <li><code>SessionStart</code> binds the session and resets its status. <code>SubagentStart</code>/<code>SubagentStop</code> trigger a rescan.</li>
-              <li>Transcripts, scanned every 5 s, supply subagents, tool waits, tool calls and token usage.</li>
+              <li><b>Hooks.</b> <code>UserPromptSubmit</code> starts a turn. <code>Stop</code> ends it, and the session becomes Idle if nothing else is running.</li>
+              <li><code>PermissionRequest</code> opens a permission request. <code>PreToolUse</code> opens one too when the tool is <code>AskUserQuestion</code> or <code>ExitPlanMode</code>, because both wait for you.</li>
+              <li><code>PostToolUse</code>, <code>PostToolUseFailure</code> and <code>PermissionDenied</code> close the request for that tool call. A new tool call or the end of the turn also closes it.</li>
+              <li><code>StopFailure</code> ends the turn like <code>Stop</code>. If the error is a usage limit, the session becomes Limited.</li>
+              <li><code>SessionStart</code> ties the process to a session ID. A different ID archives the old session and starts a fresh status.</li>
+              <li><code>SubagentStart</code> and <code>SubagentStop</code> make the daemon rescan the transcripts straight away.</li>
+              <li><b>Transcripts</b>, rescanned every 5 s, supply subagents, workflows, tool calls, long tool waits and token usage.</li>
+              <li><b>Pane title.</b> A terminal title starting with <code>✳</code> for 15 s while the session shows Working ends the turn. This covers a lost <code>Stop</code>.</li>
             </ul>
           </article>
           <article>
             <h3>Codex</h3>
             <ul>
-              <li>Hooks: <code>SessionStart</code>, <code>SessionEnd</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PermissionRequest</code>, <code>PostToolUse</code>, <code>Stop</code>, <code>Interrupt</code>.</li>
-              <li>Every 5 s the daemon asks the running app-server for each thread's latest turn and its status. Read-only requests only.</li>
-              <li>Recovery maps each loaded thread to its process and binds it, unless hooks are newer.</li>
-              <li>Rollout files and pane titles ("action required") fill gaps.</li>
+              <li><b>Hooks.</b> <code>SessionStart</code>, <code>SessionEnd</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PermissionRequest</code>, <code>PostToolUse</code>, <code>Stop</code> and <code>Interrupt</code>. A prompt starts a turn, <code>Stop</code> and <code>Interrupt</code> end it, <code>PermissionRequest</code> opens a request and <code>PostToolUse</code> closes it.</li>
+              <li><b>App-server poll.</b> Every 5 s the daemon asks Codex's app-server for each session's newest turn. A completed, interrupted or failed turn ends the turn. A usage-limit failure makes the session Limited. Only read-only requests are sent.</li>
+              <li><b>Recovery</b> lists the threads Codex has loaded, matches each to its process through its local connection, and reads its status: idle, working, or waiting on approval or input. It binds the session unless a hook is newer.</li>
+              <li><b>Rollout files</b> (Codex's session logs) supply turn starts and ends, usage-limit failures and session names.</li>
+              <li><b>Pane title.</b> A title containing "action required" or "waiting for approval" means a request is still open. When the title stops saying so, the open request is closed.</li>
               <li>Codex subagents are not tracked.</li>
             </ul>
           </article>
+          <article>
+            <h3>Pi</h3>
+            <ul>
+              <li><b>Extension.</b> <code>integrations/pi/switchboard.ts</code> is linked into <code>~/.pi/agent/extensions/</code> by <code>scripts/install-hooks.sh pi</code>. It runs <code>switchboard-hook pi &lt;event&gt;</code> for each event. Only interactive sessions report.</li>
+              <li><code>agent_start</code> starts a turn. <code>agent_settled</code> ends it, and the session becomes Idle if nothing else is running. If the last reply was an error the turn fails, and a usage-limit error makes the session Limited.</li>
+              <li><b>Permission.</b> A prompt Pi shows you, or a <code>herdr:blocked</code> notice, opens a request. It closes when the prompt ends.</li>
+              <li><b>Subagents.</b> Each run of Pi's <code>subagent</code> tool is reported as a subagent that blocks the main agent, with a heartbeat every 60 s while it runs. Chained steps run one at a time.</li>
+              <li>Each reply reports its token usage and cost. Pi's session name becomes the title.</li>
+              <li>Pi has no transcript scan or tool hooks, so it has no tool-call or tool-wait figures.</li>
+            </ul>
+          </article>
         </div>
-        <p class="hint">Hooks, snapshots and suspends go to a journal, which is replayed on restart.</p>
+        <p class="hint">Process, hook, subagent, wait and snapshot events are written to a journal, kept for 14 days and replayed when the daemon restarts.</p>
       </section>
 
       <section id="timeouts" role="tabpanel" aria-labelledby="tab-timeouts" hidden>
