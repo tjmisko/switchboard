@@ -677,11 +677,50 @@ fn should_delete_raw_events_older_than_14_days() {
     put(&conn, NOW - 15 * DAY, 3, Some(key(42)));
     put(&conn, NOW - 15 * DAY, 3, None);
     put(&conn, NOW - 15 * DAY, 4, None);
-    put(&conn, NOW - 13 * DAY, 3, Some(key(42)));
     put(&conn, NOW - 13 * DAY, 4, None);
     assert_eq!(journal::retain(&conn, NOW).unwrap(), 3);
-    assert_eq!(count(&conn, "SELECT count(*) FROM events"), 2);
+    assert_eq!(count(&conn, "SELECT count(*) FROM events"), 1);
     assert_eq!(count(&conn, "SELECT min(at) FROM events"), NOW - 13 * DAY);
+}
+
+#[test]
+fn should_prune_a_dead_keys_events_when_they_are_older_than_a_day() {
+    let (_, conn) = store("retain-dead-old");
+    put(&conn, NOW - 2 * DAY, 3, Some(key(42)));
+    put(&conn, NOW - DAY - 1, 3, Some(key(42)));
+    assert_eq!(journal::retain(&conn, NOW).unwrap(), 2);
+    assert_eq!(count(&conn, "SELECT count(*) FROM events"), 0);
+}
+
+#[test]
+fn should_keep_a_dead_keys_events_when_they_are_younger_than_a_day() {
+    let (_, conn) = store("retain-dead-young");
+    put(&conn, NOW - 1_000, 3, Some(key(42)));
+    put(&conn, NOW - DAY + 1, 3, Some(key(42)));
+    assert_eq!(journal::retain(&conn, NOW).unwrap(), 0);
+    assert_eq!(count(&conn, "SELECT count(*) FROM events"), 2);
+}
+
+#[test]
+fn should_keep_a_dead_keys_event_at_exactly_a_day_and_prune_one_millisecond_older() {
+    let (_, conn) = store("retain-dead-boundary");
+    put(&conn, NOW - DAY - 1, 3, Some(key(42)));
+    put(&conn, NOW - DAY, 3, Some(key(42)));
+    assert_eq!(journal::retain(&conn, NOW).unwrap(), 1);
+    assert_eq!(count(&conn, "SELECT min(at) FROM events"), NOW - DAY);
+}
+
+#[test]
+fn should_keep_a_live_keys_events_when_they_are_older_than_a_day() {
+    let (_, mut conn) = store("retain-live-two-days");
+    let running = run(vec![
+        Event { at: NOW - 2 * DAY, kind: EventKind::ProcessDetect(process(42, 1)) },
+        Event { at: NOW - 2 * DAY + 1, kind: EventKind::Tick },
+    ]);
+    journal::write(&mut conn, &running.entries).unwrap();
+    put(&conn, NOW - 2 * DAY + 2, 3, Some(key(42)));
+    assert_eq!(journal::retain(&conn, NOW).unwrap(), 0);
+    assert_eq!(count(&conn, "SELECT count(*) FROM events WHERE key IS NOT NULL"), 2);
 }
 
 #[test]

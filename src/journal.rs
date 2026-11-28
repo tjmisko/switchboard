@@ -9,6 +9,7 @@ use crate::wire;
 use rusqlite::{Connection, params};
 
 pub const RETAIN_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+pub const DEAD_RETAIN_MS: i64 = 24 * 60 * 60 * 1000;
 #[cfg(feature = "history")]
 const TICK_KIND: u8 = 4;
 
@@ -218,12 +219,19 @@ pub fn replay(events: Vec<Event>) -> Switchboard {
 #[cfg(feature = "history")]
 pub fn retain(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
     conn.execute(
-        "DELETE FROM events WHERE at < ?1
-            AND (key IS NULL OR key NOT IN (SELECT key FROM live)
-                AND key NOT IN (SELECT taker FROM takeovers))
+        "DELETE FROM events WHERE (
+                key IS NULL AND at < ?1
+                OR key IS NOT NULL AND at < ?4
+                    AND key NOT IN (SELECT key FROM live)
+                    AND key NOT IN (SELECT taker FROM takeovers))
             AND NOT (key IS NULL AND kind = ?2
                 AND seq >= (SELECT coalesce(min(since), ?3) FROM (
                     SELECT since FROM live UNION ALL SELECT since FROM takeovers)))",
-        params![now.saturating_sub(RETAIN_MS), TICK_KIND, i64::MAX],
+        params![
+            now.saturating_sub(RETAIN_MS),
+            TICK_KIND,
+            i64::MAX,
+            now.saturating_sub(DEAD_RETAIN_MS)
+        ],
     )
 }
