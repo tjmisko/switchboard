@@ -36,6 +36,7 @@ function usage(message: any): Record<string, unknown> | undefined {
   const payload: Record<string, unknown> = {
     message_id: id,
     model: typeof message.model === "string" ? message.model : "",
+    provider: typeof message.provider === "string" ? message.provider : "",
     input_tokens: count(used.input),
     output_tokens: count(used.output),
     cache_read_tokens: count(used.cacheRead),
@@ -44,6 +45,13 @@ function usage(message: any): Record<string, unknown> | undefined {
   const cost = used.cost?.total;
   if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) payload.cost_total = cost;
   return payload;
+}
+
+function identity(model: any): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (typeof model?.id === "string" && model.id) out.model = model.id;
+  if (typeof model?.provider === "string" && model.provider) out.provider = model.provider;
+  return out;
 }
 
 function name(ctx: any): Record<string, unknown> {
@@ -84,7 +92,7 @@ export default function (pi) {
     failed = false;
     lastCtx = ctx;
     if (!interactive) return;
-    send("SessionStart", ctx, name(ctx));
+    send("SessionStart", ctx, { ...name(ctx), ...identity(ctx?.model) });
     if (ctx?.isIdle?.() === false) send("RunStart", ctx);
   });
 
@@ -95,6 +103,11 @@ export default function (pi) {
   pi.on("session_info_changed", (event, ctx) => {
     if (!interactive || typeof event?.name !== "string" || !event.name) return;
     send("SessionStart", ctx, { session_name: event.name });
+  });
+
+  pi.on("model_select", (event, ctx) => {
+    if (!interactive) return;
+    send("SessionStart", ctx, identity(event?.model));
   });
 
   pi.on("agent_start", (_event, ctx) => {
