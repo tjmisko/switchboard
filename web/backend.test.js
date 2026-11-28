@@ -427,6 +427,27 @@ test("status code 7 reads as waiting and counts its own time", () => {
   assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 1700);
 });
 
+test("status code 8 reads as scheduled and stays out of session and tool time", () => {
+  const raw = fixture();
+  raw.lanes[0].children = [];
+  raw.lanes[0].segments = [[1000, 1], [1000, 8], [null, 2]];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  assert.deepEqual(data.lanes[0].intervals.map((iv) => iv.status), ["working", "scheduled", "idle"]);
+  assert.equal(data.summary.by_status.scheduled, 1000 * 1e6);
+  assert.equal(data.summary.agent_session, 1000 * 1e6);
+  assert.equal(data.summary.tool_wait, 0);
+});
+
+test("waiting time counts toward session and tool time but not useful time", () => {
+  const raw = fixture();
+  raw.lanes[0].children = [];
+  raw.lanes[0].segments = [[1000, 1], [1000, 7], [null, 2]];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  assert.equal(data.summary.agent_session, 2000 * 1e6);
+  assert.equal(data.summary.tool_wait, 1000 * 1e6);
+  assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 1000);
+});
+
 test("task spans become dated task rows with a role and an open end at the reader", () => {
   const raw = fixture();
   raw.lanes[0].tasks = [[1000, 1000, "process", "cargo test", "work", true], [2000, null, "timer", null, "work", true], [500, 100, "agent", null, "work", false]];

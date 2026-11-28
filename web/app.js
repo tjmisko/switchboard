@@ -29,22 +29,25 @@ const STATUS_COLORS = {
   permission: "#f85149",
   suspended: "#6e7681",
   limited: "#d29922",
-  waiting: "#a371f7",
+  waiting: "#3fb950",
+  scheduled: "#d29922",
   "": "#3a414c",
 };
 const DELEGATING_OPACITY = 0.4;
+const WAITING_OPACITY = 0.6;
 const SUSPENDED_OPACITY = 0.4;
 const DORMANT_OPACITY = 0.3;
 const IDLE_AWAY_OPACITY = 0.35;
 const SUBAGENT_COLOR = "#3fb950";
 
-const STATUS_ORDER = ["working", "dormant", "waiting", "idle", "limited", "permission", "suspended", ""];
+const STATUS_ORDER = ["working", "dormant", "waiting", "idle", "scheduled", "limited", "permission", "suspended", ""];
 
 const STATUS_MEANING = {
   working: "An agent was actively producing work.",
   dormant: "A parent agent was waiting on a subagent.",
-  waiting: "The turn ended and a script, cron or program was due to wake the agent.",
+  waiting: "The turn ended while background work the agent will wake for was running.",
   idle: "A session was alive but doing nothing.",
+  scheduled: "The turn ended and only a timer or cron was due to wake the agent.",
   permission: "Blocked waiting for your approval.",
   suspended: "A session was paused; drawn dimmed in the status it paused in.",
   limited: "The session hit a usage limit and can't work until it resets.",
@@ -1049,7 +1052,7 @@ function renderTopline(data, op) {
       title: "Tool wait",
       def: "Agents blocked on long tool calls",
       result: dur(toolMs),
-      note: "Calls of 30 s or more, minus permission holds. The tools tab breaks it down.",
+      note: "Calls of 30 s or more, minus permission holds, plus Waiting. The tools tab breaks down the calls.",
     }, "", "th-calc");
   const permissionTerm = !toplineTermShown(permissionMs) ? "" : op_("−")
     + fig(durHTML(permissionMs), "permission wait", {
@@ -1145,7 +1148,7 @@ function renderStatusKey(summary, awayIdleNs) {
   const keys = STATUS_ORDER.concat(extra);
   const away = Math.min(Math.max(0, awayIdleNs || 0), byStatus.idle || 0);
   el.statusKey.innerHTML = keys.map((k) => {
-    const op = k === "delegating" ? DELEGATING_OPACITY : k === "dormant" ? DORMANT_OPACITY : 1;
+    const op = k === "delegating" ? DELEGATING_OPACITY : k === "dormant" ? DORMANT_OPACITY : k === "waiting" ? WAITING_OPACITY : 1;
     const swatchStyle = k === "suspended"
       ? `background:transparent;box-shadow:inset 0 0 0 1.5px ${statusColor(k)}`
       : k === "limited"
@@ -1947,6 +1950,7 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal,
     } else if (iv.status === "limited") attrs.fill = "url(#limitedhatch)";
     else if (iv.status === "delegating") attrs["fill-opacity"] = DELEGATING_OPACITY;
     else if (iv.status === "dormant") attrs["fill-opacity"] = DORMANT_OPACITY;
+    else if (iv.status === "waiting") attrs["fill-opacity"] = WAITING_OPACITY;
     const rect = svgEl("rect", attrs);
     attachTip(rect, () => intervalTipHTML(lane, iv));
     rect.addEventListener("contextmenu", (ev) => { ev.preventDefault(); ev.stopPropagation(); openLaneMenu(lane, ev); });

@@ -1,7 +1,7 @@
 "use strict";
 
 (function (root) {
-  const STATUS = ["", "working", "idle", "permission", "dormant", "suspended", "limited", "waiting"];
+  const STATUS = ["", "working", "idle", "permission", "dormant", "suspended", "limited", "waiting", "scheduled"];
   const capabilities = { flags: false, summaries: true, memory: false, billing: false, plan: false };
   const iso = (ms) => new Date(ms).toISOString();
 
@@ -87,6 +87,10 @@
           if (status === "permission") {
             sessionMs += b - a;
             permissionMs += b - a;
+          }
+          if (status === "waiting") {
+            sessionMs += b - a;
+            toolMs += b - a;
           }
         }
         if (status !== "suspended") previous = status;

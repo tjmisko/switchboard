@@ -364,7 +364,7 @@
   function spanInefficiency(lane, segStartMs, segEndMs) {
     const dur = segEndMs - segStartMs;
     if (!(dur > 0)) return null;
-    const WAITING = new Set(["idle", "suspended"]);
+    const WAITING = new Set(["idle", "scheduled", "suspended"]);
     let waited = 0;
     for (const iv of (lane.intervals || [])) {
       if (!WAITING.has(iv.status)) continue;
@@ -378,7 +378,7 @@
   const FLICKER_MS = 5000;
 
   // The same set app.js gates the running union on.
-  const RUNNING_STATUSES = new Set(["working", "delegating", "dormant"]);
+  const RUNNING_STATUSES = new Set(["working", "delegating", "dormant", "waiting"]);
 
   function deflickerIntervals(intervals, minMs) {
     const src = intervals || [];
@@ -622,7 +622,7 @@
 
   // A submit shows up as a lane going to working from a status that was not running.
   function laneUnblocks(intervals) {
-    const running = new Set(["working", "delegating", "dormant"]);
+    const running = new Set(["working", "delegating", "dormant", "waiting"]);
     const out = [];
     let prev = null;
     for (const iv of intervals || []) {
@@ -964,7 +964,7 @@
         if (isFinite(e) && e > laneLast) laneLast = e;
       }
       for (const iv of lane.intervals || []) {
-        if (iv.status !== "working") continue;
+        if (iv.status !== "working" && iv.status !== "waiting") continue;
         const span = clipSpanMs(Date.parse(iv.start), Date.parse(iv.end), cut);
         if (!span) continue;
         out.push({ s: span[0], e: span[1], open: span[1] >= laneLast });

@@ -191,6 +191,19 @@ test("spanInefficiency does not count delegating/dormant (waiting on a subagent)
   assert.equal(spanInefficiency(lane, segStart, segEnd), 0.1);
 });
 
+test("spanInefficiency should count scheduled as idle and not count waiting when both appear", () => {
+  const segStart = baseMs;
+  const segEnd = baseMs + 100000;
+  const lane = {
+    intervals: [
+      interval("waiting", segStart, segStart + 50000),
+      interval("scheduled", segStart + 50000, segStart + 80000),
+      interval("working", segStart + 80000, segEnd),
+    ],
+  };
+  assert.equal(spanInefficiency(lane, segStart, segEnd), 0.3);
+});
+
 function focusSpan(fromMs, dwellMs) {
   return { start: new Date(fromMs).toISOString(), end: new Date(fromMs + dwellMs).toISOString() };
 }
@@ -245,6 +258,16 @@ test("should not mark a submit when working follows another running status", () 
     interval("working", baseMs + 5000, baseMs + 6000),
   ];
   assert.deepEqual(laneUnblocks(ivs), [baseMs + 1000]);
+});
+
+test("should mark a submit after scheduled but not after waiting when the lane goes to working", () => {
+  const ivs = [
+    interval("waiting", baseMs, baseMs + 1000),
+    interval("working", baseMs + 1000, baseMs + 2000),
+    interval("scheduled", baseMs + 2000, baseMs + 3000),
+    interval("working", baseMs + 3000, baseMs + 4000),
+  ];
+  assert.deepEqual(laneUnblocks(ivs), [baseMs + 3000]);
 });
 
 test("should return no submits when intervals are empty, absent or unparseable", () => {
@@ -2367,6 +2390,16 @@ test("deflickerIntervals should absorb a sub-5s idle between two running interva
     "a 2s blip never stopped the agent, so the run is one run");
 });
 
+test("deflickerIntervals should absorb a sub-5s idle between working and waiting", () => {
+  const out = deflickerIntervals([iv("working", 0, 600), iv("idle", 600, 602), iv("waiting", 602, 1800)]);
+  assert.deepEqual(spans(out), [["working", 602], ["waiting", 1198]]);
+});
+
+test("deflickerIntervals should keep a sub-5s idle when it borders scheduled", () => {
+  const out = deflickerIntervals([iv("working", 0, 600), iv("idle", 600, 602), iv("scheduled", 602, 1800)]);
+  assert.deepEqual(spans(out), [["working", 600], ["idle", 2], ["scheduled", 1198]]);
+});
+
 test("deflickerIntervals should keep an idle at or over the 5s floor", () => {
   const out = deflickerIntervals([iv("working", 0, 600), iv("idle", 600, 605), iv("working", 605, 1800)]);
   assert.deepEqual(spans(out), [["working", 600], ["idle", 5], ["working", 1195]],
@@ -3292,23 +3325,39 @@ test("packLanes keeps every lane when parents form a cycle", () => {
   assert.deepEqual(idsOf(rows).flat().sort(), ["A", "B"]);
 });
 
-test("aloftFlightSpans should not count an agent in the waiting status as aloft or working", () => {
+test("aloftFlightSpans should count an agent as aloft but not working when it is in the waiting status", () => {
   const lanes = [{ intervals: [
     interval("working", ms(0), ms(4)), interval("waiting", ms(4), ms(8)), interval("working", ms(8), ms(10)),
   ] }];
-  assert.equal(level(aloftFlightSpans(lanes), 6), 0);
+  assert.equal(level(aloftFlightSpans(lanes), 6), 1);
   assert.equal(level(workingSpans(lanes), 6), 0);
   assert.equal(level(aloftFlightSpans(lanes), 2), 1);
   assert.equal(level(aloftFlightSpans(lanes), 9), 1);
 });
 
-test("aloftFlightSpans should keep a subagent aloft while its lead is in the waiting status", () => {
+test("aloftFlightSpans should not count an agent as aloft or working when it is in the scheduled status", () => {
+  const lanes = [{ intervals: [
+    interval("working", ms(0), ms(4)), interval("scheduled", ms(4), ms(8)), interval("working", ms(8), ms(10)),
+  ] }];
+  assert.equal(level(aloftFlightSpans(lanes), 6), 0);
+  assert.equal(level(workingSpans(lanes), 6), 0);
+  assert.equal(level(aloftFlightSpans(lanes), 9), 1);
+});
+
+test("agentUptimeMs should include waiting time and leave out scheduled time", () => {
+  const lanes = [{ intervals: [
+    interval("working", ms(0), ms(2)), interval("waiting", ms(2), ms(5)), interval("scheduled", ms(5), ms(9)),
+  ] }];
+  assert.equal(agentUptimeMs(lanes), 5 * 60000);
+});
+
+test("aloftFlightSpans should count a subagent on top of its lead when the lead is in the waiting status", () => {
   const lanes = [{
     intervals: [interval("waiting", ms(0), ms(10))],
     subagents: [{ start: at(2), end: at(6), attention: [], tool_waits: [] }],
   }];
-  assert.equal(level(aloftFlightSpans(lanes), 4), 1);
-  assert.equal(level(aloftFlightSpans(lanes), 8), 0);
+  assert.equal(level(aloftFlightSpans(lanes), 4), 2);
+  assert.equal(level(aloftFlightSpans(lanes), 8), 1);
 });
 
 const OPR_RULES = { awayAfterMs: 120000, switchRecoveryMs: 60000, switchFlickerMs: 500, minEngageMs: 15000, switchEngageMs: 2000, excursionLimitMs: 600000 };

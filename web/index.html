@@ -201,8 +201,9 @@
           <tr><td><span class="sw" style="background:var(--c-working)"></span>Working</td><td>The main agent is mid-turn.</td></tr>
           <tr><td><span class="sw" style="background:var(--c-working);opacity:.4"></span>Delegating</td><td>A subagent, workflow or declared agent task is running. Drawn faded; history calls it Dormant.</td></tr>
           <tr><td><span class="sw" style="background:var(--c-permission)"></span>Permission</td><td>An agent is waiting for you to approve or answer.</td></tr>
-          <tr><td><span class="sw" style="background:var(--c-waiting)"></span>Waiting</td><td>The turn ended and a script, cron or program will wake the agent. Not aloft.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-working);opacity:.6"></span>Waiting</td><td>The turn ended and background work the agent will wake for is running. Aloft.</td></tr>
           <tr><td><span class="sw" style="background:var(--c-idle)"></span>Idle</td><td>The last turn ended and nothing will wake the agent. Servers show as a note.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-idle)"></span>Scheduled</td><td>The turn ended and only a timer or cron will wake the agent. Not aloft.</td></tr>
           <tr><td><span class="sw sw-limited"></span>Limited</td><td>A usage limit was hit. Lasts until the next turn starts.</td></tr>
           <tr><td><span class="sw sw-ring"></span>Suspended</td><td>The process is paused (Ctrl+Z). Shown over the status it paused in.</td></tr>
           <tr><td><span class="sw" style="background:var(--c-unknown)"></span>Unknown</td><td>No evidence yet, such as before the first prompt.</td></tr>
@@ -216,9 +217,10 @@
           <li><span class="n">4</span><span class="cond">Main agent is in a turn<sup>2</sup></span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-working)"></span>Working</span></span></li>
           <li><span class="n">5</span><span class="cond">Subagent, workflow or agent task<sup>3</sup></span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-working);opacity:.4"></span>Delegating</span></span></li>
           <li><span class="n">6</span><span class="cond">Usage limit open</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw sw-limited"></span>Limited</span></span></li>
-          <li><span class="n">7</span><span class="cond">Turn ended, a wake-up is pending<sup>4</sup></span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-waiting)"></span>Waiting</span></span></li>
-          <li><span class="n">8</span><span class="cond">Last turn ended</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-idle)"></span>Idle</span></span></li>
-          <li><span class="n">9</span><span class="cond">Nothing matched</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-unknown)"></span>Unknown</span></span></li>
+          <li><span class="n">7</span><span class="cond">Turn ended, background work is running<sup>4</sup></span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-working);opacity:.6"></span>Waiting</span></span></li>
+          <li><span class="n">8</span><span class="cond">Turn ended, only a timer is pending<sup>4</sup></span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-idle)"></span>Scheduled</span></span></li>
+          <li><span class="n">9</span><span class="cond">Last turn ended</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-idle)"></span>Idle</span></span></li>
+          <li><span class="n">10</span><span class="cond">Nothing matched</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-unknown)"></span>Unknown</span></span></li>
         </ol>
         <ol class="notes">
           <li>herdr Blocked becomes Permission, Idle and Done become Idle. A claimed Idle is ignored while a workflow, agent task or wake-up runs.</li>
@@ -342,14 +344,14 @@
         <h2>Definitions</h2>
         <h3>Topline</h3>
         <table class="kv-table prose">
-          <tr><td>Cumulative session time</td><td>Time agents spent inside a turn, summed over every session and subagent. Agents running at once count twice.</td></tr>
-          <tr><td>Tool wait</td><td>Time stuck on one tool call of 30 s or more, such as a build or a sleep. Permission time during the call is Permission wait instead.</td></tr>
+          <tr><td>Cumulative session time</td><td>Time agents spent inside a turn or Waiting, summed over every session and subagent. Agents running at once count twice.</td></tr>
+          <tr><td>Tool wait</td><td>Time stuck on one tool call of 30 s or more, such as a build or a sleep, plus Waiting time. Permission time during the call is Permission wait instead.</td></tr>
           <tr><td>Permission wait</td><td>Time an agent waited for you to approve or answer, counted per agent.</td></tr>
           <tr><td>Useful agent time</td><td>Cumulative session time minus Tool wait, Permission wait and unverified time. Unverified is the stretch after a session's last sign of life. Summed over agents, so it can exceed the clock.</td></tr>
-          <tr><td>Agent uptime</td><td>Wall-clock time with at least one agent aloft: mid-turn or waiting on a tool, not waiting on you. Agents running at once count once.</td></tr>
+          <tr><td>Agent uptime</td><td>Wall-clock time with at least one agent aloft: mid-turn, waiting on a tool or Waiting, not waiting on you. Agents running at once count once.</td></tr>
           <tr><td>User steering time</td><td>Wall-clock time you spent on agents while any were running: Prompting plus Re-focusing. Shows &mdash; without focus data.</td></tr>
           <tr><td>Average parallelism</td><td>(Cumulative session time − Permission wait) ÷ Agent uptime.</td></tr>
-          <tr><td>Aloft</td><td>Agents in the air at a moment, in the Agents view: a main agent mid-turn or an active subagent, including time waiting on a tool, not counting time waiting on you. Waiting is between turns, so it is not aloft.</td></tr>
+          <tr><td>Aloft</td><td>Agents in the air at a moment, in the Agents view: a main agent mid-turn or an active subagent, including time waiting on a tool, not counting time waiting on you. Waiting counts as aloft, like a tool wait; Scheduled does not.</td></tr>
           <tr><td>Working</td><td>In the Agents view (W toggle): of those aloft, the ones actually thinking or acting. Tool waits and waits on you are excluded. Same basis as Useful agent time.</td></tr>
           <tr><td>Force multiplier</td><td>Useful agent time divided by User steering time. 10&times; means ten minutes of agent work per minute of yours. Shows &mdash; when steering time is zero or unknown.</td></tr>
         </table>
