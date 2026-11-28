@@ -185,7 +185,6 @@
     <section class="guide" id="guide" aria-label="Guide">
       <nav class="toc" id="guide-tabs" role="tablist" aria-label="Sections">
         <button type="button" role="tab" id="tab-statuses" data-tab="statuses" aria-controls="statuses" aria-selected="false" tabindex="-1">Statuses</button>
-        <button type="button" role="tab" id="tab-how" data-tab="how" aria-controls="how" aria-selected="false" tabindex="-1">How status is set</button>
         <button type="button" role="tab" id="tab-sessions" data-tab="sessions" aria-controls="sessions" aria-selected="false" tabindex="-1">Sessions</button>
         <button type="button" role="tab" id="tab-evidence" data-tab="evidence" aria-controls="evidence" aria-selected="false" tabindex="-1">Evidence</button>
         <button type="button" role="tab" id="tab-definitions" data-tab="definitions" aria-controls="definitions" aria-selected="false" tabindex="-1">Definitions</button>
@@ -193,6 +192,12 @@
 
       <section id="statuses" role="tabpanel" aria-labelledby="tab-statuses" hidden>
         <h2>Statuses</h2>
+        <div class="subtabs" id="guide-status-tabs" role="tablist" aria-label="Statuses">
+          <button type="button" role="tab" id="subtab-list" data-sub="list" aria-controls="status-list" aria-selected="false" tabindex="-1">Statuses</button>
+          <button type="button" role="tab" id="subtab-precedence" data-sub="precedence" aria-controls="status-precedence" aria-selected="false" tabindex="-1">Precedence</button>
+          <button type="button" role="tab" id="subtab-timeouts" data-sub="timeouts" aria-controls="status-timeouts" aria-selected="false" tabindex="-1">Timeouts</button>
+        </div>
+        <div id="status-list" role="tabpanel" aria-labelledby="subtab-list" hidden>
         <table class="kv-table prose">
           <tr><td><span class="sw" style="background:var(--c-working)"></span>Working</td><td>The main agent is mid-turn.</td></tr>
           <tr><td><span class="sw" style="background:var(--c-working);opacity:.4"></span>Delegating</td><td>A subagent, workflow or background task is running. Drawn faded; history calls it Dormant.</td></tr>
@@ -202,11 +207,8 @@
           <tr><td><span class="sw sw-ring"></span>Suspended</td><td>The process is paused (Ctrl+Z). Shown over the status it paused in.</td></tr>
           <tr><td><span class="sw" style="background:var(--c-unknown)"></span>Unknown</td><td>No evidence yet, such as before the first prompt.</td></tr>
         </table>
-      </section>
-
-      <section id="how" role="tabpanel" aria-labelledby="tab-how" hidden>
-        <h2>How status is set</h2>
-        <h3>Precedence</h3>
+        </div>
+        <div id="status-precedence" role="tabpanel" aria-labelledby="subtab-precedence" hidden>
         <p class="prose">Top to bottom. The first rule that matches wins.</p>
         <ol class="ladder" aria-label="Precedence, first match wins">
           <li><span class="n">1</span><span class="cond">Process paused (Ctrl+Z)</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw sw-ring"></span>Suspended</span></span></li>
@@ -223,8 +225,8 @@
           <li>Only if no subagent that blocks it is running. Only Pi reports blocking subagents.</li>
           <li>A background shell command counts for 60 s, or while a long tool wait is open.</li>
         </ol>
-
-        <h3>Timeouts</h3>
+        </div>
+        <div id="status-timeouts" role="tabpanel" aria-labelledby="subtab-timeouts" hidden>
         <p class="prose">Limits so a missing signal cannot hold a status forever.</p>
         <svg class="timeline" viewBox="0 0 780 410" role="img" aria-label="Timeline of when each kind of evidence expires, on a log time scale">
           <g class="grid">
@@ -253,7 +255,7 @@
           <rect class="bar" x="152" y="202" width="202" height="16" rx="2"/>
           <line class="bar-ext" x1="354" y1="210" x2="574" y2="210"/>
 
-          <text class="lbl" x="0" y="274">Background shell</text>
+          <text class="lbl" x="0" y="274">Shell command</text>
           <rect class="bar" x="152" y="266" width="145" height="16" rx="2"/>
           <text class="note" x="307" y="279">counts for 60 s</text>
 
@@ -261,11 +263,12 @@
           <rect class="bar" x="152" y="312" width="535" height="16" rx="2"/>
           <text class="note on-bar" x="164" y="325">capped at 2 h</text>
         </svg>
+        </div>
       </section>
 
       <section id="sessions" role="tabpanel" aria-labelledby="tab-sessions" hidden>
         <h2>Sessions</h2>
-        <p class="prose">A session is one interactive harness process with a tty, found by polling <code>/proc</code> every 2 s.</p>
+        <p class="prose">A session is one interactive harness process with a tty, found by polling <code>/proc</code> every&nbsp;2&nbsp;s.</p>
         <ul class="tree" aria-label="Which processes count as a session">
           <li class="node"><span class="name">terminal</span>
             <ul>
@@ -303,7 +306,7 @@
             <tr><td><code>PostToolUse</code> <code>PostToolUseFailure</code> <code>PermissionDenied</code></td><td>Close that tool call's request.</td></tr>
             <tr><td><code>SessionStart</code></td><td>Binds the session ID. A different ID archives the old session.</td></tr>
             <tr><td><code>SubagentStart</code> <code>SubagentStop</code></td><td>Rescan transcripts now.</td></tr>
-            <tr><td>Transcripts, every 5 s</td><td>Subagents, workflows, tool calls, long tool waits, token usage.</td></tr>
+            <tr><td>Transcripts, every&nbsp;5&nbsp;s</td><td>Subagents, workflows, tool calls, long tool waits, token usage.</td></tr>
             <tr><td>Pane title <code>✳</code> for 15 s</td><td>Ends a Working turn. Covers a lost <code>Stop</code>.</td></tr>
           </table>
         </div>
@@ -315,7 +318,7 @@
             <tr><td><code>PermissionRequest</code></td><td>Opens a request. Permission.</td></tr>
             <tr><td><code>PostToolUse</code></td><td>Closes the request.</td></tr>
             <tr><td><code>SessionStart</code> <code>SessionEnd</code></td><td>Bind the session; close its open spans.</td></tr>
-            <tr><td>App-server poll, every 5 s</td><td>A completed, interrupted or failed turn ends it. A usage-limit failure makes it Limited. Read-only.</td></tr>
+            <tr><td>App-server poll, every&nbsp;5&nbsp;s</td><td>A completed, interrupted or failed turn ends it. A usage-limit failure makes it Limited. Read-only.</td></tr>
             <tr><td>Recovery</td><td>Reads each loaded thread's status and binds the session, unless a hook is newer.</td></tr>
             <tr><td>Rollout files</td><td>Turn starts and ends, usage-limit failures, session names.</td></tr>
             <tr><td>Pane title &ldquo;action required&rdquo; or &ldquo;waiting for approval&rdquo;</td><td>Request stays open. Closed when the title stops saying so.</td></tr>

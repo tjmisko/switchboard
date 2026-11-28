@@ -3845,6 +3845,8 @@ function toggleTheme() {
 
 const GUIDE_TAB_KEY = "switchboard.guideTab";
 const GUIDE_EVIDENCE_KEY = "switchboard.guideEvidenceTab";
+const GUIDE_STATUS_KEY = "switchboard.guideStatusTab";
+let guideStatusSelect = null;
 let guideSelect = null;
 let guideStep = null;
 let guideReturnFocus = null;
@@ -3879,9 +3881,9 @@ function toggleGuide() {
   if (guideIsOpen()) closeGuide(); else openGuide();
 }
 
-function initGuideEvidence() {
-  const strip = document.getElementById("guide-evidence-tabs");
-  if (!strip) return;
+function initGuideSubtabs(stripId, key, resolve) {
+  const strip = document.getElementById(stripId);
+  if (!strip) return null;
   const tabs = Array.from(strip.querySelectorAll('[role="tab"]'));
   const ids = tabs.map((t) => t.dataset.sub);
   const select = (id, focus) => {
@@ -3892,13 +3894,13 @@ function initGuideEvidence() {
       document.getElementById(tab.getAttribute("aria-controls")).hidden = !on;
       if (on && focus) tab.focus();
     }
-    try { localStorage.setItem(GUIDE_EVIDENCE_KEY, id); } catch (e) {}
+    try { localStorage.setItem(key, id); } catch (e) {}
     const body = document.getElementById("guide");
     if (body) body.scrollTop = 0;
   };
   let stored = null;
-  try { stored = localStorage.getItem(GUIDE_EVIDENCE_KEY); } catch (e) {}
-  select(resolveEvidenceTab(stored, ids), false);
+  try { stored = localStorage.getItem(key); } catch (e) {}
+  select(resolve(stored, ids), false);
   strip.addEventListener("click", (ev) => {
     const tab = ev.target.closest('[role="tab"]');
     if (tab) select(tab.dataset.sub, false);
@@ -3910,6 +3912,7 @@ function initGuideEvidence() {
     ev.stopPropagation();
     select(stepGuideTab(current && current.dataset.sub, ids, ev.key === "ArrowRight" ? +1 : -1), true);
   });
+  return (value) => select(resolve(value, ids), false);
 }
 
 function initGuideTabs() {
@@ -3950,7 +3953,10 @@ function initGuideTabs() {
     ev.preventDefault();
     select(stepGuideTab(current && current.dataset.tab, ids, ev.key === "ArrowRight" ? +1 : -1), true);
   });
-  initGuideEvidence();
+  initGuideSubtabs("guide-evidence-tabs", GUIDE_EVIDENCE_KEY, resolveEvidenceTab);
+  guideStatusSelect = initGuideSubtabs("guide-status-tabs", GUIDE_STATUS_KEY, resolveStatusSubtab);
+  const oldName = (fromHash || stored || "").replace(/^#/, "");
+  if (guideStatusSelect && ["precedence", "timeouts", "how"].includes(oldName)) guideStatusSelect(oldName);
   document.addEventListener("click", (ev) => {
     const link = ev.target.closest && ev.target.closest('a[href^="#"]');
     if (!link) return;

@@ -18,7 +18,7 @@ const {
   fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
   summaryTasks, summaryBodyHTML, summaryHintText,
   fmtTokens, shortModel, tokenBilled, tokenTotals, tokenRowsHTML,
-  callsOverlappingMs, rankWaitCategories, truncateText, fmtToplineDuration, resolveGuideTab, resolveEvidenceTab, stepGuideTab, restoreToggle, guideKeyAction,
+  callsOverlappingMs, rankWaitCategories, truncateText, fmtToplineDuration, resolveGuideTab, resolveEvidenceTab, resolveStatusSubtab, stepGuideTab, restoreToggle, guideKeyAction,
 } = require("./model.js");
 
 const BASE = "2026-06-26T17:00:00-07:00";
@@ -2634,7 +2634,8 @@ test("fmtToplineDuration should show 0m when the duration is negative", () => {
   assert.deepEqual(fmtToplineDuration(-5 * 60000), { hours: null, minutes: "0m" });
 });
 
-const GUIDE_IDS = ["statuses", "how", "sessions", "evidence", "definitions"];
+const GUIDE_IDS = ["statuses", "sessions", "evidence", "definitions"];
+const STATUS_IDS = ["list", "precedence", "timeouts"];
 const EVIDENCE_IDS = ["claude", "codex", "pi"];
 
 test("should fall back to the first tab when the stored value is unknown", () => {
@@ -2665,16 +2666,25 @@ test("should select the tab named by an in-page link", () => {
   assert.equal(resolveGuideTab("#sessions", GUIDE_IDS), "sessions");
 });
 
-test("should open the merged tab when the stored value is precedence", () => {
-  assert.equal(resolveGuideTab("precedence", GUIDE_IDS), "how");
+test("should open the statuses tab when the stored value is an old section name", () => {
+  for (const name of ["precedence", "timeouts", "how", "#timeouts"]) assert.equal(resolveGuideTab(name, GUIDE_IDS), "statuses");
 });
 
-test("should open the merged tab when the hash is timeouts", () => {
-  assert.equal(resolveGuideTab("#timeouts", GUIDE_IDS), "how");
+test("should open the precedence subtab when the hash is precedence", () => {
+  assert.equal(resolveStatusSubtab("#precedence", STATUS_IDS), "precedence");
+  assert.equal(resolveStatusSubtab("how", STATUS_IDS), "precedence");
 });
 
-test("should fall back to the first tab when an old name has no merged tab", () => {
-  assert.equal(resolveGuideTab("precedence", ["statuses", "sessions"]), "statuses");
+test("should open the timeouts subtab when the stored value is timeouts", () => {
+  assert.equal(resolveStatusSubtab("timeouts", STATUS_IDS), "timeouts");
+});
+
+test("should fall back to the status list when the stored status subtab is unknown", () => {
+  for (const v of ["gemini", null, undefined, "", { id: "timeouts" }, "constructor"]) assert.equal(resolveStatusSubtab(v, STATUS_IDS), "list");
+});
+
+test("should fall back to the first tab when an old name has no statuses tab", () => {
+  assert.equal(resolveGuideTab("precedence", ["sessions", "evidence"]), "sessions");
 });
 
 test("should keep a stored evidence subtab when it names one", () => {
@@ -2708,7 +2718,7 @@ test("should return null when there are no tabs", () => {
 });
 
 test("should move to the next tab when Right is pressed", () => {
-  assert.equal(stepGuideTab("statuses", GUIDE_IDS, +1), "how");
+  assert.equal(stepGuideTab("statuses", GUIDE_IDS, +1), "sessions");
 });
 
 test("should move to the previous tab when Left is pressed", () => {
@@ -2724,7 +2734,7 @@ test("should wrap to the last tab when Left is pressed on the first", () => {
 });
 
 test("should start from the first tab when stepping from an unknown tab", () => {
-  assert.equal(stepGuideTab("nope", GUIDE_IDS, +1), "how");
+  assert.equal(stepGuideTab("nope", GUIDE_IDS, +1), "sessions");
 });
 
 test("should draw delegating as working when subagents are hidden", () => {
