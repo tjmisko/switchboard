@@ -62,11 +62,18 @@ impl Names {
     }
 
     pub fn resolve(&self, cwd: &Path) -> Option<&Name> {
+        self.entry(cwd).map(|(_, name)| name)
+    }
+
+    pub fn root(&self, cwd: &Path) -> Option<&Path> {
+        self.entry(cwd).map(|(path, _)| path.as_path())
+    }
+
+    fn entry(&self, cwd: &Path) -> Option<&(PathBuf, Name)> {
         self.0
             .iter()
             .filter(|(path, _)| cwd.starts_with(path))
             .max_by_key(|(path, _)| path.as_os_str().len())
-            .map(|(_, name)| name)
     }
 }
 
@@ -82,6 +89,14 @@ type Cached = (PathBuf, Option<SystemTime>, Names);
 static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
 
 pub fn lookup_in(file: &Path, cwd: &Path) -> Option<Name> {
+    with_names(file, |names| names.resolve(cwd).cloned())
+}
+
+pub fn root_in(file: &Path, cwd: &Path) -> Option<PathBuf> {
+    with_names(file, |names| names.root(cwd).map(Path::to_path_buf))
+}
+
+fn with_names<T>(file: &Path, pick: impl FnOnce(&Names) -> Option<T>) -> Option<T> {
     let stamp = std::fs::metadata(file).and_then(|m| m.modified()).ok();
     let mut cache = CACHE.lock().ok()?;
     if cache
@@ -96,7 +111,7 @@ pub fn lookup_in(file: &Path, cwd: &Path) -> Option<Name> {
         };
         *cache = Some((file.to_owned(), stamp, names));
     }
-    cache.as_ref()?.2.resolve(cwd).cloned()
+    pick(&cache.as_ref()?.2)
 }
 
 pub fn lookup(cwd: &Path) -> Option<Name> {

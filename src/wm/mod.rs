@@ -1,6 +1,8 @@
 use serde_json::Value;
 use std::io;
 
+#[cfg(all(target_os = "linux", feature = "attention"))]
+pub mod context;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
