@@ -29,6 +29,7 @@ pub mod nav;
 pub mod plan;
 pub mod present;
 pub mod pricing;
+pub mod readme;
 pub mod process;
 pub mod provider;
 pub mod query_cli;

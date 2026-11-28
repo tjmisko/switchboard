@@ -233,18 +233,29 @@ pub fn display_name(row: &Row, projects: &Projects) -> (String, String, String) 
         .then(|| crate::names::lookup(Path::new(cwd)))
         .flatten()
         .unwrap_or_default();
+    let readme = (!cwd.is_empty())
+        .then(|| crate::readme::find(Path::new(cwd)))
+        .flatten()
+        .unwrap_or_default();
+    let readme_name = readme.canonical.clone().or_else(|| readme.name.clone());
     let short = own
         .short
         .or_else(|| rule.and_then(|r| r["canonical"].as_str()).map(str::to_owned))
+        .or_else(|| readme_name.clone())
         .unwrap_or_else(|| project.to_owned());
     let full = own
         .full
         .or_else(|| rule.and_then(|r| r["full"].as_str()).map(str::to_owned))
+        .or(readme_name)
         .unwrap_or_else(|| project.to_owned());
     let task = if row.title == row.agent || row.title == project {
         String::new()
     } else {
-        task_title(&row.title, &[&short, &full, project])
+        let mut prefixes: Vec<&str> = vec![&short, &full, project];
+        prefixes.extend(readme.name.as_deref());
+        prefixes.extend(readme.short.as_deref());
+        prefixes.extend(readme.aliases.iter().map(String::as_str));
+        task_title(&row.title, &prefixes)
     };
     (short, full, task)
 }
