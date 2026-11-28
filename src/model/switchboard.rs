@@ -428,7 +428,7 @@ impl Switchboard {
                     return false;
                 };
                 let mut changed = false;
-                if !usage.model.is_empty() {
+                if !usage.model.is_empty() && !from_subagent(agent.harness, &usage.message) {
                     agent.model_from_usage = true;
                     if agent.model.as_deref() != Some(&usage.model) {
                         agent.model = Some(usage.model);
@@ -437,6 +437,7 @@ impl Switchboard {
                 }
                 if let Some(provider) = usage.provider.filter(|p| !p.is_empty())
                     && agent.provider.as_deref() != Some(&provider)
+                    && (agent.provider.is_none() || !from_subagent(agent.harness, &usage.message))
                 {
                     agent.provider = Some(provider);
                     changed = true;
@@ -1008,6 +1009,11 @@ fn drain_waits(out: &mut Vec<crate::settled::ClosedWait>, session: &str, spans: 
     for (writer, start, end) in std::mem::take(&mut spans.closed_waits) {
         out.push(crate::settled::ClosedWait { session: session.into(), writer, start, end });
     }
+}
+
+// Claude subagent usage ids are "{agent_id}:{message_id}"; Codex ids also contain ':'.
+fn from_subagent(harness: crate::harness::Harness, message: &str) -> bool {
+    harness == crate::harness::Harness::Claude && message.contains(':')
 }
 
 #[cfg(test)]

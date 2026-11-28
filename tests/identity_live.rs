@@ -257,3 +257,40 @@ fn should_drop_malformed_subagents_when_a_remote_row_sends_junk() {
     let Line::Snapshot { snapshot, .. } = snapshot(row) else { panic!() };
     assert_eq!(snapshot.rows[0].fields["subagents"], json!([{"id": "ok", "type": null, "open": false}]));
 }
+
+fn subagent_usage(model: &str, provider: Option<&str>, at: i64) -> Event {
+    let mut event = usage(model, provider, at);
+    if let EventKind::Usage(u) = &mut event.kind {
+        u.message = format!("a1:m{at}");
+    }
+    event
+}
+
+#[test]
+fn should_keep_the_lead_model_when_a_subagent_usage_names_another_model() {
+    let mut board = board();
+    board.apply(hook(Action::SessionStart, "", None, None, None));
+    board.apply(usage("opus", None, 20));
+    board.apply(subagent_usage("haiku", None, 30));
+    assert_eq!(target(&board)["model"], "opus");
+}
+
+#[test]
+fn should_update_the_model_when_the_lead_usage_names_a_new_model_after_a_subagent() {
+    let mut board = board();
+    board.apply(hook(Action::SessionStart, "", None, None, None));
+    board.apply(usage("opus", None, 20));
+    board.apply(subagent_usage("haiku", None, 30));
+    board.apply(usage("sonnet", None, 40));
+    assert_eq!(target(&board)["model"], "sonnet");
+}
+
+#[test]
+fn should_fill_a_missing_provider_from_subagent_usage_but_not_change_a_set_one() {
+    let mut board = board();
+    board.apply(hook(Action::SessionStart, "", None, None, None));
+    board.apply(subagent_usage("haiku", Some("bedrock"), 20));
+    assert_eq!(target(&board)["provider"], "bedrock");
+    board.apply(subagent_usage("haiku", Some("vertex"), 30));
+    assert_eq!(target(&board)["provider"], "bedrock");
+}
