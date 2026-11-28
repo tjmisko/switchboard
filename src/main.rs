@@ -88,6 +88,8 @@ async fn daemon() -> io::Result<()> {
     let (samples_tx, samples) = watch::channel(Arc::new(switchboard::nav::PaneSample::empty()));
     let mut sources = spawn_sources(hooks, providers, &board, &events, &live, &rescan, customs);
     sources.extend(spawn_observers(&live, &samples, &events));
+    #[cfg(all(target_os = "linux", feature = "attention"))]
+    switchboard::sys::idle::spawn(events.clone());
     sources.extend(remotes);
     if let Some(command) = config::summarize()? {
         sources.push(tokio::spawn(switchboard::summary::run(live.clone(), command)).abort_handle());

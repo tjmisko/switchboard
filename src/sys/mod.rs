@@ -4,6 +4,8 @@
 //! A capability the OS lacks answers `None`, an empty list or `Unsupported`, so no
 //! caller carries a `#[cfg]`.
 
+#[cfg(all(target_os = "linux", feature = "attention"))]
+pub mod idle;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "macos")]
