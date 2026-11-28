@@ -223,7 +223,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 10;
 
 fn has_suspect_column(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row(

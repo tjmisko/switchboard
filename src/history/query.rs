@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 
 pub const VERSION: u32 = 1;
-pub const NEWEST_SCHEMA: i64 = 10;
 pub const OLDEST_SCHEMA: i64 = 9;
 pub const DEFAULT_LIMIT: usize = 50;
 pub const MAX_LIMIT: usize = 1000;
@@ -41,9 +40,10 @@ pub fn check_schema(conn: &Connection) -> Result<(), String> {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|e| format!("cannot read history database: {e}"))?;
-    if version > NEWEST_SCHEMA {
+    let newest = super::sqlite::SCHEMA_VERSION;
+    if version > newest {
         return Err(format!(
-            "history schema v{version} is newer than this binary understands (v{NEWEST_SCHEMA}); upgrade switchboard"
+            "history schema v{version} is newer than this binary understands (v{newest}); upgrade switchboard"
         ));
     }
     if version < OLDEST_SCHEMA {
