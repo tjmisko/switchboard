@@ -1239,8 +1239,19 @@
     return value.length > max ? value.slice(0, max - 1) + "\u2026" : value;
   }
 
+  function resolveGuideTab(value, ids) {
+    if (!Array.isArray(ids) || !ids.length) return null;
+    const name = typeof value === "string" ? value.replace(/^#/, "") : "";
+    return ids.includes(name) ? name : ids[0];
+  }
+
+  function stepGuideTab(current, ids, dir) {
+    const at = Math.max(0, ids.indexOf(current));
+    return ids[(at + dir + ids.length) % ids.length];
+  }
+
   return {
-    callsOverlappingMs, rankWaitCategories, truncateText,
+    callsOverlappingMs, rankWaitCategories, truncateText, resolveGuideTab, stepGuideTab,
     scaleGeometry,
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,

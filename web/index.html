@@ -146,16 +146,16 @@
     </section>
 
     <section class="guide" id="guide" aria-label="Guide">
-      <nav class="toc" aria-label="Sections">
-        <a href="#statuses">Statuses</a>
-        <a href="#precedence">Precedence</a>
-        <a href="#sessions">Sessions</a>
-        <a href="#evidence">Evidence</a>
-        <a href="#timeouts">Timeouts</a>
-        <a href="#figures">Figures</a>
+      <nav class="toc" id="guide-tabs" role="tablist" aria-label="Sections">
+        <button type="button" role="tab" id="tab-statuses" data-tab="statuses" aria-controls="statuses" aria-selected="false" tabindex="-1">Statuses</button>
+        <button type="button" role="tab" id="tab-precedence" data-tab="precedence" aria-controls="precedence" aria-selected="false" tabindex="-1">Precedence</button>
+        <button type="button" role="tab" id="tab-sessions" data-tab="sessions" aria-controls="sessions" aria-selected="false" tabindex="-1">Sessions</button>
+        <button type="button" role="tab" id="tab-evidence" data-tab="evidence" aria-controls="evidence" aria-selected="false" tabindex="-1">Evidence</button>
+        <button type="button" role="tab" id="tab-timeouts" data-tab="timeouts" aria-controls="timeouts" aria-selected="false" tabindex="-1">Timeouts</button>
+        <button type="button" role="tab" id="tab-figures" data-tab="figures" aria-controls="figures" aria-selected="false" tabindex="-1">Figures</button>
       </nav>
 
-      <section id="statuses">
+      <section id="statuses" role="tabpanel" aria-labelledby="tab-statuses" hidden>
         <h2>Statuses</h2>
         <p>Every session has one status. The dashboard, the board and the bars all show the same one.</p>
         <table class="kv-table">
@@ -170,7 +170,7 @@
         <p class="hint">When the process exits, the session drops off the live view right away. Its history stays.</p>
       </section>
 
-      <section id="precedence">
+      <section id="precedence" role="tabpanel" aria-labelledby="tab-precedence" hidden>
         <h2>Precedence</h2>
         <p>The first rule that matches sets the status. <code>src/model/spans.rs</code>, <code>status_underlying</code>.</p>
         <ol class="rules">
@@ -185,7 +185,7 @@
         </ol>
       </section>
 
-      <section id="sessions">
+      <section id="sessions" role="tabpanel" aria-labelledby="tab-sessions" hidden>
         <h2>Sessions</h2>
         <ul>
           <li>A session is one interactive harness process, keyed by <code>(pid, start time, boot)</code>. Discovery polls <code>/proc</code> every 2 s and needs a tty.</li>
@@ -196,7 +196,7 @@
         </ul>
       </section>
 
-      <section id="evidence">
+      <section id="evidence" role="tabpanel" aria-labelledby="tab-evidence" hidden>
         <h2>Evidence</h2>
         <div class="cols">
           <article>
@@ -224,7 +224,7 @@
         <p class="hint">Hooks, snapshots and suspends go to a journal, which is replayed on restart.</p>
       </section>
 
-      <section id="timeouts">
+      <section id="timeouts" role="tabpanel" aria-labelledby="tab-timeouts" hidden>
         <h2>Timeouts</h2>
         <ul>
           <li>The root's state never expires. A missed <code>Stop</code> leaves it working until the next event.</li>
@@ -233,7 +233,7 @@
         </ul>
       </section>
 
-      <section id="figures">
+      <section id="figures" role="tabpanel" aria-labelledby="tab-figures" hidden>
         <h2>Figures</h2>
         <h3>Topline</h3>
         <table class="kv-table">

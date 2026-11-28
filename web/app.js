@@ -1014,6 +1014,7 @@ function handleShortcutKey(ev) {
   }
 
   if (isTypingTarget(ev.target)) return;
+  if (ev.target.closest && ev.target.closest("#guide-tabs")) return;
 
   if (key === "Tab") {
     ev.preventDefault();
@@ -3739,8 +3740,51 @@ function toggleTheme() {
   applyTheme();
 }
 
+const GUIDE_TAB_KEY = "switchboard.guideTab";
+
+function initGuideTabs() {
+  const strip = document.getElementById("guide-tabs");
+  if (!strip) return;
+  const tabs = Array.from(strip.querySelectorAll('[role="tab"]'));
+  const ids = tabs.map((t) => t.dataset.tab);
+  const select = (id, focus) => {
+    for (const tab of tabs) {
+      const on = tab.dataset.tab === id;
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      document.getElementById(tab.dataset.tab).hidden = !on;
+      if (on && focus) tab.focus();
+    }
+    try { localStorage.setItem(GUIDE_TAB_KEY, id); } catch (e) {}
+  };
+  let stored = null;
+  try { stored = localStorage.getItem(GUIDE_TAB_KEY); } catch (e) {}
+  const fromHash = ids.includes(location.hash.slice(1)) ? location.hash : null;
+  select(resolveGuideTab(fromHash || stored, ids), false);
+  strip.addEventListener("click", (ev) => {
+    const tab = ev.target.closest('[role="tab"]');
+    if (tab) select(tab.dataset.tab, false);
+  });
+  strip.addEventListener("keydown", (ev) => {
+    if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+    const current = tabs.find((t) => t.getAttribute("aria-selected") === "true");
+    ev.preventDefault();
+    select(stepGuideTab(current && current.dataset.tab, ids, ev.key === "ArrowRight" ? +1 : -1), true);
+  });
+  document.addEventListener("click", (ev) => {
+    const link = ev.target.closest && ev.target.closest('a[href^="#"]');
+    if (!link) return;
+    const name = link.getAttribute("href").slice(1);
+    if (!ids.includes(name)) return;
+    ev.preventDefault();
+    select(name, false);
+    document.getElementById(name).scrollIntoView();
+  });
+}
+
 function init() {
   applyUrlParams();
+  initGuideTabs();
   applyTheme();
   el.themeToggle.addEventListener("click", toggleTheme);
   themeMql.addEventListener("change", () => { if (!storedTheme()) applyTheme(); });

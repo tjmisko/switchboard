@@ -1103,7 +1103,8 @@ body.view-tools .boxes { grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.7f
 .topline .th-block .ghost-text { margin-left: auto; margin-right: auto; }
 
 .guide { line-height: 1.55; max-width: 860px; margin: 28px auto 0; padding: 8px 8px 24px; color: var(--fg-muted); font-size: 14px; }
-.guide section { padding: 22px 0; border-top: 1px solid var(--border-soft); }
+.guide section { padding: 22px 0; }
+.guide section[hidden] { display: none; }
 .guide h2 { margin: 0 0 10px; color: var(--fg); font-size: 20px; letter-spacing: -.3px; }
 .guide h3 { margin: 16px 0 8px; color: var(--fg); font-size: 14px; }
 .guide p { margin: 0 0 10px; }
@@ -1113,9 +1114,11 @@ body.view-tools .boxes { grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.7f
 .guide code { color: var(--fg); font-family: var(--mono); font-size: 12.5px; }
 .guide .hint { color: var(--fg-dim); font-size: 13px; }
 
-.guide .toc { display: flex; flex-wrap: wrap; gap: 6px 18px; padding-bottom: 18px; }
-.guide .toc a { color: var(--fg-muted); font: 12px var(--mono); text-decoration: none; }
-.guide .toc a:hover { color: var(--fg); }
+.guide .toc { display: flex; flex-wrap: wrap; gap: 0 18px; border-bottom: 1px solid var(--border-soft); }
+.guide .toc button { appearance: none; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 6px 2px; color: var(--fg-muted); font: 12px var(--mono); cursor: pointer; }
+.guide .toc button:hover { color: var(--fg); }
+.guide .toc button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--fg); }
+.guide .toc button:focus-visible { outline: 2px solid var(--fg-dim); outline-offset: 2px; }
 
 .guide .kv-table { width: 100%; border-collapse: collapse; margin: 0 0 10px; }
 .guide .kv-table td { padding: 6px 0; vertical-align: top; border-bottom: 1px solid var(--border-soft); }

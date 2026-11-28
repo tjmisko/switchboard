@@ -18,7 +18,7 @@ const {
   fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
   summaryTasks, summaryBodyHTML, summaryHintText,
   fmtTokens, shortModel, tokenBilled, tokenTotals, tokenRowsHTML,
-  callsOverlappingMs, rankWaitCategories, truncateText, fmtToplineDuration,
+  callsOverlappingMs, rankWaitCategories, truncateText, fmtToplineDuration, resolveGuideTab, stepGuideTab,
 } = require("./model.js");
 
 const BASE = "2026-06-26T17:00:00-07:00";
@@ -2632,4 +2632,58 @@ test("fmtToplineDuration should return a dash when the duration is null or not f
 
 test("fmtToplineDuration should show 0m when the duration is negative", () => {
   assert.deepEqual(fmtToplineDuration(-5 * 60000), { hours: null, minutes: "0m" });
+});
+
+const GUIDE_IDS = ["statuses", "precedence", "sessions", "evidence", "timeouts", "figures"];
+
+test("should fall back to the first tab when the stored value is unknown", () => {
+  assert.equal(resolveGuideTab("nonsense", GUIDE_IDS), "statuses");
+});
+
+test("should fall back to the first tab when the stored value is missing", () => {
+  assert.equal(resolveGuideTab(null, GUIDE_IDS), "statuses");
+  assert.equal(resolveGuideTab(undefined, GUIDE_IDS), "statuses");
+  assert.equal(resolveGuideTab("", GUIDE_IDS), "statuses");
+});
+
+test("should fall back to the first tab when the stored value is not a string", () => {
+  assert.equal(resolveGuideTab({ id: "sessions" }, GUIDE_IDS), "statuses");
+  assert.equal(resolveGuideTab(["sessions"], GUIDE_IDS), "statuses");
+});
+
+test("should not treat inherited object keys as tabs when resolving", () => {
+  assert.equal(resolveGuideTab("constructor", GUIDE_IDS), "statuses");
+  assert.equal(resolveGuideTab("__proto__", GUIDE_IDS), "statuses");
+});
+
+test("should keep a stored value when it names a tab", () => {
+  assert.equal(resolveGuideTab("evidence", GUIDE_IDS), "evidence");
+});
+
+test("should select the tab named by an in-page link", () => {
+  assert.equal(resolveGuideTab("#timeouts", GUIDE_IDS), "timeouts");
+});
+
+test("should return null when there are no tabs", () => {
+  assert.equal(resolveGuideTab("statuses", []), null);
+});
+
+test("should move to the next tab when Right is pressed", () => {
+  assert.equal(stepGuideTab("statuses", GUIDE_IDS, +1), "precedence");
+});
+
+test("should move to the previous tab when Left is pressed", () => {
+  assert.equal(stepGuideTab("evidence", GUIDE_IDS, -1), "sessions");
+});
+
+test("should wrap to the first tab when Right is pressed on the last", () => {
+  assert.equal(stepGuideTab("figures", GUIDE_IDS, +1), "statuses");
+});
+
+test("should wrap to the last tab when Left is pressed on the first", () => {
+  assert.equal(stepGuideTab("statuses", GUIDE_IDS, -1), "figures");
+});
+
+test("should start from the first tab when stepping from an unknown tab", () => {
+  assert.equal(stepGuideTab("nope", GUIDE_IDS, +1), "precedence");
 });
