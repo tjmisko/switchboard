@@ -5,6 +5,7 @@ pub const VERSION: u64 = 1;
 pub const EXIT_USAGE: i32 = 2;
 pub const EXIT_NOT_FOUND: i32 = 3;
 pub const EXIT_UNAVAILABLE: i32 = 4;
+const DB_BUSY: std::time::Duration = std::time::Duration::from_millis(50);
 const MAX_DEPTH: usize = 64;
 const SESSION_ENV: [&str; 3] = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PI_SESSION_ID"];
 
@@ -112,7 +113,7 @@ fn whoami_db(explicit: bool) -> Option<Value> {
     if explicit {
         return None;
     }
-    let conn = crate::history::query::open_read_only(&crate::config::history_path()).ok()?;
+    let conn = crate::history::query::open_read_only_within(&crate::config::history_path(), DB_BUSY).ok()?;
     crate::history::query::whoami_from_env(&conn, |name| std::env::var(name).ok())
 }
 
@@ -135,21 +136,27 @@ fn whoami(args: &[&str]) -> i32 {
             other => return fail(true, EXIT_USAGE, &format!("unknown whoami argument {other:?}; whoami [--pid PID]")),
         }
     }
-    let start = explicit.unwrap_or_else(|| rustix::process::getppid().map_or(0, |p| p.as_raw_nonzero().get()));
+    match whoami_lookup(explicit) {
+        Ok(found) => {
+            println!("{found}");
+            0
+        }
+        Err(code) => code,
+    }
+}
+
+pub fn whoami_lookup(pid: Option<i32>) -> Result<Value, i32> {
+    let explicit = pid.is_some();
+    let start = pid.unwrap_or_else(|| rustix::process::getppid().map_or(0, |p| p.as_raw_nonzero().get()));
     let feed = std::fs::read_to_string(crate::config::feed_path()).ok();
     let stat = |pid: i32| crate::sys::stat(pid).ok().flatten().map(|s| (s.ppid, s.starttime));
     let env = |name: &str| std::env::var(name).ok();
     let host = Host { boot: crate::sys::boot_id(), stat: &stat, env: &env };
-    let found = match whoami_live(feed.as_deref(), start, explicit.is_some(), &host) {
-        Whoami::Unavailable => return EXIT_UNAVAILABLE,
-        Whoami::Found(value) => value,
-        Whoami::NotFound => match whoami_db(explicit.is_some()) {
-            Some(value) => value,
-            None => return EXIT_NOT_FOUND,
-        },
-    };
-    println!("{found}");
-    0
+    match whoami_live(feed.as_deref(), start, explicit, &host) {
+        Whoami::Unavailable => Err(EXIT_UNAVAILABLE),
+        Whoami::Found(value) => Ok(value),
+        Whoami::NotFound => whoami_db(explicit).ok_or(EXIT_NOT_FOUND),
+    }
 }
 
 #[cfg(feature = "history")]

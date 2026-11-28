@@ -26,12 +26,16 @@ pub fn is_error(value: &Value) -> bool {
 }
 
 pub fn open_read_only(path: &Path) -> Result<Connection, String> {
+    open_read_only_within(path, Duration::from_millis(250))
+}
+
+pub fn open_read_only_within(path: &Path, busy: Duration) -> Result<Connection, String> {
     if !path.exists() {
         return Err(format!("history database not found at {}", path.display()));
     }
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(path, flags).map_err(|e| format!("cannot open history database: {e}"))?;
-    conn.busy_timeout(Duration::from_millis(250)).map_err(|e| format!("cannot open history database: {e}"))?;
+    conn.busy_timeout(busy).map_err(|e| format!("cannot open history database: {e}"))?;
     check_schema(&conn)?;
     Ok(conn)
 }

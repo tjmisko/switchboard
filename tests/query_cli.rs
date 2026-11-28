@@ -459,6 +459,22 @@ mod stored {
     }
 
     #[test]
+    fn should_exit_3_within_100_ms_when_the_history_database_is_locked() {
+        let home = Home::new("q-whoami-db-locked");
+        seed(&home);
+        let holder = rusqlite::Connection::open(home.history_path()).unwrap();
+        holder.pragma_update(None, "journal_mode", "DELETE").unwrap();
+        holder.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        home.write_live(vec![row(dead_process(), "someone-else")]);
+        let started = std::time::Instant::now();
+        let out = home.run(&["whoami"], &[("CLAUDE_CODE_SESSION_ID", "sess-db")]);
+        let elapsed = started.elapsed();
+        assert_eq!(out.status.code(), Some(3));
+        assert_eq!(stdout(&out), "");
+        assert!(elapsed < std::time::Duration::from_millis(100), "took {elapsed:?}");
+    }
+
+    #[test]
     fn should_not_use_the_database_when_a_pid_is_given() {
         let home = Home::new("q-whoami-db-pid");
         seed(&home);
