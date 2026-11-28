@@ -2320,18 +2320,31 @@ function renderConcurrencyChart(data) {
       ctx.font = "11px " + MONO;
       const text = "peak " + m.n;
       const w = ctx.measureText(text).width, h = 12;
-      const roomAbove = py - 6 - h >= plotTop;
-      const cands = [
-        { x: px - w / 2, y: py - 6 - h, skip: !roomAbove },
-        { x: px + 7, y: py - h / 2 },
-        { x: px - 7 - w, y: py - h / 2 },
-        { x: px - w / 2, y: py + 6 },
-      ].filter((c) => !c.skip).map((c) => ({ x: Math.min(Math.max(c.x, left), right - w), y: Math.min(Math.max(c.y, plotTop), plotBottom - h - 2), w, h }));
-      const box = cands.find((c) => !boxes.some((b) => hit(c, b))) || cands[0];
+      const levelAtX = (x) => {
+        const t = t0 + ((x - CGEO.LEFT) / plotW) * span;
+        return workOn ? Math.max(levelAt(t), working.levelAt(t)) : levelAt(t);
+      };
+      const clearOfLine = (c) => {
+        for (let x = c.x - 2; x <= c.x + c.w + 2; x += 1) if (Y(levelAtX(x)) < c.y + c.h + 3) return false;
+        return true;
+      };
+      const rowY = Math.min(Math.max(py - h / 2, plotTop), plotBottom - h - 2);
+      const free = (c) => c.x >= left && c.x + c.w <= right && !boxes.some((b) => hit(c, b)) && clearOfLine(c);
+      let box = null;
+      for (let dx = 9; dx <= 220 && !box; dx += 3) {
+        const c = { x: px + dx, y: rowY, w, h };
+        if (free(c)) box = c;
+      }
+      for (let dx = 9; dx <= 220 && !box; dx += 3) {
+        const c = { x: px - dx - w, y: rowY, w, h };
+        if (free(c)) box = c;
+      }
+      if (!box) box = { x: Math.min(Math.max(px + 9, left), right - w), y: rowY, w, h };
       boxes.push(box);
-      ctx.beginPath(); ctx.arc(px, py, 3, 0, 2 * Math.PI);
-      ctx.fillStyle = C.inst; ctx.fill();
-      ctx.strokeStyle = C.bg; ctx.lineWidth = 1; ctx.stroke();
+      ctx.beginPath(); ctx.arc(px, py, 5, 0, 2 * Math.PI);
+      ctx.fillStyle = C.bg; ctx.fill();
+      ctx.beginPath(); ctx.arc(px, py, 3.5, 0, 2 * Math.PI);
+      ctx.strokeStyle = C.inst; ctx.lineWidth = 1.8; ctx.stroke();
       ctx.textAlign = "left"; ctx.textBaseline = "top";
       ctx.lineJoin = "round"; ctx.lineWidth = 3; ctx.strokeStyle = C.bg;
       ctx.strokeText(text, box.x, box.y);
