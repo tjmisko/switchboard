@@ -545,6 +545,10 @@ async fn accept(
                     .await;
                 return;
             }
+            if let Some(argument) = line.trim().strip_prefix("task ") {
+                let _ = writer.write_all(crate::explain::set_role(&queries, argument).await.as_bytes()).await;
+                return;
+            }
             let (reply, response) = oneshot::channel();
             if tx
                 .send(Request {

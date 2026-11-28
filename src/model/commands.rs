@@ -50,6 +50,14 @@ pub fn server(command: &str, added: &[String], never: &[String]) -> bool {
     })
 }
 
+pub fn pattern(command: &str) -> Option<String> {
+    let words = segments(command)
+        .into_iter()
+        .map(|words| launched(&words))
+        .find(|words| words.first().is_some_and(|word| !SKIPPED.contains(&basename(word))))?;
+    Some(words.into_iter().take(3).collect::<Vec<_>>().join(" "))
+}
+
 pub fn listed(command: &str, patterns: &[String]) -> bool {
     segments(command).iter().any(|words| {
         let words = launched(words);

@@ -400,6 +400,49 @@ pub fn rewrite_record(text: &str, value: &str) -> String {
     out
 }
 
+pub fn rewrite_pattern(text: &str, key: &str, pattern: &str) -> String {
+    let mut out = String::new();
+    let mut present = false;
+    for line in text.lines() {
+        let body = line.split('#').next().unwrap_or_default();
+        let (first, rest) = body.trim().split_once(char::is_whitespace).unwrap_or((body.trim(), ""));
+        let same = rest.split_whitespace().collect::<Vec<_>>().join(" ") == pattern;
+        if matches!(first, "server" | "work") && same {
+            if first != key {
+                continue;
+            }
+            present = true;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if !present {
+        out.push_str(&format!("{key} {pattern}\n"));
+    }
+    out
+}
+
+pub fn set_pattern(key: &str, pattern: &str) -> io::Result<PathBuf> {
+    if !matches!(key, "server" | "work") || pattern.trim().is_empty() || pattern.contains(['#', '\n']) {
+        return Err(io::Error::other("a pattern is server or work with a command prefix"));
+    }
+    let path = config_path();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    let text = rewrite_pattern(&text, key, pattern);
+    resolve_server_patterns(Some(&text))?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(path)
+}
+
 pub fn set_record(value: &str) -> io::Result<PathBuf> {
     record_name(value).map_err(io::Error::other)?;
     let path = config_path();

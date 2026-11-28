@@ -207,3 +207,43 @@ pub async fn run(queries: &mpsc::Sender<Query>, argument: &str, classifier: &Cla
         None => format!("error: no session with pid {pid}\n"),
     }
 }
+
+pub fn task_command_of<'a>(history: &'a History, id: &str) -> Option<&'a str> {
+    history
+        .agents
+        .iter()
+        .flat_map(|agent| std::iter::once(&agent.spans).chain(agent.previous.iter().map(|(_, spans)| spans)))
+        .flat_map(|spans| spans.tasks.tasks())
+        .filter(|task| task_id(&task.id) == id)
+        .find_map(|task| task.command.as_deref())
+}
+
+pub async fn set_role(queries: &mpsc::Sender<Query>, argument: &str) -> String {
+    let words: Vec<&str> = argument.split_whitespace().collect();
+    let [id, role @ ("service" | "work")] = words.as_slice() else {
+        return "error: usage: task ID service|work\n".into();
+    };
+    let (reply, response) = oneshot::channel();
+    let window = Window {
+        day: String::new(),
+        start: 0,
+        end: i64::MAX,
+    };
+    if queries.send(Query { window, reply }).await.is_err() {
+        return "error: store unavailable\n".into();
+    }
+    let Ok(history) = response.await else {
+        return "error: store unavailable\n".into();
+    };
+    let Some(command) = task_command_of(&history, id) else {
+        return format!("error: no task {id} with a command\n");
+    };
+    let Some(pattern) = crate::model::commands::pattern(command) else {
+        return format!("error: no command prefix to match in task {id}\n");
+    };
+    let key = if *role == "service" { "server" } else { "work" };
+    match crate::config::set_pattern(key, &pattern) {
+        Ok(path) => format!("{key} {pattern} written to {}; restart the daemon to apply it\n", path.display()),
+        Err(error) => format!("error: {error}\n"),
+    }
+}
