@@ -1207,8 +1207,8 @@ function renderTopline(data, op) {
       color: "var(--c-working)",
     }, "green");
 
-  el.topline.innerHTML = `<div class="th-group th-eq">${equation}</div>`
-    + `<div class="th-group">${attentionGroup}</div>`
+  el.topline.innerHTML = `<div class="th-group">${attentionGroup}</div>`
+    + `<div class="th-group th-eq">${equation}</div>`
     + `<div class="th-group">${leverageGroup}</div>`;
   attachFormulaTips(el.topline);
 }

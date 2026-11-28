@@ -208,9 +208,8 @@ main { padding: 16px 18px 36px; }
 .topline { --th-key: 11px; --th-val: 32px; --th-gap: 32px; --th-eq-gap: 11px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 18px clamp(16px, 3vw, 48px); margin: 6px 6px 22px; }
 .topline > .th-group:first-child { justify-self: start; }
 .topline > .th-group:last-child { justify-self: end; }
-.topline > .th-group:nth-child(2) { margin-inline: 28px; }
 .topline .th-group { display: flex; align-items: flex-end; gap: var(--th-gap); }
-.topline .th-group.th-eq { gap: var(--th-eq-gap); padding-left: calc(var(--th-key) * 3.6); }
+.topline .th-group.th-eq { gap: var(--th-eq-gap); }
 .topline .th-block { display: flex; flex-direction: column; align-items: center; text-align: center; }
 .topline .th-op { align-self: flex-start; font-size: calc(var(--th-val) * 0.9); line-height: var(--th-val); font-weight: 300; color: var(--fg-dim); }
 .topline .th-val { font-family: var(--mono); font-size: var(--th-val); font-weight: 700; letter-spacing: -0.9px; line-height: 1; font-variant-numeric: tabular-nums; }
