@@ -1102,7 +1102,6 @@ function renderTopline(data, op) {
   const prof = concurrencyProfile(workIntervalsMs(renderable));
   const aloftProf = concurrencyProfile(aloftFlightSpans(renderable).map((x) => [x.s, x.e]));
   const usefulMs = prof.integralMs;
-  const activeMs = prof.activeMs;
   const hasSplit = summary.agent_session != null;
   const sessionMs = (hasSplit ? summary.agent_session : attention.attention_fanout) / 1e6;
   const toolMs = hasSplit ? summary.tool_wait / 1e6 : 0;
@@ -1110,7 +1109,7 @@ function renderTopline(data, op) {
   const unverifiedMs = Math.max(0, sessionMs - toolMs - permissionMs - usefulMs);
   const steerMs = op && op.hasAttention ? op.occupiedMs : null;
   const aloftMs = aloftProf.integralMs;
-  const aloftWallMs = aloftProf.activeMs;
+  const aloftWallMs = agentUptimeMs(renderable);
   const parallel = aloftProf.avgActive;
   const mult = steerMs > 0 ? usefulMs / steerMs : null;
   toplineToolMs = hasSplit ? toolMs : null;
@@ -1164,10 +1163,11 @@ function renderTopline(data, op) {
       color: "var(--c-working)",
     }, "green");
 
-  const attentionGroup = fig(durHTML(activeMs), "agent uptime", {
+  const attentionGroup = fig(durHTML(aloftWallMs), "agent uptime", {
       title: "Agent uptime",
-      def: "Wall clock with at least one agent working",
-      result: dur(activeMs),
+      def: "Wall clock with at least one agent aloft",
+      result: dur(aloftWallMs),
+      note: "Aloft counts tool waits but not waits on you.",
     }, "", "th-opt2")
     + fig(durHTML(steerMs), "user steering time", {
       title: "User steering time",
@@ -1187,9 +1187,9 @@ function renderTopline(data, op) {
       def: "Average number of agents aloft while any were",
       terms: [
         { name: "session − permission", value: dur(aloftMs) },
-        { name: "wall clock aloft", value: dur(aloftWallMs), op: "÷" },
+        { name: "agent uptime", value: dur(aloftWallMs), op: "÷" },
       ],
-      note: "Aloft counts tool waits but not permission waits.",
+      note: "Agent uptime is the wall clock with at least one agent aloft.",
       result: { name: "parallelism", value: ratio(parallel) },
     }, "", "th-opt1")
     + fig(ratio(mult), "force multiplier", {

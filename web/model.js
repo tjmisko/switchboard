@@ -711,6 +711,10 @@
     return workingSpans(lanes).map((x) => [x.s, x.e]);
   }
 
+  function agentUptimeMs(lanes) {
+    return concurrencyProfile(aloftFlightSpans(lanes).map((x) => [x.s, x.e])).activeMs;
+  }
+
   const LIVE_TAIL_MS = 60 * 1000;
 
   function alignLiveTail(spans, nowMs, isLiveWindow) {
@@ -1434,7 +1438,7 @@
     leadLabel, nameSegments, buildBar, buildBars,
     spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
     deflickerIntervals, deflickerLanes, shownStatus, collapsedStatus, FLICKER_MS,
-    packLanes, workingSpans, aloftFlightSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention,
+    packLanes, workingSpans, aloftFlightSpans, agentUptimeMs, workIntervalsMs, concurrencyProfile, graphAwareAttention,
     alignLiveTail,
     projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs, suspectTailMs,
     freeBlockStats, FREE_BLOCK_DEEP_MS, FREE_BLOCK_FRAG_MS,

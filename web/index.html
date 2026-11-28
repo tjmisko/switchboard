@@ -344,9 +344,9 @@
           <tr><td>Tool wait</td><td>Time stuck on one tool call of 30 s or more, such as a build or a sleep. Permission time during the call is Permission wait instead.</td></tr>
           <tr><td>Permission wait</td><td>Time an agent waited for you to approve or answer, counted per agent.</td></tr>
           <tr><td>Useful agent time</td><td>Cumulative session time minus Tool wait, Permission wait and unverified time. Unverified is the stretch after a session's last sign of life. Summed over agents, so it can exceed the clock.</td></tr>
-          <tr><td>Agent uptime</td><td>Wall-clock time with at least one agent working, excluding tool waits and waits on you.</td></tr>
+          <tr><td>Agent uptime</td><td>Wall-clock time with at least one agent aloft: mid-turn or waiting on a tool, not waiting on you. Agents running at once count once.</td></tr>
           <tr><td>User steering time</td><td>Wall-clock time you spent on agents while any were running: Prompting plus Re-focusing. Shows &mdash; without focus data.</td></tr>
-          <tr><td>Average parallelism</td><td>Cumulative session time minus Permission wait, divided by wall-clock time with at least one agent aloft. The average number of agents in the air, tool waits included.</td></tr>
+          <tr><td>Average parallelism</td><td>(Cumulative session time − Permission wait) ÷ Agent uptime.</td></tr>
           <tr><td>Aloft</td><td>Agents in the air at a moment, in the Agents view: a main agent mid-turn or an active subagent, including time waiting on a tool, not counting time waiting on you.</td></tr>
           <tr><td>Working</td><td>In the Agents view (W toggle): of those aloft, the ones actually thinking or acting. Tool waits and waits on you are excluded. Same basis as Useful agent time.</td></tr>
           <tr><td>Force multiplier</td><td>Useful agent time divided by User steering time. 10&times; means ten minutes of agent work per minute of yours. Shows &mdash; when steering time is zero or unknown.</td></tr>

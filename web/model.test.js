@@ -8,7 +8,7 @@ const {
   collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneUnblocks, switchRecoveries,
   deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
   presenceSplitMs, awayIdleMs, packLanes,
-  workingSpans, aloftFlightSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
+  workingSpans, aloftFlightSpans, agentUptimeMs, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
   projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs,
   freeBlockStats, FREE_BLOCK_DEEP_MS, FREE_BLOCK_FRAG_MS,
   freeBucketStats, FREE_BUCKETS,
@@ -3152,4 +3152,23 @@ test("aloftFlightSpans should total session time minus permission wait", () => {
   }];
   const total = concurrencyProfile(aloftFlightSpans(lanes).map((x) => [x.s, x.e])).integralMs;
   assert.equal(total, (10 + 10 - 3) * 60000);
+});
+
+test("should measure agent uptime over aloft time when agents only wait on tools", () => {
+  const lanes = [{ intervals: [interval("working", ms(0), ms(10))], tool_waits: [wait(4, 6)] }];
+  assert.equal(agentUptimeMs(lanes), 10 * 60000);
+  assert.equal(concurrencyProfile(workIntervalsMs(lanes)).activeMs, 8 * 60000);
+});
+
+test("should leave permission waits out of agent uptime when no agent is aloft", () => {
+  const lanes = [{ intervals: [
+    interval("working", ms(0), ms(4)), interval("permission", ms(4), ms(6)), interval("working", ms(6), ms(10)),
+  ] }];
+  assert.equal(agentUptimeMs(lanes), 8 * 60000);
+});
+
+test("should count overlapping agents once when measuring agent uptime", () => {
+  const lanes = [{ intervals: [interval("working", ms(0), ms(10))], subagents: [{ start: at(2), end: at(8) }] }];
+  assert.equal(agentUptimeMs(lanes), 10 * 60000);
+  assert.equal(agentUptimeMs([]), 0);
 });
