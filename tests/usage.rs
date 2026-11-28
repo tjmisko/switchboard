@@ -45,6 +45,7 @@ fn report(session: &str, message: &str, at: i64, output: u64) -> Usage {
         session: session.into(),
         message: message.into(),
         model: "test".into(),
+        provider: None,
         tokens: [10, output, 0, 0],
         cost_micros: None,
     }
@@ -197,6 +198,9 @@ fn lane_board_as(session: &str, at: i64, harness: Harness) -> Switchboard {
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     });
     board

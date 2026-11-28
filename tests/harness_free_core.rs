@@ -41,6 +41,9 @@ fn hook(pid: Option<i32>, session: &str, action: Action, correlation: Option<&st
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     }
 }

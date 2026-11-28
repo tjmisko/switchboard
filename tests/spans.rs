@@ -67,6 +67,9 @@ fn hook(pid: i32, session: &str, writer: &str, action: Action, correlation: Opti
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     }
 }
@@ -498,6 +501,9 @@ fn plain(action: Action, writer: &str, call: Option<&str>) -> Hook {
         tool: None,
         hint: false,
         background: Default::default(),
+        model: None,
+        provider: None,
+        agent_type: None,
     }
 }
 
@@ -878,6 +884,9 @@ fn should_report_the_underlying_status_when_suspended_over_each_status() {
 fn background_end() -> Hook {
     Hook {
         background: switchboard::model::events::Background::Firm,
+        model: None,
+        provider: None,
+        agent_type: None,
         ..plain(Action::RunEnd, "", None)
     }
 }
@@ -949,6 +958,9 @@ fn should_ignore_the_background_flag_when_a_child_stops() {
     let mut spans = running();
     let child = Hook {
         background: switchboard::model::events::Background::Firm,
+        model: None,
+        provider: None,
+        agent_type: None,
         ..plain(Action::RunEnd, "child", None)
     };
     spans.apply(&child, 2000);
@@ -971,6 +983,9 @@ fn should_end_the_background_span_when_the_run_fails() {
     spans.apply(&background_end(), 2000);
     let failed = Hook {
         background: switchboard::model::events::Background::Firm,
+        model: None,
+        provider: None,
+        agent_type: None,
         ..plain(Action::RunFailed, "", None)
     };
     spans.apply(&failed, 3000);

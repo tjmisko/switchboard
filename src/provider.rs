@@ -27,6 +27,7 @@ pub const PROVIDER_SKEW_MS: i64 = 60_000;
 
 const CWD_MAX: usize = 1024;
 const LABEL_MAX: usize = 128;
+const IDENTITY_MAX: usize = 128;
 const SESSION_MAX: usize = 200;
 const PREFIXED_MAX: usize = 256;
 
@@ -112,9 +113,23 @@ pub fn parse(bytes: &[u8], now: i64) -> Result<Event, &'static str> {
             cwd,
             claim,
             process: None,
+            provider: identity_field(object, "provider")?,
+            model: identity_field(object, "model")?,
+            parent: identity_field(object, "parent")?,
             received: now,
         }),
     })
+}
+
+fn identity_field(object: &serde_json::Map<String, Value>, name: &str) -> Result<Option<String>, &'static str> {
+    match object.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(
+            text.chars().filter(|c| !c.is_control()).take(IDENTITY_MAX).collect::<String>(),
+        )
+        .filter(|text| !text.is_empty())),
+        Some(_) => Err("bad identity field"),
+    }
 }
 
 fn live(board: &Switchboard, key: AgentKey) -> bool {
@@ -123,7 +138,14 @@ fn live(board: &Switchboard, key: AgentKey) -> bool {
         .any(|a| a.ended_at.is_none() && a.key() == key)
 }
 
-fn hook(key: AgentKey, session: &str, action: Action, label: Option<String>, at: i64) -> Event {
+fn hook(
+    key: AgentKey,
+    session: &str,
+    action: Action,
+    label: Option<String>,
+    identity: (Option<String>, Option<String>),
+    at: i64,
+) -> Event {
     let correlation = matches!(action, Action::AttentionRaise | Action::AttentionClear)
         .then(|| "attention".to_string());
     Event {
@@ -139,6 +161,9 @@ fn hook(key: AgentKey, session: &str, action: Action, label: Option<String>, at:
             tool: None,
             hint: false,
             background: Default::default(),
+            model: identity.1,
+            provider: identity.0,
+            agent_type: None,
         }),
     }
 }
@@ -159,6 +184,8 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
         label,
         cwd,
         process,
+        provider,
+        model,
         received,
         ..
     } = provided;
@@ -170,7 +197,7 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
             return Vec::new();
         };
         let ends = action == Action::SessionEnd;
-        let mut out = vec![hook(held, &session, action, label, at)];
+        let mut out = vec![hook(held, &session, action, label, (provider, model), at)];
         if ends
             && let AgentKey::Reported { serial } = held
         {
@@ -240,7 +267,7 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
         },
     });
     let action = action.unwrap_or(Action::RunEnd);
-    out.push(hook(key, &session, action, label, at));
+    out.push(hook(key, &session, action, label, (provider, model), at));
     out
 }
 

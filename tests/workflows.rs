@@ -56,6 +56,9 @@ impl Fixture {
                 tool: None,
                 hint: false,
                 background: Default::default(),
+                model: None,
+                provider: None,
+                agent_type: None,
             }),
         });
         let targets = LiveView::new(&board, 1, 2).targets;

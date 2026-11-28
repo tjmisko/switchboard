@@ -22,6 +22,9 @@ fn hook(writer: &str, action: Action, call: Option<&str>) -> Hook {
         tool: None,
         hint: false,
         background: Default::default(),
+        model: None,
+        provider: None,
+        agent_type: None,
     }
 }
 

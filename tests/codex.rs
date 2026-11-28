@@ -444,6 +444,9 @@ fn run_start(at: i64) -> Event {
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     }
 }

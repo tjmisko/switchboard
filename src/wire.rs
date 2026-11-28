@@ -239,6 +239,15 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 Background::Firm => field(&mut out, 8, &[1])?,
                 Background::Shell => field(&mut out, 8, &[2])?,
             }
+            if let Some(model) = &h.model {
+                field(&mut out, 9, model.as_bytes())?;
+            }
+            if let Some(provider) = &h.provider {
+                field(&mut out, 10, provider.as_bytes())?;
+            }
+            if let Some(agent_type) = &h.agent_type {
+                field(&mut out, 11, agent_type.as_bytes())?;
+            }
         }
         EventKind::Tick
         | EventKind::Placement(_)
@@ -379,6 +388,9 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             field(&mut out, 2, u.session.as_bytes())?;
             field(&mut out, 6, u.model.as_bytes())?;
             field(&mut out, 7, u.message.as_bytes())?;
+            if let Some(provider) = &u.provider {
+                field(&mut out, 8, provider.as_bytes())?;
+            }
         }
     }
     if out.len() > MAX_RECORD {
@@ -673,7 +685,13 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 Some([2]) => Background::Shell,
                 Some(_) => return Err(invalid()),
             };
+            let model = text(&fields, 9)?;
+            let provider = text(&fields, 10)?;
+            let agent_type = text(&fields, 11)?;
             if writer.len() > 256
+                || model.as_ref().is_some_and(|s| s.len() > 256)
+                || provider.as_ref().is_some_and(|s| s.len() > 256)
+                || agent_type.as_ref().is_some_and(|s| s.len() > 256)
                 || correlation.as_ref().is_some_and(|s| s.len() > 256)
                 || label.as_ref().is_some_and(|s| s.len() > 256)
                 || tool.as_ref().is_some_and(|s| s.len() > 256)
@@ -691,6 +709,9 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 tool,
                 hint,
                 background,
+                model,
+                provider,
+                agent_type,
             })
         }
         4 => {
@@ -857,6 +878,10 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let session = text(&fields, 2)?.ok_or_else(invalid)?;
             let model = text(&fields, 6)?.ok_or_else(invalid)?;
             let message = text(&fields, 7)?.ok_or_else(invalid)?;
+            let provider = text(&fields, 8)?;
+            if provider.as_ref().is_some_and(|s| s.len() > 256) {
+                return Err(invalid());
+            }
             if session.is_empty()
                 || session.len() > 256
                 || model.len() > 256
@@ -870,6 +895,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 key,
                 session,
                 model,
+                provider,
                 message,
                 tokens,
                 cost_micros,

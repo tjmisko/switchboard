@@ -23,6 +23,9 @@ Optional:
 
 - `cwd`: absolute path. Anything else is dropped.
 - `label`: the row title, cut to 128 characters.
+- `provider` and `model`: who serves the model and which model, each cut to 128
+  characters. A string or nothing; any other type drops the datagram.
+- `parent`: the session id of a parent session. Read, not shown yet.
 - `at`: milliseconds. Used only if within 60 s of the daemon clock.
 - `pid` and `starttime`: send both or neither. Unknown fields are ignored.
 

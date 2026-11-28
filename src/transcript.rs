@@ -537,6 +537,9 @@ pub fn tool_results(
                 tool: None,
                 hint: false,
                 background: Default::default(),
+                model: None,
+                provider: None,
+                agent_type: None,
             }),
         })
         .collect()
@@ -616,6 +619,7 @@ pub fn usage(value: &Value, key: impl Into<crate::model::agents::AgentKey>, sess
             at: epoch(&value["timestamp"])?,
             message: format!("{prefix}{id}"),
             model: model.into(),
+            provider: None,
             tokens,
             cost_micros: None,
         }),

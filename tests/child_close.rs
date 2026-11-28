@@ -55,6 +55,9 @@ fn hook(session: &str, action: Action, at: i64) -> Event {
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     }
 }
@@ -183,6 +186,9 @@ fn child_tool_start(id: &str) -> Hook {
         tool: Some("Bash".into()),
         hint: false,
         background: Default::default(),
+        model: None,
+        provider: None,
+        agent_type: None,
     }
 }
 

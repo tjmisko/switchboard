@@ -108,6 +108,9 @@ fn prompt_hook(action: Action, correlation: Option<&str>, tool: &str, user_input
         tool: Some(tool.into()),
         hint: false,
         background: Default::default(),
+        model: None,
+        provider: None,
+        agent_type: None,
     }
 }
 

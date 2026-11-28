@@ -16,6 +16,9 @@ fn stop(background: Background) -> Hook {
         tool: None,
         hint: false,
         background,
+        model: None,
+        provider: None,
+        agent_type: None,
     }
 }
 

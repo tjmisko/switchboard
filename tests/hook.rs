@@ -672,3 +672,50 @@ fn should_parse_a_reported_child() {
     assert_eq!((c.id.as_str(), c.label.as_str(), c.start, c.last_activity, c.end, c.blocking), ("call/1#0", "scout", 10, 20, None, true));
     assert!(parse(&payload, "ChildObserved", None, 30).is_none());
 }
+
+#[test]
+fn should_read_model_and_agent_type_when_session_start_carries_them() {
+    let payload = json!({"session_id":"s", "model":"claude-opus-5-5", "agent_type":"Explore"});
+    let EventKind::Hook(h) = parse(&payload, "SessionStart", None, 10).unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(h.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(h.agent_type.as_deref(), Some("Explore"));
+    assert_eq!(h.provider, None);
+}
+
+#[test]
+fn should_leave_identity_none_when_the_payload_has_none_or_odd_values() {
+    for payload in [
+        json!({"session_id":"s"}),
+        json!({"session_id":"s", "model":"", "agent_type":7, "provider":null}),
+    ] {
+        let EventKind::Hook(h) = parse(&payload, "SessionStart", None, 10).unwrap().kind else {
+            panic!()
+        };
+        assert_eq!((h.model, h.provider, h.agent_type), (None, None, None));
+    }
+}
+
+#[test]
+fn should_cap_and_clean_identity_text_when_the_payload_is_long_or_has_control_characters() {
+    let payload = json!({"session_id":"s", "model":"m".repeat(500), "agent_type":"Ex\nplore"});
+    let EventKind::Hook(h) = parse(&payload, "SessionStart", None, 10).unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(h.model.unwrap().len(), 128);
+    assert_eq!(h.agent_type.as_deref(), Some("Explore"));
+}
+
+#[test]
+fn should_report_bedrock_when_claude_code_use_bedrock_is_set() {
+    let env = |set: &'static [(&'static str, &'static str)]| {
+        move |name: &str| set.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
+    };
+    assert_eq!(hook::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "1")])), "bedrock");
+    assert_eq!(hook::claude_provider(env(&[("CLAUDE_CODE_USE_VERTEX", "1")])), "vertex");
+    assert_eq!(hook::claude_provider(env(&[("CLAUDE_CODE_USE_FOUNDRY", "1")])), "foundry");
+    assert_eq!(hook::claude_provider(env(&[])), "anthropic");
+    assert_eq!(hook::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "0")])), "anthropic");
+    assert_eq!(hook::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "")])), "anthropic");
+}

@@ -35,6 +35,9 @@ fn maintained_projection_clips_midnight_and_preserves_open_tails() {
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     };
     board.apply(event(10, Action::RunStart));
@@ -116,6 +119,9 @@ fn suspended_lane(window: Window, early_suspend: bool) -> serde_json::Value {
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     };
     let suspend = |at, suspended| Event {

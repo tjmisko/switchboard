@@ -106,6 +106,9 @@ pub fn hint_events(
                 tool: None,
                 hint: true,
                 background: Default::default(),
+                model: None,
+                provider: None,
+                agent_type: None,
             }),
         };
         found.push((location, event));

@@ -134,3 +134,13 @@ fn stored_usage(reports: Vec<(i64, switchboard::model::events::Usage)>) -> Vec<s
     switchboard::history::write_usage(&mut conn, &reports).unwrap();
     switchboard::history::read_usage(&conn, 0, i64::MAX).unwrap()
 }
+
+#[test]
+fn should_carry_the_provider_when_pi_usage_names_it() {
+    let mut payload = fixture();
+    payload["provider"] = json!("openrouter");
+    let u = usage_of(&payload, Some(key()), 100).unwrap();
+    assert_eq!(u.provider.as_deref(), Some("openrouter"));
+    payload["provider"] = json!("");
+    assert_eq!(usage_of(&payload, Some(key()), 100).unwrap().provider, None);
+}

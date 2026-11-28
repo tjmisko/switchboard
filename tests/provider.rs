@@ -872,6 +872,9 @@ async fn should_land_a_pidless_datagram_on_the_hook_bound_row_when_the_session_i
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     };
     rig.events.send(hook(Action::SessionStart)).await.unwrap();
@@ -908,4 +911,52 @@ async fn should_not_count_tty_bound_rows_when_many_custom_processes_are_discover
     }
     rig.send(start(&rig, "aider", "socket", "RunStart", 0)).await;
     assert_eq!(rig.rows().await.len(), provider::PROVIDER_SESSIONS + 9);
+}
+
+#[test]
+fn should_accept_a_provider_datagram_with_provider_and_model() {
+    let mut value = base();
+    value["provider"] = json!("openrouter");
+    value["model"] = json!("deepseek/deepseek-v4.1-flash");
+    value["parent"] = json!("claude:xyz");
+    let p = provided(send(value).unwrap());
+    assert_eq!(p.provider.as_deref(), Some("openrouter"));
+    assert_eq!(p.model.as_deref(), Some("deepseek/deepseek-v4.1-flash"));
+    assert_eq!(p.parent.as_deref(), Some("claude:xyz"));
+}
+
+#[test]
+fn should_keep_accepting_a_provider_datagram_without_them() {
+    let p = provided(send(base()).unwrap());
+    assert_eq!((p.provider, p.model, p.parent), (None, None, None));
+}
+
+#[test]
+fn should_reject_or_trim_identity_fields_when_not_strings_or_too_long() {
+    assert!(send(with("provider", json!(5))).is_err());
+    assert!(send(with("model", json!(["a"]))).is_err());
+    let p = provided(send(with("model", json!("m".repeat(500)))).unwrap());
+    assert_eq!(p.model.unwrap().len(), 128);
+    let p = provided(send(with("provider", json!(""))).unwrap());
+    assert_eq!(p.provider, None);
+}
+
+#[test]
+fn should_carry_provider_and_model_onto_the_hook_when_expanding_a_datagram() {
+    let board = switchboard::Switchboard::new();
+    let mut value = base();
+    value["provider"] = json!("openrouter");
+    value["model"] = json!("m");
+    let p = provided(send(value).unwrap());
+    let events = provider::expand(&board, &mut Default::default(), p, NOW);
+    let hooks: Vec<_> = events
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::Hook(h) => Some(h),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(hooks.len(), 1);
+    assert_eq!(hooks[0].provider.as_deref(), Some("openrouter"));
+    assert_eq!(hooks[0].model.as_deref(), Some("m"));
 }

@@ -759,6 +759,9 @@ impl Switchboard {
                     tool: None,
                     hint: false,
                     background: Default::default(),
+                    model: None,
+                    provider: None,
+                    agent_type: None,
                 }),
             })
     }

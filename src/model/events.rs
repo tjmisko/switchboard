@@ -121,6 +121,9 @@ pub struct Provided {
     pub cwd: Option<std::path::PathBuf>,
     pub claim: Option<(i32, u64)>,
     pub process: Option<Process>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub parent: Option<String>,
     pub received: i64,
 }
 
@@ -181,6 +184,7 @@ pub struct Usage {
     pub session: String,
     pub message: String,
     pub model: String,
+    pub provider: Option<String>,
     pub tokens: [u64; 4],
     pub cost_micros: Option<u64>,
 }
@@ -211,6 +215,9 @@ pub struct Hook {
     pub tool: Option<String>,
     pub hint: bool,
     pub background: Background,
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub agent_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

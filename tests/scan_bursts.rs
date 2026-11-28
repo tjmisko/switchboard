@@ -47,6 +47,9 @@ fn fixture(tag: &str) -> Fixture {
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     });
     let root = project.join("session.jsonl");

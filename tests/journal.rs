@@ -78,6 +78,9 @@ fn hook(pid: Option<i32>, session: &str, writer: &str, action: Action, correlati
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     }
 }
@@ -110,6 +113,7 @@ fn usage(at: i64) -> Event {
             session: "s1".into(),
             message: "m".into(),
             model: "x".into(),
+            provider: None,
             tokens: [1, 2, 3, 4],
             cost_micros: None,
         }),
@@ -438,6 +442,9 @@ fn me_hook(session: &str, action: Action, at: i64) -> Event {
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     }
 }

@@ -43,6 +43,9 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     });
     let row = "{\"type\":\"assistant\",\"timestamp\":\"2026-11-05T12:00:00Z\",\"message\":{\"id\":\"m1\",\"model\":\"test\",\"usage\":{\"input_tokens\":10,\"output_tokens\":2},\"stop_reason\":null}}\n";
@@ -142,6 +145,9 @@ fn named_board_for(tag: &str, harness: Harness) -> (std::path::PathBuf, Switchbo
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     });
     (dir, board)
@@ -990,6 +996,9 @@ fn job_hook(action: Action, tool: Option<&str>) -> Event {
             tool: tool.map(str::to_owned),
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     }
 }

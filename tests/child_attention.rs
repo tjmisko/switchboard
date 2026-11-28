@@ -42,6 +42,9 @@ fn hook(writer: &str, action: Action, call: Option<&str>, tool: Option<&str>) ->
         tool: tool.map(String::from),
         hint: false,
         background: Default::default(),
+        model: None,
+        provider: None,
+        agent_type: None,
     }
 }
 
@@ -221,6 +224,9 @@ fn child(writer: &str, action: Action, call: &str) -> Hook {
         tool: Some("Bash".into()),
         hint: false,
         background: Default::default(),
+        model: None,
+        provider: None,
+        agent_type: None,
     }
 }
 

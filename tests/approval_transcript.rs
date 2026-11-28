@@ -59,6 +59,9 @@ fn transcript_results_clear_success_and_denial_for_each_writer_location() {
                     tool: None,
                     hint: false,
                     background: Default::default(),
+                    model: None,
+                    provider: None,
+                    agent_type: None,
                 }),
             };
             board.apply(hook("", Action::RunStart, 2));

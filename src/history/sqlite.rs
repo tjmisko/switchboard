@@ -944,6 +944,7 @@ pub fn read_usage(
                 at: row.get(2)?,
                 key: AgentKey::from_parts(row.get(3)?, count(4)?, boot_from(boot)),
                 model: row.get(6)?,
+                provider: None,
                 tokens: [count(7)?, count(8)?, count(9)?, count(10)?],
                 cost_micros: row.get::<_, Option<i64>>(11)?.map(|n| n.max(0) as u64),
             })

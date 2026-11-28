@@ -219,6 +219,9 @@ impl Observer {
                 tool: None,
                 hint: false,
                 background: Default::default(),
+                model: None,
+                provider: None,
+                agent_type: None,
             };
             let kind = match &observation {
                 Observation::TurnEnd { .. } => EventKind::Hook(hook(Action::RunEnd)),
@@ -232,6 +235,7 @@ impl Observer {
                     session: thread.clone(),
                     message: format!("{turn}:{total}"),
                     model: String::new(),
+                    provider: None,
                     tokens: *tokens,
                     cost_micros: None,
                 }),

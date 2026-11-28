@@ -51,6 +51,9 @@ fn hook(action: Action, background: bool, at: i64) -> Event {
             tool: None,
             hint: false,
             background: if background { switchboard::model::events::Background::Firm } else { Default::default() },
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     }
 }

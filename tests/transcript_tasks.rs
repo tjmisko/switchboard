@@ -250,6 +250,9 @@ fn should_emit_task_started_from_scan_when_a_background_result_line_is_appended_
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     });
     let old = json!({"type": "user", "timestamp": T, "toolUseResult": {"backgroundTaskId": "bold"},

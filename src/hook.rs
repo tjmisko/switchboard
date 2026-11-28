@@ -81,8 +81,31 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
             tool,
             hint: false,
             background,
+            model: identity(payload, "model"),
+            provider: identity(payload, "provider"),
+            agent_type: identity(payload, "agent_type"),
         }),
     })
+}
+
+fn identity(payload: &Value, name: &str) -> Option<String> {
+    let text = payload.get(name)?.as_str()?;
+    let text: String = text.chars().filter(|c| !c.is_control()).take(128).collect();
+    (!text.is_empty()).then_some(text)
+}
+
+pub fn claude_provider(var: impl Fn(&str) -> Option<String>) -> &'static str {
+    let set = |name: &str| var(name).is_some_and(|v| !v.is_empty() && v != "0");
+    if set("CLAUDE_CODE_USE_BEDROCK") {
+        return "bedrock";
+    }
+    if set("CLAUDE_CODE_USE_VERTEX") {
+        return "vertex";
+    }
+    if set("CLAUDE_CODE_USE_FOUNDRY") {
+        return "foundry";
+    }
+    "anthropic"
 }
 
 fn background(tasks: &[Value]) -> Background {
@@ -245,6 +268,7 @@ fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
     if message.is_empty() || message.len() > 256 {
         return None;
     }
+    let provider = identity(payload, "provider");
     let model: String = payload
         .get("model")
         .and_then(Value::as_str)
@@ -266,6 +290,7 @@ fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
             session,
             message: message.to_owned(),
             model,
+            provider,
             tokens: [
                 count("input_tokens"),
                 count("output_tokens"),
@@ -374,6 +399,9 @@ pub fn main() {
         && !id.is_empty()
     {
         payload["session_id"] = format!("{}:{id}", source.as_str()).into();
+    }
+    if harness == Harness::Claude && payload.get("provider").is_none() {
+        payload["provider"] = claude_provider(|name| std::env::var(name).ok()).into();
     }
     let key = root(harness, &customs).or_else(|| {
         if harness == Harness::Codex {

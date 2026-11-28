@@ -39,6 +39,9 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             tool: None,
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
         EventKind::Hook(Hook {
             key: None,
@@ -51,6 +54,9 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             tool: Some("Bash".into()),
             hint: false,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
         EventKind::Tick,
     ];
@@ -87,6 +93,9 @@ fn hint_hook(hint: bool) -> Event {
             tool: None,
             hint,
             background: Default::default(),
+            model: None,
+            provider: None,
+            agent_type: None,
         }),
     }
 }
@@ -415,4 +424,69 @@ fn should_reject_a_tool_call_when_it_ends_before_it_starts_or_the_id_is_missing_
     for n in 0..20 {
         assert!(wire::decode(&bytes[..n]).is_err());
     }
+}
+
+#[test]
+fn should_decode_an_old_hook_record_with_no_model_as_none() {
+    let old: Vec<u8> = vec![
+        1, 3, 5, 0, 0, 0, 0, 0, 0, 0, // version, kind, at
+        0, 3, 0, // no key, RunEnd, no user input
+        2, 1, 0, b's', // session
+        3, 0, 0, // writer
+    ];
+    let EventKind::Hook(h) = wire::decode(&old).unwrap().kind else {
+        panic!("not a hook");
+    };
+    assert_eq!((h.model, h.provider, h.agent_type), (None, None, None));
+    assert_eq!(h.session, "s");
+}
+
+#[test]
+fn should_round_trip_model_provider_and_agent_type_through_the_wire() {
+    let mut event = hint_hook(false);
+    let EventKind::Hook(h) = &mut event.kind else { unreachable!() };
+    h.model = Some("claude-opus-5-5".into());
+    h.provider = Some("bedrock".into());
+    h.agent_type = Some("Explore".into());
+    let bytes = wire::encode(&event).unwrap();
+    let EventKind::Hook(h) = wire::decode(&bytes).unwrap().kind else {
+        panic!("not a hook");
+    };
+    assert_eq!(h.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(h.provider.as_deref(), Some("bedrock"));
+    assert_eq!(h.agent_type.as_deref(), Some("Explore"));
+}
+
+#[test]
+fn should_reject_a_hook_record_when_an_identity_field_is_over_the_cap() {
+    let mut event = hint_hook(false);
+    let EventKind::Hook(h) = &mut event.kind else { unreachable!() };
+    h.model = Some("m".repeat(257));
+    let bytes = wire::encode(&event).unwrap();
+    assert!(wire::decode(&bytes).is_err());
+}
+
+#[test]
+fn should_round_trip_the_provider_on_a_usage_record_and_decode_old_ones_as_none() {
+    let usage = |provider: Option<&str>| Event {
+        at: 5,
+        kind: EventKind::Usage(switchboard::model::events::Usage {
+            at: 5,
+            key: ProcessKey { pid: 1, starttime: 2, boot: 3 }.into(),
+            session: "s".into(),
+            message: "m".into(),
+            model: "x".into(),
+            provider: provider.map(str::to_owned),
+            tokens: [1, 2, 3, 4],
+            cost_micros: None,
+        }),
+    };
+    let decode = |event: &Event| {
+        let EventKind::Usage(u) = wire::decode(&wire::encode(event).unwrap()).unwrap().kind else {
+            panic!("not usage");
+        };
+        u
+    };
+    assert_eq!(decode(&usage(Some("openrouter"))).provider.as_deref(), Some("openrouter"));
+    assert_eq!(decode(&usage(None)).provider, None);
 }
