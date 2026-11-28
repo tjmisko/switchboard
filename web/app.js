@@ -2374,7 +2374,7 @@ function renderConcurrencyChart(data) {
       ctx.beginPath();
       for (const seg of stepBand(aloft, working)) ctx.rect(X(seg.a), Y(seg.hi), X(seg.b) - X(seg.a), Y(seg.lo) - Y(seg.hi));
       ctx.fill();
-      ctx.globalAlpha = 0.4; ctx.fillStyle = C.inst;
+      ctx.globalAlpha = 0.12; ctx.fillStyle = C.inst;
       ctx.beginPath();
       for (const seg of stepBand(working, null)) ctx.rect(X(seg.a), Y(seg.hi), X(seg.b) - X(seg.a), Y(0) - Y(seg.hi));
       ctx.fill(); ctx.globalAlpha = 1;
