@@ -2634,7 +2634,7 @@ test("fmtToplineDuration should show 0m when the duration is negative", () => {
   assert.deepEqual(fmtToplineDuration(-5 * 60000), { hours: null, minutes: "0m" });
 });
 
-const GUIDE_IDS = ["statuses", "precedence", "sessions", "evidence", "timeouts", "figures"];
+const GUIDE_IDS = ["statuses", "precedence", "sessions", "evidence", "timeouts", "definitions"];
 
 test("should fall back to the first tab when the stored value is unknown", () => {
   assert.equal(resolveGuideTab("nonsense", GUIDE_IDS), "statuses");
@@ -2664,6 +2664,15 @@ test("should select the tab named by an in-page link", () => {
   assert.equal(resolveGuideTab("#timeouts", GUIDE_IDS), "timeouts");
 });
 
+test("should open the definitions tab when the stored tab is the old figures name", () => {
+  assert.equal(resolveGuideTab("figures", GUIDE_IDS), "definitions");
+  assert.equal(resolveGuideTab("#figures", GUIDE_IDS), "definitions");
+});
+
+test("should fall back to the first tab when the old figures name is not in the tab list", () => {
+  assert.equal(resolveGuideTab("figures", ["statuses", "precedence"]), "statuses");
+});
+
 test("should return null when there are no tabs", () => {
   assert.equal(resolveGuideTab("statuses", []), null);
 });
@@ -2677,11 +2686,11 @@ test("should move to the previous tab when Left is pressed", () => {
 });
 
 test("should wrap to the first tab when Right is pressed on the last", () => {
-  assert.equal(stepGuideTab("figures", GUIDE_IDS, +1), "statuses");
+  assert.equal(stepGuideTab("definitions", GUIDE_IDS, +1), "statuses");
 });
 
 test("should wrap to the last tab when Left is pressed on the first", () => {
-  assert.equal(stepGuideTab("statuses", GUIDE_IDS, -1), "figures");
+  assert.equal(stepGuideTab("statuses", GUIDE_IDS, -1), "definitions");
 });
 
 test("should start from the first tab when stepping from an unknown tab", () => {

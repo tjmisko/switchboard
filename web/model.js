@@ -1366,7 +1366,8 @@
 
   function resolveGuideTab(value, ids) {
     if (!Array.isArray(ids) || !ids.length) return null;
-    const name = typeof value === "string" ? value.replace(/^#/, "") : "";
+    const raw = typeof value === "string" ? value.replace(/^#/, "") : "";
+    const name = raw === "figures" ? "definitions" : raw;
     return ids.includes(name) ? name : ids[0];
   }
 

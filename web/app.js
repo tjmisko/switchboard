@@ -3892,7 +3892,8 @@ function initGuideTabs() {
   };
   let stored = null;
   try { stored = localStorage.getItem(GUIDE_TAB_KEY); } catch (e) {}
-  const fromHash = ids.includes(location.hash.slice(1)) ? location.hash : null;
+  const hashName = location.hash.slice(1);
+  const fromHash = ids.includes(hashName) || hashName === "figures" ? location.hash : null;
   select(resolveGuideTab(fromHash || stored, ids), false);
   strip.addEventListener("click", (ev) => {
     const tab = ev.target.closest('[role="tab"]');

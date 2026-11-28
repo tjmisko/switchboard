@@ -189,7 +189,7 @@
         <button type="button" role="tab" id="tab-sessions" data-tab="sessions" aria-controls="sessions" aria-selected="false" tabindex="-1">Sessions</button>
         <button type="button" role="tab" id="tab-evidence" data-tab="evidence" aria-controls="evidence" aria-selected="false" tabindex="-1">Evidence</button>
         <button type="button" role="tab" id="tab-timeouts" data-tab="timeouts" aria-controls="timeouts" aria-selected="false" tabindex="-1">Timeouts</button>
-        <button type="button" role="tab" id="tab-figures" data-tab="figures" aria-controls="figures" aria-selected="false" tabindex="-1">Figures</button>
+        <button type="button" role="tab" id="tab-definitions" data-tab="definitions" aria-controls="definitions" aria-selected="false" tabindex="-1">Definitions</button>
       </nav>
 
       <section id="statuses" role="tabpanel" aria-labelledby="tab-statuses" hidden>
@@ -288,32 +288,34 @@
         </ul>
       </section>
 
-      <section id="figures" role="tabpanel" aria-labelledby="tab-figures" hidden>
-        <h2>Figures</h2>
+      <section id="definitions" role="tabpanel" aria-labelledby="tab-definitions" hidden>
+        <h2>Definitions</h2>
+        <p>What each number on the dashboard means, how it is worked out, and when it helps. Times are for the day shown.</p>
         <h3>Topline</h3>
         <table class="kv-table">
-          <tr><td>Cumulative session time</td><td>Time agents spent mid-turn, working or waiting on you. Parallel sessions and subagents each count.</td></tr>
-          <tr><td>Tool wait</td><td>Time blocked on a tool call of 30 s or more: builds, tests, sleeps. Permission holds inside a call are not tool wait.</td></tr>
-          <tr><td>Permission wait</td><td>Time an agent waited on your approval or answer.</td></tr>
-          <tr><td>Useful agent time</td><td>Session time minus tool wait and permission wait, and minus unverified time (a session's synthesized tail after its evidence stops).</td></tr>
-          <tr><td>Agent uptime</td><td>Wall clock with at least one agent working.</td></tr>
-          <tr><td>User steering time</td><td>Your time on agents while any ran: prompting and recovering from switches.</td></tr>
-          <tr><td>Average parallelism</td><td>Useful agent time ÷ agent uptime. The agents aloft chart's average.</td></tr>
-          <tr><td>Force multiplier</td><td>Useful agent time ÷ user steering time.</td></tr>
+          <tr><td>Cumulative session time</td><td>The total time agents spent inside a turn, added up across every session and subagent. Two agents running at once count twice. It includes time spent waiting on a tool or on you. Use it as the total amount of agent labour.</td></tr>
+          <tr><td>Tool wait</td><td>Time an agent was stuck on a single tool call of 30 s or more, such as a build, a test run or a sleep. The agent was busy but not thinking. Time you were asked for permission during the call counts as Permission wait instead. The Tools view breaks it down.</td></tr>
+          <tr><td>Permission wait</td><td>Time an agent waited for you to approve something or answer a question. It is counted per agent, so a subagent and its blocked parent each count. A high number means agents were often held up on you.</td></tr>
+          <tr><td>Useful agent time</td><td>Cumulative session time minus Tool wait, Permission wait and unverified time. Unverified time is the end of a session after its last sign of life, which the dashboard fills in but cannot confirm. This is the time agents spent thinking and acting. It is added across agents, so it can be longer than the clock.</td></tr>
+          <tr><td>Agent uptime</td><td>Wall-clock time during which at least one agent was working, not counting tool waits or waits on you. Two agents working at once count once. It tells you how much of the day something was moving.</td></tr>
+          <tr><td>User steering time</td><td>Wall-clock time you spent on agents while any were running: Prompting plus Re-focusing, below. It shows — when there is no focus data.</td></tr>
+          <tr><td>Average parallelism</td><td>Useful agent time divided by Agent uptime. It is the average number of agents working at once, over the time at least one was. 1.0× means one at a time; 3.0× means three at a time. It is the average of the Agents aloft chart.</td></tr>
+          <tr><td>Force multiplier</td><td>Useful agent time divided by User steering time. It is how much agent work you got for each unit of your own time. 10× means ten minutes of agent work for every minute you spent steering. It shows — when steering time is zero or unknown.</td></tr>
         </table>
-        <h3>While agents ran</h3>
-        <p>The wall clock with at least one agent working, split three ways with no overlap.</p>
+        <h3>Operator attention</h3>
+        <p>This card splits the time agents were running into three parts that never overlap. Running here means a session was Working or Delegating. It includes long tool calls, so it can be longer than Agent uptime.</p>
         <table class="kv-table">
-          <tr><td>Prompting</td><td>Focused on an agent window while present, after any re-focusing.</td></tr>
-          <tr><td>Re-focusing</td><td>The 60 s after a window switch, or until your first submit to that agent if sooner. Overlapping switches merge.</td></tr>
-          <tr><td>Uninterrupted</td><td>Everything else. This says nothing about what you were doing; you may have been asleep.</td></tr>
+          <tr><td>Prompting</td><td>You were at an agent's window and present: reading, typing or watching it work. It is counted after any Re-focusing.</td></tr>
+          <tr><td>Re-focusing</td><td>Time lost to a context switch. It lasts 60 s after you switch to another session, or until you submit a prompt there if that comes first. Switches that overlap merge into one.</td></tr>
+          <tr><td>Uninterrupted</td><td>Agents were running and you were neither at a window nor recovering from a switch. This says nothing about what you were doing. You may have been asleep.</td></tr>
+          <tr><td>Context switch</td><td>Moving to a different session's window and engaging with it. A visit engages when it lasts 2 s or more, or when you submit a prompt during it. Shorter visits cost nothing. The first engaged visit is not a switch. Coming back to the same session after more than 10 min away counts as one.</td></tr>
+          <tr><td>At a window</td><td>You were focused on an agent's window for at least 15 s. A shorter focus is not time at a window.</td></tr>
+          <tr><td>Away</td><td>You count as away 2 min after your last input. Arriving at a window counts as being present for 2 min. Time at a window while away is not Prompting.</td></tr>
+          <tr><td>Uninterrupted stretches</td><td>The Uninterrupted time cut into unbroken runs, grouped by length: under 5 min, 5–15 min, 15 min to 1 h, and over 1 h. Longer runs mean agents needed you less often.</td></tr>
+          <tr><td>Idle (away)</td><td>Idle time while you were away, usually overnight. It is drawn darker and left out of the Idle total, because no one was waiting on anyone.</td></tr>
+          <tr><td>No focus data</td><td>Without a window-focus record for the day, the three-way split, User steering time and Force multiplier cannot be measured. They show —.</td></tr>
         </table>
-        <ul>
-          <li>You count as away 2 min after your last input. Focus shorter than 15 s is not time at a window.</li>
-          <li><b>Uninterrupted stretches</b> are the uninterrupted time broken into runs and bucketed by length.</li>
-          <li><b>Idle (away)</b> is idle time while you were away. It is drawn darker and left out of the idle total.</li>
-          <li>Without a focus stream, steering and the three-way split can't be measured and show as —.</li>
-        </ul>
+        <p class="hint">The 2 min, 15 s, 60 s, 2 s and 10 min figures are defaults. The dashboard settings file can change them.</p>
       </section>
     </section>
   </dialog>
