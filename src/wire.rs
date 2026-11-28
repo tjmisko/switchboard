@@ -118,6 +118,33 @@ fn descendant(out: &mut Vec<u8>, d: &Descendant) {
     }
 }
 
+fn compact_keys(out: &mut Vec<u8>, tag: u8, keys: &[ProcessKey]) -> io::Result<()> {
+    let joined: Vec<u8> = keys.iter().flat_map(|k| AgentKey::Process(*k).to_bytes()[..12].to_vec()).collect();
+    field(out, tag, &joined)
+}
+
+fn compact_descendant(out: &mut Vec<u8>, d: &Descendant, previous: Option<&str>) {
+    out.extend(d.key.pid.to_le_bytes());
+    out.extend(d.key.starttime.to_le_bytes());
+    out.extend(d.ppid.to_le_bytes());
+    out.extend(d.start.to_le_bytes());
+    out.push(match d.origin {
+        ProcessOrigin::Runner => 0,
+        ProcessOrigin::Tool => 1,
+        ProcessOrigin::Direct => 2,
+        ProcessOrigin::Unknown => 3,
+    });
+    out.push(u8::from(d.listening));
+    match d.command.as_deref() {
+        None => out.push(0),
+        Some(command) if Some(command) == previous => out.push(2),
+        Some(command) => {
+            out.push(1);
+            out.extend(command.as_bytes());
+        }
+    }
+}
+
 fn nested(out: &mut Vec<u8>, tag: u8, entries: &[Vec<u8>]) -> io::Result<()> {
     let mut joined = Vec::new();
     for entry in entries {
@@ -375,19 +402,38 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 return Err(invalid());
             }
             key(&mut out, AgentKey::Process(diff.harness));
-            out.push(u8::from(diff.full) | (u8::from(diff.more) << 1));
+            let boot = diff.harness.boot;
+            let compact = diff
+                .started
+                .iter()
+                .map(|d| d.key)
+                .chain(diff.ended.iter().copied())
+                .chain(diff.listening.iter().copied())
+                .all(|k| k.boot == boot);
+            out.push(u8::from(diff.full) | (u8::from(diff.more) << 1) | (u8::from(compact) << 2));
+            let mut previous: Option<&str> = None;
             let entries: Vec<Vec<u8>> = diff
                 .started
                 .iter()
                 .map(|d| {
                     let mut entry = Vec::new();
-                    descendant(&mut entry, d);
+                    if compact {
+                        compact_descendant(&mut entry, d, previous);
+                        previous = d.command.as_deref().or(previous);
+                    } else {
+                        descendant(&mut entry, d);
+                    }
                     entry
                 })
                 .collect();
             nested(&mut out, 1, &entries)?;
-            keys(&mut out, 2, &diff.ended)?;
-            keys(&mut out, 3, &diff.listening)?;
+            if compact {
+                compact_keys(&mut out, 2, &diff.ended)?;
+                compact_keys(&mut out, 3, &diff.listening)?;
+            } else {
+                keys(&mut out, 2, &diff.ended)?;
+                keys(&mut out, 3, &diff.listening)?;
+            }
         }
         #[cfg(feature = "attention")]
         EventKind::Window(w) => {
@@ -575,6 +621,53 @@ fn decode_keys(bytes: &[u8]) -> io::Result<Vec<ProcessKey>> {
         out.push(r.process_key()?);
     }
     Ok(out)
+}
+
+fn decode_compact_keys(bytes: &[u8], boot: u128) -> io::Result<Vec<ProcessKey>> {
+    if !bytes.len().is_multiple_of(12) || bytes.len() / 12 > TREE_CHUNK {
+        return Err(invalid());
+    }
+    let mut out = Vec::new();
+    for chunk in bytes.as_chunks::<12>().0 {
+        let pid = i32::from_le_bytes(chunk[..4].try_into().unwrap());
+        if pid <= 0 {
+            return Err(invalid());
+        }
+        out.push(ProcessKey { pid, starttime: u64::from_le_bytes(chunk[4..].try_into().unwrap()), boot });
+    }
+    Ok(out)
+}
+
+fn decode_compact_descendant(bytes: &[u8], boot: u128, previous: Option<&str>) -> io::Result<Descendant> {
+    let mut r = Reader(bytes);
+    let pid = i32::from_le_bytes(r.take()?);
+    let starttime = u64::from_le_bytes(r.take()?);
+    let ppid = i32::from_le_bytes(r.take()?);
+    let start = i64::from_le_bytes(r.take()?);
+    let origin = match r.byte()? {
+        0 => ProcessOrigin::Runner,
+        1 => ProcessOrigin::Tool,
+        2 => ProcessOrigin::Direct,
+        3 => ProcessOrigin::Unknown,
+        _ => return Err(invalid()),
+    };
+    let listening = r.flag()?;
+    let command = match r.byte()? {
+        0 if r.0.is_empty() => None,
+        1 => {
+            let command = std::str::from_utf8(r.0).map_err(|_| invalid())?;
+            if command.len() > 2048 {
+                return Err(invalid());
+            }
+            Some(command.to_owned())
+        }
+        2 if r.0.is_empty() => Some(previous.ok_or_else(invalid)?.to_owned()),
+        _ => return Err(invalid()),
+    };
+    if pid <= 0 || start < 0 {
+        return Err(invalid());
+    }
+    Ok(Descendant { key: ProcessKey { pid, starttime, boot }, ppid, start, command, origin, listening })
 }
 
 fn decode_descendant(bytes: &[u8]) -> io::Result<Descendant> {
@@ -1028,18 +1121,32 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
         19 => {
             let harness = r.process_key()?;
             let bits = r.byte()?;
-            if bits > 3 {
+            if bits > 7 {
                 return Err(invalid());
             }
-            let (full, more) = (bits & 1 != 0, bits & 2 != 0);
+            let (full, more, compact) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
             let fields = r.fields()?;
             let listed = entries(fields.get(&1).ok_or_else(invalid)?)?;
             if listed.len() > TREE_CHUNK {
                 return Err(invalid());
             }
-            let started = listed.into_iter().map(decode_descendant).collect::<io::Result<Vec<_>>>()?;
-            let ended = decode_keys(fields.get(&2).ok_or_else(invalid)?)?;
-            let listening = decode_keys(fields.get(&3).ok_or_else(invalid)?)?;
+            let (started, ended, listening);
+            if compact {
+                let mut previous: Option<String> = None;
+                let mut rows = Vec::with_capacity(listed.len());
+                for entry in listed {
+                    let row = decode_compact_descendant(entry, harness.boot, previous.as_deref())?;
+                    previous = row.command.clone().or(previous);
+                    rows.push(row);
+                }
+                started = rows;
+                ended = decode_compact_keys(fields.get(&2).ok_or_else(invalid)?, harness.boot)?;
+                listening = decode_compact_keys(fields.get(&3).ok_or_else(invalid)?, harness.boot)?;
+            } else {
+                started = listed.into_iter().map(decode_descendant).collect::<io::Result<Vec<_>>>()?;
+                ended = decode_keys(fields.get(&2).ok_or_else(invalid)?)?;
+                listening = decode_keys(fields.get(&3).ok_or_else(invalid)?)?;
+            }
             EventKind::ProcessTreeObserved(TreeDiff { harness, full, more, started, ended, listening })
         }
         #[cfg(feature = "attention")]
