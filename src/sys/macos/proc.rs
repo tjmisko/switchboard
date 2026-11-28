@@ -40,6 +40,7 @@ const _: () = assert!(OFFSET_COMM + COMM_LEN <= OFFSET_PPID && OFFSET_TDEV + 4 <
 // Private, so `field` reads only these integer types.
 trait Integer: Copy {}
 impl Integer for i8 {}
+impl Integer for i16 {}
 impl Integer for i32 {}
 impl Integer for i64 {}
 impl Integer for u32 {}
@@ -294,8 +295,67 @@ pub fn wezterm_socket_dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share/wezterm"))
 }
 
-pub fn listening(_pids: &[i32]) -> std::collections::HashSet<i32> {
-    std::collections::HashSet::new()
+const PROC_PIDFDSOCKETINFO: c_int = 3;
+/// `sizeof(struct socket_fdinfo)`; libc has no binding, so the record is read by offset.
+const SOCKET_FDINFO_SIZE: usize = 792;
+const OFFSET_SOCKET_OPTIONS: usize = 24 + 164;
+const OFFSET_SOCKET_KIND: usize = 24 + 232;
+const OFFSET_TCP_STATE: usize = 24 + 240 + 80;
+const OFFSET_UNIX_PATH: usize = 24 + 240 + 16 + 2;
+const UNIX_PATH_LEN: usize = 104;
+const SOCKINFO_TCP: i32 = 2;
+const SOCKINFO_UN: i32 = 3;
+const TSI_S_LISTEN: i32 = 1;
+const _: () = assert!(OFFSET_UNIX_PATH + UNIX_PATH_LEN <= SOCKET_FDINFO_SIZE && OFFSET_TCP_STATE + 4 <= SOCKET_FDINFO_SIZE);
+
+fn socket_listens(info: &[u8]) -> bool {
+    if info.len() < SOCKET_FDINFO_SIZE {
+        return false;
+    }
+    match field::<i32>(info, OFFSET_SOCKET_KIND) {
+        SOCKINFO_TCP => field::<i32>(info, OFFSET_TCP_STATE) == TSI_S_LISTEN,
+        SOCKINFO_UN => {
+            let accepting = field::<i16>(info, OFFSET_SOCKET_OPTIONS) as c_int & libc::SO_ACCEPTCONN != 0;
+            accepting && info[OFFSET_UNIX_PATH] != 0
+        }
+        _ => false,
+    }
+}
+
+fn fd_list(pid: i32) -> Vec<libc::proc_fdinfo> {
+    let entry = std::mem::size_of::<libc::proc_fdinfo>();
+    // SAFETY: a null buffer with size 0 only asks for the size needed.
+    let needed = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+    if needed <= 0 {
+        return Vec::new();
+    }
+    let capacity = needed as usize / entry + 16;
+    let mut fds = Vec::<libc::proc_fdinfo>::with_capacity(capacity);
+    // SAFETY: `fds` has room for `capacity * entry` bytes, the size passed.
+    let read = unsafe {
+        libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast::<c_void>(), (capacity * entry) as c_int)
+    };
+    if read <= 0 {
+        return Vec::new();
+    }
+    // SAFETY: the kernel initialized `read` bytes, a whole number of entries within the capacity.
+    unsafe { fds.set_len((read as usize / entry).min(capacity)) };
+    fds
+}
+
+fn holds_listener(pid: i32) -> bool {
+    let mut info = [0u8; SOCKET_FDINFO_SIZE];
+    fd_list(pid).iter().filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32).any(|fd| {
+        // SAFETY: `info` is writable for its full length, the size passed.
+        let read = unsafe {
+            libc::proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, info.as_mut_ptr().cast::<c_void>(), info.len() as c_int)
+        };
+        read as usize == SOCKET_FDINFO_SIZE && socket_listens(&info)
+    })
+}
+
+pub fn listening(pids: &[i32]) -> std::collections::HashSet<i32> {
+    pids.iter().copied().filter(|pid| holds_listener(*pid)).collect()
 }
 
 pub fn started_ms(starttime: u64) -> Option<i64> {
@@ -387,6 +447,42 @@ mod tests {
         let (args, env) = split_procargs(&buf).unwrap();
         assert_eq!(args, ["claude", "--resume"]);
         assert_eq!(env, b"A=1\0B=\0");
+    }
+
+    fn socket(kind: i32, tcp_state: i32, options: i16, path: &[u8]) -> Vec<u8> {
+        let mut info = vec![0u8; SOCKET_FDINFO_SIZE];
+        info[OFFSET_SOCKET_KIND..][..4].copy_from_slice(&kind.to_ne_bytes());
+        info[OFFSET_TCP_STATE..][..4].copy_from_slice(&tcp_state.to_ne_bytes());
+        info[OFFSET_SOCKET_OPTIONS..][..2].copy_from_slice(&options.to_ne_bytes());
+        info[OFFSET_UNIX_PATH..][..path.len()].copy_from_slice(path);
+        info
+    }
+
+    #[test]
+    fn should_report_a_listener_when_the_tcp_state_is_listen() {
+        assert!(socket_listens(&socket(SOCKINFO_TCP, TSI_S_LISTEN, 0, b"")));
+    }
+
+    #[test]
+    fn should_not_report_a_listener_when_the_tcp_state_is_established() {
+        assert!(!socket_listens(&socket(SOCKINFO_TCP, 4, libc::SO_ACCEPTCONN as i16, b"")));
+    }
+
+    #[test]
+    fn should_report_a_listener_when_a_unix_socket_accepts_on_a_path() {
+        assert!(socket_listens(&socket(SOCKINFO_UN, 0, libc::SO_ACCEPTCONN as i16, b"/x/s.sock")));
+    }
+
+    #[test]
+    fn should_not_report_a_listener_when_a_unix_socket_has_no_path_or_does_not_accept() {
+        assert!(!socket_listens(&socket(SOCKINFO_UN, 0, libc::SO_ACCEPTCONN as i16, b"")));
+        assert!(!socket_listens(&socket(SOCKINFO_UN, 0, 0, b"/x/s.sock")));
+    }
+
+    #[test]
+    fn should_not_report_a_listener_when_the_record_is_short_or_another_kind() {
+        assert!(!socket_listens(&[0u8; 10]));
+        assert!(!socket_listens(&socket(0, TSI_S_LISTEN, libc::SO_ACCEPTCONN as i16, b"/x")));
     }
 
     #[test]

@@ -1,3 +1,4 @@
+mod common;
 use switchboard::sys;
 use std::os::unix::fs::MetadataExt;
 use switchboard::process;
@@ -240,6 +241,53 @@ fn should_match_the_start_time_ps_reports_when_reading_a_child_stat() {
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(ours.abs_diff(ps_seconds) <= 1, "ours {ours} ps {ps_seconds} from {lstart}");
+}
+
+#[cfg(target_os = "macos")]
+fn pids(list: &[i32]) -> std::collections::HashSet<i32> {
+    list.iter().copied().collect()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn should_report_the_pid_when_it_holds_a_tcp_listener() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    assert_eq!(sys::listening(&[me()]), pids(&[me()]));
+    drop(listener);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn should_report_the_pid_when_it_holds_a_unix_listener() {
+    let dir = common::scratch_dir(format!("sb-listen-{}", me()));
+    let listener = std::os::unix::net::UnixListener::bind(dir.join("s.sock")).unwrap();
+    assert_eq!(sys::listening(&[me()]), pids(&[me()]));
+    drop(listener);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn should_not_report_the_pid_when_a_tcp_socket_is_connected_but_not_listening() {
+    let child = Command::new("python3")
+        .args(["-I", "-c", "import socket, time\ns = socket.socket()\ns.bind(('127.0.0.1', 0))\ns.listen()\nprint(s.getsockname()[1], flush=True)\ntime.sleep(30)\n"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn();
+    let mut child = child.unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let client = std::net::TcpStream::connect(("127.0.0.1", line.trim().parse::<u16>().unwrap())).unwrap();
+    assert!(sys::listening(&[me()]).is_empty());
+    assert_eq!(sys::listening(&[child.id() as i32]), pids(&[child.id() as i32]));
+    drop(client);
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn should_return_an_empty_set_when_the_pid_does_not_exist() {
+    assert!(sys::listening(&[i32::MAX - 1, -1, 0]).is_empty());
 }
 
 #[cfg(target_os = "linux")]
