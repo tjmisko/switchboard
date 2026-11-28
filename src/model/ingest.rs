@@ -142,7 +142,7 @@ pub async fn run(
             if batch.is_empty() {
                 break;
             }
-            let (reports, batch): (Vec<_>, Vec<_>) = batch
+            let (reports, mut batch): (Vec<_>, Vec<_>) = batch
                 .into_iter()
                 .partition(|event| {
                     matches!(
@@ -155,7 +155,10 @@ pub async fn run(
                 });
             for event in reports {
                 match event.kind {
-                    EventKind::Usage(usage) => history.usage(event.at, usage),
+                    EventKind::Usage(usage) => {
+                        batch.push(Event { at: event.at, kind: EventKind::Usage(usage.clone()) });
+                        history.usage(event.at, usage);
+                    }
                     EventKind::ToolCallObserved(call) => history.tool_call(call),
                     EventKind::Activity { active } => history.edge(event.at, Edge::Activity(active)),
                     EventKind::Focus(target) => history.edge(event.at, Edge::Focus(target)),

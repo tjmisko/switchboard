@@ -437,6 +437,15 @@ impl Spans {
                 },
             );
         }
+        let mut filled = false;
+        if !hook.writer.is_empty()
+            && let Some(kind) = hook.agent_type.as_deref().filter(|k| !k.is_empty())
+            && let Some(child) = self.children.get_mut(&hook.writer)
+            && child.label.is_empty()
+        {
+            child.label = kind.to_owned();
+            filled = true;
+        }
         let attention = matches!(hook.action, Action::AttentionRaise | Action::AttentionClear);
         let key = (hook.writer.clone(), attention, hook.correlation.clone());
         let closing = matches!(
@@ -458,7 +467,7 @@ impl Spans {
         {
             return false;
         }
-        let mut changed = resumed;
+        let mut changed = resumed || filled;
         let spans = if attention {
             &mut self.attention
         } else {
@@ -929,14 +938,23 @@ impl Spans {
         self.seen.len() as u64
     }
 
+    fn child_open(&self, id: &String) -> bool {
+        self.activity.iter().any(|s| &s.writer == id && s.end.is_none())
+            || self.attention.iter().any(|s| &s.writer == id && s.end.is_none())
+    }
+
     pub fn live_children(&self) -> usize {
-        self.children
-            .keys()
-            .filter(|id| {
-                self.activity.iter().any(|s| &s.writer == *id && s.end.is_none())
-                    || self.attention.iter().any(|s| &s.writer == *id && s.end.is_none())
-            })
-            .count()
+        self.children.keys().filter(|id| self.child_open(id)).count()
+    }
+
+    pub fn subagents(&self) -> Vec<(String, String, bool)> {
+        let mut out: Vec<_> = self
+            .children
+            .iter()
+            .map(|(id, c)| (id.clone(), c.label.clone(), self.child_open(id)))
+            .collect();
+        out.sort();
+        out
     }
 
     pub fn expire(&mut self, at: i64) -> bool {

@@ -63,6 +63,9 @@ fn root(harness: Harness, session: Option<&str>) -> Target {
         children: 0,
         children_seen: 0,
         place: None,
+        provider: None,
+        model: None,
+        subagents: Vec::new(),
     }
 }
 

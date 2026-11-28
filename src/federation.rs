@@ -9,6 +9,7 @@ pub const PENDING_MS: i64 = 30_000;
 const MAX_PENDING: usize = 16;
 const MAX_ROWS: usize = 256;
 const MAX_TEXT: usize = 256;
+const MAX_SUBAGENTS: usize = 128;
 
 pub type PaneId = (i64, u64, u64);
 
@@ -157,6 +158,17 @@ fn text(value: &Value) -> Value {
     }
 }
 
+fn subagents(value: &Value) -> Value {
+    let list = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    list.iter()
+        .take(MAX_SUBAGENTS)
+        .filter_map(|s| {
+            Some(json!({"id": text(&s["id"]).as_str()?.to_owned(), "type": text(&s["type"]), "open": s["open"] == true}))
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+
 fn parse_row(row: &Value) -> Option<Row> {
     if row.get("remote").is_some() || row.get("host").is_some() {
         return None;
@@ -166,6 +178,8 @@ fn parse_row(row: &Value) -> Option<Row> {
     let fields = json!({
         "title": text(&row["title"]), "project": text(&row["project"]),
         "session": text(&row["session"]), "agent": text(&row["agent"]),
+        "harness": if row["harness"].is_string() { text(&row["harness"]) } else { text(&row["agent"]) }, "provider": text(&row["provider"]),
+        "model": text(&row["model"]), "subagents": subagents(&row["subagents"]),
         "cwd": text(&row["cwd"]),
         "observed_at": row["observed_at"].as_i64().unwrap_or(0),
         "status_since": row["status_since"].as_i64().unwrap_or(0),

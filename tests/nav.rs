@@ -416,6 +416,9 @@ fn target(pid: i32, status: u8) -> switchboard::model::live::Target {
         children: 0,
         children_seen: 0,
         place: None,
+        provider: None,
+        model: None,
+        subagents: Vec::new(),
     }
 }
 

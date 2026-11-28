@@ -48,6 +48,9 @@ fn target(pid: i32, location: Option<Location>) -> Target {
         children: 0,
         children_seen: 0,
         place: None,
+        provider: None,
+        model: None,
+        subagents: Vec::new(),
     }
 }
 

@@ -187,6 +187,9 @@ fn should_publish_a_boolean_suspended_flag_on_every_target_when_the_view_is_seri
         children: 0,
         children_seen: 0,
         place: None,
+        provider: None,
+        model: None,
+        subagents: Vec::new(),
     };
     let view = LiveView { targets: vec![target(1, false), target(2, true)], ..Default::default() };
     let json = view.json();

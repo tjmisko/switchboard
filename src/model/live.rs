@@ -19,6 +19,9 @@ pub struct Target {
     pub children: usize,
     pub children_seen: u64,
     pub place: Option<crate::model::events::Place>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub subagents: Vec<(String, String, bool)>,
 }
 
 impl Target {
@@ -60,6 +63,9 @@ impl LiveView {
                 children: a.spans.live_children(),
                 children_seen: a.spans.children_seen(),
                 place: a.location.and_then(|l| board.place(l)),
+                provider: a.provider.clone(),
+                model: a.model.clone(),
+                subagents: a.spans.subagents(),
             })
             .collect();
         targets.sort_by_key(order);
@@ -89,7 +95,12 @@ impl Target {
             "status_name": self.status.name(),
             "suspended": self.suspended,
             "status_since": self.status_since,
-            "agent": self.harness.name(), "navigable": self.navigable(), "children": self.children, "children_seen": self.children_seen,
+            "agent": self.harness.name(), "harness": self.harness.name(),
+            "provider": self.provider, "model": self.model,
+            "subagents": self.subagents.iter()
+                .map(|(id, kind, open)| serde_json::json!({"id": id, "type": kind, "open": open}))
+                .collect::<Vec<_>>(),
+            "navigable": self.navigable(), "children": self.children, "children_seen": self.children_seen,
             "cwd": self.cwd,
             "workspace": self.place.map(|p| p.workspace),
         });

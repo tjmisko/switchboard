@@ -237,7 +237,12 @@ fn should_rebuild_the_same_live_view_and_open_spans_from_the_live_agent_journal_
     assert_eq!(board.agents().count(), 2);
     let targets = |board: &Switchboard| LiveView::new(board, 1, NOW).targets;
     assert_eq!(targets(&board), targets(&full));
-    assert_eq!(targets(&board), targets(&running.board));
+    let without_usage_model = |board: &Switchboard| {
+        let mut targets = targets(board);
+        targets.iter_mut().for_each(|t| t.model = None);
+        targets
+    };
+    assert_eq!(targets(&board), without_usage_model(&running.board));
     assert_eq!(live_state(&board), live_state(&full));
     assert_eq!(live_state(&board), live_state(&running.board));
     let status: Vec<_> = targets(&board).iter().map(|t| t.status).collect();

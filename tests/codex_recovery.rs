@@ -450,6 +450,9 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
             children: 0,
             children_seen: 0,
             place: None,
+            provider: None,
+            model: None,
+            subagents: Vec::new(),
         };
         assert_eq!(
             recovery::owner(

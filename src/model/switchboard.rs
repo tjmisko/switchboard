@@ -247,6 +247,23 @@ impl Switchboard {
                     agent.title = label.clone();
                     changed = true;
                 }
+                if let Some(provider) = hook.provider.as_deref().filter(|p| !p.is_empty())
+                    && agent.provider.as_deref() != Some(provider)
+                {
+                    agent.provider = Some(provider.to_owned());
+                    changed = true;
+                }
+                if let Some(model) = hook.model.as_deref().filter(|m| !m.is_empty())
+                    && (hook.action == Action::SessionStart || !agent.model_from_usage)
+                {
+                    if hook.action == Action::SessionStart {
+                        agent.model_from_usage = false;
+                    }
+                    if agent.model.as_deref() != Some(model) {
+                        agent.model = Some(model.to_owned());
+                        changed = true;
+                    }
+                }
                 if hook.action == Action::SessionEnd {
                     self.sightings.remove(&key);
                     agent.spans.close_session(event.at);
@@ -402,8 +419,31 @@ impl Switchboard {
                 }
                 false
             }
-            EventKind::Usage(_)
-            | EventKind::ToolCallObserved(_)
+            EventKind::Usage(usage) => {
+                let Some(agent) = self.agents.iter_mut().find(|a| {
+                    a.key() == usage.key
+                        && a.session.as_deref() == Some(&usage.session)
+                        && a.ended_at.is_none()
+                }) else {
+                    return false;
+                };
+                let mut changed = false;
+                if !usage.model.is_empty() {
+                    agent.model_from_usage = true;
+                    if agent.model.as_deref() != Some(&usage.model) {
+                        agent.model = Some(usage.model);
+                        changed = true;
+                    }
+                }
+                if let Some(provider) = usage.provider.filter(|p| !p.is_empty())
+                    && agent.provider.as_deref() != Some(&provider)
+                {
+                    agent.provider = Some(provider);
+                    changed = true;
+                }
+                changed
+            }
+            EventKind::ToolCallObserved(_)
             | EventKind::Provided(_)
             | EventKind::Activity { .. }
             | EventKind::Focus(_) => false,

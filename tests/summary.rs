@@ -159,6 +159,9 @@ fn view(sessions: &[(i32, Option<&str>)]) -> LiveView {
                 children: 0,
                 children_seen: 0,
                 place: None,
+                provider: None,
+                model: None,
+                subagents: Vec::new(),
             })
             .collect(),
         ..LiveView::default()

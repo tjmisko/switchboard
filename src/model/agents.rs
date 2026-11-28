@@ -86,6 +86,9 @@ pub struct Agent {
     pub previous: Vec<(String, crate::model::spans::Spans)>,
     pub session_started_at: i64,
     pub session_bound_at: i64,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub model_from_usage: bool,
 }
 
 impl Agent {
@@ -130,6 +133,9 @@ impl Agent {
             previous: Vec::new(),
             session_started_at: at,
             session_bound_at: at,
+            provider: None,
+            model: None,
+            model_from_usage: false,
         }
     }
 
