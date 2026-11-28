@@ -578,10 +578,17 @@ fn should_list_a_custom_row_with_a_tty_as_navigable_when_listing_live_json() {
 #[test]
 fn should_ring_waiting_with_working_and_scheduled_with_idle_when_picking_attention() {
     use switchboard::{model::status::Status, nav::attention_pick};
-    let rows = [(1, Status::Waiting), (2, Status::Scheduled), (3, Status::Limited)];
+    let rows = [(1, Status::Waiting), (2, Status::Scheduled), (3, Status::Unknown)];
     assert_eq!(attention_pick(&rows, None), Some(2));
     assert_eq!(attention_pick(&rows, Some(&2)), Some(1));
     let busy = [(1, Status::Waiting), (2, Status::Working), (3, Status::Suspended)];
     assert_eq!(attention_pick(&busy, Some(&1)), Some(2));
     assert_eq!(attention_pick(&busy, Some(&2)), Some(1));
+}
+
+#[test]
+fn should_ring_limited_with_idle_when_picking_attention() {
+    use switchboard::{model::status::Status, nav::attention_pick};
+    let rows = [(1, Status::Working), (2, Status::Limited)];
+    assert_eq!(attention_pick(&rows, None), Some(2));
 }

@@ -15,6 +15,7 @@ test("should draw waiting in the working colour and scheduled in the idle colour
   const colors = palette();
   assert.equal(colors.waiting, colors.working);
   assert.equal(colors.scheduled, colors.idle);
+  assert.equal(colors.limited, colors.idle);
 });
 
 test("should not use purple for any status or a waiting variable when styling", () => {

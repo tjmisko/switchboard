@@ -649,7 +649,7 @@ mod tests {
         assert_eq!(image.pixel(18, 18), [0x22, 0x58, 0x2f, 255]);
         assert_eq!(circle(style(Status::Idle, false), 1.).pixel(18, 18), [0x60, 0x4a, 0x1c, 255]);
         assert_eq!(circle(style(Status::Permission, false), 1.).pixel(18, 18), [0x5a, 0x1e, 0x1e, 255]);
-        assert_eq!(circle(style(Status::Limited, false), 1.).pixel(18, 18), [0x24, 0x24, 0x28, 255]);
+        assert_eq!(circle(style(Status::Limited, false), 1.).pixel(18, 18), [0x60, 0x4a, 0x1c, 255]);
     }
 
     #[test]
@@ -678,7 +678,7 @@ mod tests {
         for focused in [false, true] {
             assert_eq!(style(Status::Waiting, focused), style(Status::Working, focused));
             assert_eq!(style(Status::Scheduled, focused), style(Status::Idle, focused));
-            assert_eq!(style(Status::Limited, focused), style(Status::Unknown, focused));
+            assert_eq!(style(Status::Limited, focused), style(Status::Idle, focused));
             assert_eq!(style(Status::Suspended, focused), style(Status::Unknown, focused));
         }
     }

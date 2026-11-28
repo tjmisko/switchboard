@@ -82,7 +82,7 @@ fn should_map_every_status_to_its_tone_when_presenting() {
             (Status::Permission, Tone::Attention),
             (Status::Delegating, Tone::Working),
             (Status::Suspended, Tone::Muted),
-            (Status::Limited, Tone::Muted),
+            (Status::Limited, Tone::Idle),
             (Status::Waiting, Tone::Working),
             (Status::Scheduled, Tone::Idle),
         ]

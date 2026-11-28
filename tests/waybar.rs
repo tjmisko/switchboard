@@ -165,7 +165,7 @@ fn should_publish_the_tone_class_then_the_status_when_they_differ() {
         (8, json!(["idle", "scheduled"]), "#f9e2af"),
         (3, json!(["permission"]), "#f38ba8"),
         (0, json!(["unknown"]), "#9399b2"),
-        (6, json!(["unknown", "limited"]), "#9399b2"),
+        (6, json!(["idle", "limited"]), "#f9e2af"),
     ] {
         let out = render(&json!({"targets":[row(status)]}), Projects::default(), "circles", true, owner, 0);
         let session = &out.frame["sessions"][0];

@@ -99,9 +99,9 @@ impl Status {
     pub fn tone(self) -> Tone {
         match self {
             Status::Working | Status::Delegating | Status::Waiting => Tone::Working,
-            Status::Idle | Status::Scheduled => Tone::Idle,
+            Status::Idle | Status::Scheduled | Status::Limited => Tone::Idle,
             Status::Permission => Tone::Attention,
-            Status::Unknown | Status::Suspended | Status::Limited => Tone::Muted,
+            Status::Unknown | Status::Suspended => Tone::Muted,
         }
     }
 
