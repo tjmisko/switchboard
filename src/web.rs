@@ -278,18 +278,13 @@ impl Prices {
     }
 
     async fn refresh(self, cold: bool) {
-        let path = crate::config::state_dir().join("openrouter-models.json");
+        let path = crate::pricing::cache_path();
         if cold {
             let cached = path.clone();
-            let catalog = tokio::task::spawn_blocking(move || {
-                let modified = std::fs::metadata(&cached).ok()?.modified().ok()?;
-                let at = chrono::DateTime::<chrono::Utc>::from(modified).timestamp_millis();
-                let body = serde_json::from_slice(&std::fs::read(&cached).ok()?).ok()?;
-                Catalog::parse(&body, at)
-            })
-            .await
-            .ok()
-            .flatten();
+            let catalog = tokio::task::spawn_blocking(move || crate::pricing::load_cached(&cached))
+                .await
+                .ok()
+                .flatten();
             let fresh = catalog.as_ref().is_some_and(|catalog| {
                 chrono::Utc::now().timestamp_millis() - catalog.fetched_at <= PRICES_STALE_MS
             });

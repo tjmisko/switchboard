@@ -1,5 +1,6 @@
 use serde_json::Value;
-use std::collections::HashMap;
+use crate::{Harness, model::events::Usage};
+use std::{collections::HashMap, path::Path};
 
 pub const OPENROUTER_MODELS: &str = "https://openrouter.ai/api/v1/models";
 
@@ -22,6 +23,7 @@ pub struct Catalog {
     pub fetched_at: i64,
     exact: HashMap<String, Price>,
     short: HashMap<String, Option<Price>>,
+    by_vendor: HashMap<(String, String), Price>,
 }
 
 const FIRST_PARTY: [&str; 2] = ["anthropic", "openai"];
@@ -30,6 +32,7 @@ impl Catalog {
     pub fn parse(body: &Value, fetched_at: i64) -> Option<Catalog> {
         let mut exact = HashMap::new();
         let mut short: HashMap<String, (bool, Option<Price>)> = HashMap::new();
+        let mut by_vendor = HashMap::new();
         for model in body["data"].as_array()? {
             let Some(id) = model["id"].as_str() else { continue };
             if id.contains(':') || id.starts_with('~') {
@@ -39,6 +42,9 @@ impl Catalog {
             exact.insert(id.to_ascii_lowercase(), price.clone());
             let (vendor, _) = id.split_once('/').unwrap_or_default();
             let first_party = FIRST_PARTY.contains(&vendor);
+            if !vendor.is_empty() {
+                by_vendor.insert((vendor.to_ascii_lowercase(), key(id)), price.clone());
+            }
             match short.get_mut(&key(id)) {
                 None => {
                     short.insert(key(id), (first_party, Some(price)));
@@ -53,16 +59,21 @@ impl Catalog {
             return None;
         }
         let short = short.into_iter().map(|(k, (_, price))| (k, price)).collect();
-        Some(Catalog { fetched_at, exact, short })
+        Some(Catalog { fetched_at, exact, short, by_vendor })
     }
 
     pub fn cost_micros(&self, model: &str, tokens: [u64; 4]) -> Option<u64> {
+        self.cost_micros_for(None, model, tokens)
+    }
+
+    pub fn cost_micros_for(&self, provider: Option<&str>, model: &str, tokens: [u64; 4]) -> Option<u64> {
         if tokens == [0; 4] {
             return Some(0);
         }
-        let price = self
-            .exact
-            .get(&model.to_ascii_lowercase())
+        let by_provider = provider
+            .and_then(|provider| self.by_vendor.get(&(provider.to_ascii_lowercase(), key(model))));
+        let price = by_provider
+            .or_else(|| self.exact.get(&model.to_ascii_lowercase()))
             .or_else(|| self.short.get(&key(model))?.as_ref())?;
         let [input, output, read, write] = tokens;
         let prompt = input.saturating_add(read).saturating_add(write);
@@ -119,4 +130,70 @@ fn rates(value: &Value, fallback: Option<&Rates>) -> Option<Rates> {
     let cache_read = rate("input_cache_read")?.or(fallback.and_then(|f| f.cache_read));
     let cache_write = rate("input_cache_write")?.or(fallback.and_then(|f| f.cache_write));
     Some(Rates { input, output, cache_read, cache_write })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    Plan = 0,
+    Metered = 1,
+}
+
+impl Route {
+    pub fn name(self) -> &'static str {
+        match self {
+            Route::Plan => "plan",
+            Route::Metered => "metered",
+        }
+    }
+}
+
+pub fn route(harness: Option<Harness>, reported_cost: bool) -> Route {
+    match harness {
+        Some(Harness::Claude | Harness::Codex) => Route::Plan,
+        Some(_) => Route::Metered,
+        None if reported_cost => Route::Metered,
+        None => Route::Plan,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Reported,
+    Catalog,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cost {
+    pub micros: Option<u64>,
+    pub source: Source,
+    pub route: Route,
+}
+
+pub fn estimate(
+    prices: Option<&Catalog>,
+    report: &Usage,
+    harness: Option<Harness>,
+    provider: Option<&str>,
+) -> Cost {
+    let route = route(harness, report.cost_micros.is_some());
+    if let Some(micros) = report.cost_micros {
+        return Cost { micros: Some(micros), source: Source::Reported, route };
+    }
+    let priced = prices.and_then(|prices| prices.cost_micros_for(report.provider.as_deref().or(provider), &report.model, report.tokens));
+    match priced {
+        Some(micros) => Cost { micros: Some(micros), source: Source::Catalog, route },
+        None => Cost { micros: None, source: Source::Unknown, route },
+    }
+}
+
+pub fn load_cached(path: &Path) -> Option<Catalog> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let at = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64;
+    let body = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    Catalog::parse(&body, at)
+}
+
+pub fn cache_path() -> std::path::PathBuf {
+    crate::config::state_dir().join("openrouter-models.json")
 }

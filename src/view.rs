@@ -508,29 +508,7 @@ fn owner(lanes: &[LaneRuns], at: i64) -> AgentKey {
         .unwrap()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Route {
-    Plan = 0,
-    Metered = 1,
-}
-
-impl Route {
-    fn name(self) -> &'static str {
-        match self {
-            Route::Plan => "plan",
-            Route::Metered => "metered",
-        }
-    }
-}
-
-pub fn route(harness: Option<crate::Harness>, reported_cost: bool) -> Route {
-    match harness {
-        Some(crate::Harness::Claude | crate::Harness::Codex) => Route::Plan,
-        Some(_) => Route::Metered,
-        None if reported_cost => Route::Metered,
-        None => Route::Plan,
-    }
-}
+pub use crate::pricing::{Route, route};
 
 #[allow(clippy::too_many_arguments)]
 fn build(
@@ -604,16 +582,14 @@ fn build(
             .get(&report.key)
             .or_else(|| harness_of_session.get(report.session.as_str()))
             .copied();
-        let route = route(harness, report.cost_micros.is_some());
+        let priced = crate::pricing::estimate(prices, report, harness, None);
+        let (route, estimate) = (priced.route, priced.micros);
         for (sum, n) in totals.iter_mut().zip(report.tokens) {
             *sum = sum.saturating_add(n);
         }
         cost = cost
             .zip(report.cost_micros)
             .map(|(a, b)| a.saturating_add(b));
-        let estimate = report
-            .cost_micros
-            .or_else(|| prices?.cost_micros(&report.model, report.tokens));
         let provider = match harness {
             Some(crate::Harness::Claude) => Some("claude"),
             Some(crate::Harness::Codex) => Some("codex"),
