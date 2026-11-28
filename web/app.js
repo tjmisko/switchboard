@@ -2320,19 +2320,22 @@ function renderConcurrencyChart(data) {
       ctx.font = "11px " + MONO;
       const text = "peak " + m.n;
       const w = ctx.measureText(text).width, h = 12;
+      const roomAbove = py - 6 - h >= plotTop;
       const cands = [
-        { x: px - w / 2, y: py - 6 - h },
+        { x: px - w / 2, y: py - 6 - h, skip: !roomAbove },
+        { x: px + 7, y: py - h / 2 },
+        { x: px - 7 - w, y: py - h / 2 },
         { x: px - w / 2, y: py + 6 },
-        { x: px + 6, y: py - h / 2 },
-        { x: px - 6 - w, y: py - h / 2 },
-      ].map((c) => ({ x: Math.min(Math.max(c.x, left), right - w), y: Math.min(Math.max(c.y, plotTop), plotBottom - h - 2), w, h }));
+      ].filter((c) => !c.skip).map((c) => ({ x: Math.min(Math.max(c.x, left), right - w), y: Math.min(Math.max(c.y, plotTop), plotBottom - h - 2), w, h }));
       const box = cands.find((c) => !boxes.some((b) => hit(c, b))) || cands[0];
       boxes.push(box);
       ctx.beginPath(); ctx.arc(px, py, 3, 0, 2 * Math.PI);
       ctx.fillStyle = C.inst; ctx.fill();
       ctx.strokeStyle = C.bg; ctx.lineWidth = 1; ctx.stroke();
-      ctx.fillStyle = C.text;
       ctx.textAlign = "left"; ctx.textBaseline = "top";
+      ctx.lineJoin = "round"; ctx.lineWidth = 3; ctx.strokeStyle = C.bg;
+      ctx.strokeText(text, box.x, box.y);
+      ctx.fillStyle = C.avg;
       ctx.fillText(text, box.x, box.y);
       ctx.restore();
     }
