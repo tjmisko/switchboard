@@ -278,10 +278,13 @@
 
       <section id="timeouts" role="tabpanel" aria-labelledby="tab-timeouts" hidden>
         <h2>Timeouts</h2>
+        <p>Some evidence can go missing, such as a hook that never fires. These limits stop a missing signal from keeping a status on forever.</p>
         <ul>
-          <li>The root's state never expires. A missed <code>Stop</code> leaves it working until the next event.</li>
-          <li>A subagent closes 120 s after its last activity, unless a tool call under 30 min is pending.</li>
-          <li>Workflows stall after 120 s without activity. Tool waits are capped at 2 h.</li>
+          <li><b>Main agent: no timeout.</b> A turn stays Working until something ends it: the <code>Stop</code> hook, a failure, or the process exiting. If the <code>Stop</code> hook is lost, the session stays Working. For Claude, a terminal title showing the idle marker <code>✳</code> for 15 s ends the turn.</li>
+          <li><b>Subagent: 120 s of silence.</b> A subagent is closed 2 min after its last sign of activity, so one that crashed does not keep the session busy. It stays open while it has a tool call that started less than 30 min ago and has not finished.</li>
+          <li><b>Workflow: 120 s of silence.</b> A workflow is a multi-step run started in the background. It is marked stalled 2 min after its last activity and stops counting as running. New activity from its workers within 30 min revives it.</li>
+          <li><b>Background shell command: 60 s.</b> A shell command left running in the background keeps the session Delegating for its first minute. After that it counts only while a long tool wait is open.</li>
+          <li><b>Tool wait: 2 h at most.</b> A tool wait is time an agent spends blocked on one tool call of 30 s or more, such as a build or a sleep. A single wait is cut off after 2 hours, so a forgotten command cannot inflate the totals.</li>
         </ul>
       </section>
 
