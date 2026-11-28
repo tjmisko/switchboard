@@ -298,8 +298,10 @@ fn list_query(query: &str) -> Result<crate::history::query::ListQuery, String> {
         let value = percent_decode(value, true).map_err(|e| format!("{key}: {e}"))?;
         let number = |name: &str| value.parse::<i64>().map_err(|_| format!("{name} must be an integer"));
         match key {
+            "v" => {}
             "project" => list.project = Some(value),
             "harness" => list.harness = Some(value),
+            "provider" => list.provider = Some(value),
             "status" => list.status = Some(value),
             "after" => list.after = Some(value),
             "since" => list.since = Some(number("since")?),
@@ -319,17 +321,62 @@ fn list_query(query: &str) -> Result<crate::history::query::ListQuery, String> {
     Ok(list)
 }
 
+fn query_version(qs: &str) -> Result<u32, String> {
+    let mut version = crate::history::query::VERSION;
+    for pair in qs.split('&') {
+        match pair.split_once('=') {
+            Some(("v", "1")) => version = crate::history::query::V1,
+            Some(("v", "2")) => version = crate::history::query::VERSION,
+            Some(("v", _)) => return Err("v must be 1 or 2".into()),
+            _ => {}
+        }
+    }
+    Ok(version)
+}
+
+pub fn whoami_response(
+    qs: &str,
+    lookup: &dyn Fn(Option<i32>) -> Result<serde_json::Value, i32>,
+) -> (u16, serde_json::Value) {
+    use crate::history::query;
+    let bad = |message: &str| (400, query::error_as(query::V1, message));
+    let mut pid = None;
+    for pair in qs.split('&').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if key != "pid" {
+            return bad(&format!("unknown parameter {key:?}"));
+        }
+        match value.parse::<i32>().ok().filter(|p| *p > 0) {
+            Some(p) => pid = Some(p),
+            None => return bad("pid must be a positive integer"),
+        }
+    }
+    let Some(pid) = pid else { return bad("pid is required") };
+    match lookup(Some(pid)) {
+        Ok(found) => (200, found),
+        Err(crate::query_cli::EXIT_NOT_FOUND) => (404, query::error_as(query::V1, "not inside a known session")),
+        Err(_) => (503, query::error_as(query::V1, "switchboard live view unavailable")),
+    }
+}
+
 pub fn query_response(db: &std::path::Path, target: &str) -> Option<(u16, serde_json::Value)> {
     use crate::history::query;
     let rest = target.strip_prefix("/api/query/")?;
     let (route, qs) = rest.split_once('?').unwrap_or((rest, ""));
-    let bad = |message: String| Some((400, query::error(message)));
+    if route == "whoami" {
+        return Some(whoami_response(qs, &crate::query_cli::whoami_lookup));
+    }
+    let version = match query_version(qs) {
+        Ok(version) => version,
+        Err(message) => return Some((400, query::error(message))),
+    };
+    let bad = |message: String| Some((400, query::error_as(version, message)));
     let session = route.strip_prefix("session/");
     if session.is_none() && route != "list" {
-        return Some((404, query::error("not found")));
+        return Some((404, query::error_as(version, "not found")));
     }
     if session.is_some_and(|id| id.contains('/')) {
-        return Some((404, query::error("not found")));
+        return Some((404, query::error_as(version, "not found")));
     }
     let session = match session.map(|id| percent_decode(id, false)) {
         Some(Ok(id)) if id.is_empty() => return bad("missing session id".into()),
@@ -346,11 +393,11 @@ pub fn query_response(db: &std::path::Path, target: &str) -> Option<(u16, serde_
     };
     let conn = match query::open_read_only(db) {
         Ok(conn) => conn,
-        Err(message) => return Some((503, query::error(message))),
+        Err(message) => return Some((503, query::error_as(version, message))),
     };
     let body = match (&session, &list) {
-        (Some(id), _) => query::session_stats_cached(&conn, id),
-        (_, Some(list)) => query::list(&conn, list),
+        (Some(id), _) => query::session_stats_cached_as(&conn, id, version),
+        (_, Some(list)) => query::list_as(&conn, list, version),
         _ => return None,
     };
     let status = match body["error"].as_str() {

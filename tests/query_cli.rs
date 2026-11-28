@@ -381,7 +381,7 @@ mod stored {
             let out = home.run(&full, &[]);
             assert_eq!(out.status.code(), Some(2), "{args:?}");
             assert!(json_of(&out)["error"].is_string(), "{args:?}");
-            assert_eq!(json_of(&out)["v"], 1);
+            assert_eq!(json_of(&out)["v"], 2);
         }
     }
 
@@ -420,7 +420,7 @@ mod stored {
         let by_process = home.run(&["session", "4242:9", "--json"], &[]);
         assert_eq!(by_process.status.code(), Some(0));
         let value = json_of(&by_process);
-        assert_eq!(value["v"], 1);
+        assert_eq!(value["v"], 2);
         assert_eq!(value["session"], "sess-db");
         assert_eq!(value["runs"]["count"], 1);
     }
@@ -481,5 +481,63 @@ mod stored {
         home.write_live(vec![row(dead_process(), "someone-else")]);
         let out = home.run(&["whoami", "--pid", &std::process::id().to_string()], &[("CLAUDE_CODE_SESSION_ID", "sess-db")]);
         assert_eq!(out.status.code(), Some(3));
+    }
+}
+
+#[cfg(feature = "history")]
+mod v2 {
+    use super::*;
+
+    fn seed(home: &Home) {
+        let conn = switchboard::history::open(&home.history_path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO harness_processes (pid, starttime, boot, harness, cwd, project, title, session, observed_at) VALUES (4242, 9, x'07', 'claude', '/w', 'proj', 't', 'sess-db', 2000);
+             INSERT INTO harness_sessions (session, harness, provider, model, parent_session, parent_kind, project, title, first_seen, last_seen) VALUES ('sess-db', 'claude', 'anthropic', 'm', 'sess-up', 'spawn', 'proj', 't', 1000, 2000);
+             INSERT INTO bindings (session, pid, starttime, boot, start, end, source) VALUES ('sess-db', 4242, 9, x'07', 1000, 2000, 't');
+             INSERT INTO runs (pid, starttime, boot, session, start, end, status) VALUES (4242, 9, x'07', 'sess-db', 1000, 2000, 1);",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn should_print_v2_fields_by_default_and_v1_with_the_flag() {
+        let home = Home::new("q-v2-session");
+        seed(&home);
+        let v2 = json_of(&home.run(&["session", "sess-db", "--json"], &[]));
+        assert_eq!(v2["v"], 2);
+        assert_eq!(v2["provider"], "anthropic");
+        assert_eq!(v2["parent"], json!({"session": "sess-up", "kind": "spawn"}));
+        assert_eq!(v2["cwd"], "/w");
+        let v1 = json_of(&home.run(&["session", "sess-db", "--json", "--v1"], &[]));
+        assert_eq!(v1["v"], 1);
+        assert!(v1.get("provider").is_none());
+        assert!(v1["process"].get("cwd").is_none());
+        let text = stdout(&home.run(&["session", "sess-db"], &[]));
+        assert!(text.contains("anthropic"));
+        assert!(text.contains("sess-up"));
+    }
+
+    #[test]
+    fn should_filter_the_list_by_provider_and_reject_it_under_v1() {
+        let home = Home::new("q-v2-list");
+        seed(&home);
+        let hit = json_of(&home.run(&["list", "--provider", "anthropic", "--json"], &[]));
+        assert_eq!(hit["v"], 2);
+        assert_eq!(hit["sessions"][0]["session"], "sess-db");
+        let miss = json_of(&home.run(&["list", "--provider", "openai", "--json"], &[]));
+        assert_eq!(miss["sessions"].as_array().unwrap().len(), 0);
+        let v1 = home.run(&["list", "--v1", "--json"], &[]);
+        assert_eq!(json_of(&v1)["v"], 1);
+        assert!(json_of(&v1)["sessions"][0].get("provider").is_none());
+        let rejected = home.run(&["list", "--v1", "--provider", "anthropic", "--json"], &[]);
+        assert_eq!(rejected.status.code(), Some(2));
+        assert_eq!(json_of(&rejected)["v"], 1);
+    }
+
+    #[test]
+    fn should_keep_whoami_errors_at_v1() {
+        let home = Home::new("q-v2-whoami");
+        let out = home.run(&["whoami", "--bogus"], &[]);
+        assert_eq!(json_of(&out)["v"], 1);
     }
 }

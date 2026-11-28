@@ -104,6 +104,15 @@ fn error(message: &str) -> Value {
     json!({"v": VERSION, "error": message})
 }
 
+fn fail_as(v: u32, json: bool, code: i32, message: &str) -> i32 {
+    if json {
+        println!("{}", json!({"v": v, "error": message}));
+    } else {
+        eprintln!("error: {message}");
+    }
+    code
+}
+
 fn parse_pid(text: &str) -> Option<i32> {
     text.parse::<i32>().ok().filter(|p| *p > 0)
 }
@@ -214,6 +223,15 @@ mod stored {
                 process["pid"], process["starttime"], text(&process["harness"]), text(&process["project"]), text(&process["title"])
             );
         }
+        if v["provider"].is_string() || v["model"].is_string() {
+            out += &format!("model     {} {}\n", text(&v["provider"]), text(&v["model"]));
+        }
+        if let Some(parent) = v["parent"].as_object() {
+            out += &format!("parent    {} ({})\n", parent["session"].as_str().unwrap_or("-"), parent["kind"].as_str().unwrap_or("-"));
+        }
+        if v["cwd"].is_string() {
+            out += &format!("cwd       {}\n", text(&v["cwd"]));
+        }
         let sessions = v["sessions"].as_array().map_or(0, Vec::len);
         if sessions > 1 {
             out += &format!("resumed   {sessions} sessions in this process\n");
@@ -265,23 +283,28 @@ mod stored {
         out
     }
 
-    fn open(json: bool) -> Result<rusqlite::Connection, i32> {
-        query::open_read_only(&crate::config::history_path()).map_err(|e| fail(json, 1, &e))
+    fn version_of(args: &[&str]) -> u32 {
+        if args.contains(&"--v1") { query::V1 } else { query::VERSION }
+    }
+
+    fn open(v: u32, json: bool) -> Result<rusqlite::Connection, i32> {
+        query::open_read_only(&crate::config::history_path()).map_err(|e| fail_as(v, json, 1, &e))
     }
 
     pub fn session(args: &[&str]) -> i32 {
         let json = args.contains(&"--json");
-        let rest: Vec<&&str> = args.iter().filter(|a| **a != "--json").collect();
+        let v = version_of(args);
+        let rest: Vec<&&str> = args.iter().filter(|a| **a != "--json" && **a != "--v1").collect();
         let [target] = rest.as_slice() else {
-            return fail(json, EXIT_USAGE, "session <session-id | pid[:starttime]> [--json]");
+            return fail_as(v, json, EXIT_USAGE, "session <session-id | pid[:starttime]> [--json] [--v1]");
         };
-        let conn = match open(json) {
+        let conn = match open(v, json) {
             Ok(conn) => conn,
             Err(code) => return code,
         };
-        let value = query::lookup(&conn, target);
+        let value = query::lookup_as(&conn, target, v);
         let value = match (query::is_error(&value), value["found"].as_bool(), value["session"].as_str()) {
-            (false, Some(true), Some(session)) => query::session_stats_cached(&conn, session),
+            (false, Some(true), Some(session)) => query::session_stats_cached_as(&conn, session, v),
             _ => value,
         };
         finish(json, &value, session_text)
@@ -314,16 +337,18 @@ mod stored {
 
     pub fn list(args: &[&str]) -> i32 {
         let json = args.contains(&"--json");
+        let v = version_of(args);
         let mut q = query::ListQuery::default();
-        let mut rest = args.iter().filter(|a| **a != "--json");
+        let mut rest = args.iter().filter(|a| **a != "--json" && **a != "--v1");
         while let Some(flag) = rest.next() {
-            let usage = |message: String| fail(json, EXIT_USAGE, &message);
+            let usage = |message: String| fail_as(v, json, EXIT_USAGE, &message);
             let Some(value) = rest.next() else {
                 return usage(format!("{flag} needs a value"));
             };
             match *flag {
                 "--project" => q.project = Some(value.to_string()),
                 "--harness" => q.harness = Some(value.to_string()),
+                "--provider" if v >= 2 => q.provider = Some(value.to_string()),
                 "--status" => q.status = Some(value.to_string()),
                 "--after" => q.after = Some(value.to_string()),
                 "--since" => match parse_time(value) {
@@ -341,11 +366,11 @@ mod stored {
                 other => return usage(format!("unknown list argument {other:?}")),
             }
         }
-        let conn = match open(json) {
+        let conn = match open(v, json) {
             Ok(conn) => conn,
             Err(code) => return code,
         };
-        finish(json, &query::list(&conn, &q), list_text)
+        finish(json, &query::list_as(&conn, &q, v), list_text)
     }
 }
 
@@ -370,7 +395,7 @@ pub fn run(args: &[&str]) -> i32 {
         _ => fail(
             args.contains(&"--json"),
             EXIT_USAGE,
-            "query whoami [--pid PID] | session <session-id | pid[:starttime]> [--json] | list [--project P] [--harness H] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json]",
+            "query whoami [--pid PID] | session <session-id | pid[:starttime]> [--json] [--v1] | list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1]",
         ),
     };
     let _ = std::io::stdout().flush();

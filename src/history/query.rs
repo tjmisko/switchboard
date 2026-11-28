@@ -7,7 +7,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
+pub const V1: u32 = 1;
 pub const OLDEST_SCHEMA: i64 = 11;
 pub const DEFAULT_LIMIT: usize = 50;
 pub const MAX_LIMIT: usize = 1000;
@@ -18,7 +19,11 @@ pub const SESSION_ENV: [(&str, &str); 3] = [
 ];
 
 pub fn error(message: impl Into<String>) -> Value {
-    json!({"v": VERSION, "error": message.into()})
+    error_as(VERSION, message)
+}
+
+pub fn error_as(v: u32, message: impl Into<String>) -> Value {
+    json!({"v": v, "error": message.into()})
 }
 
 pub fn is_error(value: &Value) -> bool {
@@ -89,7 +94,18 @@ fn parse_target(text: &str) -> Result<Target, String> {
     }
 }
 
-fn session_exists(conn: &Connection, session: &str) -> rusqlite::Result<bool> {
+fn session_exists(conn: &Connection, session: &str, v: u32) -> rusqlite::Result<bool> {
+    if v >= 2 {
+        let known: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM harness_sessions WHERE session = ?1)
+                OR EXISTS(SELECT 1 FROM bindings WHERE session = ?1)",
+            [session],
+            |row| row.get(0),
+        )?;
+        if known {
+            return Ok(true);
+        }
+    }
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM runs WHERE session = ?1)
             OR EXISTS(SELECT 1 FROM harness_processes WHERE session = ?1)
@@ -103,7 +119,32 @@ fn session_exists(conn: &Connection, session: &str) -> rusqlite::Result<bool> {
 
 type ProcessRow = (i64, i64, Vec<u8>);
 
-fn process_value(conn: &Connection, key: &ProcessRow) -> rusqlite::Result<Value> {
+fn process_value(conn: &Connection, key: &ProcessRow, v: u32) -> rusqlite::Result<Value> {
+    let mut process = process_base(conn, key)?;
+    if v >= 2 {
+        let (cwd, parent) = conn
+            .query_row(
+                "SELECT cwd, parent_pid, parent_starttime, parent_boot FROM harness_processes
+                WHERE pid = ?1 AND starttime = ?2 AND boot = ?3",
+                params![key.0, key.1, key.2],
+                |row| {
+                    let parent = match (row.get::<_, Option<i64>>(1)?, row.get::<_, Option<i64>>(2)?, row.get::<_, Option<Vec<u8>>>(3)?) {
+                        (Some(pid), Some(starttime), Some(boot)) => Some(json!({"pid": pid, "starttime": starttime, "boot": hex(&boot)})),
+                        _ => None,
+                    };
+                    Ok((row.get::<_, Option<String>>(0)?, parent))
+                },
+            )
+            .optional()?
+            .unwrap_or((None, None));
+        let fields = process.as_object_mut().unwrap();
+        fields.insert("cwd".into(), json!(cwd));
+        fields.insert("parent".into(), json!(parent));
+    }
+    Ok(process)
+}
+
+fn process_base(conn: &Connection, key: &ProcessRow) -> rusqlite::Result<Value> {
     let agent = conn
         .query_row(
             "SELECT harness, project, title, observed_at, ended_at FROM harness_processes
@@ -127,7 +168,22 @@ fn process_value(conn: &Connection, key: &ProcessRow) -> rusqlite::Result<Value>
     Ok(process)
 }
 
-fn process_sessions(conn: &Connection, key: &ProcessRow) -> rusqlite::Result<Vec<Value>> {
+fn process_sessions(conn: &Connection, key: &ProcessRow, v: u32) -> rusqlite::Result<Vec<Value>> {
+    if v >= 2 {
+        let mut stmt = conn.prepare(
+            "SELECT session, min(start), CASE WHEN sum(end IS NULL) > 0 THEN NULL ELSE max(end) END FROM bindings
+            WHERE pid = ?1 AND starttime = ?2 AND boot = ?3 AND session != ''
+            GROUP BY session ORDER BY max(coalesce(end, 9223372036854775807)), min(start), session",
+        )?;
+        let bound: Vec<Value> = stmt
+            .query_map(params![key.0, key.1, key.2], |row| {
+                Ok(json!({"session": row.get::<_, String>(0)?, "first_start": row.get::<_, i64>(1)?, "last_end": row.get::<_, Option<i64>>(2)?}))
+            })?
+            .collect::<Result<_, _>>()?;
+        if !bound.is_empty() {
+            return Ok(bound);
+        }
+    }
     let mut stmt = conn.prepare(
         "SELECT session, min(start), max(end) FROM runs
         WHERE pid = ?1 AND starttime = ?2 AND boot = ?3 AND session != ''
@@ -139,7 +195,20 @@ fn process_sessions(conn: &Connection, key: &ProcessRow) -> rusqlite::Result<Vec
     .collect()
 }
 
-fn latest_process(conn: &Connection, session: &str) -> rusqlite::Result<Option<ProcessRow>> {
+fn latest_process(conn: &Connection, session: &str, v: u32) -> rusqlite::Result<Option<ProcessRow>> {
+    if v >= 2 {
+        let by_binding = conn
+            .query_row(
+                "SELECT pid, starttime, boot FROM bindings WHERE session = ?1
+                ORDER BY coalesce(end, 9223372036854775807) DESC, start DESC LIMIT 1",
+                [session],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        if by_binding.is_some() {
+            return Ok(by_binding);
+        }
+    }
     let by_run = conn
         .query_row(
             "SELECT pid, starttime, boot FROM runs WHERE session = ?1 ORDER BY end DESC, start DESC LIMIT 1",
@@ -158,50 +227,89 @@ fn latest_process(conn: &Connection, session: &str) -> rusqlite::Result<Option<P
     .optional()
 }
 
-fn identity(conn: &Connection, session: &str) -> rusqlite::Result<Value> {
-    let process = latest_process(conn, session)?;
+fn session_fields(conn: &Connection, session: &str, process: &Value) -> rusqlite::Result<Value> {
+    let row = conn
+        .query_row(
+            "SELECT harness, provider, model, parent_session, parent_kind FROM harness_sessions WHERE session = ?1",
+            [session],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    let (harness, provider, model, parent_session, parent_kind) = match row {
+        Some((harness, provider, model, parent_session, parent_kind)) => (Some(harness), provider, model, parent_session, parent_kind),
+        None => (None, None, None, None, None),
+    };
+    let harness = harness.or_else(|| process["harness"].as_str().map(String::from));
+    let parent = parent_session.map(|s| json!({"session": s, "kind": parent_kind}));
+    Ok(json!({"harness": harness, "provider": provider, "model": model, "parent": parent, "cwd": process["cwd"]}))
+}
+
+fn identity(conn: &Connection, session: &str, v: u32) -> rusqlite::Result<Value> {
+    let process = latest_process(conn, session, v)?;
     let sessions = match &process {
-        Some(key) => process_sessions(conn, key)?,
+        Some(key) => process_sessions(conn, key, v)?,
         None => Vec::new(),
     };
     let process = match &process {
-        Some(key) => process_value(conn, key)?,
+        Some(key) => process_value(conn, key, v)?,
         None => Value::Null,
     };
-    Ok(json!({"v": VERSION, "found": true, "session": session, "sessions": sessions, "process": process}))
+    let mut value = json!({"v": v, "found": true, "session": session, "sessions": sessions, "process": process});
+    if v >= 2 {
+        let fields = session_fields(conn, session, &value["process"])?;
+        value.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    }
+    Ok(value)
 }
 
-fn not_found(target: &str) -> Value {
-    json!({"v": VERSION, "found": false, "query": target})
+fn not_found(target: &str, v: u32) -> Value {
+    json!({"v": v, "found": false, "query": target})
 }
 
-fn lookup_inner(conn: &Connection, target: &str) -> Result<Value, String> {
+fn lookup_inner(conn: &Connection, target: &str, v: u32) -> Result<Value, String> {
     let sql = |e: rusqlite::Error| format!("history query failed: {e}");
     match parse_target(target)? {
         Target::Session(session) => {
-            if !session_exists(conn, &session).map_err(sql)? {
-                return Ok(not_found(target));
+            if !session_exists(conn, &session, v).map_err(sql)? {
+                return Ok(not_found(target, v));
             }
-            identity(conn, &session).map_err(sql)
+            identity(conn, &session, v).map_err(sql)
         }
         Target::Process { pid, starttime } => {
+            let bindings_arm = if v >= 2 {
+                "UNION ALL
+                        SELECT pid, starttime, boot, max(coalesce(end, start)) FROM bindings
+                        WHERE pid = ?1 AND (?2 IS NULL OR starttime = ?2)
+                        GROUP BY pid, starttime, boot"
+            } else {
+                ""
+            };
             let key: Option<ProcessRow> = conn
                 .query_row(
-                    "SELECT pid, starttime, boot FROM (
+                    &format!("SELECT pid, starttime, boot FROM (
                         SELECT pid, starttime, boot, max(end) AS seen FROM runs
                         WHERE pid = ?1 AND (?2 IS NULL OR starttime = ?2)
                         GROUP BY pid, starttime, boot
                         UNION ALL
                         SELECT pid, starttime, boot, observed_at FROM harness_processes
                         WHERE pid = ?1 AND (?2 IS NULL OR starttime = ?2)
-                    ) ORDER BY seen DESC LIMIT 1",
+                        {bindings_arm}
+                    ) ORDER BY seen DESC LIMIT 1"),
                     params![pid, starttime],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()
                 .map_err(sql)?;
-            let Some(key) = key else { return Ok(not_found(target)) };
-            let sessions = process_sessions(conn, &key).map_err(sql)?;
+            let Some(key) = key else { return Ok(not_found(target, v)) };
+            let sessions = process_sessions(conn, &key, v).map_err(sql)?;
             let latest = sessions.last().and_then(|s| s["session"].as_str().map(String::from));
             let latest = match latest {
                 Some(latest) => Some(latest),
@@ -215,34 +323,53 @@ fn lookup_inner(conn: &Connection, target: &str) -> Result<Value, String> {
                     .map_err(sql)?
                     .flatten(),
             };
-            let process = process_value(conn, &key).map_err(sql)?;
-            Ok(json!({"v": VERSION, "found": true, "session": latest, "sessions": sessions, "process": process}))
+            let process = process_value(conn, &key, v).map_err(sql)?;
+            let mut value = json!({"v": v, "found": true, "session": latest, "sessions": sessions, "process": process});
+            if v >= 2 {
+                let session = latest.as_deref().unwrap_or_default();
+                let fields = session_fields(conn, session, &value["process"]).map_err(sql)?;
+                value.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            }
+            Ok(value)
         }
     }
 }
 
 pub fn lookup(conn: &Connection, target: &str) -> Value {
-    lookup_inner(conn, target).unwrap_or_else(error)
+    lookup_as(conn, target, VERSION)
+}
+
+pub fn lookup_as(conn: &Connection, target: &str, v: u32) -> Value {
+    lookup_inner(conn, target, v).unwrap_or_else(|e| error_as(v, e))
 }
 
 fn harness_of(identity: &Value) -> Option<Harness> {
     Harness::from_name(identity["process"]["harness"].as_str()?)
 }
 
-fn usage_value(conn: &Connection, session: &str, harness: Option<Harness>, prices: Option<&Catalog>) -> rusqlite::Result<Value> {
+fn usage_value(
+    conn: &Connection,
+    session: &str,
+    harness: Option<Harness>,
+    prices: Option<&Catalog>,
+    v: u32,
+    session_provider: Option<&str>,
+) -> rusqlite::Result<Value> {
     let mut stmt = conn.prepare(
-        "SELECT model, input, output, cache_read, cache_create, cost_micros FROM usage
-        WHERE session = ?1 ORDER BY model",
+        "SELECT model, input, output, cache_read, cache_create, cost_micros, provider FROM usage
+        WHERE session = ?1 ORDER BY model, provider",
     )?;
     let rows = stmt.query_map([session], |row| {
         Ok((
             row.get::<_, String>(0)?,
             [row.get::<_, i64>(1)?, row.get(2)?, row.get(3)?, row.get(4)?],
             row.get::<_, Option<i64>>(5)?,
+            row.get::<_, Option<String>>(6)?,
         ))
     })?;
     struct Sum {
         model: String,
+        provider: Option<String>,
         messages: i64,
         tokens: [i64; 4],
         micros: i64,
@@ -251,9 +378,10 @@ fn usage_value(conn: &Connection, session: &str, harness: Option<Harness>, price
     }
     let mut sums: Vec<Sum> = Vec::new();
     for row in rows {
-        let (model, tokens, cost) = row?;
-        if sums.last().is_none_or(|s| s.model != model) {
-            sums.push(Sum { model: model.clone(), messages: 0, tokens: [0; 4], micros: 0, priced: 0, reported: 0 });
+        let (model, tokens, cost, provider) = row?;
+        let provider = if v >= 2 { provider } else { None };
+        if sums.last().is_none_or(|s| s.model != model || s.provider != provider) {
+            sums.push(Sum { model: model.clone(), provider: provider.clone(), messages: 0, tokens: [0; 4], micros: 0, priced: 0, reported: 0 });
         }
         let sum = sums.last_mut().unwrap();
         let report = Usage {
@@ -262,11 +390,11 @@ fn usage_value(conn: &Connection, session: &str, harness: Option<Harness>, price
             session: session.into(),
             message: String::new(),
             model,
-            provider: None,
+            provider,
             tokens: tokens.map(|t| t.max(0) as u64),
             cost_micros: cost.map(|c| c.max(0) as u64),
         };
-        let estimate = pricing::estimate(prices, &report, harness, None);
+        let estimate = pricing::estimate(prices, &report, harness, session_provider);
         sum.messages += 1;
         for (total, t) in sum.tokens.iter_mut().zip(tokens) {
             *total += t;
@@ -282,7 +410,7 @@ fn usage_value(conn: &Connection, session: &str, harness: Option<Harness>, price
     let models: Vec<Value> = sums
         .iter()
         .map(|s| {
-            json!({
+            let mut model = json!({
                 "model": s.model,
                 "messages": s.messages,
                 "input": s.tokens[0],
@@ -292,7 +420,11 @@ fn usage_value(conn: &Connection, session: &str, harness: Option<Harness>, price
                 "cost_micros": (s.priced > 0).then_some(s.micros),
                 "cost_complete": s.priced == s.messages,
                 "reported_messages": s.reported,
-            })
+            });
+            if v >= 2 {
+                model["provider"] = json!(s.provider);
+            }
+            model
         })
         .collect();
     let total = |i: usize| sums.iter().map(|s| s.tokens[i]).sum::<i64>();
@@ -369,18 +501,19 @@ fn runs_value(conn: &Connection, session: &str) -> rusqlite::Result<Value> {
     Ok(json!({"count": count, "first_seen": first, "last_seen": last, "by_status": by_status}))
 }
 
-fn session_stats_inner(conn: &Connection, session: &str, prices: Option<&Catalog>) -> Result<Value, String> {
+fn session_stats_inner(conn: &Connection, session: &str, prices: Option<&Catalog>, v: u32) -> Result<Value, String> {
     let sql = |e: rusqlite::Error| format!("history query failed: {e}");
     if session.is_empty() {
         return Err("empty session argument".into());
     }
-    if !session_exists(conn, session).map_err(sql)? {
-        return Ok(not_found(session));
+    if !session_exists(conn, session, v).map_err(sql)? {
+        return Ok(not_found(session, v));
     }
-    let mut value = identity(conn, session).map_err(sql)?;
+    let mut value = identity(conn, session, v).map_err(sql)?;
     let harness = harness_of(&value);
+    let session_provider = value["provider"].as_str().map(String::from);
     let fields = [
-        ("usage", usage_value(conn, session, harness, prices)),
+        ("usage", usage_value(conn, session, harness, prices, v, session_provider.as_deref())),
         ("tools", tools_value(conn, session)),
         ("children", children_value(conn, session)),
         ("runs", runs_value(conn, session)),
@@ -393,18 +526,27 @@ fn session_stats_inner(conn: &Connection, session: &str, prices: Option<&Catalog
 }
 
 pub fn session_stats(conn: &Connection, session: &str, prices: Option<&Catalog>) -> Value {
-    session_stats_inner(conn, session, prices).unwrap_or_else(error)
+    session_stats_as(conn, session, prices, VERSION)
+}
+
+pub fn session_stats_as(conn: &Connection, session: &str, prices: Option<&Catalog>, v: u32) -> Value {
+    session_stats_inner(conn, session, prices, v).unwrap_or_else(|e| error_as(v, e))
 }
 
 pub fn session_stats_cached(conn: &Connection, session: &str) -> Value {
+    session_stats_cached_as(conn, session, VERSION)
+}
+
+pub fn session_stats_cached_as(conn: &Connection, session: &str, v: u32) -> Value {
     let prices = pricing::load_cached(&pricing::cache_path());
-    session_stats(conn, session, prices.as_ref())
+    session_stats_as(conn, session, prices.as_ref(), v)
 }
 
 #[derive(Default, Clone, Debug)]
 pub struct ListQuery {
     pub project: Option<String>,
     pub harness: Option<String>,
+    pub provider: Option<String>,
     pub status: Option<String>,
     pub since: Option<i64>,
     pub until: Option<i64>,
@@ -418,7 +560,7 @@ fn parse_cursor(cursor: &str) -> Result<(i64, String), String> {
     Ok((seen.parse().map_err(|_| bad())?, session.to_string()))
 }
 
-fn list_inner(conn: &Connection, query: &ListQuery) -> Result<Value, String> {
+fn list_inner(conn: &Connection, query: &ListQuery, v: u32) -> Result<Value, String> {
     let sql = |e: rusqlite::Error| format!("history query failed: {e}");
     let limit = match query.limit {
         Some(0) => return Err("limit must be at least 1".into()),
@@ -440,8 +582,61 @@ fn list_inner(conn: &Connection, query: &ListQuery) -> Result<Value, String> {
         None => (None, None),
     };
     let mut stmt = conn
-        .prepare(
-            "WITH l AS (
+        .prepare(if v >= 2 { LIST_SQL_V2 } else { LIST_SQL_V1 })
+        .map_err(sql)?;
+    let map_row = |row: &rusqlite::Row| -> rusqlite::Result<Value> {
+        let status = row.get::<_, Option<i64>>(3)?.map(|s| Status::from_u8(s.clamp(0, 255) as u8).name());
+        let mut item = json!({
+            "session": row.get::<_, String>(0)?,
+            "first_seen": row.get::<_, i64>(1)?,
+            "last_seen": row.get::<_, i64>(2)?,
+            "status": status,
+            "harness": row.get::<_, Option<String>>(4)?,
+            "project": row.get::<_, Option<String>>(5)?,
+            "process": row.get::<_, Option<String>>(6)?,
+        });
+        if v >= 2 {
+            let kind = row.get::<_, Option<String>>(10)?;
+            let parent = row.get::<_, Option<String>>(9)?.map(|session| json!({"session": session, "kind": kind}));
+            item["provider"] = json!(row.get::<_, Option<String>>(7)?);
+            item["model"] = json!(row.get::<_, Option<String>>(8)?);
+            item["parent"] = json!(parent);
+            item["cwd"] = json!(row.get::<_, Option<String>>(11)?);
+        }
+        Ok(item)
+    };
+    let top = limit as i64 + 1;
+    let rows = if v >= 2 {
+        stmt.query_map(
+            params![query.since, query.until, after_seen, after_session, query.project, query.harness, status, top, query.provider],
+            map_row,
+        )
+    } else {
+        stmt.query_map(
+            params![query.since, query.until, after_seen, after_session, query.project, query.harness, status, top],
+            map_row,
+        )
+    }
+    .map_err(sql)?;
+    let mut sessions: Vec<Value> = rows.collect::<Result<_, _>>().map_err(sql)?;
+    let more = sessions.len() > limit;
+    sessions.truncate(limit);
+    let next = match (more, sessions.last()) {
+        (true, Some(last)) => Some(format!("{}:{}", last["last_seen"], last["session"].as_str().unwrap_or_default())),
+        _ => None,
+    };
+    Ok(json!({"v": v, "limit": limit, "sessions": sessions, "next": next}))
+}
+
+pub fn list(conn: &Connection, query: &ListQuery) -> Value {
+    list_as(conn, query, VERSION)
+}
+
+pub fn list_as(conn: &Connection, query: &ListQuery, v: u32) -> Value {
+    list_inner(conn, query, v).unwrap_or_else(|e| error_as(v, e))
+}
+
+const LIST_SQL_V1: &str = "WITH l AS (
                 SELECT session, pid, starttime, boot, status,
                     min(start) OVER w AS first_seen, max(end) OVER w AS last_seen,
                     row_number() OVER (PARTITION BY session ORDER BY end DESC, start DESC) AS rn
@@ -457,39 +652,31 @@ fn list_inner(conn: &Connection, query: &ListQuery) -> Result<Value, String> {
             )
             SELECT session, first_seen, last_seen, status, harness, project, process FROM t
             WHERE (?5 IS NULL OR project = ?5) AND (?6 IS NULL OR harness = ?6) AND (?7 IS NULL OR status = ?7)
-            ORDER BY last_seen DESC, session DESC LIMIT ?8",
-        )
-        .map_err(sql)?;
-    let rows = stmt
-        .query_map(
-            params![query.since, query.until, after_seen, after_session, query.project, query.harness, status, limit as i64 + 1],
-            |row| {
-                let status = row.get::<_, Option<i64>>(3)?.map(|s| Status::from_u8(s.clamp(0, 255) as u8).name());
-                Ok(json!({
-                    "session": row.get::<_, String>(0)?,
-                    "first_seen": row.get::<_, i64>(1)?,
-                    "last_seen": row.get::<_, i64>(2)?,
-                    "status": status,
-                    "harness": row.get::<_, Option<String>>(4)?,
-                    "project": row.get::<_, Option<String>>(5)?,
-                    "process": row.get::<_, Option<String>>(6)?,
-                }))
-            },
-        )
-        .map_err(sql)?;
-    let mut sessions: Vec<Value> = rows.collect::<Result<_, _>>().map_err(sql)?;
-    let more = sessions.len() > limit;
-    sessions.truncate(limit);
-    let next = match (more, sessions.last()) {
-        (true, Some(last)) => Some(format!("{}:{}", last["last_seen"], last["session"].as_str().unwrap_or_default())),
-        _ => None,
-    };
-    Ok(json!({"v": VERSION, "limit": limit, "sessions": sessions, "next": next}))
-}
+            ORDER BY last_seen DESC, session DESC LIMIT ?8";
 
-pub fn list(conn: &Connection, query: &ListQuery) -> Value {
-    list_inner(conn, query).unwrap_or_else(error)
-}
+const LIST_SQL_V2: &str = "WITH l AS (
+                SELECT session, pid, starttime, boot, status,
+                    min(start) OVER w AS first_seen, max(end) OVER w AS last_seen,
+                    row_number() OVER (PARTITION BY session ORDER BY end DESC, start DESC) AS rn
+                FROM runs WHERE session != ''
+                WINDOW w AS (PARTITION BY session)
+            ), t AS (
+                SELECT l.session, l.first_seen, l.last_seen, l.status,
+                    coalesce(s.harness, a.harness) AS harness, coalesce(a.project, s.project) AS project,
+                    l.pid || ':' || l.starttime || ':' || hex(l.boot) AS process,
+                    s.provider, s.model, s.parent_session, s.parent_kind, a.cwd
+                FROM l
+                LEFT JOIN harness_processes a ON a.pid = l.pid AND a.starttime = l.starttime AND a.boot = l.boot
+                LEFT JOIN harness_sessions s ON s.session = l.session
+                WHERE l.rn = 1
+                    AND (?1 IS NULL OR l.last_seen >= ?1) AND (?2 IS NULL OR l.first_seen <= ?2)
+                    AND (?3 IS NULL OR (l.last_seen, l.session) < (?3, ?4))
+            )
+            SELECT session, first_seen, last_seen, status, harness, project, process,
+                provider, model, parent_session, parent_kind, cwd FROM t
+            WHERE (?5 IS NULL OR project = ?5) AND (?6 IS NULL OR harness = ?6) AND (?7 IS NULL OR status = ?7)
+                AND (?9 IS NULL OR provider = ?9)
+            ORDER BY last_seen DESC, session DESC LIMIT ?8";
 
 pub fn whoami_from_env(conn: &Connection, get: impl Fn(&str) -> Option<String>) -> Option<Value> {
     for (name, harness) in SESSION_ENV {
@@ -502,17 +689,17 @@ pub fn whoami_from_env(conn: &Connection, get: impl Fn(&str) -> Option<String>) 
 }
 
 pub fn whoami_by_session(conn: &Connection, session: &str, fallback_harness: &str) -> Option<Value> {
-    if !session_exists(conn, session).ok()? {
+    if !session_exists(conn, session, V1).ok()? {
         return None;
     }
-    let found = identity(conn, session).ok()?;
+    let found = identity(conn, session, V1).ok()?;
     let harness = found["process"]["harness"].as_str().unwrap_or(fallback_harness);
     let model: Option<String> = conn
         .query_row("SELECT model FROM usage WHERE session = ?1 ORDER BY event_at DESC LIMIT 1", [session], |row| row.get(0))
         .optional()
         .ok()?;
     Some(json!({
-        "v": VERSION,
+        "v": V1,
         "harness": harness,
         "provider": null,
         "model": model,

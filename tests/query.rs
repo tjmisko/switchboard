@@ -54,7 +54,7 @@ fn should_find_a_session_by_its_id() {
     agent(&conn, 10, 20, "claude", "proj", Some("sess-a"));
     run(&conn, 10, 20, "sess-a", 100, 200, 1);
     let found = query::lookup(&conn, "sess-a");
-    assert_eq!(found["v"], 1);
+    assert_eq!(found["v"], 2);
     assert_eq!(found["found"], true);
     assert_eq!(found["session"], "sess-a");
     assert_eq!(found["process"]["pid"], 10);
@@ -275,7 +275,7 @@ fn should_return_an_error_when_the_process_argument_is_malformed() {
     for bad in ["12:", "12:abc", "12:3:4", "99999999999999999999:1", "12:-1", ""] {
         let value = query::lookup(&conn, bad);
         assert!(query::is_error(&value), "{bad}: {value}");
-        assert_eq!(value["v"], 1);
+        assert_eq!(value["v"], 2);
     }
 }
 
@@ -384,4 +384,208 @@ fn should_keep_a_session_with_null_harness_and_project_when_its_latest_run_has_n
     assert_eq!(rows[0]["project"], Value::Null);
     assert_eq!(rows[0]["status"], "idle");
     assert_eq!(rows[0]["process"], "9:9:0A0B");
+}
+
+fn identity_fixture(conn: &Connection) {
+    conn.execute_batch(
+        "
+        INSERT INTO harness_processes (pid, starttime, boot, harness, cwd, project, title, session, parent_pid, parent_starttime, parent_boot, observed_at)
+            VALUES (10, 20, x'0a0b', 'claude', '/work/a', 'proj', 'title', 'sess-b', 5, 6, x'0c', 1000),
+                   (11, 21, x'0a0b', 'codex', '/work/b', 'other', 'tt', 'sess-x', NULL, NULL, NULL, 900);
+        INSERT INTO harness_sessions (session, harness, provider, model, parent_session, parent_kind, project, title, first_seen, last_seen)
+            VALUES ('sess-a', 'claude', 'anthropic', 'claude-opus-5-5', NULL, NULL, 'proj', 't', 100, 200),
+                   ('sess-b', 'claude', 'anthropic', 'claude-opus-5-5', 'sess-a', 'resume', 'proj', 't', 300, 400),
+                   ('sess-x', 'codex', 'openai', 'gpt-x', NULL, NULL, 'other', 'tt', 150, 250);
+        INSERT INTO bindings (session, pid, starttime, boot, start, end, source)
+            VALUES ('sess-a', 10, 20, x'0a0b', 100, 200, 'test'),
+                   ('sess-b', 10, 20, x'0a0b', 300, NULL, 'test'),
+                   ('sess-x', 11, 21, x'0a0b', 150, 250, 'test');
+        INSERT INTO runs (pid, starttime, boot, session, start, end, status)
+            VALUES (10, 20, x'0a0b', 'sess-a', 100, 200, 1), (10, 20, x'0a0b', 'sess-b', 300, 400, 2),
+                   (11, 21, x'0a0b', 'sess-x', 150, 250, 1);
+        INSERT INTO usage (session, message, event_at, at, pid, starttime, boot, model, input, output, cache_read, cache_create, cost_micros, provider)
+            VALUES ('sess-a', 'm1', 1, 1, 10, 20, x'0a0b', 'claude-opus-5-5', 1000000, 5, 0, 0, NULL, 'anthropic'),
+                   ('sess-a', 'm2', 1, 1, 10, 20, x'0a0b', 'claude-opus-5-5', 1000000, 5, 0, 0, NULL, 'bedrock');
+        ",
+    )
+    .unwrap();
+}
+
+fn two_vendor_catalog() -> Catalog {
+    let body = json!({"data": [
+        {"id": "anthropic/claude-opus-5.5", "pricing": {"prompt": "0.000004", "completion": "0", "input_cache_read": "0", "input_cache_write": "0"}},
+        {"id": "bedrock/claude-opus-5.5", "pricing": {"prompt": "0.000008", "completion": "0", "input_cache_read": "0", "input_cache_write": "0"}},
+    ]});
+    Catalog::parse(&body, 5).unwrap()
+}
+
+fn parsed(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+#[test]
+fn should_report_harness_provider_model_parent_and_cwd_when_the_session_is_found_by_id() {
+    let (conn, _) = db("query-v2-identity");
+    identity_fixture(&conn);
+    let found = query::lookup(&conn, "sess-b");
+    assert_eq!(found["v"], 2);
+    assert_eq!(found["harness"], "claude");
+    assert_eq!(found["provider"], "anthropic");
+    assert_eq!(found["model"], "claude-opus-5-5");
+    assert_eq!(found["parent"], json!({"session": "sess-a", "kind": "resume"}));
+    assert_eq!(found["cwd"], "/work/a");
+    assert_eq!(found["process"]["cwd"], "/work/a");
+    assert_eq!(found["process"]["parent"], json!({"pid": 5, "starttime": 6, "boot": "0c"}));
+    let root = query::lookup(&conn, "sess-a");
+    assert_eq!(root["parent"], Value::Null);
+}
+
+#[test]
+fn should_report_the_same_identity_fields_when_the_session_is_found_by_process() {
+    let (conn, _) = db("query-v2-by-process");
+    identity_fixture(&conn);
+    let found = query::lookup(&conn, "11:21");
+    assert_eq!(found["session"], "sess-x");
+    assert_eq!(found["harness"], "codex");
+    assert_eq!(found["provider"], "openai");
+    assert_eq!(found["cwd"], "/work/b");
+    assert_eq!(found["process"]["parent"], Value::Null);
+}
+
+#[test]
+fn should_list_a_resumed_process_sessions_through_bindings_when_it_has_them() {
+    let (conn, _) = db("query-v2-bindings");
+    identity_fixture(&conn);
+    let found = query::lookup(&conn, "10:20");
+    assert_eq!(found["session"], "sess-b");
+    assert_eq!(
+        found["sessions"],
+        json!([
+            {"session": "sess-a", "first_start": 100, "last_end": 200},
+            {"session": "sess-b", "first_start": 300, "last_end": null},
+        ])
+    );
+}
+
+#[test]
+fn should_fall_back_to_runs_when_a_process_has_no_binding() {
+    let (conn, _) = db("query-v2-runs-fallback");
+    agent(&conn, 10, 20, "claude", "proj", Some("sess-b"));
+    run(&conn, 10, 20, "sess-a", 100, 200, 1);
+    run(&conn, 10, 20, "sess-b", 300, 400, 2);
+    let found = query::lookup(&conn, "10:20");
+    assert_eq!(sessions(&found), ["sess-a", "sess-b"]);
+    assert_eq!(found["sessions"][1]["last_end"], 400);
+    let by_session = query::lookup(&conn, "sess-a");
+    assert_eq!(by_session["process"]["pid"], 10);
+    assert_eq!(found["provider"], Value::Null);
+    assert_eq!(found["harness"], "claude");
+}
+
+#[test]
+fn should_find_a_session_that_only_has_a_binding_when_it_has_no_runs() {
+    let (conn, _) = db("query-v2-binding-only");
+    agent(&conn, 10, 20, "claude", "proj", None);
+    conn.execute("INSERT INTO bindings (session, pid, starttime, boot, start, end, source) VALUES ('b-only', 10, 20, x'0a0b', 5, NULL, 't')", []).unwrap();
+    let found = query::lookup(&conn, "b-only");
+    assert_eq!(found["found"], true);
+    assert_eq!(found["process"]["pid"], 10);
+    let v1 = query::lookup_as(&conn, "b-only", 1);
+    assert_eq!(v1["found"], false);
+}
+
+#[test]
+fn should_price_usage_by_its_persisted_provider_when_the_same_model_has_two_providers() {
+    let (conn, _) = db("query-v2-provider-price");
+    identity_fixture(&conn);
+    let stats = query::session_stats(&conn, "sess-a", Some(&two_vendor_catalog()));
+    let models = stats["usage"]["models"].as_array().unwrap();
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0]["provider"], "anthropic");
+    assert_eq!(models[0]["cost_micros"], 4_000_000);
+    assert_eq!(models[1]["provider"], "bedrock");
+    assert_eq!(models[1]["cost_micros"], 8_000_000);
+    assert_eq!(stats["usage"]["cost_micros"], 12_000_000);
+}
+
+#[test]
+fn should_price_usage_with_the_session_provider_when_the_usage_row_has_none() {
+    let (conn, _) = db("query-v2-session-provider");
+    identity_fixture(&conn);
+    conn.execute("INSERT INTO harness_sessions (session, harness, provider, model, project, title, first_seen, last_seen) VALUES ('sess-bed', 'claude', 'bedrock', 'm', 'p', 't', 1, 2)", []).unwrap();
+    usage(&conn, "sess-bed", "m1", "claude-opus-5-5", [1_000_000, 0, 0, 0], None);
+    let stats = query::session_stats(&conn, "sess-bed", Some(&two_vendor_catalog()));
+    assert_eq!(stats["usage"]["cost_micros"], 8_000_000);
+}
+
+#[test]
+fn should_list_provider_model_parent_and_cwd_and_filter_by_provider_and_harness() {
+    let (conn, _) = db("query-v2-list");
+    identity_fixture(&conn);
+    let all = query::list(&conn, &ListQuery::default());
+    assert_eq!(all["v"], 2);
+    assert_eq!(sessions(&all), ["sess-b", "sess-x", "sess-a"]);
+    assert_eq!(all["sessions"][0]["parent"], json!({"session": "sess-a", "kind": "resume"}));
+    assert_eq!(all["sessions"][0]["provider"], "anthropic");
+    assert_eq!(all["sessions"][0]["cwd"], "/work/a");
+    assert_eq!(all["sessions"][1]["model"], "gpt-x");
+    assert_eq!(all["sessions"][1]["parent"], Value::Null);
+    let ids = |q: ListQuery| sessions(&query::list(&conn, &q));
+    assert_eq!(ids(ListQuery { provider: Some("openai".into()), ..Default::default() }), ["sess-x"]);
+    assert_eq!(ids(ListQuery { provider: Some("anthropic".into()), ..Default::default() }), ["sess-b", "sess-a"]);
+    assert_eq!(ids(ListQuery { harness: Some("codex".into()), ..Default::default() }), ["sess-x"]);
+    assert_eq!(ids(ListQuery { provider: Some("anthropic".into()), harness: Some("codex".into()), ..Default::default() }), Vec::<String>::new());
+    assert_eq!(ids(ListQuery { provider: Some("nobody".into()), ..Default::default() }), Vec::<String>::new());
+}
+
+#[test]
+fn should_page_a_provider_filtered_list_without_repeats_when_following_next() {
+    let (conn, _) = db("query-v2-list-page");
+    identity_fixture(&conn);
+    let first = query::list(&conn, &ListQuery { provider: Some("anthropic".into()), limit: Some(1), ..Default::default() });
+    assert_eq!(sessions(&first), ["sess-b"]);
+    let cursor = first["next"].as_str().unwrap().to_string();
+    let second = query::list(&conn, &ListQuery { provider: Some("anthropic".into()), limit: Some(1), after: Some(cursor), ..Default::default() });
+    assert_eq!(sessions(&second), ["sess-a"]);
+    assert_eq!(second["next"], Value::Null);
+}
+
+#[test]
+fn should_stamp_errors_with_the_requested_version() {
+    let (conn, _) = db("query-v2-errors");
+    assert_eq!(query::lookup(&conn, "12:")["v"], 2);
+    assert_eq!(query::lookup_as(&conn, "12:", 1)["v"], 1);
+    assert_eq!(query::list_as(&conn, &ListQuery { limit: Some(0), ..Default::default() }, 1)["v"], 1);
+    assert_eq!(query::session_stats_as(&conn, "", None, 1)["v"], 1);
+}
+
+#[test]
+fn should_keep_the_v1_output_unchanged_when_asked_for_v1() {
+    let (conn, _) = db("query-v1-golden");
+    identity_fixture(&conn);
+    let catalog = two_vendor_catalog();
+    let process = r#"{"boot":"0a0b","ended_at":null,"harness":"claude","observed_at":1000,"pid":10,"project":"proj","starttime":20,"title":"title"}"#;
+    let both = r#"[{"first_start":100,"last_end":200,"session":"sess-a"},{"first_start":300,"last_end":400,"session":"sess-b"}]"#;
+    let lookup_session = parsed(&format!(r#"{{"found":true,"process":{process},"session":"sess-a","sessions":{both},"v":1}}"#));
+    let lookup_process = parsed(&format!(r#"{{"found":true,"process":{process},"session":"sess-b","sessions":{both},"v":1}}"#));
+    assert_eq!(query::lookup_as(&conn, "sess-a", 1), lookup_session);
+    assert_eq!(query::lookup_as(&conn, "10:20", 1), lookup_process);
+    let stats = parsed(&format!(
+        r#"{{"children":{{"count":0,"items":[]}},"found":true,"process":{process},"runs":{{"by_status":[{{"count":1,"ms":100,"status":"working"}}],"count":1,"first_seen":100,"last_seen":200}},"session":"sess-a","sessions":{both},"tools":{{"calls":{{"by_category":[],"by_writer":[],"count":0,"ms":0}},"waits":{{"by_writer":[],"count":0,"ms":0}}}},"usage":{{"cache_create":0,"cache_read":0,"cost_complete":true,"cost_micros":8000000,"input":2000000,"models":[{{"cache_create":0,"cache_read":0,"cost_complete":true,"cost_micros":8000000,"input":2000000,"messages":2,"model":"claude-opus-5-5","output":10,"reported_messages":0}}],"output":10}},"v":1}}"#
+    ));
+    assert_eq!(query::session_stats_as(&conn, "sess-a", Some(&catalog), 1), stats);
+    let list = parsed(
+        r#"{"limit":50,"next":null,"sessions":[{"first_seen":300,"harness":"claude","last_seen":400,"process":"10:20:0A0B","project":"proj","session":"sess-b","status":"idle"},{"first_seen":150,"harness":"codex","last_seen":250,"process":"11:21:0A0B","project":"other","session":"sess-x","status":"working"},{"first_seen":100,"harness":"claude","last_seen":200,"process":"10:20:0A0B","project":"proj","session":"sess-a","status":"working"}],"v":1}"#,
+    );
+    assert_eq!(query::list_as(&conn, &ListQuery::default(), 1), list);
+}
+
+#[test]
+fn should_keep_whoami_at_v1_with_a_null_provider_when_the_session_has_one() {
+    let (conn, _) = db("query-whoami-v1");
+    identity_fixture(&conn);
+    let found = query::whoami_by_session(&conn, "sess-a", "claude").unwrap();
+    assert_eq!(found["v"], 1);
+    assert_eq!(found["provider"], Value::Null);
+    assert_eq!(found["parent"], Value::Null);
 }

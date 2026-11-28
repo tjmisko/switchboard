@@ -50,7 +50,7 @@ fn should_answer_200_with_found_false_when_the_session_is_unknown() {
     let (status, body) = query_response(&path, "/api/query/session/nope").unwrap();
     assert_eq!(status, 200);
     assert_eq!(body["found"], false);
-    assert_eq!(body["v"], 1);
+    assert_eq!(body["v"], 2);
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn should_answer_400_with_the_error_envelope_when_the_limit_is_bad() {
     for limit in ["abc", "0", "-1", "", "1.5", "99999999999999999999"] {
         let (status, body) = query_response(&path, &format!("/api/query/list?limit={limit}")).unwrap();
         assert_eq!(status, 400, "{limit:?}");
-        assert_eq!(body["v"], 1, "{limit:?}");
+        assert_eq!(body["v"], 2, "{limit:?}");
         assert!(body["error"].is_string(), "{limit:?}");
     }
 }
@@ -160,7 +160,7 @@ fn should_answer_503_with_the_error_envelope_when_the_database_is_missing() {
     for p in ["/api/query/session/x", "/api/query/list"] {
         let (status, body) = query_response(&path, p).unwrap();
         assert_eq!(status, 503, "{p}");
-        assert_eq!(body["v"], 1);
+        assert_eq!(body["v"], 2);
         assert!(body["error"].is_string());
     }
 }
@@ -197,4 +197,97 @@ fn should_not_write_to_the_database_when_serving_queries() {
     query_response(&path, "/api/query/list").unwrap();
     query_response(&path, "/api/query/session/sess-a").unwrap();
     assert_eq!(std::fs::metadata(&path).unwrap().len(), before);
+}
+
+#[test]
+fn should_serve_v2_by_default_and_v1_when_asked() {
+    let (conn, path) = seeded("http-versions");
+    let (_, v2) = query_response(&path, "/api/query/session/sess-a").unwrap();
+    assert_eq!(v2["v"], 2);
+    assert!(v2.get("provider").is_some());
+    let (status, v1) = query_response(&path, "/api/query/session/sess-a?v=1").unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(v1, query::session_stats_cached_as(&conn, "sess-a", 1));
+    assert!(v1.get("provider").is_none());
+    let (_, list) = query_response(&path, "/api/query/list?v=1").unwrap();
+    assert_eq!(list["v"], 1);
+    assert!(list["sessions"][0].get("provider").is_none());
+    let (_, list2) = query_response(&path, "/api/query/list?v=2").unwrap();
+    assert_eq!(list2["v"], 2);
+}
+
+#[test]
+fn should_answer_400_when_the_version_is_unknown() {
+    let (_conn, path) = seeded("http-bad-version");
+    for p in ["/api/query/list?v=3", "/api/query/list?v=", "/api/query/session/sess-a?v=x"] {
+        let (status, body) = query_response(&path, p).unwrap();
+        assert_eq!(status, 400, "{p}");
+        assert!(body["error"].is_string(), "{p}");
+    }
+}
+
+#[test]
+fn should_filter_the_list_by_provider_when_the_parameter_is_given() {
+    let (conn, path) = seeded("http-provider");
+    conn.execute("INSERT INTO harness_sessions (session, harness, provider, model, project, title, first_seen, last_seen) VALUES ('sess-b', 'claude', 'openai', 'm', 'beta', 't', 1, 2)", []).unwrap();
+    let (status, body) = query_response(&path, "/api/query/list?provider=openai").unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(body["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(body["sessions"][0]["session"], "sess-b");
+    assert_eq!(body["sessions"][0]["provider"], "openai");
+    let (_, v1) = query_response(&path, "/api/query/list?v=1&provider=openai").unwrap();
+    assert_eq!(v1["v"], 1);
+}
+
+mod whoami {
+    use serde_json::{Value, json};
+    use switchboard::web::whoami_response;
+
+    fn found(_: Option<i32>) -> Result<Value, i32> {
+        Ok(json!({"v": 1, "harness": "claude", "session": "s"}))
+    }
+
+    #[test]
+    fn should_answer_200_with_the_object_when_the_pid_is_found() {
+        let seen = std::cell::Cell::new(None);
+        let (status, body) = whoami_response("pid=42", &|pid| {
+            seen.set(pid);
+            found(pid)
+        });
+        assert_eq!(status, 200);
+        assert_eq!(body, json!({"v": 1, "harness": "claude", "session": "s"}));
+        assert_eq!(seen.get(), Some(42));
+    }
+
+    #[test]
+    fn should_answer_404_when_the_pid_is_not_in_a_known_session() {
+        let (status, body) = whoami_response("pid=42", &|_| Err(3));
+        assert_eq!(status, 404);
+        assert_eq!(body["v"], 1);
+        assert!(body["error"].is_string());
+    }
+
+    #[test]
+    fn should_answer_503_when_switchboard_is_unavailable() {
+        let (status, body) = whoami_response("pid=42", &|_| Err(4));
+        assert_eq!(status, 503);
+        assert!(body["error"].is_string());
+    }
+
+    #[test]
+    fn should_answer_400_without_calling_the_lookup_when_the_pid_is_missing_or_bad() {
+        for qs in ["", "pid=", "pid=abc", "pid=0", "pid=-5", "pid=99999999999", "pid=1.5", "other=1", "pid=1&x=2"] {
+            let (status, body) = whoami_response(qs, &|_| panic!("looked up for {qs:?}"));
+            assert_eq!(status, 400, "{qs:?}");
+            assert_eq!(body["v"], 1, "{qs:?}");
+            assert!(body["error"].is_string(), "{qs:?}");
+        }
+    }
+
+    #[test]
+    fn should_answer_400_when_whoami_is_routed_without_a_pid() {
+        let path = std::path::Path::new("/nonexistent/history.sqlite");
+        let (status, _) = switchboard::web::query_response(path, "/api/query/whoami").unwrap();
+        assert_eq!(status, 400);
+    }
 }
