@@ -29,6 +29,12 @@ test("the guide lists waiting in the status list and the precedence ladder befor
   assert.ok(ladder.indexOf(">Limited<") < ladder.indexOf("Waiting"));
 });
 
+test("should not draw task lanes under a session when the timeline carries tasks", () => {
+  const app = read("app.js");
+  assert.doesNotMatch(app, /task-bar/);
+  assert.doesNotMatch(app, /lane\.tasks/);
+});
+
 test("the guide says waiting is not aloft", () => {
   const html = read("index.html");
   assert.match(html, /Waiting is between turns, so it is not aloft/);
