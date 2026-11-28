@@ -237,6 +237,65 @@ fn should_key_usage_by_turn_and_running_total_when_tokens_update() {
     assert!(observer.events(codex::notification(&tokens(), NOW), &codex_root()).is_empty());
 }
 
+fn read_reply(thread: Value) -> Value {
+    json!({"id": 3, "result": {"thread": thread}})
+}
+
+#[test]
+fn should_read_model_and_provider_when_thread_read_carries_them() {
+    let reply = read_reply(json!({"id": THREAD, "model": "gpt-5.2-codex", "modelProvider": "azure", "status": {"type": "idle"}}));
+    let (model, provider) = codex::recovery::identity(&reply["result"]["thread"]);
+    assert_eq!((model.as_deref(), provider.as_str()), (Some("gpt-5.2-codex"), "azure"));
+}
+
+#[test]
+fn should_default_to_openai_when_thread_read_has_no_provider_or_model() {
+    let reply = read_reply(json!({"id": THREAD, "status": {"type": "idle"}}));
+    let (model, provider) = codex::recovery::identity(&reply["result"]["thread"]);
+    assert_eq!((model, provider.as_str()), (None, "openai"));
+    let null = read_reply(json!({"id": THREAD, "model": null}));
+    assert_eq!(codex::recovery::identity(&null["result"]["thread"]), (None, "openai".to_owned()));
+}
+
+#[test]
+fn should_ignore_model_and_provider_when_thread_read_gives_unexpected_types() {
+    for bad in [json!(7), json!(true), json!([1]), json!({"a": 1}), json!(""), json!("x".repeat(1000))] {
+        let reply = read_reply(json!({"model": bad.clone(), "modelProvider": bad}));
+        assert_eq!(codex::recovery::identity(&reply["result"]["thread"]), (None, "openai".to_owned()));
+    }
+    assert_eq!(codex::recovery::identity(&Value::Null), (None, "openai".to_owned()));
+}
+
+#[test]
+fn should_carry_model_and_provider_on_usage_and_hooks_when_the_thread_was_read() {
+    let mut observer = Observer::default();
+    observer.identify(THREAD, &json!({"model": "gpt-5.2-codex", "modelProvider": "azure"}));
+    let events = observer.events(codex::notification(&tokens(), NOW), &codex_root());
+    let EventKind::Usage(u) = &events[0].kind else { panic!() };
+    assert_eq!((u.model.as_str(), u.provider.as_deref()), ("gpt-5.2-codex", Some("azure")));
+    let events = observer.events(codex::notification(&completed(), NOW), &codex_root());
+    let EventKind::Hook(h) = &events[0].kind else { panic!() };
+    assert_eq!((h.model.as_deref(), h.provider.as_deref()), (Some("gpt-5.2-codex"), Some("azure")));
+}
+
+#[test]
+fn should_leave_usage_identity_empty_when_the_thread_was_never_read() {
+    let mut observer = Observer::default();
+    let events = observer.events(codex::notification(&tokens(), NOW), &codex_root());
+    let EventKind::Usage(u) = &events[0].kind else { panic!() };
+    assert_eq!((u.model.as_str(), u.provider.as_deref()), ("", None));
+}
+
+#[test]
+fn should_keep_the_known_identity_when_a_later_thread_read_is_not_an_object() {
+    let mut observer = Observer::default();
+    observer.identify(THREAD, &json!({"model": "m", "modelProvider": "p"}));
+    observer.identify(THREAD, &Value::Null);
+    let events = observer.events(codex::notification(&tokens(), NOW), &codex_root());
+    let EventKind::Usage(u) = &events[0].kind else { panic!() };
+    assert_eq!((u.model.as_str(), u.provider.as_deref()), ("m", Some("p")));
+}
+
 #[test]
 fn should_survive_the_wire_when_a_codex_event_is_encoded() {
     let mut observer = Observer::default();
@@ -345,6 +404,23 @@ async fn should_poll_the_newest_turn_when_a_root_is_bound() {
     reply["id"] = list["id"].clone();
     fake.say(&reply.to_string()).await;
     assert_eq!(hook_action(&next(&mut rx).await), Action::RunLimited);
+}
+
+#[tokio::test]
+async fn should_stamp_usage_with_model_and_provider_when_the_server_answers_thread_read() {
+    let (mut fake, mut rx, _task) = start(codex_root(), Duration::from_secs(3600));
+    fake.handshake().await;
+    assert_eq!(fake.request().await["method"], "thread/turns/list");
+    let read = fake.request().await;
+    assert_eq!(read["method"], "thread/read");
+    assert_eq!(read["params"]["threadId"], THREAD);
+    assert_eq!(read["params"]["includeTurns"], false);
+    let mut reply = read_reply(json!({"model": "gpt-5.2-codex", "modelProvider": "azure"}));
+    reply["id"] = read["id"].clone();
+    fake.say(&reply.to_string()).await;
+    fake.say(&tokens().to_string()).await;
+    let EventKind::Usage(u) = next(&mut rx).await.kind else { panic!() };
+    assert_eq!((u.model.as_str(), u.provider.as_deref()), ("gpt-5.2-codex", Some("azure")));
 }
 
 #[tokio::test]

@@ -47,6 +47,11 @@ pub fn status(thread: &Value) -> Option<Status> {
     }
 }
 
+pub fn identity(thread: &Value) -> (Option<String>, String) {
+    let provider = super::identifier(&thread["modelProvider"]).unwrap_or_else(|| "openai".to_owned());
+    (super::identifier(&thread["model"]), provider)
+}
+
 pub fn unique(attachments: &[(String, AgentKey)]) -> Vec<(String, AgentKey)> {
     let mut owners: HashMap<AgentKey, HashSet<&str>> = HashMap::new();
     for (thread, key) in attachments {

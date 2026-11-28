@@ -170,9 +170,21 @@ pub fn turns_result(thread: &str, result: &Value, now: i64) -> Vec<Observation> 
 #[derive(Default)]
 pub struct Observer {
     emitted: HashSet<(String, String, u64)>,
+    identities: HashMap<String, (Option<String>, String)>,
 }
 
 impl Observer {
+    pub fn identify(&mut self, thread: &str, read: &Value) {
+        if !read.is_object() {
+            return;
+        }
+        if self.identities.len() >= MAX_REMEMBERED {
+            self.identities.clear();
+        }
+        self.identities
+            .insert(thread.to_owned(), recovery::identity(read));
+    }
+
     fn first_time(&mut self, thread: &str, turn: &str, discriminator: u64) -> bool {
         if self.emitted.len() >= MAX_REMEMBERED {
             self.emitted.clear();
@@ -208,6 +220,9 @@ impl Observer {
             if !self.first_time(thread, turn, kind) {
                 continue;
             }
+            let identity = self.identities.get(thread.as_str());
+            let model = identity.and_then(|i| i.0.clone());
+            let provider = identity.map(|i| i.1.clone());
             let hook = |action| Hook {
                 key: Some(root.key),
                 session: thread.clone(),
@@ -219,8 +234,8 @@ impl Observer {
                 tool: None,
                 hint: false,
                 background: Default::default(),
-                model: None,
-                provider: None,
+                model: model.clone(),
+                provider: provider.clone(),
                 agent_type: None,
             };
             let kind = match &observation {
@@ -234,8 +249,8 @@ impl Observer {
                     key: root.key,
                     session: thread.clone(),
                     message: format!("{turn}:{total}"),
-                    model: String::new(),
-                    provider: None,
+                    model: model.unwrap_or_default(),
+                    provider,
                     tokens: *tokens,
                     cost_micros: None,
                 }),
@@ -389,11 +404,13 @@ where
     transport.send(&initialized()).await?;
     let mut next_id = 2u64;
     let mut pending: HashMap<u64, String> = HashMap::new();
+    let mut reading: HashMap<u64, String> = HashMap::new();
     let mut ticker = tokio::time::interval(poll);
     loop {
         tokio::select! {
             _ = ticker.tick() => {
                 pending.clear();
+                reading.clear();
                 for root in roots(views) {
                     let Some(thread) = root.session else { continue };
                     if pending.len() >= MAX_PENDING {
@@ -401,7 +418,11 @@ where
                     }
                     let params = json!({"threadId": thread, "limit": 1, "sortDirection": "desc", "itemsView": "full"});
                     transport.send(&request(next_id, "thread/turns/list", params)?).await?;
-                    pending.insert(next_id, thread);
+                    pending.insert(next_id, thread.clone());
+                    next_id += 1;
+                    let params = json!({"threadId": thread, "includeTurns": false});
+                    transport.send(&request(next_id, "thread/read", params)?).await?;
+                    reading.insert(next_id, thread);
                     next_id += 1;
                 }
             }
@@ -410,6 +431,9 @@ where
                 let now = chrono::Utc::now().timestamp_millis();
                 let observed = if message.get("method").is_some() {
                     notification(&message, now)
+                } else if let Some(thread) = message["id"].as_u64().and_then(|id| reading.remove(&id)) {
+                    observer.identify(&thread, &message["result"]["thread"]);
+                    Vec::new()
                 } else if let Some(thread) = message["id"].as_u64().and_then(|id| pending.remove(&id)) {
                     turns_result(&thread, &message["result"], now)
                 } else {
