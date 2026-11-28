@@ -23,7 +23,10 @@ fn should_derive_every_config_path_from_one_directory_when_no_override_is_set() 
 
     // SAFETY: the only test in this binary, so nothing else reads the environment.
     unsafe { std::env::set_var("SWITCHBOARD_DASHBOARD_SETTINGS", dir.join("missing.json")) };
-    assert_eq!(config::dashboard_settings().unwrap()["away_after_ms"], 300000);
+    let defaults = config::dashboard_settings().unwrap();
+    assert_eq!(defaults["away_after_ms"], 120000);
+    assert_eq!(defaults["switch_engage_ms"], 2000);
+    assert_eq!(defaults["excursion_limit_ms"], 600000);
     assert!(!base.exists());
     // SAFETY: the only test in this binary, so nothing else reads the environment.
     unsafe { std::env::remove_var("SWITCHBOARD_DASHBOARD_SETTINGS") };

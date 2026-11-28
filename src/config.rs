@@ -385,8 +385,9 @@ pub fn set_record(value: &str) -> io::Result<PathBuf> {
 }
 
 pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
-    let mut settings = serde_json::json!({"away_after_ms": 300000, "switch_recovery_ms": 60000,
-        "switch_flicker_ms": 500, "min_engage_ms": 15000});
+    let mut settings = serde_json::json!({"away_after_ms": 120000, "switch_recovery_ms": 60000,
+        "switch_flicker_ms": 500, "min_engage_ms": 15000, "switch_engage_ms": 2000,
+        "excursion_limit_ms": 600000});
     let path = std::env::var_os("SWITCHBOARD_DASHBOARD_SETTINGS")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -406,6 +407,8 @@ pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
                 "switch_recovery_ms",
                 "switch_flicker_ms",
                 "min_engage_ms",
+                "switch_engage_ms",
+                "excursion_limit_ms",
             ] {
                 if let Some(value) = values[key].as_u64().filter(|n| *n > 0) {
                     settings[key] = value.into();

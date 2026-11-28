@@ -13,10 +13,12 @@ const OP_OCCUPIED_COLOR = "#8c4a4c";
 
 // These fallbacks must match dashboard_settings() in src/config.rs.
 const OP = {
-  awayAfterMs: 5 * 60 * 1000,
+  awayAfterMs: 2 * 60 * 1000,
   switchRecoveryMs: 60000,
   switchFlickerMs: 500,
   minEngageMs: 15000,
+  switchEngageMs: 2000,
+  excursionLimitMs: 600000,
 };
 
 const STATUS_COLORS = {
@@ -693,6 +695,8 @@ const OP_SETTING_KEYS = {
   switch_recovery_ms: "switchRecoveryMs",
   switch_flicker_ms: "switchFlickerMs",
   min_engage_ms: "minEngageMs",
+  switch_engage_ms: "switchEngageMs",
+  excursion_limit_ms: "excursionLimitMs",
 };
 
 async function loadSettings() {
