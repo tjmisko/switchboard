@@ -717,6 +717,14 @@ fn should_list_the_sender_pid_from_the_kernel_when_the_payload_claims_another_pi
 }
 
 #[cfg(target_os = "linux")]
+fn aider_row(live: &Value) -> Value {
+    live["targets"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["session"] == "aider:one"))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
 #[test]
 fn should_list_readers_under_their_agent_row_when_a_show_names_its_session() {
     let daemon = Daemon::start("under", None);
@@ -724,7 +732,7 @@ fn should_list_readers_under_their_agent_row_when_a_show_names_its_session() {
     daemon.wait_for(|| {
         daemon
             .live()
-            .is_some_and(|l| l["targets"].as_array().is_some_and(|t| !t.is_empty()))
+            .is_some_and(|l| !aider_row(&l).is_null())
     });
     let mut message = show(json!("one"));
     message["agent"] = json!("aider");
@@ -732,7 +740,7 @@ fn should_list_readers_under_their_agent_row_when_a_show_names_its_session() {
     let own = std::process::id() as i64;
     daemon.wait_for(|| {
         daemon.live().is_some_and(|l| {
-            l["targets"][0]["readers"]
+            aider_row(&l)["readers"]
                 .as_array()
                 .is_some_and(|r| r.iter().any(|r| r["pid"] == own))
         })
@@ -744,7 +752,7 @@ fn should_list_readers_under_their_agent_row_when_a_show_names_its_session() {
     daemon.wait_for(|| {
         daemon
             .live()
-            .is_some_and(|l| l["targets"][0]["readers"] == json!([]))
+            .is_some_and(|l| aider_row(&l)["readers"] == json!([]))
     });
     assert_eq!(daemon.live().unwrap()["v"], 2);
 }
