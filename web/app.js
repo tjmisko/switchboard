@@ -1750,6 +1750,7 @@ function fillSwitchRulers(layer, switchTimes, x, plotBottom) {
 function drawSwitchArrows(switchList, dataLanes, groups, x, t0, t1) {
   const label = el.optCtxSwitches && el.optCtxSwitches.closest("label");
   if (label) label.title = "Toggle with Shift+C";
+  arrowCtx = null;
   if (!(el.optCtxSwitches && el.optCtxSwitches.checked) || !switchList.length) return;
   const laneY = {};
   for (const g of groups) for (const row of g.rows) {
@@ -1762,20 +1763,55 @@ function drawSwitchArrows(switchList, dataLanes, groups, x, t0, t1) {
     if (!lanesByKey.has(key)) lanesByKey.set(key, []);
     lanesByKey.get(key).push(lane);
   }
-  const { arrows, capped, total } = switchArrows(switchList, {
-    laneY, x, t0, t1, halfH: GEO.BAR_H / 2 + 1.5, excursionLimitMs: OP.excursionLimitMs,
-    spanFrom: (key, atMs) => outgoingFocus(lanesByKey.get(key), atMs),
-    spanTo: (key, atMs) => incomingFocus(lanesByKey.get(key), atMs),
+  arrowCtx = { switchList, laneY, lanesByKey, x, t0, t1, label, layer: null };
+  paintSwitchArrows();
+}
+
+let arrowCtx = null;
+let arrowRaf = 0;
+
+function scheduleArrowRepaint() {
+  if (arrowRaf || !arrowCtx || currentView !== "sessions") return;
+  arrowRaf = requestAnimationFrame(() => {
+    arrowRaf = 0;
+    paintSwitchArrows();
   });
-  if (capped && label) label.title = `Toggle with Shift+C. ${total} switches in view, over the 400 limit, so no arrows are drawn. Zoom in to see them.`;
-  if (!arrows.length) return;
-  const layer = svgEl("g", { class: "switch-arrows", "aria-hidden": "true" });
-  for (const a of arrows) {
-    const d = `M${a.points.map((p) => p.join(",")).join(" L")}`;
-    layer.appendChild(svgEl("path", { class: "switch-arrow", d }));
-    layer.appendChild(svgEl("polygon", { class: "switch-arrow-head", points: a.head.map((p) => p.join(",")).join(" ") }));
+}
+
+function paintSwitchArrows() {
+  const c = arrowCtx;
+  if (!c) return;
+  const xa = c.x(c.t0), xb = c.x(c.t1);
+  const toTime = (px) => c.t0 + ((px - xa) / (xb - xa)) * (c.t1 - c.t0);
+  const left = el.wrap.scrollLeft + GEO.GUTTER, right = el.wrap.scrollLeft + el.wrap.clientWidth;
+  const viewable = xb > xa && right > left;
+  const { arrows, capped, total } = switchArrows(c.switchList, {
+    laneY: c.laneY, x: c.x, t0: viewable ? toTime(left) : c.t0, t1: viewable ? toTime(right) : c.t1,
+    halfH: GEO.BAR_H / 2 + 1.5, excursionLimitMs: OP.excursionLimitMs,
+    spanFrom: (key, atMs) => outgoingFocus(c.lanesByKey.get(key), atMs),
+    spanTo: (key, atMs) => incomingFocus(c.lanesByKey.get(key), atMs),
+  });
+  if (c.label) {
+    c.label.title = capped
+      ? `Toggle with Shift+C. ${total} switches in view, over the 400 limit, so no arrows are drawn. Zoom in to see them.`
+      : "Toggle with Shift+C";
   }
-  el.svg.appendChild(layer);
+  let layer = null;
+  if (arrows.length) {
+    layer = svgEl("g", { class: "switch-arrows", "aria-hidden": "true" });
+    for (const a of arrows) {
+      const d = `M${a.points.map((p) => p.join(",")).join(" L")}`;
+      layer.appendChild(svgEl("path", { class: "switch-arrow", d }));
+      layer.appendChild(svgEl("polygon", { class: "switch-arrow-head", points: a.head.map((p) => p.join(",")).join(" ") }));
+    }
+  }
+  const old = c.layer;
+  if (old && old.isConnected) {
+    if (layer) old.replaceWith(layer); else old.remove();
+  } else if (layer) {
+    el.svg.appendChild(layer);
+  }
+  c.layer = layer;
 }
 
 let sweepCurtain = null;
@@ -4248,6 +4284,7 @@ function init() {
   el.wrap.addEventListener("scroll", () => {
     if (pointerHeld || Date.now() < userScrollUntil) rememberDayView();
     syncGutterFreeze();
+    scheduleArrowRepaint();
     if (currentView === "line") scheduleAloftFreeze();
   }, { passive: true });
 
