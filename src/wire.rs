@@ -1,7 +1,7 @@
 use crate::model::status::Status;
 use crate::{
     model::agents::AgentKey,
-    model::events::{Action, Background, ChildObservation, Descendant, Event, EventKind, Hook, TaskDeclared, ToolCall, ToolWait, TreeDiff, Usage},
+    model::events::{Action, ChildObservation, Descendant, Event, EventKind, Hook, TaskDeclared, ToolCall, ToolWait, TreeDiff, Usage},
     model::tasks::{EndReason, ProcessOrigin, Role, TaskId, TaskKind},
     harness::Harness,
     process::{Process, ProcessKey},
@@ -175,7 +175,6 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         EventKind::WorkflowObserved { .. } => 10,
         EventKind::WorkerObserved { .. } => 11,
         EventKind::SessionSnapshot(_) => 12,
-        EventKind::ShellsGone(_) => 13,
         EventKind::ToolWaitObserved(_) => 14,
         EventKind::ToolCallObserved(_) => 15,
         EventKind::TaskStarted(_) => 16,
@@ -234,7 +233,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
                 field(&mut out, 3, &AgentKey::Process(parent).to_bytes())?;
             }
         }
-        EventKind::ProcessDeath(k) | EventKind::ShellsGone(k) => key(&mut out, AgentKey::Process(*k)),
+        EventKind::ProcessDeath(k) => key(&mut out, AgentKey::Process(*k)),
         EventKind::ReportedEnd { serial } => key(&mut out, AgentKey::Reported { serial: *serial }),
         EventKind::SessionStart { key: k, session } => {
             key(&mut out, *k);
@@ -271,11 +270,6 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             }
             if h.hint {
                 field(&mut out, 7, &[1])?;
-            }
-            match h.background {
-                Background::None => {}
-                Background::Firm => field(&mut out, 8, &[1])?,
-                Background::Shell => field(&mut out, 8, &[2])?,
             }
             if let Some(model) = &h.model {
                 field(&mut out, 9, model.as_bytes())?;
@@ -817,12 +811,6 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 Some([1]) => true,
                 Some(_) => return Err(invalid()),
             };
-            let background = match fields.get(&8) {
-                None => Background::None,
-                Some([1]) => Background::Firm,
-                Some([2]) => Background::Shell,
-                Some(_) => return Err(invalid()),
-            };
             let model = text(&fields, 9)?;
             let provider = text(&fields, 10)?;
             let agent_type = text(&fields, 11)?;
@@ -846,7 +834,6 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 label,
                 tool,
                 hint,
-                background,
                 model,
                 provider,
                 agent_type,
@@ -857,11 +844,12 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             EventKind::Tick
         }
         13 => {
-            let AgentKey::Process(key) = r.key()? else {
+            // Kind 13 was ShellsGone; an old record replays as a tick.
+            let AgentKey::Process(_) = r.key()? else {
                 return Err(invalid());
             };
             r.fields()?;
-            EventKind::ShellsGone(key)
+            EventKind::Tick
         }
         12 => {
             let key = r.key()?;

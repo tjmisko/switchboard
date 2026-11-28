@@ -3,8 +3,8 @@ mod common;
 use serde_json::{Value, json};
 use switchboard::{
     hook,
-    model::events::{Action, Background, Event, EventKind, TaskDeclared},
-    model::tasks::{Role, TaskId, TaskKind},
+    model::events::{Action, Event, EventKind, TaskDeclared},
+    model::tasks::{TaskId, TaskKind},
     process::ProcessKey,
 };
 
@@ -91,9 +91,9 @@ fn should_emit_an_agent_task_started_when_tool_response_is_a_local_workflow_task
 }
 
 #[test]
-fn should_declare_role_service_when_the_backgrounded_tool_is_monitor() {
+fn should_declare_no_role_when_the_backgrounded_tool_is_monitor() {
     let tasks = started(&post("Monitor", json!({"command":"tail -f log"}), json!({"backgroundTaskId":"m1"})));
-    assert_eq!(tasks[0].role, Some(Role::Service));
+    assert_eq!(tasks[0].role, None);
     assert_eq!(tasks[0].kind, TaskKind::Process);
 }
 
@@ -155,7 +155,7 @@ fn should_emit_a_task_snapshot_of_only_running_and_pending_entries_when_stop_car
             (harness("w1"), TaskKind::Agent, None, None),
             (harness("t1"), TaskKind::Agent, None, None),
             (harness("c1"), TaskKind::Agent, None, None),
-            (harness("m1"), TaskKind::Process, None, Some(Role::Service)),
+            (harness("m1"), TaskKind::Process, None, None),
             (harness("p1"), TaskKind::External, None, None),
         ]
     );
@@ -203,15 +203,12 @@ fn should_emit_no_task_snapshot_when_the_event_is_not_a_run_end() {
 }
 
 #[test]
-fn should_leave_the_hooks_background_unchanged_when_a_task_snapshot_is_also_emitted() {
+fn should_emit_the_hook_first_when_a_task_snapshot_is_also_emitted() {
     let tasks = json!([{"id":"b1", "type":"shell", "status":"running", "command":"cargo test"}]);
     let events = stop(tasks.clone());
     assert_eq!(events.len(), 2);
     let alone = hook::parse(&json!({"session_id":"s", "background_tasks":tasks}), "Stop", Some(key()), 1000).unwrap();
     assert_eq!(format!("{:?}", events[0]), format!("{alone:?}"));
-    let EventKind::Hook(h) = &events[0].kind else {
-        panic!("first event is not the hook");
-    };
-    assert_eq!(h.background, Background::Shell);
+    assert!(matches!(events[0].kind, EventKind::Hook(_)));
     assert!(matches!(events[1].kind, EventKind::TaskSnapshot { .. }));
 }

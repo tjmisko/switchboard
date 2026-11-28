@@ -77,11 +77,16 @@ pub struct Switchboard {
     seen: HashMap<AgentKey, i64>,
     #[cfg(feature = "attention")]
     pub operator: crate::model::operator::Operator,
+    classifier: std::sync::Arc<crate::model::tasks::Classifier>,
 }
 
 impl Switchboard {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_classifier(classifier: crate::model::tasks::Classifier) -> Self {
+        Self { classifier: classifier.into(), ..Self::default() }
     }
 
     pub fn apply(&mut self, event: Event) -> bool {
@@ -91,8 +96,7 @@ impl Switchboard {
                 Some(AgentKey::Reported { serial: *serial })
             }
             EventKind::ProcessDeath(k)
-            | EventKind::ProcessSuspend { key: k, .. }
-            | EventKind::ShellsGone(k) => {
+            | EventKind::ProcessSuspend { key: k, .. } => {
                 Some(AgentKey::Process(*k))
             }
             EventKind::SessionStart { key: k, .. } => Some(*k),
@@ -165,11 +169,12 @@ impl Switchboard {
         changed
     }
 
-    fn detect(&mut self, agent: Agent) -> bool {
+    fn detect(&mut self, mut agent: Agent) -> bool {
         let key = agent.key();
         if self.index.contains_key(&key) {
             return false;
         }
+        agent.spans.classifier = self.classifier.clone();
         self.index.insert(key, self.agents.len());
         self.agents.push(agent);
         true
@@ -213,17 +218,6 @@ impl Switchboard {
                     return false;
                 };
                 a.spans.set_suspended(suspended, event.at)
-            }
-            EventKind::ShellsGone(key) => {
-                let key = AgentKey::Process(key);
-                let Some(a) = self
-                    .agents
-                    .iter_mut()
-                    .find(|a| a.key() == key && a.ended_at.is_none())
-                else {
-                    return false;
-                };
-                a.spans.shells_gone(event.at)
             }
             EventKind::SessionStart { key, session } => {
                 matches!(
@@ -311,8 +305,10 @@ impl Switchboard {
                 self.horizon = self.horizon.max(event.at.saturating_sub(120_000));
                 let mut changed = false;
                 for agent in &mut self.agents {
+                    let before = agent.spans.status_underlying();
                     changed |= agent.spans.expire(event.at);
                     agent.spans.tasks.expire(event.at);
+                    changed |= before != agent.spans.status_underlying();
                     if self.deferred {
                         continue;
                     }
@@ -411,29 +407,37 @@ impl Switchboard {
                 changed
             }
             EventKind::TaskStarted(declared) => {
-                if let Some(agent) = self.task_agent(declared.key, &declared.session) {
-                    agent.spans.tasks.declared(&declared);
-                }
-                false
+                let Some(agent) = self.task_agent(declared.key, &declared.session) else {
+                    return false;
+                };
+                let before = agent.spans.status_underlying();
+                agent.spans.tasks.declared(&declared);
+                before != agent.spans.status_underlying()
             }
             EventKind::TaskEnded { key, session, id, reason } => {
-                if let Some(agent) = self.task_agent(key, &session) {
-                    agent.spans.tasks.ended(&id, reason, event.at);
-                }
-                false
+                let Some(agent) = self.task_agent(key, &session) else {
+                    return false;
+                };
+                let before = agent.spans.status_underlying();
+                agent.spans.tasks.ended(&id, reason, event.at);
+                before != agent.spans.status_underlying()
             }
             EventKind::TaskSnapshot { key, session, tasks } => {
-                if let Some(agent) = self.task_agent(key, &session) {
-                    agent.spans.tasks.snapshot(&tasks, event.at);
-                }
-                false
+                let Some(agent) = self.task_agent(key, &session) else {
+                    return false;
+                };
+                let before = agent.spans.status_underlying();
+                agent.spans.tasks.snapshot(&tasks, event.at);
+                before != agent.spans.status_underlying()
             }
             EventKind::ProcessTreeObserved(diff) => {
                 let key = AgentKey::Process(diff.harness);
-                if let Some(agent) = self.agents.iter_mut().find(|a| a.key() == key && a.ended_at.is_none()) {
-                    agent.spans.tasks.observed(&diff, event.at);
-                }
-                false
+                let Some(agent) = self.agents.iter_mut().find(|a| a.key() == key && a.ended_at.is_none()) else {
+                    return false;
+                };
+                let before = agent.spans.status_underlying();
+                agent.spans.tasks.observed(&diff, event.at);
+                before != agent.spans.status_underlying()
             }
             EventKind::Usage(usage) => {
                 let Some(agent) = self.agents.iter_mut().find(|a| {
@@ -874,7 +878,6 @@ impl Switchboard {
                     label: None,
                     tool: None,
                     hint: false,
-                    background: Default::default(),
                     model: None,
                     provider: None,
                     agent_type: None,
@@ -966,8 +969,7 @@ impl Switchboard {
                 Some(AgentKey::Reported { serial: *serial })
             }
             EventKind::ProcessDeath(k)
-            | EventKind::ProcessSuspend { key: k, .. }
-            | EventKind::ShellsGone(k) => {
+            | EventKind::ProcessSuspend { key: k, .. } => {
                 Some(AgentKey::Process(*k))
             }
             EventKind::SessionStart { key: k, .. } => Some(*k),

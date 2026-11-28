@@ -233,7 +233,6 @@ impl Observer {
                 label: None,
                 tool: None,
                 hint: false,
-                background: Default::default(),
                 model: model.clone(),
                 provider: provider.clone(),
                 agent_type: None,

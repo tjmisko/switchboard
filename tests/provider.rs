@@ -874,7 +874,6 @@ async fn should_land_a_pidless_datagram_on_the_hook_bound_row_when_the_session_i
             label: None,
             tool: None,
             hint: false,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,

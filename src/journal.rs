@@ -23,7 +23,6 @@ pub fn kept(kind: &EventKind) -> bool {
             | EventKind::ProcessDeath(_)
             | EventKind::ReportedEnd { .. }
             | EventKind::ProcessSuspend { .. }
-            | EventKind::ShellsGone(_)
             | EventKind::SessionStart { .. }
             | EventKind::Hook(_)
             | EventKind::AttentionAnswered(_)
@@ -205,7 +204,11 @@ pub fn read_live(conn: &Connection) -> rusqlite::Result<Vec<Event>> {
 }
 
 pub fn replay(events: Vec<Event>) -> Switchboard {
-    let mut board = Switchboard::new();
+    replay_with(events, Default::default())
+}
+
+pub fn replay_with(events: Vec<Event>, classifier: crate::model::tasks::Classifier) -> Switchboard {
+    let mut board = Switchboard::with_classifier(classifier);
     board.defer_projection(true);
     for event in events {
         board.apply(event);

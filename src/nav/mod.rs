@@ -225,7 +225,7 @@ pub fn attention_pick<K: Clone + PartialEq>(rows: &[(K, Status)], focused: Optio
         match status {
             Status::Permission => permission.push(key.clone()),
             Status::Idle => idle.push(key.clone()),
-            Status::Working | Status::Delegating => working.push(key.clone()),
+            Status::Working | Status::Delegating | Status::Waiting => working.push(key.clone()),
             Status::Unknown | Status::Suspended | Status::Limited => {}
         }
     }

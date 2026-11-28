@@ -59,7 +59,6 @@ fn transcript_results_clear_success_and_denial_for_each_writer_location() {
                     label: None,
                     tool: None,
                     hint: false,
-                    background: Default::default(),
                     model: None,
                     provider: None,
                     agent_type: None,

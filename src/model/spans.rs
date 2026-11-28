@@ -1,8 +1,8 @@
-use crate::model::events::{Action, Background, ChildObservation, Hook};
+use crate::model::events::{Action, ChildObservation, Hook};
 use crate::model::status::Status;
+use crate::model::tasks::{Candidate, Classifier, Decided, EndReason, TaskId};
 use std::collections::{HashMap, HashSet};
-
-const SHELL_GRACE_MS: i64 = 60_000;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
@@ -22,7 +22,6 @@ pub struct Spans {
     pub activity: Vec<Span>,
     pub attention: Vec<Span>,
     pub limits: Vec<Span>,
-    pub background: Vec<Span>,
     pub suspended: Vec<Span>,
     pub tool_waits: Vec<Span>,
     now: i64,
@@ -43,6 +42,8 @@ pub struct Spans {
     pub closed_attention: Vec<(String, i64, i64, bool, bool)>,
     pub runs_sent: Vec<StatusSpan>,
     pub tasks: crate::model::tasks::Tasks,
+    pub wakes: bool,
+    pub classifier: Arc<Classifier>,
 }
 
 #[derive(Debug, Clone)]
@@ -80,6 +81,10 @@ pub struct StatusSpan {
 }
 
 impl Spans {
+    pub fn new(wakes: bool) -> Self {
+        Self { wakes, ..Self::default() }
+    }
+
     pub fn is_suspended(&self) -> bool {
         self.suspended.iter().any(|s| s.end.is_none())
     }
@@ -92,12 +97,8 @@ impl Spans {
         }
     }
 
-    fn background_counts(&self, span: &Span, at: i64) -> bool {
-        if span.correlation.as_deref() != Some("shell") {
-            return true;
-        }
-        at < span.start + SHELL_GRACE_MS
-            || self.tool_waits.iter().any(|w| w.start <= at && w.end.is_none_or(|end| end > at))
+    fn tasked(&self, at: Option<i64>) -> (Candidate, Decided) {
+        self.tasks.between_turns(at, self.wakes, &self.classifier)
     }
 
     fn blocked(&self, open: impl Fn(&Span) -> bool) -> bool {
@@ -108,8 +109,13 @@ impl Spans {
 
     pub fn status_underlying(&self) -> Status {
         let workflow = self.workflows.values().any(|run| run.end.is_none())
-            || self.background.iter().any(|s| s.end.is_none() && self.background_counts(s, self.now));
-        if let Some(run) = self.claimed.last().filter(|s| s.end.is_none() && (s.status != Status::Idle || !workflow)) {
+            || self.tasked(None).0 == Candidate::Delegating;
+        let waiting = self.idle && self.tasked(None).0 == Candidate::Waiting;
+        if let Some(run) = self
+            .claimed
+            .last()
+            .filter(|s| s.end.is_none() && (s.status != Status::Idle || !(workflow || waiting)))
+        {
             run.status
         } else if self.attention.iter().any(|s| s.end.is_none()) {
             Status::Permission
@@ -124,11 +130,24 @@ impl Spans {
             Status::Delegating
         } else if self.limits.iter().any(|s| s.end.is_none()) {
             Status::Limited
+        } else if waiting {
+            Status::Waiting
         } else if self.idle {
             Status::Idle
         } else {
             Status::Unknown
         }
+    }
+
+    pub fn waiting_on(&self) -> Vec<crate::model::tasks::Held> {
+        if self.status_underlying() != Status::Waiting {
+            return Vec::new();
+        }
+        self.tasks.held(&self.classifier, false)
+    }
+
+    pub fn services(&self) -> Vec<crate::model::tasks::Held> {
+        self.tasks.held(&self.classifier, true)
     }
 
     pub fn explain(&self) -> Explanation {
@@ -147,9 +166,14 @@ impl Spans {
         };
         let mut found: Vec<Evidence> = Vec::new();
         found.extend(open(&self.suspended, "suspended", Status::Suspended));
-        let workflow = self.workflows.values().any(|run| run.end.is_none())
-            || self.background.iter().any(|s| s.end.is_none() && self.background_counts(s, self.now));
-        if let Some(run) = self.claimed.last().filter(|s| s.end.is_none() && (s.status != Status::Idle || !workflow)) {
+        let (held, decided) = self.tasked(None);
+        let workflow = self.workflows.values().any(|run| run.end.is_none()) || held == Candidate::Delegating;
+        let waiting = self.idle && held == Candidate::Waiting;
+        if let Some(run) = self
+            .claimed
+            .last()
+            .filter(|s| s.end.is_none() && (s.status != Status::Idle || !(workflow || waiting)))
+        {
             found.push(Evidence {
                 kind: self.claim_source,
                 status: run.status,
@@ -169,9 +193,21 @@ impl Spans {
         workflows.sort_by_key(|run| (&run.id, run.start));
         found.extend(workflows.into_iter().map(|run| Evidence { kind: "workflow", status: Status::Delegating,
             start: run.start, writer: run.id.clone(), correlation: None }));
-        let counting: Vec<Span> = self.background.iter().filter(|s| self.background_counts(s, self.now)).cloned().collect();
-        found.extend(open(&counting, "background", Status::Delegating));
+        let task = |kind: &'static str, status: Status, id: &TaskId| {
+            let task = self.tasks.task(id)?;
+            let writer = match id {
+                TaskId::Harness(id) => id.clone(),
+                TaskId::Process(key) => format!("{}:{}", key.pid, key.starttime),
+            };
+            Some(Evidence { kind, status, start: task.start, writer, correlation: None })
+        };
+        if let Decided::Agent(id) = &decided {
+            found.extend(task("agent task", Status::Delegating, id));
+        }
         found.extend(open(&self.limits, "usage limit", Status::Limited));
+        if waiting && let Decided::Work(id, _) | Decided::Timer(id) = &decided {
+            found.extend(task("waiting task", Status::Waiting, id));
+        }
         if self.idle {
             found.push(Evidence {
                 kind: "idle",
@@ -253,6 +289,8 @@ impl Spans {
     pub fn rotate(&mut self, at: i64) -> Spans {
         let mut old = std::mem::take(self);
         self.tasks.adopt_tree(&mut old.tasks);
+        self.wakes = old.wakes;
+        self.classifier = old.classifier.clone();
         old.close_session(at);
         self.suspended
             .extend(old.suspended.pop_if(|s| s.end.is_none()));
@@ -274,7 +312,6 @@ impl Spans {
             .iter_mut()
             .chain(self.attention.iter_mut())
             .chain(self.limits.iter_mut())
-            .chain(self.background.iter_mut())
             .chain(self.suspended.iter_mut())
         {
             if span.end.is_some() {
@@ -495,7 +532,6 @@ impl Spans {
                 if hook.action == Action::RunStart && hook.writer.is_empty() {
                     self.tasks.turn_started(at);
                     self.idle_hint = false;
-                    changed |= self.end_background(at);
                     // A new prompt supersedes any root dialog left open by Esc.
                     for span in self
                         .attention
@@ -535,30 +571,6 @@ impl Spans {
                     self.idle = true;
                     self.idle_hint = hook.hint;
                     self.idle_since = Some(self.idle_since.map_or(at, |old| old.min(at)));
-                    let waiting = self.background.iter().any(|s| s.end.is_none());
-                    let background = hook.background != Background::None && hook.action == Action::RunEnd;
-                    if waiting && hook.background == Background::Firm && hook.action == Action::RunEnd {
-                        for span in self.background.iter_mut().filter(|s| s.end.is_none()) {
-                            span.correlation = None;
-                        }
-                    }
-                    if waiting != background {
-                        changed = true;
-                        if background {
-                            if self.background.len() >= 256 {
-                                self.background.remove(0);
-                            }
-                            self.background.push(Span {
-                                start: at,
-                                end: None,
-                                writer: String::new(),
-                                correlation: (hook.background == Background::Shell).then(|| "shell".to_owned()),
-                                user_input: false,
-                            });
-                        } else {
-                            self.end_background(at);
-                        }
-                    }
                 }
                 if hook.correlation.is_none() {
                     self.stopped.insert(hook.writer.clone(), at);
@@ -604,26 +616,7 @@ impl Spans {
         for span in self.limits.iter_mut().filter(|s| s.end.is_none()) {
             span.end = Some(at.max(span.start));
         }
-        self.end_background(at);
         true
-    }
-
-    pub fn shells_gone(&mut self, at: i64) -> bool {
-        let mut changed = false;
-        for span in self.background.iter_mut().filter(|s| s.end.is_none() && s.start <= at) {
-            span.end = Some(at);
-            changed = true;
-        }
-        changed
-    }
-
-    fn end_background(&mut self, at: i64) -> bool {
-        let mut changed = false;
-        for span in self.background.iter_mut().filter(|s| s.end.is_none()) {
-            span.end = Some(at.max(span.start));
-            changed = true;
-        }
-        changed
     }
 
     pub fn heartbeat(&mut self, writer: &str, at: i64) -> bool {
@@ -862,6 +855,7 @@ impl Spans {
             {
                 span.end = Some(end.max(span.start));
             }
+            self.tasks.ended(&TaskId::Harness(record.id.clone()), EndReason::Exited, end);
         }
         true
     }
@@ -1063,7 +1057,7 @@ impl Spans {
             points.push(run.start.max(start));
             if let Some(at) = run.end { points.push(at.max(start)); }
         }
-        for span in self.limits.iter().chain(&self.background).chain(&self.suspended) {
+        for span in self.limits.iter().chain(&self.suspended) {
             points.push(span.start.max(start));
             if let Some(at) = span.end {
                 points.push(at.max(start));
@@ -1075,16 +1069,10 @@ impl Spans {
                 points.push(at.max(start));
             }
         }
-        for span in self.background.iter().filter(|s| s.correlation.as_deref() == Some("shell")) {
-            let grace = span.start + SHELL_GRACE_MS;
-            if end.is_some() || grace <= self.now {
-                points.push(grace.max(start));
-            }
-            for wait in &self.tool_waits {
-                points.push(wait.start.max(start));
-                if let Some(at) = wait.end {
-                    points.push(at.max(start));
-                }
+        for task in self.tasks.tasks() {
+            points.push(task.start.max(start));
+            if let Some((at, _)) = task.end {
+                points.push(at.max(start));
             }
         }
         points.sort_unstable();
@@ -1096,14 +1084,17 @@ impl Spans {
                 break;
             }
             let contains = |s: &&Span| s.start <= at && s.end.is_none_or(|end| end > at);
+            let held = self.tasked(Some(at)).0;
+            let idle = self.idle_since.is_some_and(|idle| idle <= at);
             let workflow = self.workflows.values().any(|run| run.start <= at && run.end.is_none_or(|end| end > at))
-                || self.background.iter().any(|s| contains(&s) && self.background_counts(s, at));
+                || held == Candidate::Delegating;
+            let waiting = idle && held == Candidate::Waiting;
             let status = if self.suspended.iter().any(|s| contains(&s)) {
                 Status::Suspended
             } else if let Some(run) = self
                 .claimed
                 .iter()
-                .find(|s| s.start <= at && s.end.is_none_or(|end| end > at) && (s.status != Status::Idle || !workflow))
+                .find(|s| s.start <= at && s.end.is_none_or(|end| end > at) && (s.status != Status::Idle || !(workflow || waiting)))
             {
                 run.status
             } else if self.attention.iter().any(|s| contains(&s)) {
@@ -1120,7 +1111,9 @@ impl Spans {
                 Status::Delegating
             } else if self.limits.iter().any(|s| contains(&s)) {
                 Status::Limited
-            } else if self.idle_since.is_some_and(|idle| idle <= at) {
+            } else if waiting {
+                Status::Waiting
+            } else if idle {
                 Status::Idle
             } else {
                 Status::Unknown

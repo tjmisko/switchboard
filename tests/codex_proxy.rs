@@ -56,6 +56,8 @@ async fn should_spawn_the_read_only_proxy_and_forward_turn_evidence() {
         provider: None,
         model: None,
         subagents: Vec::new(),
+        waiting_on: Vec::new(),
+        services: Vec::new(),
         parent: None,
     };
     let (views_tx, views) = watch::channel(Arc::new(LiveView {
@@ -111,6 +113,8 @@ async fn should_back_off_and_stop_when_the_binary_is_missing_and_the_receiver_cl
         provider: None,
         model: None,
         subagents: Vec::new(),
+        waiting_on: Vec::new(),
+        services: Vec::new(),
         parent: None,
     };
     let (_views_tx, views) = watch::channel(Arc::new(LiveView {

@@ -25,7 +25,6 @@ fn hook(session: &str, action: Action, time: i64) -> Event {
             label: None,
             tool: None,
             hint: false,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,

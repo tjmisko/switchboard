@@ -53,7 +53,6 @@ fn hook(pid: Option<i32>, session: &str, action: Action, at: i64) -> Event {
             label: None,
             tool: None,
             hint: false,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,
@@ -454,6 +453,8 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
             provider: None,
             model: None,
             subagents: Vec::new(),
+            waiting_on: Vec::new(),
+            services: Vec::new(),
             parent: None,
         };
         assert_eq!(

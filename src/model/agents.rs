@@ -132,7 +132,7 @@ impl Agent {
             observed_at: at,
             ended_at: None,
             session: None,
-            spans: Default::default(),
+            spans: crate::model::spans::Spans::new(harness.rules().wakes),
             previous: Vec::new(),
             session_started_at: at,
             session_bound_at: at,

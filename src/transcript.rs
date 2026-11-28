@@ -536,7 +536,6 @@ pub fn tool_results(
                 label: None,
                 tool: None,
                 hint: false,
-                background: Default::default(),
                 model: None,
                 provider: None,
                 agent_type: None,

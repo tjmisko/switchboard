@@ -313,7 +313,6 @@ fn should_keep_a_child_in_the_working_set_while_it_has_an_open_attention_span() 
         label: None,
         tool: None,
         hint: false,
-        background: Default::default(),
         model: None,
         provider: None,
         agent_type: None,

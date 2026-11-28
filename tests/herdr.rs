@@ -562,7 +562,6 @@ fn working_hook(at: i64, session: &str) -> Event {
             label: None,
             tool: None,
             hint: false,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,

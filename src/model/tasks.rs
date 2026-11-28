@@ -44,7 +44,6 @@ pub enum Signal {
     Declared,
     Listening,
     Classifier,
-    Demoted,
     Default,
     Kind,
 }
@@ -84,6 +83,13 @@ pub enum Decided {
     NoTasks,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub kind: &'static str,
+    pub command: Option<String>,
+    pub since: i64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Classifier {
     pub server: Vec<String>,
@@ -101,8 +107,9 @@ pub struct Task {
     pub end: Option<(i64, EndReason)>,
     pub role: Option<Role>,
     pub turn: i64,
-    pub turns_after: u32,
     pub listed: bool,
+    pub evident: bool,
+    pub listened: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,12 +173,6 @@ impl Tasks {
         self.swept = false;
         self.turn_start = at;
         self.first_turn.get_or_insert(at);
-        if !prompted {
-            return;
-        }
-        for task in self.tasks.iter_mut().filter(|task| task.end.is_none()) {
-            task.turns_after = task.turns_after.saturating_add(1);
-        }
     }
 
     pub fn turn_ended(&mut self, _at: i64, hint: bool) {
@@ -212,14 +213,21 @@ impl Tasks {
                 end: None,
                 role: None,
                 turn: self.turn_start,
-                turns_after: 0,
                 listed: false,
+                evident: false,
+                listened: false,
             });
         }
+        self.remember_listening();
     }
 
     pub fn declared(&mut self, declared: &TaskDeclared) {
+        self.declare(declared, true);
+    }
+
+    fn declare(&mut self, declared: &TaskDeclared, evident: bool) {
         if let Some(task) = self.tasks.iter_mut().find(|task| task.id == declared.id) {
+            task.evident |= evident;
             if task.command.is_none() {
                 task.command.clone_from(&declared.command);
             }
@@ -245,10 +253,12 @@ impl Tasks {
             end: None,
             role: declared.role,
             turn,
-            turns_after: 0,
             listed: false,
+            evident,
+            listened: false,
         });
         self.bind();
+        self.remember_listening();
     }
 
     pub fn ended(&mut self, id: &TaskId, reason: EndReason, at: i64) {
@@ -267,7 +277,7 @@ impl Tasks {
             task.end = Some((at.max(task.start), EndReason::Withdrawn));
         }
         for declared in listed {
-            self.declared(declared);
+            self.declare(declared, false);
             if let Some(task) = self.tasks.iter_mut().find(|task| task.id == declared.id) {
                 task.listed = true;
             }
@@ -306,6 +316,7 @@ impl Tasks {
                 process.listening = true;
             }
         }
+        self.remember_listening();
         for key in &ended {
             self.observed.remove(key);
         }
@@ -315,6 +326,7 @@ impl Tasks {
             }
         }
         self.bind();
+        self.remember_listening();
         self.trim();
     }
 
@@ -365,14 +377,11 @@ impl Tasks {
         if task.kind == TaskKind::External {
             return (Role::Work, Signal::Kind);
         }
-        if task.pid.is_some_and(|pid| self.subtree_listens(pid)) {
+        if task.listened || task.pid.is_some_and(|pid| self.subtree_listens(pid)) {
             return (Role::Service, Signal::Listening);
         }
         if task.command.as_deref().is_some_and(|command| commands::server(command, &[], &[])) {
             return (Role::Service, Signal::Classifier);
-        }
-        if task.turns_after >= 1 {
-            return (Role::Service, Signal::Demoted);
         }
         (Role::Work, Signal::Default)
     }
@@ -384,11 +393,15 @@ impl Tasks {
         if self.in_turn {
             return (Candidate::Working, Decided::Turn);
         }
-        let mut open = self.tasks.iter().filter(|task| task.end.is_none()).peekable();
+        self.between_turns(None, wakes, classifier)
+    }
+
+    pub fn between_turns(&self, at: Option<i64>, wakes: bool, classifier: &Classifier) -> (Candidate, Decided) {
+        let mut open = self.tasks.iter().filter(|task| Self::open_at(task, at)).peekable();
         if open.peek().is_none() {
             return (Candidate::Idle, Decided::NoTasks);
         }
-        if let Some(task) = open.clone().find(|task| task.kind == TaskKind::Agent) {
+        if let Some(task) = open.clone().find(|task| task.kind == TaskKind::Agent && task.evident) {
             return (Candidate::Delegating, Decided::Agent(task.id.clone()));
         }
         let waiting = open.find_map(|task| match task.kind {
@@ -403,6 +416,34 @@ impl Tasks {
             None => (Candidate::Idle, Decided::NoWork),
             Some(Decided::Work(id, _) | Decided::Timer(id)) if !wakes => (Candidate::Idle, Decided::NoWake(id)),
             Some(decided) => (Candidate::Waiting, decided),
+        }
+    }
+
+    pub fn held(&self, classifier: &Classifier, services: bool) -> Vec<Held> {
+        let mut held: Vec<&Task> = self
+            .tasks
+            .iter()
+            .filter(|task| task.end.is_none())
+            .filter(|task| match task.kind {
+                TaskKind::Timer => !services,
+                TaskKind::Process => (self.role(task, classifier).0 == Role::Service) == services,
+                TaskKind::Agent | TaskKind::External => false,
+            })
+            .collect();
+        held.sort_by_key(|task| task.start);
+        held.into_iter()
+            .map(|task| Held {
+                kind: if task.kind == TaskKind::Timer { "timer" } else { "process" },
+                command: task.command.clone(),
+                since: task.start,
+            })
+            .collect()
+    }
+
+    pub fn open_at(task: &Task, at: Option<i64>) -> bool {
+        match at {
+            None => task.end.is_none(),
+            Some(at) => task.start <= at && task.end.is_none_or(|(end, _)| end > at),
         }
     }
 
@@ -442,6 +483,19 @@ impl Tasks {
             }
         }
         false
+    }
+
+    fn remember_listening(&mut self) {
+        let found: Vec<ProcessKey> = self
+            .tasks
+            .iter()
+            .filter(|task| task.end.is_none() && !task.listened)
+            .filter_map(|task| task.pid)
+            .filter(|pid| self.subtree_listens(*pid))
+            .collect();
+        for task in self.tasks.iter_mut().filter(|task| task.pid.is_some_and(|pid| found.contains(&pid))) {
+            task.listened = true;
+        }
     }
 
     fn bind(&mut self) {

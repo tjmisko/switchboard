@@ -190,7 +190,6 @@ fn hook(
             label,
             tool: None,
             hint: false,
-            background: Default::default(),
             model: identity.1,
             provider: identity.0,
             agent_type: None,

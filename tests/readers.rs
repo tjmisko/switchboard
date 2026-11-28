@@ -386,6 +386,8 @@ fn should_put_readers_under_their_target_and_the_rest_in_unattached_readers() {
         provider: None,
         model: None,
         subagents: Vec::new(),
+        waiting_on: Vec::new(),
+        services: Vec::new(),
         parent: None,
     };
     let targets = [target(1, "a"), target(2, "b")];

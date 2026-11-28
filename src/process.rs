@@ -1,7 +1,6 @@
 use crate::Harness;
 use crate::harness::Custom;
 use crate::model::events::{Descendant, Event, EventKind, TreeDiff};
-use crate::model::status::Status;
 use crate::model::tasks::ProcessOrigin;
 use crate::sys::{self, ProcState};
 use std::collections::{HashMap, HashSet};
@@ -326,20 +325,6 @@ pub fn scan_harnesses_in(
     Some(out)
 }
 
-const SHELLS: [&str; 6] = ["bash", "sh", "zsh", "dash", "fish", "ksh"];
-
-pub fn is_shell(comm: &str) -> bool {
-    SHELLS.contains(&comm)
-}
-
-pub fn shell_parents(stats: &[sys::Stat], shell: impl Fn(&sys::Stat) -> bool) -> HashSet<i32> {
-    stats
-        .iter()
-        .filter(|s| !matches!(s.state, ProcState::Zombie | ProcState::Dead) && shell(s))
-        .map(|s| s.ppid)
-        .collect()
-}
-
 pub fn shell_command(args: &[String]) -> Option<String> {
     let at = args.iter().position(|arg| arg == "-c")?;
     let script = args.get(at + 1)?;
@@ -370,38 +355,6 @@ fn shell_word(text: &str) -> String {
         }
     }
     word
-}
-
-pub fn serving(pid: i32) -> bool {
-    sys::cmdline(pid).and_then(|args| shell_command(&args)).is_some_and(|command| crate::transcript::server(&command))
-}
-
-pub fn shells_gone(
-    targets: &[crate::model::live::Target],
-    parents: &HashSet<i32>,
-    sent: &mut HashMap<ProcessKey, i64>,
-) -> Vec<ProcessKey> {
-    let mut gone = Vec::new();
-    let mut waiting = HashSet::new();
-    for target in targets {
-        let Some(key) = target.key.process() else {
-            continue;
-        };
-        if target.harness != Harness::Claude || target.status != Status::Delegating {
-            continue;
-        }
-        waiting.insert(key);
-        if parents.contains(&key.pid) {
-            sent.remove(&key);
-            continue;
-        }
-        if sent.insert(key, target.status_since) == Some(target.status_since) {
-            continue;
-        }
-        gone.push(key);
-    }
-    sent.retain(|key, _| waiting.contains(key));
-    gone
 }
 
 const LISTEN_RECHECK_MS: i64 = 10_000;
@@ -733,7 +686,6 @@ pub async fn poll_processes(
             None => { blind.insert(*key); }
         }
     }
-    let mut shells_sent: HashMap<ProcessKey, i64> = HashMap::new();
     let mut trees = Trees::default();
     let mut tick = tokio::time::interval(POLL);
     let mut ticks: u64 = 0;
@@ -767,31 +719,19 @@ pub async fn poll_processes(
                     stopped.remove(&key);
                     if tx.send(Event::now(EventKind::ProcessDeath(key))).await.is_err() { return; }
                 }
-                let delegating: HashSet<i32> = published
-                    .targets
-                    .iter()
-                    .filter(|t| t.harness == Harness::Claude && t.status == Status::Delegating)
-                    .filter_map(|t| t.key.process().map(|key| key.pid))
-                    .collect();
                 let mut taken = std::mem::take(&mut trees);
-                let Ok((scanned, parents, returned, diffs)) = tokio::task::spawn_blocking(move || {
+                let Ok((scanned, returned, diffs)) = tokio::task::spawn_blocking(move || {
                     let stats = sys::processes();
-                    let parents = shell_parents(&stats, |s| is_shell(&s.comm) && !(delegating.contains(&s.ppid) && serving(s.pid)));
                     let scanned = scan_stats(&stats, customs);
                     let now = chrono::Utc::now().timestamp_millis();
                     let diffs = scanned
                         .as_deref()
                         .map(|harnesses| taken.observe(harnesses, &stats, boot_id(), sys::cmdline, sys::listening, sys::started_ms, now))
                         .unwrap_or_default();
-                    (scanned, parents, taken, diffs)
+                    (scanned, taken, diffs)
                 }).await else { continue };
                 trees = returned;
                 let Some(processes) = scanned else { continue };
-                for key in shells_gone(&published.targets, &parents, &mut shells_sent) {
-                    if tx.send(Event::now(EventKind::ShellsGone(key))).await.is_err() {
-                        return;
-                    }
-                }
                 for p in &processes {
                     let key = p.process_key();
                     if watched.contains(&key) {

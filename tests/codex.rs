@@ -66,6 +66,8 @@ fn root(harness: Harness, session: Option<&str>) -> Target {
         provider: None,
         model: None,
         subagents: Vec::new(),
+        waiting_on: Vec::new(),
+        services: Vec::new(),
         parent: None,
     }
 }
@@ -524,7 +526,6 @@ fn run_start(at: i64) -> Event {
             label: None,
             tool: None,
             hint: false,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,

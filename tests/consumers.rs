@@ -39,7 +39,7 @@ fn should_publish_version_two_with_status_names_when_view_is_serialized() {
     let named: Vec<_> = (0u8..=7).map(|n| Status::from_u8(n).name()).collect();
     assert_eq!(
         named,
-        ["unknown", "working", "idle", "permission", "delegating", "suspended", "limited", "unknown"]
+        ["unknown", "working", "idle", "permission", "delegating", "suspended", "limited", "waiting"]
     );
 }
 
@@ -190,6 +190,8 @@ fn should_publish_a_boolean_suspended_flag_on_every_target_when_the_view_is_seri
         provider: None,
         model: None,
         subagents: Vec::new(),
+        waiting_on: Vec::new(),
+        services: Vec::new(),
         parent: None,
     };
     let view = LiveView { targets: vec![target(1, false), target(2, true)], ..Default::default() };

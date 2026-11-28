@@ -486,7 +486,7 @@ mod tests {
     #[cfg(feature = "attention")]
     mod operator {
         use super::*;
-        use crate::model::events::{Background, Focus, Hook, WindowContext};
+        use crate::model::events::{Focus, Hook, WindowContext};
         use crate::model::operator::{Ctx, OperatorRow};
 
         fn run_start(key: AgentKey, at: i64) -> Event {
@@ -502,7 +502,6 @@ mod tests {
                     label: None,
                     tool: None,
                     hint: false,
-                    background: Background::None,
                     model: None,
                     provider: None,
                     agent_type: None,

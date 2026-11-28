@@ -23,6 +23,8 @@ pub struct Target {
     pub model: Option<String>,
     pub subagents: Vec<(String, String, bool)>,
     pub parent: Option<crate::process::ProcessKey>,
+    pub waiting_on: Vec<crate::model::tasks::Held>,
+    pub services: Vec<crate::model::tasks::Held>,
 }
 
 impl Target {
@@ -68,6 +70,8 @@ impl LiveView {
                 model: a.model.clone(),
                 subagents: a.spans.subagents(),
                 parent: a.process().and_then(|p| p.parent),
+                waiting_on: a.spans.waiting_on(),
+                services: a.spans.services(),
             })
             .collect();
         targets.sort_by_key(order);
@@ -106,6 +110,8 @@ impl Target {
             "parent": self.parent.map(|p| serde_json::json!({"pid": p.pid, "starttime": p.starttime, "boot": format!("{:032x}", p.boot)})),
             "cwd": self.cwd,
             "workspace": self.place.map(|p| p.workspace),
+            "waiting_on": self.waiting_on.iter().map(held).collect::<Vec<_>>(),
+            "services": self.services.iter().map(held).collect::<Vec<_>>(),
         });
         match self.key {
             AgentKey::Process(key) => {
@@ -119,6 +125,14 @@ impl Target {
         }
         row
     }
+}
+
+fn held(held: &crate::model::tasks::Held) -> serde_json::Value {
+    let mut row = serde_json::json!({"kind": held.kind, "since": held.since});
+    if let Some(command) = &held.command {
+        row["command"] = command.clone().into();
+    }
+    row
 }
 
 type Order = (bool, Option<(bool, crate::model::events::Place)>, i64, i32);

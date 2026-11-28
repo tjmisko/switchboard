@@ -1,7 +1,7 @@
 use crate::{
     model::agents::AgentKey,
-    model::events::{Action, Background, ChildObservation, Event, EventKind, Hook, TaskDeclared, Usage},
-    model::tasks::{Role, TaskId, TaskKind},
+    model::events::{Action, ChildObservation, Event, EventKind, Hook, TaskDeclared, Usage},
+    model::tasks::{TaskId, TaskKind},
     harness::{Custom, Harness},
     process::{self, ProcessKey},
     transcript::{safe_id, task_command},
@@ -64,10 +64,6 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         return None;
     }
     let tool = (!tool.is_empty()).then(|| tool.chars().take(64).collect());
-    let background = match payload.get("background_tasks").and_then(Value::as_array) {
-        Some(tasks) if action == Action::RunEnd => background(tasks),
-        _ => Background::None,
-    };
     Some(Event {
         at,
         kind: EventKind::Hook(Hook {
@@ -80,7 +76,6 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
             label,
             tool,
             hint: false,
-            background,
             model: identity(payload, "model"),
             provider: identity(payload, "provider"),
             agent_type: identity(payload, "agent_type"),
@@ -106,29 +101,6 @@ pub fn claude_provider(var: impl Fn(&str) -> Option<String>) -> &'static str {
         return "foundry";
     }
     "anthropic"
-}
-
-fn background(tasks: &[Value]) -> Background {
-    let mut background = Background::None;
-    for task in tasks.iter().filter(|task| in_flight(task)) {
-        match kind(task) {
-            Background::Firm => return Background::Firm,
-            Background::Shell => background = Background::Shell,
-            Background::None => {}
-        }
-    }
-    background
-}
-
-fn kind(task: &Value) -> Background {
-    match task.get("type").and_then(Value::as_str) {
-        Some("subagent" | "workflow" | "monitor" | "MCP task" | "cloud session") => Background::Firm,
-        Some("shell") => match task.get("command").and_then(Value::as_str) {
-            Some(command) if crate::transcript::timer(command) || crate::transcript::server(command) => Background::None,
-            _ => Background::Shell,
-        },
-        _ => Background::None,
-    }
 }
 
 fn in_flight(task: &Value) -> bool {
@@ -166,13 +138,15 @@ pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64)
     {
         events.push(Event { at, kind: EventKind::TaskStarted(task) });
     }
-    if run_end
-        && let Some(tasks) = payload.get("background_tasks").and_then(Value::as_array)
-    {
-        let tasks = tasks
-            .iter()
+    let background = payload.get("background_tasks").and_then(Value::as_array);
+    let crons = payload.get("session_crons").and_then(Value::as_array);
+    if run_end && (background.is_some() || crons.is_some()) {
+        let tasks = background
+            .into_iter()
+            .flatten()
             .filter(|task| in_flight(task))
             .filter_map(|task| listed(task, key, &session, at))
+            .chain(crons.into_iter().flatten().filter_map(|cron| scheduled(cron, key, &session, at)))
             .take(wire::SNAPSHOT_CAP)
             .collect();
         events.push(Event { at, kind: EventKind::TaskSnapshot { key, session, tasks } });
@@ -186,8 +160,7 @@ fn started(payload: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Op
     let launched = text("status") == Some("async_launched");
     let (id, kind, command, role) = if let Some(id) = text("backgroundTaskId") {
         let command = payload["tool_input"]["command"].as_str().map(task_command);
-        let monitor = payload.get("tool_name").and_then(Value::as_str) == Some("Monitor");
-        (id, TaskKind::Process, command, monitor.then_some(Role::Service))
+        (id, TaskKind::Process, command, None)
     } else {
         let workflow = text("taskType") == Some("local_workflow");
         let id = text("agentId")
@@ -214,7 +187,7 @@ fn listed(task: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Option
     let (kind, role) = match task.get("type").and_then(Value::as_str)? {
         "shell" => (TaskKind::Process, None),
         "subagent" | "workflow" | "teammate" | "cloud session" => (TaskKind::Agent, None),
-        "monitor" => (TaskKind::Process, Some(Role::Service)),
+        "monitor" => (TaskKind::Process, None),
         "MCP task" => (TaskKind::External, None),
         _ => return None,
     };
@@ -229,6 +202,20 @@ fn listed(task: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Option
         kind,
         command,
         role,
+        start: at,
+    })
+}
+
+fn scheduled(cron: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Option<TaskDeclared> {
+    let id = cron.get("id").and_then(Value::as_str).filter(|id| safe_id(id))?;
+    let text = |name: &str| cron.get(name).and_then(Value::as_str).map(task_command).filter(|text| !text.is_empty());
+    Some(TaskDeclared {
+        key,
+        session: session.to_owned(),
+        id: TaskId::Harness(format!("cron_{id}")),
+        kind: TaskKind::Timer,
+        command: text("prompt").or_else(|| text("schedule")),
+        role: None,
         start: at,
     })
 }

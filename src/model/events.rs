@@ -33,7 +33,6 @@ pub enum EventKind {
         key: ProcessKey,
         suspended: bool,
     },
-    ShellsGone(ProcessKey),
     SessionStart {
         key: AgentKey,
         session: String,
@@ -240,18 +239,9 @@ pub struct Hook {
     pub label: Option<String>,
     pub tool: Option<String>,
     pub hint: bool,
-    pub background: Background,
     pub model: Option<String>,
     pub provider: Option<String>,
     pub agent_type: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Background {
-    #[default]
-    None,
-    Firm,
-    Shell,
 }
 
 /// Block sighting: an outside observer saw a session blocked or not blocked.

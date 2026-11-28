@@ -420,6 +420,8 @@ fn target(pid: i32, status: u8) -> switchboard::model::live::Target {
         provider: None,
         model: None,
         subagents: Vec::new(),
+        waiting_on: Vec::new(),
+        services: Vec::new(),
         parent: None,
     }
 }

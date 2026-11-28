@@ -105,7 +105,6 @@ pub fn hint_events(
                 label: None,
                 tool: None,
                 hint: true,
-                background: Default::default(),
                 model: None,
                 provider: None,
                 agent_type: None,

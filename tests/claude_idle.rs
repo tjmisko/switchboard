@@ -106,6 +106,8 @@ mod sample {
             provider: None,
             model: None,
             subagents: Vec::new(),
+            waiting_on: Vec::new(),
+            services: Vec::new(),
             parent: None,
         }
     }

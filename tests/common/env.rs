@@ -15,7 +15,10 @@ pub struct Env {
 
 pub fn lock() -> Env {
     let lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    Env { saved: Vec::new(), _lock: lock }
+    Env {
+        saved: Vec::new(),
+        _lock: lock,
+    }
 }
 
 impl Env {

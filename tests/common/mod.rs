@@ -44,14 +44,26 @@ impl Tool {
         std::fs::create_dir_all(&dir).unwrap();
         let bin = dir.join(&comm);
         std::os::unix::fs::symlink(std::fs::canonicalize(source).unwrap(), &bin).unwrap();
-        Tool { dir, comm, bin, lead: Vec::new() }
+        Tool {
+            dir,
+            comm,
+            bin,
+            lead: Vec::new(),
+        }
     }
 
     // python3 sleeping in-process: one pid whose comm stays the tool name. /bin/sleep can't
     // be renamed when it is a multicall binary keyed on argv[0] (uutils, busybox).
     pub fn sleep() -> Tool {
         let mut tool = Tool::copy_of(on_path("python3"));
-        tool.lead = ["-I", "-S", "-c", "import sys,time; time.sleep(float(sys.argv[1]))"].map(String::from).to_vec();
+        tool.lead = [
+            "-I",
+            "-S",
+            "-c",
+            "import sys,time; time.sleep(float(sys.argv[1]))",
+        ]
+        .map(String::from)
+        .to_vec();
         tool
     }
 
@@ -96,7 +108,10 @@ pub fn wait_for_comm(pid: i32, comm: &str) {
         if now.trim() == comm {
             return;
         }
-        assert!(started.elapsed() < Duration::from_secs(5), "{pid} never became {comm}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{pid} never became {comm}"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -122,7 +137,9 @@ impl Pty {
             .spawn()
             .unwrap();
         let mut line = String::new();
-        BufReader::new(python.stdout.as_mut().unwrap()).read_line(&mut line).unwrap();
+        BufReader::new(python.stdout.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
         let pid: i32 = line.trim().parse().unwrap();
         wait_for_comm(pid, &tool.comm);
         Pty { python, pid }
@@ -181,10 +198,16 @@ pub struct Foreign {
 pub fn foreign_process() -> Foreign {
     use std::os::unix::process::CommandExt;
     if rustix::process::getuid().as_raw() != 0 {
-        return Foreign { pid: 1, child: None };
+        return Foreign {
+            pid: 1,
+            child: None,
+        };
     }
     let child = Command::new("sleep").arg("60").uid(1).spawn().unwrap();
-    Foreign { pid: child.id() as i32, child: Some(child) }
+    Foreign {
+        pid: child.id() as i32,
+        child: Some(child),
+    }
 }
 
 impl Drop for Foreign {

@@ -146,7 +146,9 @@ async fn recover(record: config::Record) -> io::Result<(History, Switchboard)> {
         let started = std::time::Instant::now();
         let (history, events) = History::open(&record);
         let count = events.len();
-        let board = switchboard::journal::replay(events);
+        let patterns = config::server_patterns().unwrap_or_default();
+        let classifier = switchboard::model::tasks::Classifier { server: patterns.server, work: patterns.work };
+        let board = switchboard::journal::replay_with(events, classifier);
         eprintln!(
             "switchboard: replayed {count} journal events in {} ms",
             started.elapsed().as_millis()

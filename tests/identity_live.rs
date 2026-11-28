@@ -35,7 +35,6 @@ fn hook(action: Action, writer: &str, model: Option<&str>, provider: Option<&str
             label: None,
             tool: None,
             hint: false,
-            background: Default::default(),
             model: model.map(Into::into),
             provider: provider.map(Into::into),
             agent_type: agent_type.map(Into::into),

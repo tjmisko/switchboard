@@ -93,7 +93,6 @@ fn hook(pid: i32, session: &str, action: Action, at: i64) -> Event {
             label: None,
             tool: None,
             hint: false,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,

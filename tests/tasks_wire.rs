@@ -79,9 +79,9 @@ fn should_round_trip_each_of_kinds_16_to_19_through_wire_encode_and_decode() {
 
 #[test]
 fn should_still_decode_kinds_13_and_14_when_replaying_old_records() {
-    let gone = wire::encode(&Event { at: 5, kind: EventKind::ShellsGone(key(AGENT)) }).unwrap();
-    assert_eq!(gone[1], 13);
-    assert!(matches!(wire::decode(&gone).unwrap().kind, EventKind::ShellsGone(k) if k == key(AGENT)));
+    let mut gone = wire::encode(&Event { at: 5, kind: EventKind::ProcessDeath(key(AGENT)) }).unwrap();
+    gone[1] = 13;
+    assert!(matches!(wire::decode(&gone).unwrap().kind, EventKind::Tick));
     let wait = ToolWait { key: agent(), session: "s".into(), writer: String::new(), start: 1, end: Some(4) };
     let bytes = wire::encode(&Event { at: 5, kind: EventKind::ToolWaitObserved(wait.clone()) }).unwrap();
     assert_eq!(bytes[1], 14);
@@ -159,7 +159,6 @@ fn board() -> Switchboard {
             label: None,
             tool: None,
             hint: false,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,

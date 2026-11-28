@@ -21,7 +21,6 @@ fn hook(writer: &str, action: Action, call: Option<&str>) -> Hook {
         label: None,
         tool: None,
         hint: false,
-        background: Default::default(),
         model: None,
         provider: None,
         agent_type: None,

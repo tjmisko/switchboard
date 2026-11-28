@@ -9,10 +9,11 @@ pub enum Status {
     Delegating = 4,
     Suspended = 5,
     Limited = 6,
+    Waiting = 7,
 }
 
 impl Status {
-    pub const ALL: [Status; 7] = [
+    pub const ALL: [Status; 8] = [
         Status::Unknown,
         Status::Working,
         Status::Idle,
@@ -20,6 +21,7 @@ impl Status {
         Status::Delegating,
         Status::Suspended,
         Status::Limited,
+        Status::Waiting,
     ];
 
     pub fn from_u8(number: u8) -> Status {
@@ -30,6 +32,7 @@ impl Status {
             4 => Status::Delegating,
             5 => Status::Suspended,
             6 => Status::Limited,
+            7 => Status::Waiting,
             _ => Status::Unknown,
         }
     }
@@ -57,6 +60,7 @@ impl Status {
             Status::Delegating => "delegating",
             Status::Suspended => "suspended",
             Status::Limited => "limited",
+            Status::Waiting => "waiting",
         }
     }
 
@@ -66,6 +70,7 @@ impl Status {
             Status::Idle => "#f9e2af",
             Status::Permission => "#f38ba8",
             Status::Limited => "#fab387",
+            Status::Waiting => "#89b4fa",
             Status::Unknown | Status::Suspended => "#9399b2",
         }
     }

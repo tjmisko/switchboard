@@ -33,7 +33,6 @@ fn board(at: i64) -> Switchboard {
             label: None,
             tool: None,
             hint: false,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,

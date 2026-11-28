@@ -198,7 +198,6 @@ fn lane_board_as(session: &str, at: i64, harness: Harness) -> Switchboard {
             label: None,
             tool: None,
             hint: false,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,

@@ -343,14 +343,14 @@ fn should_start_a_fresh_turn_when_a_prompt_follows_a_pane_title_hint_and_a_stop_
     assert_eq!(tasks.status_candidate(false, true, &none()).0, Candidate::Waiting);
     tasks.turn_started(5_000);
     assert!(tasks.in_turn());
-    assert_eq!(task(&tasks, "old").turns_after, 1);
     let interrupted = tasks.task(&TaskId::Process(key(10))).unwrap();
     assert_eq!(interrupted.turn, 1_000);
     tasks.observed(&diff(vec![process(11, HARNESS, 5_500, "cargo build", ProcessOrigin::Tool)], vec![]), 5_500);
     tasks.turn_ended(6_000, false);
     let fresh = tasks.task(&TaskId::Process(key(11))).unwrap();
     assert_eq!(fresh.turn, 5_000);
-    assert_eq!(fresh.turns_after, 0);
+    assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Decided::Work(id("old"), Signal::Default)));
+    tasks.ended(&id("old"), EndReason::Exited, 6_500);
     assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Decided::Work(TaskId::Process(key(11)), Signal::Default)));
 }
 
@@ -360,7 +360,7 @@ fn should_close_the_previous_turn_when_a_prompt_arrives_and_its_end_never_did() 
     tasks.observed(&diff(vec![process(10, HARNESS, 1_500, "cargo test", ProcessOrigin::Tool)], vec![]), 1_500);
     tasks.turn_started(5_000);
     let missed = tasks.task(&TaskId::Process(key(10))).unwrap();
-    assert_eq!((missed.turn, missed.turns_after), (1_000, 1));
+    assert_eq!(missed.turn, 1_000);
     tasks.observed(&diff(vec![process(11, HARNESS, 5_500, "cargo build", ProcessOrigin::Tool)], vec![]), 5_500);
     tasks.turn_ended(6_000, false);
     assert_eq!(tasks.task(&TaskId::Process(key(11))).unwrap().turn, 5_000);
@@ -540,26 +540,31 @@ fn should_give_service_by_classifier_when_a_default_server_pattern_matches() {
 }
 
 #[test]
-fn should_give_service_by_demoted_when_another_turn_started_while_the_task_ran() {
+fn should_keep_work_when_another_turn_started_while_the_task_ran() {
     let mut tasks = bound("cargo test", false);
     tasks.turn_ended(2_000, false);
-    assert_eq!(tasks.role(task(&tasks, "b1"), &none()), (Role::Work, Signal::Default));
     tasks.turn_started(3_000);
-    assert_eq!(task(&tasks, "b1").turns_after, 1);
-    assert_eq!(tasks.role(task(&tasks, "b1"), &none()), (Role::Service, Signal::Demoted));
+    assert_eq!(tasks.role(task(&tasks, "b1"), &none()), (Role::Work, Signal::Default));
 }
 
 #[test]
-fn should_never_give_work_by_demotion_when_the_turn_count_grows() {
+fn should_keep_work_when_many_turns_start_while_the_task_runs() {
     let mut tasks = bound("cargo test", false);
     for turn in 0..6 {
         tasks.turn_ended(2_000 + turn * 1_000, false);
         tasks.turn_started(2_500 + turn * 1_000);
         tasks.turn_resumed(2_600 + turn * 1_000);
         let role = tasks.role(task(&tasks, "b1"), &none());
-        assert_eq!(role, (Role::Service, Signal::Demoted), "turn {turn}");
+        assert_eq!(role, (Role::Work, Signal::Default), "turn {turn}");
     }
-    assert_eq!(task(&tasks, "b1").turns_after, 6);
+}
+
+#[test]
+fn should_keep_service_by_listening_when_the_process_ends_after_it_listened() {
+    let mut tasks = bound("./run.sh", true);
+    assert_eq!(tasks.role(task(&tasks, "b1"), &none()), (Role::Service, Signal::Listening));
+    tasks.observed(&diff(vec![], vec![key(10)]), 3_000);
+    assert_eq!(tasks.role(task(&tasks, "b1"), &none()), (Role::Service, Signal::Listening));
 }
 
 #[test]
@@ -571,7 +576,6 @@ fn should_keep_a_running_work_task_when_the_session_wakes_itself_after_another_t
     tasks.ended(&id("build"), EndReason::Exited, 3_000);
     tasks.turn_resumed(3_100);
     tasks.turn_ended(3_500, false);
-    assert_eq!(task(&tasks, "test").turns_after, 0);
     assert_eq!(tasks.role(task(&tasks, "test"), &none()), (Role::Work, Signal::Default));
     assert_eq!(tasks.status_candidate(false, true, &none()), (Candidate::Waiting, Decided::Work(id("test"), Signal::Default)));
 }
@@ -588,7 +592,7 @@ fn should_keep_a_running_work_task_when_a_background_notification_resumes_the_ro
     let resume = Hook { correlation: Some("toolu_1".into()), tool: Some("Bash".into()), ..resume };
     board.apply(Event { at: 3_000, kind: EventKind::Hook(resume) });
     assert!(tasks_of(&board).in_turn());
-    assert_eq!(task(tasks_of(&board), "a").turns_after, 0);
+    assert_eq!(task(tasks_of(&board), "a").end, None);
 }
 
 #[test]
@@ -722,7 +726,6 @@ fn hook(action: Action, session: &str, at: i64) -> Event {
             label: None,
             tool: None,
             hint: false,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,
@@ -826,51 +829,15 @@ fn should_drop_task_events_when_no_agent_holds_the_session() {
 }
 
 #[test]
-fn should_leave_spans_explain_and_status_underlying_unchanged_when_task_and_tree_events_are_applied() {
-    let mut plain = board();
-    let mut with_tasks = board();
-    let shared = [hook(Action::RunStart, "s", 1_000), hook(Action::RunEnd, "s", 9_000)];
-    let extra = [
-        started("s", "a", 1_100),
-        Event {
-            at: 1_200,
-            kind: EventKind::ProcessTreeObserved(TreeDiff {
-                harness: agent_key(),
-                full: false,
-                more: false,
-                started: vec![process(50, AGENT, 1_150, "cargo test", ProcessOrigin::Tool)],
-                ended: vec![],
-                listening: vec![],
-            }),
-        },
-        Event {
-            at: 1_300,
-            kind: EventKind::TaskStarted(TaskDeclared {
-                session: "s".into(),
-                ..declared("agent", TaskKind::Agent, None, None, 1_300)
-            }),
-        },
-        Event {
-            at: 1_400,
-            kind: EventKind::TaskSnapshot { key: None, session: "s".into(), tasks: vec![bash("a", "cargo test", 1_100)] },
-        },
-        Event { at: 1_500, kind: EventKind::TaskEnded { key: None, session: "s".into(), id: id("a"), reason: EndReason::Exited } },
-    ];
-    plain.apply(shared[0].clone());
-    with_tasks.apply(shared[0].clone());
-    for event in extra {
-        assert!(!with_tasks.apply(event));
-    }
-    let first = |board: &Switchboard| board.agents().next().unwrap().spans.clone();
-    assert_eq!(first(&plain).explain(), first(&with_tasks).explain());
-    assert_eq!(first(&plain).status_underlying(), first(&with_tasks).status_underlying());
-    plain.apply(shared[1].clone());
-    with_tasks.apply(shared[1].clone());
-    assert_eq!(first(&plain).explain(), first(&with_tasks).explain());
-    assert_eq!(first(&plain).status_underlying(), first(&with_tasks).status_underlying());
-    assert_eq!(first(&plain).settled, first(&with_tasks).settled);
-    assert_eq!(first(&plain).hot, first(&with_tasks).hot);
-    assert_eq!(first(&with_tasks).tasks.status_candidate(false, true, &none()).0, Candidate::Delegating);
+fn should_follow_the_tasks_when_task_and_tree_events_are_applied() {
+    let mut board = board();
+    board.apply(hook(Action::RunStart, "s", 1_000));
+    board.apply(started("s", "a", 1_100));
+    board.apply(hook(Action::RunEnd, "s", 9_000));
+    let status = |board: &Switchboard| board.agents().next().unwrap().spans.status();
+    assert_eq!(status(&board), switchboard::model::status::Status::Waiting);
+    assert!(board.apply(Event { at: 9_500, kind: EventKind::TaskEnded { key: None, session: "s".into(), id: id("a"), reason: EndReason::Exited } }));
+    assert_eq!(status(&board), switchboard::model::status::Status::Idle);
 }
 
 #[test]

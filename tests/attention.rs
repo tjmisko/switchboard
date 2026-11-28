@@ -34,6 +34,8 @@ fn rows(statuses: &[u8]) -> Vec<Target> {
             provider: None,
             model: None,
             subagents: Vec::new(),
+            waiting_on: Vec::new(),
+            services: Vec::new(),
             parent: None,
         })
         .collect()
@@ -111,7 +113,6 @@ fn prompt_hook(action: Action, correlation: Option<&str>, tool: &str, user_input
         label: None,
         tool: Some(tool.into()),
         hint: false,
-        background: Default::default(),
         model: None,
         provider: None,
         agent_type: None,

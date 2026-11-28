@@ -39,7 +39,6 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             label: Some("test".into()),
             tool: None,
             hint: false,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,
@@ -54,7 +53,6 @@ fn roundtrip_every_record_and_reject_bad_frames() {
             label: None,
             tool: Some("Bash".into()),
             hint: false,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,
@@ -93,7 +91,6 @@ fn hint_hook(hint: bool) -> Event {
             label: None,
             tool: None,
             hint,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,
@@ -121,85 +118,34 @@ fn should_roundtrip_the_hint_flag_when_it_is_set() {
     assert!(h.hint);
 }
 
-fn background_hook(background: bool) -> Event {
-    let mut event = hint_hook(false);
-    if let EventKind::Hook(h) = &mut event.kind {
-        h.background = if background { switchboard::model::events::Background::Firm } else { Default::default() };
-    }
-    event
+fn old_background(tag: u8) -> Vec<u8> {
+    let mut bytes = wire::encode(&hint_hook(false)).unwrap();
+    bytes.extend([8, 1, 0, tag]);
+    bytes
 }
 
 #[test]
-fn should_roundtrip_the_background_flag_when_it_is_set() {
-    let bytes = wire::encode(&background_hook(true)).unwrap();
-    let EventKind::Hook(h) = wire::decode(&bytes).unwrap().kind else {
+fn should_decode_an_old_hook_when_it_carries_the_firm_background_tag() {
+    let EventKind::Hook(h) = wire::decode(&old_background(1)).unwrap().kind else {
         panic!("not a hook");
     };
-    assert_eq!(h.background, switchboard::model::events::Background::Firm);
+    assert_eq!(h.action, Action::RunEnd);
+    assert!(!h.hint);
 }
 
 #[test]
-fn should_leave_old_records_unchanged_when_background_is_not_set() {
-    let plain = wire::encode(&background_hook(false)).unwrap();
-    let flagged = wire::encode(&background_hook(true)).unwrap();
-    assert_eq!(flagged.len(), plain.len() + 4);
-    assert_eq!(&flagged[..plain.len()], &plain[..]);
-    let EventKind::Hook(old) = wire::decode(&plain).unwrap().kind else {
+fn should_decode_an_old_hook_when_it_carries_the_shell_background_tag() {
+    let EventKind::Hook(h) = wire::decode(&old_background(2)).unwrap().kind else {
         panic!("not a hook");
     };
-    assert_eq!(old.background, Default::default());
+    assert_eq!(h.session, "s");
 }
 
 #[test]
-fn should_reject_the_record_when_the_background_tag_holds_another_value() {
-    let mut bytes = wire::encode(&background_hook(true)).unwrap();
-    *bytes.last_mut().unwrap() = 3;
-    assert!(wire::decode(&bytes).is_err());
-}
-
-fn shell_hook() -> Event {
-    let mut event = hint_hook(false);
-    if let EventKind::Hook(h) = &mut event.kind {
-        h.background = switchboard::model::events::Background::Shell;
-    }
-    event
-}
-
-#[test]
-fn should_roundtrip_firm_and_shell_background_when_they_are_set() {
-    for event in [background_hook(true), shell_hook()] {
-        let EventKind::Hook(want) = &event.kind else {
-            panic!("not a hook");
-        };
-        let EventKind::Hook(got) = wire::decode(&wire::encode(&event).unwrap()).unwrap().kind else {
-            panic!("not a hook");
-        };
-        assert_eq!(got.background, want.background);
-    }
-}
-
-#[test]
-fn should_decode_an_old_background_record_as_firm_when_the_tag_holds_1() {
-    let bytes = wire::encode(&background_hook(true)).unwrap();
-    assert_eq!(&bytes[bytes.len() - 4..], &[8, 1, 0, 1]);
-    let EventKind::Hook(h) = wire::decode(&bytes).unwrap().kind else {
-        panic!("not a hook");
-    };
-    assert_eq!(h.background, switchboard::model::events::Background::Firm);
-}
-
-#[test]
-fn should_encode_shell_background_as_tag_8_holding_2() {
-    let bytes = wire::encode(&shell_hook()).unwrap();
-    assert_eq!(&bytes[bytes.len() - 4..], &[8, 1, 0, 2]);
-}
-
-#[test]
-fn should_reject_the_record_when_the_background_tag_holds_two_bytes() {
-    let mut bytes = wire::encode(&background_hook(true)).unwrap();
-    bytes.truncate(bytes.len() - 3);
-    bytes.extend([2, 0, 1, 1]);
-    assert!(wire::decode(&bytes).is_err());
+fn should_not_write_a_background_tag_when_encoding_a_hook() {
+    let plain = wire::encode(&hint_hook(false)).unwrap();
+    assert_ne!(&plain[plain.len() - 4..], &[8, 1, 0, 1]);
+    assert_eq!(plain.len() + 4, old_background(1).len());
 }
 
 #[test]
@@ -346,13 +292,13 @@ fn should_decode_old_rows_when_harness_is_a_builtin_without_a_source_tag() {
 }
 
 #[test]
-fn should_roundtrip_shells_gone_when_encoding_it() {
+fn should_replay_an_old_shells_gone_record_as_a_tick_when_decoding_kind_13() {
     let key = ProcessKey { pid: 42, starttime: 7, boot: 1 };
-    let bytes = wire::encode(&Event { at: 5, kind: EventKind::ShellsGone(key) }).unwrap();
-    let EventKind::ShellsGone(got) = wire::decode(&bytes).unwrap().kind else {
-        panic!("not shells gone");
-    };
-    assert_eq!(got, key);
+    let mut bytes = wire::encode(&Event { at: 5, kind: EventKind::ProcessDeath(key) }).unwrap();
+    bytes[1] = 13;
+    let event = wire::decode(&bytes).unwrap();
+    assert_eq!(event.at, 5);
+    assert!(matches!(event.kind, EventKind::Tick));
 }
 
 fn tool_wait(writer: &str, end: Option<i64>) -> Event {

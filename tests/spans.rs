@@ -67,7 +67,6 @@ fn hook(pid: i32, session: &str, writer: &str, action: Action, correlation: Opti
             label: None,
             tool: None,
             hint: false,
-            background: Default::default(),
             model: None,
             provider: None,
             agent_type: None,
@@ -501,7 +500,6 @@ fn plain(action: Action, writer: &str, call: Option<&str>) -> Hook {
         label: None,
         tool: None,
         hint: false,
-        background: Default::default(),
         model: None,
         provider: None,
         agent_type: None,
@@ -882,138 +880,137 @@ fn should_report_the_underlying_status_when_suspended_over_each_status() {
     }
 }
 
-fn background_end() -> Hook {
-    Hook {
-        background: switchboard::model::events::Background::Firm,
-        model: None,
-        provider: None,
-        agent_type: None,
-        ..plain(Action::RunEnd, "", None)
+fn shell_task(id: &str, command: &str, start: i64) -> switchboard::model::events::TaskDeclared {
+    switchboard::model::events::TaskDeclared {
+        key: None,
+        session: "s".into(),
+        id: switchboard::model::tasks::TaskId::Harness(id.into()),
+        kind: switchboard::model::tasks::TaskKind::Process,
+        command: Some(command.into()),
+        role: None,
+        start,
     }
 }
 
+fn waiting_run() -> Spans {
+    let mut spans = Spans::new(true);
+    spans.apply(&plain(Action::RunStart, "", None), 1000);
+    spans
+}
+
+fn stop_with_shell(spans: &mut Spans, at: i64) {
+    spans.apply(&plain(Action::RunEnd, "", None), at);
+    spans.tasks.snapshot(&[shell_task("b1", "cargo test", at)], at);
+}
+
 #[test]
-fn should_show_delegating_when_the_root_stops_with_a_running_background_shell() {
-    let mut spans = running();
-    spans.apply(&background_end(), 2000);
-    assert_eq!(spans.status(), Status::Delegating);
-    assert_eq!(spans.explain().deciding.unwrap().kind, "background");
+fn should_show_waiting_when_the_root_stops_with_a_running_background_shell() {
+    let mut spans = waiting_run();
+    stop_with_shell(&mut spans, 2000);
+    assert_eq!(spans.status(), Status::Waiting);
+    assert_eq!(spans.explain().deciding.unwrap().kind, "waiting task");
 }
 
 #[test]
 fn should_show_idle_when_the_root_stops_without_background_work() {
-    let mut spans = running();
+    let mut spans = waiting_run();
     spans.apply(&plain(Action::RunEnd, "", None), 2000);
     assert_eq!(spans.status(), Status::Idle);
-    assert!(spans.background.is_empty());
+    assert!(spans.tasks.tasks().is_empty());
 }
 
 #[test]
 fn should_show_working_when_the_wake_up_turn_starts_after_a_background_stop() {
-    let mut spans = running();
-    spans.apply(&background_end(), 2000);
+    let mut spans = waiting_run();
+    stop_with_shell(&mut spans, 2000);
     spans.apply(&plain(Action::RunStart, "", None), 3000);
     assert_eq!(spans.status(), Status::Working);
     spans.apply(&plain(Action::RunEnd, "", None), 4000);
+    spans.tasks.snapshot(&[], 4000);
     assert_eq!(spans.status(), Status::Idle);
     assert_eq!(
         statuses(&mut spans, Some(5000)),
-        vec![(0, Some(1000), 0), (1000, Some(2000), 1), (2000, Some(3000), 4), (3000, Some(4000), 1), (4000, Some(5000), 2)]
+        vec![(0, Some(1000), 0), (1000, Some(2000), 1), (2000, Some(3000), 7), (3000, Some(4000), 1), (4000, Some(5000), 2)]
     );
 }
 
 #[test]
 fn should_show_idle_when_a_later_stop_reports_no_background_work() {
-    let mut spans = running();
-    spans.apply(&background_end(), 2000);
+    let mut spans = waiting_run();
+    stop_with_shell(&mut spans, 2000);
     spans.apply(&plain(Action::RunEnd, "", None), 3000);
+    spans.tasks.snapshot(&[], 3000);
     assert_eq!(spans.status(), Status::Idle);
 }
 
 #[test]
-fn should_keep_one_background_span_when_repeated_stops_report_background_work() {
-    let mut spans = running();
-    spans.apply(&background_end(), 2000);
+fn should_keep_one_task_when_repeated_stops_list_the_same_shell() {
+    let mut spans = waiting_run();
+    stop_with_shell(&mut spans, 2000);
     spans.apply(&plain(Action::RunStart, "", None), 3000);
-    spans.apply(&background_end(), 4000);
-    spans.apply(&background_end(), 5000);
-    assert_eq!(spans.background.iter().filter(|s| s.end.is_none()).count(), 1);
-    assert_eq!(spans.status(), Status::Delegating);
+    stop_with_shell(&mut spans, 4000);
+    stop_with_shell(&mut spans, 5000);
+    assert_eq!(spans.tasks.tasks().iter().filter(|t| t.end.is_none()).count(), 1);
+    assert_eq!(spans.status(), Status::Waiting);
 }
 
 #[test]
 fn should_show_working_when_a_root_tool_resumes_after_a_background_stop() {
-    let mut spans = running();
-    spans.apply(&background_end(), 2000);
+    let mut spans = waiting_run();
+    stop_with_shell(&mut spans, 2000);
     let tool = Hook {
         tool: Some("Bash".into()),
         ..plain(Action::ToolStart, "", Some("call"))
     };
     spans.apply(&tool, 3000);
     assert_eq!(spans.status(), Status::Working);
-    assert!(spans.background.iter().all(|s| s.end == Some(3000)));
+    assert_eq!(spans.tasks.tasks().iter().filter(|t| t.end.is_none()).count(), 1);
 }
 
 #[test]
-fn should_ignore_the_background_flag_when_a_child_stops() {
-    let mut spans = running();
-    let child = Hook {
-        background: switchboard::model::events::Background::Firm,
-        model: None,
-        provider: None,
-        agent_type: None,
-        ..plain(Action::RunEnd, "child", None)
-    };
-    spans.apply(&child, 2000);
-    assert!(spans.background.is_empty());
+fn should_ignore_a_child_stop_when_the_root_is_in_a_turn() {
+    let mut spans = waiting_run();
+    spans.apply(&plain(Action::RunEnd, "child", None), 2000);
+    assert!(spans.tasks.tasks().is_empty());
     assert_eq!(spans.status(), Status::Working);
 }
 
 #[test]
-fn should_end_the_background_span_when_the_session_closes() {
-    let mut spans = running();
-    spans.apply(&background_end(), 2000);
+fn should_end_the_task_when_the_session_closes() {
+    let mut spans = waiting_run();
+    stop_with_shell(&mut spans, 2000);
     spans.close(3000);
-    assert!(spans.background.iter().all(|s| s.end == Some(3000)));
+    assert!(spans.tasks.tasks().iter().all(|t| t.end == Some((3000, switchboard::model::tasks::EndReason::OwnerGone))));
     assert_eq!(spans.status(), Status::Idle);
 }
 
 #[test]
-fn should_end_the_background_span_when_the_run_fails() {
-    let mut spans = running();
-    spans.apply(&background_end(), 2000);
-    let failed = Hook {
-        background: switchboard::model::events::Background::Firm,
-        model: None,
-        provider: None,
-        agent_type: None,
-        ..plain(Action::RunFailed, "", None)
-    };
-    spans.apply(&failed, 3000);
-    assert_eq!(spans.status(), Status::Idle);
-    assert!(spans.background.iter().all(|s| s.end == Some(3000)));
+fn should_keep_waiting_when_the_run_fails_while_a_shell_is_listed() {
+    let mut spans = waiting_run();
+    stop_with_shell(&mut spans, 2000);
+    spans.apply(&plain(Action::RunStart, "", None), 2500);
+    spans.apply(&plain(Action::RunFailed, "", None), 3000);
+    assert_eq!(spans.status(), Status::Waiting);
 }
 
 #[test]
-fn should_keep_delegating_when_a_pane_claims_idle_during_background_work() {
-    let mut spans = running();
-    spans.apply(&background_end(), 2000);
+fn should_keep_waiting_when_a_pane_claims_idle_during_background_work() {
+    let mut spans = waiting_run();
+    stop_with_shell(&mut spans, 2000);
     spans.set_claim("herdr", Some(Status::Idle), 2500);
-    assert_eq!(spans.status(), Status::Delegating);
+    assert_eq!(spans.status(), Status::Waiting);
 }
 
 #[test]
-fn should_end_the_background_span_when_the_shells_are_gone_after_the_stop() {
+fn should_show_idle_when_the_harness_does_not_wake_and_a_shell_is_listed() {
     let mut spans = running();
-    spans.apply(&background_end(), 2000);
-    assert!(spans.shells_gone(2500));
+    stop_with_shell(&mut spans, 2000);
     assert_eq!(spans.status(), Status::Idle);
 }
 
 #[test]
-fn should_keep_the_background_span_when_the_shells_were_seen_gone_before_the_stop() {
-    let mut spans = running();
-    spans.apply(&background_end(), 2000);
-    assert!(!spans.shells_gone(1500));
-    assert_eq!(spans.status(), Status::Delegating);
+fn should_stay_unknown_when_a_task_is_listed_before_any_hook() {
+    let mut spans = Spans::new(true);
+    spans.tasks.snapshot(&[shell_task("b1", "cargo test", 500)], 500);
+    assert_eq!(spans.status(), Status::Unknown);
 }
