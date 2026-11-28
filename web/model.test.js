@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const {
   laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
   normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
-  collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, laneUnblocks, switchRecoveries,
+  collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, contextSwitches, laneUnblocks, switchRecoveries,
   deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
   presenceSplitMs, awayIdleMs, packLanes,
   aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
@@ -2711,4 +2711,128 @@ test("should pass unknown and undefined statuses through when subagents are hidd
   assert.equal(collapsedStatus("bogus", false), "bogus");
   assert.equal(collapsedStatus(undefined, false), undefined);
   assert.equal(collapsedStatus(null, false), null);
+});
+
+const SW_RULES = { switch_engage_ms: 2000, excursion_limit_ms: 600000 };
+
+function swLane(id, focus, intervals) {
+  return {
+    session_id: id,
+    intervals: intervals || [],
+    focus: focus.map(([from, to]) => ({
+      start: new Date(baseMs + from * 1000).toISOString(),
+      end: new Date(baseMs + to * 1000).toISOString(),
+    })),
+  };
+}
+
+function swSummary(list) {
+  return list.map((s) => [(s.at - baseMs) / 1000, s.fromLane, s.toLane, s.reason]);
+}
+
+const mmss = (m, s) => m * 60 + s;
+
+test("should count two switches in the 16:00 to 16:12 fixture", () => {
+  const com = swLane("commodore", [[mmss(2, 46), mmss(3, 31)], [mmss(11, 58), mmss(11, 59)]]);
+  const sb = swLane("switchboard", [
+    [mmss(0, 18), mmss(2, 10)], [mmss(2, 11), mmss(2, 46)],
+    [mmss(3, 31), mmss(4, 10)], [mmss(4, 20), mmss(6, 21)],
+    [mmss(6, 22), mmss(6, 29)], [mmss(6, 29), mmss(7, 17)],
+    [mmss(7, 20), mmss(8, 5)], [mmss(8, 7), mmss(8, 27)],
+    [mmss(8, 41), mmss(9, 41)], [mmss(9, 56), mmss(11, 58)],
+  ]);
+  assert.deepEqual(swSummary(contextSwitches([com, sb], SW_RULES)), [
+    [mmss(2, 46), "switchboard", "commodore", "session"],
+    [mmss(3, 31), "commodore", "switchboard", "session"],
+  ]);
+});
+
+test("should not count an open-ended visit when it is shorter than the engage floor at the window end", () => {
+  const a = swLane("a", [[0, 60]]);
+  const b = swLane("b", [[100, 101]]);
+  assert.deepEqual(contextSwitches([a, b], SW_RULES), []);
+});
+
+test("should count an open-ended visit when it reaches the engage floor at the window end", () => {
+  const a = swLane("a", [[0, 60]]);
+  const b = swLane("b", [[100, 102]]);
+  assert.deepEqual(swSummary(contextSwitches([a, b], SW_RULES)), [[100, "a", "b", "session"]]);
+});
+
+test("should not count a switch when the same lane is refocused after a gap", () => {
+  const a = swLane("a", [[0, 60], [120, 200]]);
+  assert.deepEqual(contextSwitches([a], SW_RULES), []);
+});
+
+test("should not count a switch when a visit is shorter than two seconds", () => {
+  const a = swLane("a", [[0, 60], [100, 160]]);
+  const b = swLane("b", [[60, 61.9]]);
+  assert.deepEqual(contextSwitches([a, b], SW_RULES), []);
+});
+
+test("should count a switch when a short visit has a submit", () => {
+  const a = swLane("a", [[0, 60]]);
+  const b = swLane("b", [[70, 71]], [
+    { status: "idle", start: new Date(baseMs).toISOString(), end: new Date(baseMs + 70500).toISOString() },
+    { status: "working", start: new Date(baseMs + 70500).toISOString(), end: new Date(baseMs + 90000).toISOString() },
+  ]);
+  assert.deepEqual(swSummary(contextSwitches([a, b], SW_RULES)), [[70, "a", "b", "session"]]);
+});
+
+test("should not count a short visit when its submit happened outside the visit", () => {
+  const a = swLane("a", [[0, 60]]);
+  const b = swLane("b", [[70, 71]], [
+    { status: "idle", start: new Date(baseMs).toISOString(), end: new Date(baseMs + 30000).toISOString() },
+    { status: "working", start: new Date(baseMs + 30000).toISOString(), end: new Date(baseMs + 90000).toISOString() },
+  ]);
+  assert.deepEqual(contextSwitches([a, b], SW_RULES), []);
+});
+
+test("should count a resumed switch when the anchor returns after more than ten minutes", () => {
+  const a = swLane("a", [[0, 60], [60 + 601, 800]]);
+  assert.deepEqual(swSummary(contextSwitches([a], SW_RULES)), [[661, "a", "a", "resumed"]]);
+});
+
+test("should not count a resumed switch when the anchor returns after exactly ten minutes", () => {
+  const a = swLane("a", [[0, 60], [660, 800]]);
+  assert.deepEqual(contextSwitches([a], SW_RULES), []);
+});
+
+test("should never count the first engagement", () => {
+  const a = swLane("a", [[0, 60]]);
+  assert.deepEqual(contextSwitches([a], SW_RULES), []);
+  assert.deepEqual(contextSwitches([swLane("a", [[5, 6], [100, 160]])], SW_RULES), []);
+});
+
+test("should return no switches when lanes are empty, absent or have no focus", () => {
+  assert.deepEqual(contextSwitches([], SW_RULES), []);
+  assert.deepEqual(contextSwitches(null, SW_RULES), []);
+  assert.deepEqual(contextSwitches([{ session_id: "a", intervals: [] }, swLane("b", [])], SW_RULES), []);
+});
+
+test("should ignore unparseable focus spans when finding switches", () => {
+  const a = swLane("a", [[0, 60]]);
+  a.focus.push({ start: "nope", end: "nope" });
+  const b = swLane("b", [[70, 100]]);
+  assert.deepEqual(swSummary(contextSwitches([a, b], SW_RULES)), [[70, "a", "b", "session"]]);
+});
+
+test("should order switches by arrival when focus spans are unsorted", () => {
+  const a = swLane("a", [[200, 260], [0, 60]]);
+  const b = swLane("b", [[100, 160]]);
+  assert.deepEqual(swSummary(contextSwitches([b, a], SW_RULES)), [
+    [100, "a", "b", "session"], [200, "b", "a", "session"],
+  ]);
+});
+
+test("should treat overlapping focus spans on one lane as one visit", () => {
+  const a = swLane("a", [[0, 1.5], [1, 3]]);
+  const b = swLane("b", [[10, 20]]);
+  assert.deepEqual(swSummary(contextSwitches([a, b], SW_RULES)), [[10, "a", "b", "session"]]);
+});
+
+test("should fall back to default rules when rules are missing", () => {
+  const a = swLane("a", [[0, 60], [60 + 601, 800]]);
+  assert.deepEqual(swSummary(contextSwitches([a])), [[661, "a", "a", "resumed"]]);
+  assert.deepEqual(swSummary(contextSwitches([a], {})), [[661, "a", "a", "resumed"]]);
 });

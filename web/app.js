@@ -796,7 +796,7 @@ function renderableLanes(lanes) {
 
 function computeOperatorTime(data) {
   const lanes = renderableLanes((data && data.lanes) || []);
-  const runPairs = [], focusPairs = [], focusSpans = [], arrivals = [];
+  const runPairs = [], focusPairs = [], focusSpans = [];
   for (const lane of lanes) {
     const cut = suspectSinceMs(lane);
     const unblocks = laneUnblocks(lane.intervals);
@@ -809,7 +809,6 @@ function computeOperatorTime(data) {
       const s = Date.parse(f.start), e = Date.parse(f.end);
       if (!(isFinite(s) && isFinite(e) && e > s)) continue;
       focusSpans.push(f);
-      if (e - s >= OP.switchFlickerMs) arrivals.push({ at: s, until: e, unblocks });
       if (e - s >= OP.minEngageMs) focusPairs.push([s, e]);
     }
   }
@@ -817,8 +816,17 @@ function computeOperatorTime(data) {
   const engaged = unionMs(focusPairs);
 
   const switchStarts = switchArrivals(focusSpans, OP.switchFlickerMs);
-  const recoveryStarts = switchStarts.slice(1);
-  const ctxRecovery = unionMs(switchRecoveries(arrivals, OP.switchRecoveryMs));
+  const switchList = contextSwitches(lanes, {
+    switch_engage_ms: OP.switchEngageMs, excursion_limit_ms: OP.excursionLimitMs,
+  });
+  const laneByKey = new Map(lanes.map((lane) => [laneIdentity(lane), lane]));
+  const arrivals = switchList.map(({ at, toLane }) => {
+    const lane = laneByKey.get(toLane);
+    const visit = ((lane && lane.focus) || []).find((f) => Date.parse(f.start) <= at && at < Date.parse(f.end));
+    return { at, until: visit ? Date.parse(visit.end) : Infinity, unblocks: laneUnblocks(lane && lane.intervals) };
+  });
+  // switchRecoveries skips its first arrival, so a placeholder goes first.
+  const ctxRecovery = unionMs(switchRecoveries([{ at: -Infinity, until: -Infinity, unblocks: [] }, ...arrivals], OP.switchRecoveryMs));
 
   const active = spansToMs((data.activity || []).filter((a) => a.state === "active"));
   const haveActivityStream = (data.activity || []).length > 0;
@@ -840,8 +848,8 @@ function computeOperatorTime(data) {
   const recoverSpans = intersectMs(ctxRecovery, running);
   const promptSpans = subtractMs(intersectMs(attending, running), ctxRecovery);
 
-  const switchTimes = recoveryStarts;
-  const switches = Math.max(0, switchStarts.length - 1);
+  const switchTimes = switchList.map((sw) => sw.at);
+  const switches = switchList.length;
   return {
     running, occupied, free,
     runningMs, freeMs,
@@ -852,6 +860,7 @@ function computeOperatorTime(data) {
     hasAttention: focusSpans.length > 0,
     switches,
     switchTimes,
+    switchList,
     promptMs: sum(promptSpans),
     refocusMs: sum(recoverSpans),
     freeFrac: runningMs > 0 ? freeMs / runningMs : null,

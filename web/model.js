@@ -473,6 +473,51 @@
       .sort((a, b) => a - b);
   }
 
+  // A visit engages when it is long enough or holds a submit; unengaged visits and gaps cost nothing.
+  function contextSwitches(lanes, rules) {
+    const engageMs = rules && isFinite(rules.switch_engage_ms) ? rules.switch_engage_ms : 2000;
+    const limitMs = rules && isFinite(rules.excursion_limit_ms) ? rules.excursion_limit_ms : 600000;
+    const visits = [];
+    for (const lane of lanes || []) {
+      const key = laneIdentity(lane);
+      const unblocks = laneUnblocks(lane && lane.intervals);
+      const spans = ((lane && lane.focus) || [])
+        .map((f) => [Date.parse(f.start), Date.parse(f.end)])
+        .filter(([s, e]) => isFinite(s) && isFinite(e) && e > s)
+        .sort((a, b) => a[0] - b[0]);
+      const merged = [];
+      for (const [s, e] of spans) {
+        const last = merged[merged.length - 1];
+        if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+        else merged.push([s, e]);
+      }
+      for (const [s, e] of merged) {
+        const engaged = e - s >= engageMs || unblocks.some((u) => u >= s && u < e);
+        visits.push({ key, s, e, engaged });
+      }
+    }
+    visits.sort((a, b) => a.s - b.s || a.e - b.e);
+
+    const out = [];
+    let anchor = null, anchorLastEnd = 0;
+    for (const v of visits) {
+      if (!v.engaged) {
+        if (v.key === anchor) anchorLastEnd = Math.max(anchorLastEnd, v.e);
+        continue;
+      }
+      if (anchor == null) {
+        anchor = v.key;
+      } else if (v.key !== anchor) {
+        out.push({ at: v.s, fromLane: anchor, toLane: v.key, reason: "session" });
+        anchor = v.key;
+      } else if (v.s - anchorLastEnd > limitMs) {
+        out.push({ at: v.s, fromLane: anchor, toLane: v.key, reason: "resumed" });
+      }
+      anchorLastEnd = v.e;
+    }
+    return out;
+  }
+
   // A submit shows up as a lane going to working from a status that was not running.
   function laneUnblocks(intervals) {
     const running = new Set(["working", "delegating", "dormant"]);
@@ -1261,7 +1306,7 @@
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,
-    spanInefficiency, switchArrivals, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
+    spanInefficiency, switchArrivals, contextSwitches, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
     deflickerIntervals, deflickerLanes, shownStatus, collapsedStatus, FLICKER_MS,
     packLanes, aloftSpans, workIntervalsMs, concurrencyProfile, graphAwareAttention,
     alignLiveTail,
