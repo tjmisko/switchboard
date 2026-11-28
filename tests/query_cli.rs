@@ -350,7 +350,7 @@ mod stored {
         let conn = switchboard::history::open(&home.history_path()).unwrap();
         let boot = vec![7u8; 16];
         conn.execute(
-            "INSERT INTO agents (pid, starttime, boot, harness, project, title, session, observed_at) VALUES (4242, 9, ?1, 'claude', 'proj', 'a title', 'sess-db', 2000)",
+            "INSERT INTO harness_processes (pid, starttime, boot, harness, project, title, session, observed_at) VALUES (4242, 9, ?1, 'claude', 'proj', 'a title', 'sess-db', 2000)",
             [&boot],
         )
         .unwrap();
