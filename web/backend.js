@@ -1,7 +1,7 @@
 "use strict";
 
 (function (root) {
-  const STATUS = ["", "working", "idle", "permission", "dormant", "suspended", "limited"];
+  const STATUS = ["", "working", "idle", "permission", "dormant", "suspended", "limited", "waiting"];
   const capabilities = { flags: false, summaries: true, memory: false, billing: false, plan: false };
   const iso = (ms) => new Date(ms).toISOString();
 
@@ -136,7 +136,10 @@
         }
       } else if (detail.name) names = [{ label: detail.name, start: iso(start), end: iso(end) }];
       const focus = (source.focus || []).map(([offset, length]) => ({ start: iso(t0 + offset), end: iso(endAt(offset, length)) }));
-      lanes.push({ ...source, session_id: source.id, start: iso(start), end: iso(end), intervals, names,
+      const tasks = (source.tasks || []).map(([offset, length, kind, command, role, counts]) => ({
+        start: iso(Math.max(t0, t0 + offset)), end: iso(endAt(offset, length)), kind, command: command || "", role, counts: counts !== false,
+      })).filter((task) => Date.parse(task.end) > Date.parse(task.start));
+      lanes.push({ ...source, tasks, session_id: source.id, start: iso(start), end: iso(end), intervals, names,
         workflows: (source.workflows || []).map((run) => ({ ...run, start: iso(t0 + run.start),
           end: run.end == null ? iso(limit) : iso(t0 + run.end) })),
         labels: detail.name ? [detail.name] : [], subagents, focus, tool_waits: waitSpans(laneWaits), tool_calls: callSpans(source.tool_calls),

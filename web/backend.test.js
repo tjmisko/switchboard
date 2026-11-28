@@ -416,3 +416,30 @@ test("should tolerate operator lists that are missing", () => {
   const data = adaptSwitchboardTimeline(withOperator({}), Date.parse("2026-11-05T00:00:04Z"));
   assert.deepEqual(data.operator, { contexts: [], switches: [], recovery: [], away: [] });
 });
+
+test("status code 7 reads as waiting and counts its own time", () => {
+  const raw = fixture();
+  raw.lanes[0].segments = [[1000, 1], [1000, 7], [null, 2]];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  assert.deepEqual(data.lanes[0].intervals.map((iv) => iv.status), ["working", "waiting", "idle"]);
+  assert.equal(data.summary.by_status.waiting, 1000 * 1e6);
+  assert.equal(data.summary.by_status.working, 1000 * 1e6);
+  assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 1700);
+});
+
+test("task spans become dated task rows with a role and an open end at the reader", () => {
+  const raw = fixture();
+  raw.lanes[0].tasks = [[1000, 1000, "process", "cargo test", "work", true], [2000, null, "timer", null, "work", true], [500, 100, "agent", null, "work", false]];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  const tasks = data.lanes[0].tasks;
+  assert.equal(tasks.length, 3);
+  assert.deepEqual(tasks[0], { start: "2026-11-05T00:00:01.000Z", end: "2026-11-05T00:00:02.000Z", kind: "process", command: "cargo test", role: "work", counts: true });
+  assert.equal(tasks[1].end, "2026-11-05T00:00:04.000Z");
+  assert.equal(tasks[1].command, "");
+  assert.equal(tasks[2].counts, false);
+});
+
+test("a lane without task spans carries an empty task list", () => {
+  const raw = fixture();
+  assert.deepEqual(adaptSwitchboardTimeline(raw, raw.t0 + 4000).lanes[0].tasks, []);
+});

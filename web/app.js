@@ -29,6 +29,7 @@ const STATUS_COLORS = {
   permission: "#f85149",
   suspended: "#6e7681",
   limited: "#d29922",
+  waiting: "#a371f7",
   "": "#3a414c",
 };
 const DELEGATING_OPACITY = 0.4;
@@ -37,11 +38,12 @@ const DORMANT_OPACITY = 0.3;
 const IDLE_AWAY_OPACITY = 0.35;
 const SUBAGENT_COLOR = "#3fb950";
 
-const STATUS_ORDER = ["working", "dormant", "idle", "limited", "permission", "suspended", ""];
+const STATUS_ORDER = ["working", "dormant", "waiting", "idle", "limited", "permission", "suspended", ""];
 
 const STATUS_MEANING = {
   working: "An agent was actively producing work.",
   dormant: "A parent agent was waiting on a subagent.",
+  waiting: "The turn ended and a script, cron or program was due to wake the agent.",
   idle: "A session was alive but doing nothing.",
   permission: "Blocked waiting for your approval.",
   suspended: "A session was paused; drawn dimmed in the status it paused in.",
@@ -1539,7 +1541,7 @@ function toggleGroupCollapse(project, currentlyCollapsed) {
 
 function laneHeight(lane) {
   let h = GEO.PAD_TOP + GEO.NAME_H + GEO.BAR_H + GEO.PAD_BOTTOM;
-  const rows = packSubagents(lane).rows;
+  const rows = packSubagents(lane).rows + packTasks(lane).rows;
   if (rows) h += GEO.GAP + rows * (GEO.SUB_ROW_H + GEO.SUB_GAP);
   return h;
 }
@@ -2116,6 +2118,7 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal)
   }
 
   const { subs, rows } = packSubagents(lane);
+  drawTasks(lane, x, subTop + rows * (GEO.SUB_ROW_H + GEO.SUB_GAP));
   for (let r = 0; r < rows; r++) {
     const rowSubs = subs.filter((sa) => sa.row === r);
     const ry = subTop + r * (GEO.SUB_ROW_H + GEO.SUB_GAP);
@@ -2174,6 +2177,46 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal)
       }
     }
   }
+}
+
+function packTasks(lane) {
+  const tasks = (lane.tasks || [])
+    .filter((t) => t.kind !== "agent")
+    .map((t) => ({ ...t, s: Date.parse(t.start), e: Date.parse(t.end) }))
+    .filter((t) => isFinite(t.s) && isFinite(t.e) && t.e > t.s)
+    .sort((a, b) => a.s - b.s);
+  const rowEnds = [];
+  for (const t of tasks) {
+    let r = rowEnds.findIndex((end) => t.s >= end);
+    if (r === -1) { rowEnds.push(t.e); r = rowEnds.length - 1; }
+    else rowEnds[r] = t.e;
+    t.row = r;
+  }
+  return { tasks, rows: rowEnds.length };
+}
+
+function drawTasks(lane, x, top) {
+  const { tasks } = packTasks(lane);
+  for (const t of tasks) {
+    const tx = x(t.s), tw = Math.max(2, x(t.e) - tx);
+    const service = t.role === "service";
+    const bar = svgEl("rect", {
+      class: "task-bar" + (service ? " service" : ""),
+      x: tx, y: top + t.row * (GEO.SUB_ROW_H + GEO.SUB_GAP), width: tw, height: GEO.SUB_ROW_H, rx: 1.5,
+      fill: service ? STATUS_COLORS.suspended : STATUS_COLORS.waiting,
+    });
+    attachTip(bar, () => taskTipHTML(t));
+    el.svg.appendChild(bar);
+  }
+}
+
+function taskTipHTML(t) {
+  const service = t.role === "service";
+  const what = t.kind === "timer" ? "Timer" : service ? "Service" : "Task";
+  return `<div class="t-status" style="color:${service ? STATUS_COLORS.suspended : STATUS_COLORS.waiting}">${what}</div>`
+    + (t.command ? `<div class="t-desc">${escapeHTML(t.command)}</div>` : "")
+    + `<div class="t-row">${fmtClock(t.start)} – ${fmtClock(t.end)} · ${humanDurationMs(t.e - t.s)}</div>`
+    + (service ? `<div class="t-hint">Does not hold the session in Waiting</div>` : "");
 }
 
 function clusterSubagents(rowSubs, x) {

@@ -451,6 +451,38 @@ fn wait_spans(
         .collect()
 }
 
+fn task_spans(spans: &Spans, window: &Window) -> Vec<Value> {
+    use crate::model::tasks::{Role, TaskKind};
+    spans
+        .tasks
+        .tasks()
+        .iter()
+        .filter(|task| task.start < window.end && task.end.is_none_or(|(end, _)| end > window.start))
+        .map(|task| {
+            let from = task.start.max(window.start);
+            let kind = match task.kind {
+                TaskKind::Agent => "agent",
+                TaskKind::Process => "process",
+                TaskKind::Timer => "timer",
+                TaskKind::External => "external",
+            };
+            let role = match spans.tasks.role(task, &spans.classifier).0 {
+                Role::Service => "service",
+                Role::Work => "work",
+            };
+            let counts = task.kind != TaskKind::Agent || task.evident;
+            json!([
+                from - window.start,
+                task.end.map(|(end, _)| end.min(window.end) - from),
+                kind,
+                task.command,
+                role,
+                counts
+            ])
+        })
+        .collect()
+}
+
 fn subtract_spans(
     spans: Vec<(i64, Option<i64>)>,
     holes: &[(i64, Option<i64>)],
@@ -894,7 +926,7 @@ fn build(
                 "start": start - window.start, "end": end.map(|end| end - window.start),
                 "segments": segments, "children": children, "workflows": lane_workflows, "focus": focus, "suspect": false,
                 "tool_waits": wait_spans(spans, finished_waits, id, "", window, &held),
-                "tool_calls": call_spans(finished_calls, id, "", window) });
+                "tool_calls": call_spans(finished_calls, id, "", window), "tasks": task_spans(spans, window) });
             if let Some(status) = before {
                 lane["before"] = json!(status as u8);
             }

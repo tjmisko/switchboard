@@ -226,3 +226,130 @@ fn should_label_a_history_ghost_with_its_source_when_the_stored_harness_is_exter
     assert_eq!(agent(2), Some("claude".into()));
     assert_eq!(agent(3), Some("claude".into()));
 }
+
+fn waiting_board() -> Switchboard {
+    use switchboard::model::events::TaskDeclared;
+    use switchboard::model::tasks::{TaskId, TaskKind};
+    let mut board = Switchboard::new();
+    let p = Process {
+        pid: 42,
+        ppid: 1,
+        tty: 1,
+        harness: Harness::Claude,
+        cwd: None,
+        state: switchboard::sys::ProcState::Sleeping,
+        starttime: 1,
+        boot: 1,
+        parent: None,
+    };
+    let key = p.process_key();
+    board.apply(Event { at: 1, kind: EventKind::ProcessDetect(p) });
+    let hook = |at, action| Event {
+        at,
+        kind: EventKind::Hook(Hook {
+            key: Some(key.into()),
+            session: "s".into(),
+            writer: "".into(),
+            correlation: None,
+            action,
+            user_input: false,
+            label: None,
+            tool: None,
+            hint: false,
+            model: None,
+            provider: None,
+            agent_type: None,
+        }),
+    };
+    let task = |id: &str, kind, command: Option<&str>, at| {
+        Event {
+            at,
+            kind: EventKind::TaskStarted(TaskDeclared {
+                key: None,
+                session: "s".into(),
+                id: TaskId::Harness(id.into()),
+                kind,
+                command: command.map(str::to_owned),
+                role: None,
+                start: at,
+            }),
+        }
+    };
+    board.apply(hook(10, Action::RunStart));
+    board.apply(task("b1", TaskKind::Process, Some("cargo test"), 12));
+    board.apply(task("dev", TaskKind::Process, Some("npm run dev"), 13));
+    board.apply(task("a1", TaskKind::Agent, None, 14));
+    board.apply(hook(20, Action::RunEnd));
+    let ended = |id: &str, at| Event {
+        at,
+        kind: EventKind::TaskEnded {
+            key: None,
+            session: "s".into(),
+            id: TaskId::Harness(id.into()),
+            reason: switchboard::model::tasks::EndReason::Exited,
+        },
+    };
+    board.apply(ended("a1", 25));
+    board.apply(ended("b1", 40));
+    board
+}
+
+fn timeline(board: &Switchboard, window: Window) -> serde_json::Value {
+    envelope(
+        History {
+            version: 1,
+            generated_at: 50,
+            agents: board.agents().cloned().collect(),
+            usage: Vec::new(),
+            activity: Vec::new(),
+            focus: Vec::new(),
+        },
+        &window,
+    )
+}
+
+#[test]
+fn should_list_each_task_with_kind_command_role_and_open_end_when_the_lane_is_serialized() {
+    let board = waiting_board();
+    let data = timeline(&board, window(0, 100));
+    assert_eq!(
+        data["lanes"][0]["tasks"],
+        serde_json::json!([
+            [12, 28, "process", "cargo test", "work", true],
+            [13, null, "process", "npm run dev", "service", true],
+            [14, 11, "agent", null, "work", true],
+        ])
+    );
+}
+
+#[test]
+fn should_clip_task_offsets_to_the_window_when_a_task_started_before_it() {
+    let board = waiting_board();
+    let data = timeline(&board, window(30, 100));
+    assert_eq!(
+        data["lanes"][0]["tasks"],
+        serde_json::json!([
+            [0, 10, "process", "cargo test", "work", true],
+            [0, null, "process", "npm run dev", "service", true],
+        ])
+    );
+}
+
+#[test]
+fn should_leave_out_tasks_that_ended_before_the_window_when_the_lane_is_serialized() {
+    let board = waiting_board();
+    let data = timeline(&board, window(45, 100));
+    let tasks = data["lanes"][0]["tasks"].as_array().unwrap();
+    assert!(tasks.iter().all(|task| task[3] != "cargo test"));
+}
+
+#[test]
+fn should_count_waiting_time_under_status_seven_when_a_work_task_is_open() {
+    let board = waiting_board();
+    let data = timeline(&board, window(0, 100));
+    assert_eq!(
+        data["lanes"][0]["segments"],
+        serde_json::json!([[9, 0], [10, 1], [5, 4], [15, 7], [null, 2]])
+    );
+    assert_eq!(data["summary"]["by_status"]["7"], 15);
+}

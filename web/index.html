@@ -199,9 +199,10 @@
         <h2>Status</h2>
         <table class="kv-table prose">
           <tr><td><span class="sw" style="background:var(--c-working)"></span>Working</td><td>The main agent is mid-turn.</td></tr>
-          <tr><td><span class="sw" style="background:var(--c-working);opacity:.4"></span>Delegating</td><td>A subagent, workflow or background task is running. Drawn faded; history calls it Dormant.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-working);opacity:.4"></span>Delegating</td><td>A subagent, workflow or declared agent task is running. Drawn faded; history calls it Dormant.</td></tr>
           <tr><td><span class="sw" style="background:var(--c-permission)"></span>Permission</td><td>An agent is waiting for you to approve or answer.</td></tr>
-          <tr><td><span class="sw" style="background:var(--c-idle)"></span>Idle</td><td>The last turn ended and nothing else is running.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-waiting)"></span>Waiting</td><td>The turn ended and a script, cron or program will wake the agent. Not aloft.</td></tr>
+          <tr><td><span class="sw" style="background:var(--c-idle)"></span>Idle</td><td>The last turn ended and nothing will wake the agent. Servers show as a note.</td></tr>
           <tr><td><span class="sw sw-limited"></span>Limited</td><td>A usage limit was hit. Lasts until the next turn starts.</td></tr>
           <tr><td><span class="sw sw-ring"></span>Suspended</td><td>The process is paused (Ctrl+Z). Shown over the status it paused in.</td></tr>
           <tr><td><span class="sw" style="background:var(--c-unknown)"></span>Unknown</td><td>No evidence yet, such as before the first prompt.</td></tr>
@@ -213,15 +214,17 @@
           <li><span class="n">2</span><span class="cond">herdr reports a pane status<sup>1</sup></span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-working)"></span>Working</span><span class="chip"><span class="sw" style="background:var(--c-permission)"></span>Permission</span><span class="chip"><span class="sw" style="background:var(--c-idle)"></span>Idle</span></span></li>
           <li><span class="n">3</span><span class="cond">Any agent has an open request</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-permission)"></span>Permission</span></span></li>
           <li><span class="n">4</span><span class="cond">Main agent is in a turn<sup>2</sup></span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-working)"></span>Working</span></span></li>
-          <li><span class="n">5</span><span class="cond">Subagent, workflow or background task<sup>3</sup></span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-working);opacity:.4"></span>Delegating</span></span></li>
+          <li><span class="n">5</span><span class="cond">Subagent, workflow or agent task<sup>3</sup></span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-working);opacity:.4"></span>Delegating</span></span></li>
           <li><span class="n">6</span><span class="cond">Usage limit open</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw sw-limited"></span>Limited</span></span></li>
-          <li><span class="n">7</span><span class="cond">Last turn ended</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-idle)"></span>Idle</span></span></li>
-          <li><span class="n">8</span><span class="cond">Nothing matched</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-unknown)"></span>Unknown</span></span></li>
+          <li><span class="n">7</span><span class="cond">Turn ended, a wake-up is pending<sup>4</sup></span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-waiting)"></span>Waiting</span></span></li>
+          <li><span class="n">8</span><span class="cond">Last turn ended</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-idle)"></span>Idle</span></span></li>
+          <li><span class="n">9</span><span class="cond">Nothing matched</span><span class="to">&rarr;</span><span class="chips"><span class="chip"><span class="sw" style="background:var(--c-unknown)"></span>Unknown</span></span></li>
         </ol>
         <ol class="notes">
-          <li>herdr Blocked becomes Permission, Idle and Done become Idle. A claimed Idle is ignored while a workflow or background task runs.</li>
+          <li>herdr Blocked becomes Permission, Idle and Done become Idle. A claimed Idle is ignored while a workflow, agent task or wake-up runs.</li>
           <li>Only if no subagent that blocks it is running. Only Pi reports blocking subagents.</li>
-          <li>A background shell command counts for 60 s, or while a long tool wait is open.</li>
+          <li>Only a task a tool result or transcript declared, or a running child. A Stop listing alone does not count.</li>
+          <li>Claude only. A server, or a task you set to service, is Idle.</li>
         </ol>
       </section>
 
@@ -258,7 +261,7 @@
           <table class="kv-table sig">
             <tr><th>Signal</th><th>Effect on status</th></tr>
             <tr><td><code>UserPromptSubmit</code></td><td>Starts a turn.</td></tr>
-            <tr><td><code>Stop</code></td><td>Ends the turn. Idle if nothing else is running.</td></tr>
+            <tr><td><code>Stop</code></td><td>Ends the turn. Lists running tasks and crons: a shell, monitor or cron gives Waiting, otherwise Idle.</td></tr>
             <tr><td><code>StopFailure</code></td><td>Ends the turn. A usage limit makes it Limited.</td></tr>
             <tr><td><code>PermissionRequest</code></td><td>Opens a request. Permission.</td></tr>
             <tr><td><code>PreToolUse</code></td><td>Opens a request, only for <code>AskUserQuestion</code> and <code>ExitPlanMode</code>.</td></tr>
@@ -306,7 +309,7 @@
             <line x1="152" y1="348" x2="760" y2="348"/>
             <text x="185" y="370" text-anchor="middle">15 s</text><text x="297" y="370" text-anchor="middle">1 min</text><text x="354" y="370" text-anchor="middle">2 min</text><text x="574" y="370" text-anchor="middle">30 min</text><text x="687" y="370" text-anchor="middle">2 h</text>
           </g>
-          <text class="cap" x="152" y="400">Log scale. Time since last activity; for shell and tool wait, since start.</text>
+          <text class="cap" x="152" y="400">Log scale. Time since last activity; for task and tool wait, since start.</text>
 
           <text class="lbl" x="0" y="56">Main agent</text>
           <text class="note" x="152" y="32">never expires; a lost Stop is ended by the idle title after 15 s</text>
@@ -325,9 +328,9 @@
           <rect class="bar" x="152" y="202" width="202" height="16" rx="2"/>
           <line class="bar-ext" x1="354" y1="210" x2="574" y2="210"/>
 
-          <text class="lbl" x="0" y="274">Shell command</text>
-          <rect class="bar" x="152" y="266" width="145" height="16" rx="2"/>
-          <text class="note" x="307" y="279">counts for 60 s</text>
+          <text class="lbl" x="0" y="274">Task</text>
+          <rect class="bar" x="152" y="266" width="535" height="16" rx="2"/>
+          <text class="note on-bar" x="164" y="279">ends with its process; 2 h with no process</text>
 
           <text class="lbl" x="0" y="320">Tool wait</text>
           <rect class="bar" x="152" y="312" width="535" height="16" rx="2"/>
@@ -346,7 +349,7 @@
           <tr><td>Agent uptime</td><td>Wall-clock time with at least one agent aloft: mid-turn or waiting on a tool, not waiting on you. Agents running at once count once.</td></tr>
           <tr><td>User steering time</td><td>Wall-clock time you spent on agents while any were running: Prompting plus Re-focusing. Shows &mdash; without focus data.</td></tr>
           <tr><td>Average parallelism</td><td>(Cumulative session time − Permission wait) ÷ Agent uptime.</td></tr>
-          <tr><td>Aloft</td><td>Agents in the air at a moment, in the Agents view: a main agent mid-turn or an active subagent, including time waiting on a tool, not counting time waiting on you.</td></tr>
+          <tr><td>Aloft</td><td>Agents in the air at a moment, in the Agents view: a main agent mid-turn or an active subagent, including time waiting on a tool, not counting time waiting on you. Waiting is between turns, so it is not aloft.</td></tr>
           <tr><td>Working</td><td>In the Agents view (W toggle): of those aloft, the ones actually thinking or acting. Tool waits and waits on you are excluded. Same basis as Useful agent time.</td></tr>
           <tr><td>Force multiplier</td><td>Useful agent time divided by User steering time. 10&times; means ten minutes of agent work per minute of yours. Shows &mdash; when steering time is zero or unknown.</td></tr>
         </table>

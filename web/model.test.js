@@ -3290,3 +3290,22 @@ test("packLanes keeps every lane when parents form a cycle", () => {
   const rows = packLanes([nestedSpan("A", 1, 0, 30, 2), nestedSpan("B", 2, 5, 40, 1)]);
   assert.deepEqual(idsOf(rows).flat().sort(), ["A", "B"]);
 });
+
+test("aloftFlightSpans should not count an agent in the waiting status as aloft or working", () => {
+  const lanes = [{ intervals: [
+    interval("working", ms(0), ms(4)), interval("waiting", ms(4), ms(8)), interval("working", ms(8), ms(10)),
+  ] }];
+  assert.equal(level(aloftFlightSpans(lanes), 6), 0);
+  assert.equal(level(workingSpans(lanes), 6), 0);
+  assert.equal(level(aloftFlightSpans(lanes), 2), 1);
+  assert.equal(level(aloftFlightSpans(lanes), 9), 1);
+});
+
+test("aloftFlightSpans should keep a subagent aloft while its lead is in the waiting status", () => {
+  const lanes = [{
+    intervals: [interval("waiting", ms(0), ms(10))],
+    subagents: [{ start: at(2), end: at(6), attention: [], tool_waits: [] }],
+  }];
+  assert.equal(level(aloftFlightSpans(lanes), 4), 1);
+  assert.equal(level(aloftFlightSpans(lanes), 8), 0);
+});
