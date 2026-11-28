@@ -110,6 +110,7 @@ fn claude(pid: i32) -> Event {
             state: crate::sys::ProcState::Sleeping,
             starttime: 7,
             boot: 1,
+            parent: None,
         }),
     )
 }
