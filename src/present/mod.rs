@@ -213,6 +213,13 @@ fn cell(row: &Row, projects: &Projects, now: i64) -> Cell {
     }
 }
 
+pub fn fallback_name(project: &str, cwd: &str, remote: bool, home: Option<&Path>) -> String {
+    let at_home = !remote
+        && !cwd.is_empty()
+        && home.is_some_and(|home| !home.as_os_str().is_empty() && Path::new(cwd) == home);
+    if at_home { "~".to_owned() } else { project.to_owned() }
+}
+
 pub fn display_name(row: &Row, projects: &Projects) -> (String, String, String) {
     let project = row.project.as_str();
     let cwd = row.cwd.as_str();
@@ -238,16 +245,18 @@ pub fn display_name(row: &Row, projects: &Projects) -> (String, String, String) 
         .flatten()
         .unwrap_or_default();
     let readme_name = readme.canonical.clone().or_else(|| readme.name.clone());
+    let home = std::env::var_os("HOME");
+    let fallback = fallback_name(project, cwd, row.remote, home.as_deref().map(Path::new));
     let short = own
         .short
         .or_else(|| rule.and_then(|r| r["canonical"].as_str()).map(str::to_owned))
         .or_else(|| readme_name.clone())
-        .unwrap_or_else(|| project.to_owned());
+        .unwrap_or_else(|| fallback.clone());
     let full = own
         .full
         .or_else(|| rule.and_then(|r| r["full"].as_str()).map(str::to_owned))
         .or(readme_name)
-        .unwrap_or_else(|| project.to_owned());
+        .unwrap_or(fallback);
     let task = if row.title == row.agent || row.title == project {
         String::new()
     } else {
