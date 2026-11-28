@@ -5,6 +5,8 @@ pub mod events;
 pub mod ingest;
 pub mod live;
 pub mod location;
+#[cfg(feature = "attention")]
+pub mod operator;
 pub mod spans;
 pub mod status;
 pub mod switchboard;

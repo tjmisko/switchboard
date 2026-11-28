@@ -6,6 +6,12 @@ use crate::{
     process, provider,
     model::switchboard::Switchboard,
 };
+#[cfg(feature = "attention")]
+use crate::model::{
+    events::Action,
+    operator::{Known, OperatorInput, Who},
+    status::Status,
+};
 use std::{io, sync::Arc};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -153,7 +159,11 @@ pub async fn run(
                             | EventKind::Focus(_)
                     ) || is_attention_edge(&event.kind)
                 });
+            #[cfg(feature = "attention")]
+            let mut known = false;
             for event in reports {
+                #[cfg(feature = "attention")]
+                operate(&mut board, event.at, &event.kind, &mut known);
                 match event.kind {
                     EventKind::Usage(usage) => {
                         batch.push(Event { at: event.at, kind: EventKind::Usage(usage.clone()) });
@@ -238,6 +248,15 @@ fn apply(
         {
             rescan.notify_one();
         }
+        #[cfg(feature = "attention")]
+        {
+            if let Some(who) = submit_of(board, &event.kind) {
+                feed(board, event.at, OperatorInput::Submit(who));
+            }
+            if tick {
+                board.operator.tick(tick_at, &mut Vec::new());
+            }
+        }
         dirty |= history.apply(board, event);
         if tick {
             for ended in provider::stale(board, heard, tick_at) {
@@ -251,6 +270,57 @@ fn apply(
     // Ended agents stay a minute so the writer can flush their rows before they leave memory.
     board.prune(now - ENDED_GRACE_MS);
     (dirty, at)
+}
+
+#[cfg(feature = "attention")]
+fn feed(board: &mut Switchboard, at: i64, input: OperatorInput) {
+    let mut rows = Vec::new();
+    board.operator.step(at, input, &mut rows);
+    // TODO(B7): hand these rows to history.
+}
+
+#[cfg(feature = "attention")]
+fn operate(board: &mut Switchboard, at: i64, kind: &EventKind, known: &mut bool) {
+    let input = match kind {
+        EventKind::Focus(focus) => OperatorInput::AgentFocus(focus.clone()),
+        EventKind::Window(window) => {
+            OperatorInput::Window { pid: window.pid, project: window.project.clone() }
+        }
+        EventKind::ReaderAttach { pid, session, .. } => {
+            OperatorInput::ReaderAttach { pid: *pid, session: session.clone() }
+        }
+        EventKind::ReaderDetach { pid } => OperatorInput::ReaderDetach { pid: *pid },
+        EventKind::Input { active } => OperatorInput::Input { active: *active },
+        _ => return,
+    };
+    if !*known && !matches!(input, OperatorInput::Input { .. }) {
+        *known = true;
+        let directory = board
+            .agents()
+            .filter(|agent| agent.ended_at.is_none())
+            .map(|agent| Known {
+                who: Who::Local(agent.key()),
+                session: agent.session.clone(),
+                project: agent.cwd.clone(),
+            })
+            .collect();
+        feed(board, at, OperatorInput::Directory(directory));
+    }
+    feed(board, at, input);
+}
+
+#[cfg(feature = "attention")]
+fn submit_of(board: &Switchboard, kind: &EventKind) -> Option<Who> {
+    let EventKind::Hook(hook) = kind else {
+        return None;
+    };
+    if hook.action != Action::RunStart || !hook.writer.is_empty() {
+        return None;
+    }
+    let key = hook.key.or_else(|| board.holder(&hook.session))?;
+    let agent = board.agents().find(|agent| agent.key() == key)?;
+    let running = matches!(agent.spans.status(), Status::Working | Status::Delegating);
+    (!running).then_some(Who::Local(key))
 }
 
 fn is_attention_edge(kind: &EventKind) -> bool {
@@ -368,5 +438,100 @@ mod tests {
         let live = Event { at: START + 2, kind: EventKind::ProcessDetect(process(30)) };
         run(&mut board, vec![live], &mut history, START + 2);
         assert_eq!(board.agents().count(), 2);
+    }
+
+    #[cfg(feature = "attention")]
+    mod operator {
+        use super::*;
+        use crate::model::events::{Background, Focus, Hook, WindowContext};
+        use crate::model::operator::{Ctx, OperatorRow};
+
+        fn run_start(key: AgentKey, at: i64) -> Event {
+            Event {
+                at,
+                kind: EventKind::Hook(Hook {
+                    key: Some(key),
+                    session: "s1".into(),
+                    writer: String::new(),
+                    correlation: None,
+                    action: Action::RunStart,
+                    user_input: false,
+                    label: None,
+                    tool: None,
+                    hint: false,
+                    background: Background::None,
+                    model: None,
+                    provider: None,
+                    agent_type: None,
+                }),
+            }
+        }
+
+        fn contexts(board: &Switchboard, now: i64) -> Vec<Ctx> {
+            board
+                .operator
+                .open_tail(now)
+                .into_iter()
+                .filter_map(|row| match row {
+                    OperatorRow::Context { ctx, .. } => Some(ctx),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn detected(board: &mut Switchboard, history: &mut History) -> AgentKey {
+            let agent = process(10);
+            let key = AgentKey::Process(agent.process_key());
+            let batch = vec![Event { at: START, kind: EventKind::ProcessDetect(agent) }];
+            run(board, batch, history, START);
+            key
+        }
+
+        #[test]
+        fn should_follow_focus_and_window_events_when_they_reach_the_operator() {
+            let mut board = Switchboard::new();
+            let key = detected(&mut board, &mut History::Off);
+            let mut known = false;
+            operate(&mut board, START + 10, &EventKind::Focus(Focus::Local(key)), &mut known);
+            assert_eq!(contexts(&board, START + 5_000), vec![Ctx::Session(Who::Local(key))]);
+            operate(&mut board, START + 6_000, &EventKind::Focus(Focus::None), &mut known);
+            let window = WindowContext { app: "foot".into(), pid: 4, project: Some("/tmp/project".into()) };
+            operate(&mut board, START + 6_001, &EventKind::Window(window), &mut known);
+            assert_eq!(contexts(&board, START + 9_000), vec![Ctx::Project("/tmp/project".into())]);
+        }
+
+        #[test]
+        fn should_engage_a_short_visit_when_a_run_starts_from_idle() {
+            let mut board = Switchboard::new();
+            let mut history = History::Off;
+            let key = detected(&mut board, &mut history);
+            let mut known = false;
+            operate(&mut board, START + 10, &EventKind::Focus(Focus::Local(key)), &mut known);
+            run(&mut board, vec![run_start(key, START + 500)], &mut history, START + 500);
+            assert_eq!(contexts(&board, START + 1_000), vec![Ctx::Session(Who::Local(key))]);
+        }
+
+        #[test]
+        fn should_not_engage_a_short_visit_when_a_run_starts_while_already_working() {
+            let mut board = Switchboard::new();
+            let mut history = History::Off;
+            let key = detected(&mut board, &mut history);
+            run(&mut board, vec![run_start(key, START + 1)], &mut history, START + 1);
+            let mut known = false;
+            operate(&mut board, START + 10, &EventKind::Focus(Focus::Local(key)), &mut known);
+            run(&mut board, vec![run_start(key, START + 500)], &mut history, START + 500);
+            assert!(contexts(&board, START + 1_000).is_empty());
+        }
+
+        #[test]
+        fn should_settle_a_visit_when_the_tick_passes_the_engage_floor() {
+            let mut board = Switchboard::new();
+            let mut history = History::Off;
+            let key = detected(&mut board, &mut history);
+            let mut known = false;
+            operate(&mut board, START + 10, &EventKind::Focus(Focus::Local(key)), &mut known);
+            run(&mut board, vec![Event { at: START + 3_000, kind: EventKind::Tick }], &mut history, START + 3_000);
+            assert_eq!(contexts(&board, START + 3_000), vec![Ctx::Session(Who::Local(key))]);
+        }
     }
 }

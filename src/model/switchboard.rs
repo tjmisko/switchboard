@@ -75,6 +75,8 @@ pub struct Switchboard {
     bindings: Vec<BindingChange>,
     parents: HashMap<String, String>,
     seen: HashMap<AgentKey, i64>,
+    #[cfg(feature = "attention")]
+    pub operator: crate::model::operator::Operator,
 }
 
 impl Switchboard {
