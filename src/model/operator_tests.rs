@@ -58,8 +58,12 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
+        Self::with(OperatorRules::default())
+    }
+
+    fn with(rules: OperatorRules) -> Self {
         let mut rig = Rig {
-            op: Operator::new(OperatorRules::default()),
+            op: Operator::new(rules),
             rows: Vec::new(),
         };
         let known = |who, session: &str, project: &str| Known {
@@ -860,4 +864,51 @@ fn should_step_a_hundred_thousand_events_when_timing_the_hot_path() {
         per_event < std::time::Duration::from_micros(100),
         "{per_event:?}"
     );
+}
+
+const DAY: i64 = 86_400;
+
+#[test]
+fn should_never_count_the_first_engagement_of_a_new_local_day() {
+    let mut rig = Rig::new();
+    rig.visit(secs(0), secs(60), &s());
+    rig.visit(secs(DAY + 100), secs(DAY + 200), &c());
+    rig.visit(secs(DAY + 300), secs(DAY + 400), &s());
+    rig.tick(secs(DAY + 400));
+    assert_eq!(
+        rig.switches(),
+        vec![(
+            secs(DAY + 300),
+            session(&c()),
+            session(&s()),
+            Reason::Session
+        )]
+    );
+}
+
+#[test]
+fn should_not_count_a_resumed_switch_when_the_same_session_returns_on_a_new_local_day() {
+    let mut rig = Rig::new();
+    rig.visit(secs(0), secs(60), &s());
+    rig.visit(secs(DAY + 100), secs(DAY + 200), &s());
+    rig.tick(secs(DAY + 200));
+    assert!(rig.switches().is_empty());
+}
+
+#[test]
+fn should_split_days_at_local_midnight_when_the_offset_is_not_zero() {
+    let rules = OperatorRules {
+        utc_offset_ms: -9 * 3_600_000,
+        ..OperatorRules::default()
+    };
+    let mut rig = Rig::with(rules);
+    rig.visit(secs(0), secs(60), &s());
+    rig.visit(secs(2 * 3600), secs(2 * 3600 + 60), &c());
+    rig.tick(secs(2 * 3600 + 60));
+    assert!(rig.switches().is_empty());
+    let mut same_day = Rig::new();
+    same_day.visit(secs(0), secs(60), &s());
+    same_day.visit(secs(2 * 3600), secs(2 * 3600 + 60), &c());
+    same_day.tick(secs(2 * 3600 + 60));
+    assert_eq!(same_day.switches().len(), 1);
 }

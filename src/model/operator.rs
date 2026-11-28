@@ -12,6 +12,7 @@ pub struct OperatorRules {
     pub excursion_limit_ms: i64,
     pub switch_recovery_ms: i64,
     pub away_after_ms: i64,
+    pub utc_offset_ms: i64,
 }
 
 impl Default for OperatorRules {
@@ -21,6 +22,7 @@ impl Default for OperatorRules {
             excursion_limit_ms: 600_000,
             switch_recovery_ms: 60_000,
             away_after_ms: 120_000,
+            utc_offset_ms: 0,
         }
     }
 }
@@ -342,7 +344,11 @@ impl Operator {
         if ctx == Ctx::Elsewhere {
             return;
         }
-        let Some(anchor) = self.anchor.take() else {
+        let anchor = self
+            .anchor
+            .take()
+            .filter(|anchor| self.same_day(anchor.last, start));
+        let Some(anchor) = anchor else {
             self.anchor = Some(Anchor { ctx, last: start });
             return;
         };
@@ -387,6 +393,12 @@ impl Operator {
             target: to,
             deadline,
         });
+    }
+
+    // The offset is fixed per run, so a DST shift inside a day is ignored.
+    fn same_day(&self, a: i64, b: i64) -> bool {
+        let day = |at: i64| (at + self.rules.utc_offset_ms).div_euclid(86_400_000);
+        day(a) == day(b)
     }
 
     fn compatible(&self, a: &Ctx, b: &Ctx) -> bool {

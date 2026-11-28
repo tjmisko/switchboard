@@ -9,7 +9,7 @@ use crate::{
 #[cfg(feature = "attention")]
 use crate::model::{
     events::Action,
-    operator::{Known, OperatorInput, Who},
+    operator::{Known, Operator, OperatorInput, OperatorRules, Who},
     status::Status,
 };
 use std::{io, sync::Arc};
@@ -31,6 +31,10 @@ pub async fn run(
     mut history: History,
     customs: &'static [crate::harness::Custom],
 ) -> io::Result<()> {
+    #[cfg(feature = "attention")]
+    {
+        board.operator = Operator::new(operator_rules());
+    }
     let mut reconciliation = Vec::new();
     let mut heard = provider::Heard::new();
     let started = chrono::Utc::now().timestamp_millis();
@@ -270,6 +274,24 @@ fn apply(
     // Ended agents stay a minute so the writer can flush their rows before they leave memory.
     board.prune(now - ENDED_GRACE_MS);
     (dirty, at)
+}
+
+#[cfg(feature = "attention")]
+fn operator_rules() -> OperatorRules {
+    let mut rules = OperatorRules::default();
+    let settings = crate::config::dashboard_settings().unwrap_or_default();
+    let read = |key: &str, into: &mut i64| {
+        if let Some(value) = settings[key].as_i64() {
+            *into = value;
+        }
+    };
+    read("switch_engage_ms", &mut rules.switch_engage_ms);
+    read("excursion_limit_ms", &mut rules.excursion_limit_ms);
+    read("switch_recovery_ms", &mut rules.switch_recovery_ms);
+    read("away_after_ms", &mut rules.away_after_ms);
+    let offset = chrono::Local::now().offset().local_minus_utc();
+    rules.utc_offset_ms = i64::from(offset) * 1000;
+    rules
 }
 
 #[cfg(feature = "attention")]
@@ -521,6 +543,15 @@ mod tests {
             operate(&mut board, START + 10, &EventKind::Focus(Focus::Local(key)), &mut known);
             run(&mut board, vec![run_start(key, START + 500)], &mut history, START + 500);
             assert!(contexts(&board, START + 1_000).is_empty());
+        }
+
+        #[test]
+        fn should_read_the_rule_values_from_the_dashboard_settings_when_building_the_operator() {
+            let rules = operator_rules();
+            let settings = crate::config::dashboard_settings().unwrap();
+            assert_eq!(rules.switch_engage_ms, settings["switch_engage_ms"].as_i64().unwrap());
+            assert_eq!(rules.away_after_ms, settings["away_after_ms"].as_i64().unwrap());
+            assert_eq!(rules.utc_offset_ms % 60_000, 0);
         }
 
         #[test]
