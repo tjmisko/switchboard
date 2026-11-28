@@ -1114,24 +1114,24 @@ function renderTopline(data, op) {
     const p = fmtToplineDuration(ms);
     return (p.hours ? `<span class="th-h">${p.hours}</span>` : "") + `<span class="th-m">${p.minutes}</span>`;
   };
-  const fig = (val, key, tipObj, cls = "") =>
-    `<div class="th-block has-tip" data-tip="${escapeHTML(formulaTipHTML(tipObj))}">`
+  const fig = (val, key, tipObj, cls = "", blockCls = "") =>
+    `<div class="th-block has-tip ${blockCls}" data-tip="${escapeHTML(formulaTipHTML(tipObj))}">`
     + `<div class="th-val ${cls}">${val}</div><div class="th-key">${key}</div></div>`;
-  const op_ = (sym) => `<div class="th-op" aria-hidden="true">${sym}</div>`;
+  const op_ = (sym) => `<div class="th-op th-calc" aria-hidden="true">${sym}</div>`;
 
   const equation = fig(durHTML(sessionMs), "cumulative session time", {
       title: "Cumulative session time",
       def: "Time agents spent mid-turn",
       result: dur(sessionMs),
       note: "Parallel sessions and subagents each count.",
-    })
+    }, "", "th-calc")
     + op_("−")
     + fig(durHTML(toolMs), "tool wait", {
       title: "Tool wait",
       def: "Agents blocked on long tool calls",
       result: dur(toolMs),
       note: "Calls of 30 s or more, minus permission holds. The tools tab breaks it down.",
-    })
+    }, "", "th-calc")
     + op_("−")
     + fig(durHTML(permissionMs), "permission wait", {
       title: "Permission wait",
@@ -1139,7 +1139,7 @@ function renderTopline(data, op) {
       result: dur(permissionMs),
       note: "Counted per agent, so a subagent and its blocked parent both count.",
       color: "var(--c-permission)",
-    })
+    }, "red", "th-calc")
     + op_("=")
     + fig(durHTML(usefulMs), "useful agent time", {
       title: "Useful agent time",
@@ -1159,8 +1159,7 @@ function renderTopline(data, op) {
       title: "Agent uptime",
       def: "Wall clock with at least one agent working",
       result: dur(activeMs),
-      color: "var(--c-permission)",
-    }, "red")
+    }, "", "th-opt2")
     + fig(durHTML(steerMs), "user steering time", {
       title: "User steering time",
       def: "Your time spent on agents while they ran",
@@ -1172,7 +1171,7 @@ function renderTopline(data, op) {
       note: steerMs == null
         ? "No focus stream for this window, so your time can't be measured."
         : `Each context switch costs up to ${humanDurationMs(OP.switchRecoveryMs)}, less if you submit sooner; overlapping switches merge.`,
-    });
+    }, "", "th-opt2");
 
   const leverageGroup = fig(ratio(parallel), "average parallelism", {
       title: "Average parallelism",
@@ -1182,7 +1181,7 @@ function renderTopline(data, op) {
         { name: "active", value: dur(activeMs), op: "÷" },
       ],
       result: { name: "parallelism", value: ratio(parallel) },
-    })
+    }, "", "th-opt1")
     + fig(ratio(mult), "force multiplier", {
       title: "Force multiplier",
       def: "Useful agent time per unit of your attention",
