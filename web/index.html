@@ -242,12 +242,12 @@
         <h2>Figures</h2>
         <h3>Topline</h3>
         <table class="kv-table">
-          <tr><td>Agent session time</td><td>Time agents spent mid-turn, working or waiting on you. Parallel sessions and subagents each count.</td></tr>
+          <tr><td>Cumulative session time</td><td>Time agents spent mid-turn, working or waiting on you. Parallel sessions and subagents each count.</td></tr>
           <tr><td>Tool wait</td><td>Time blocked on a tool call of 30 s or more: builds, tests, sleeps. Permission holds inside a call are not tool wait.</td></tr>
           <tr><td>Permission wait</td><td>Time an agent waited on your approval or answer.</td></tr>
           <tr><td>Useful agent time</td><td>Session time minus tool wait and permission wait, and minus unverified time (a session's synthesized tail after its evidence stops).</td></tr>
-          <tr><td>Active time</td><td>Wall clock with at least one agent working.</td></tr>
-          <tr><td>Active user steering</td><td>Your time on agents while any ran: prompting and recovering from switches.</td></tr>
+          <tr><td>Agent uptime</td><td>Wall clock with at least one agent working.</td></tr>
+          <tr><td>User steering time</td><td>Your time on agents while any ran: prompting and recovering from switches.</td></tr>
           <tr><td>Average parallelism</td><td>Useful agent time ÷ active time. The agents aloft chart's average.</td></tr>
           <tr><td>Force multiplier</td><td>Useful agent time ÷ active user steering.</td></tr>
         </table>

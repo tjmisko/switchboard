@@ -20,7 +20,7 @@ memory collectors are not reintroduced. Session summaries are optional and come 
 
 ## Design notes
 
-- Topline: agent session time − tool wait − permission wait = useful agent time.
+- Topline: cumulative session time − tool wait − permission wait = useful agent time.
   Useful time is the aloft spans: working time and subagent activity, minus tool
   waits, subagent attention and suspect tails. Average parallelism and the aloft
   chart read the same spans.

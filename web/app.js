@@ -1101,8 +1101,8 @@ function renderTopline(data, op) {
     + `<div class="th-val ${cls}">${val}</div><div class="th-key">${key}</div></div>`;
   const op_ = (sym) => `<div class="th-op" aria-hidden="true">${sym}</div>`;
 
-  const equation = fig(durHTML(sessionMs), "agent session time", {
-      title: "Agent session time",
+  const equation = fig(durHTML(sessionMs), "cumulative session time", {
+      title: "Cumulative session time",
       def: "Time agents spent mid-turn",
       result: dur(sessionMs),
       note: "Parallel sessions and subagents each count.",
@@ -1137,13 +1137,14 @@ function renderTopline(data, op) {
       color: "var(--c-working)",
     }, "green");
 
-  const attentionGroup = fig(durHTML(activeMs), "active time", {
-      title: "Active time",
+  const attentionGroup = fig(durHTML(activeMs), "agent uptime", {
+      title: "Agent uptime",
       def: "Wall clock with at least one agent working",
       result: dur(activeMs),
-    })
-    + fig(durHTML(steerMs), "active user steering", {
-      title: "Active user steering",
+      color: "var(--c-permission)",
+    }, "red")
+    + fig(durHTML(steerMs), "user steering time", {
+      title: "User steering time",
       def: "Your time spent on agents while they ran",
       terms: steerMs == null ? null : [
         { name: "prompting", value: humanDurationMs(op.promptMs) },
@@ -1153,8 +1154,7 @@ function renderTopline(data, op) {
       note: steerMs == null
         ? "No focus stream for this window, so your time can't be measured."
         : `Each context switch costs up to ${humanDurationMs(OP.switchRecoveryMs)}, less if you submit sooner; overlapping switches merge.`,
-      color: "var(--c-permission)",
-    }, "red");
+    });
 
   const leverageGroup = fig(ratio(parallel), "average parallelism", {
       title: "Average parallelism",
