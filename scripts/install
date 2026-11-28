@@ -17,6 +17,7 @@ allow_dirty=0
 no_module=0
 no_next=0
 restart=0
+features=${SWITCHBOARD_FEATURES-}
 action=install
 os=$(uname -s)
 
@@ -30,6 +31,7 @@ usage: scripts/install [options]
   --allow-dirty    permit tracked changes (revision gets -dirty-<stamp>)
   --keep N         previous releases to keep (default 3)
   --no-module      skip the waybar module
+  --features LIST  cargo features to add to the release build (commas or spaces)
   --no-next        skip the closing restart hint
   --restart        restart the daemon and wait until the new release runs
   --rollback       flip to the most recently activated other release
@@ -53,13 +55,14 @@ while (($#)); do
     --rollback) action=rollback ;;
     --status) action=status ;;
     -h | --help) usage; exit 0 ;;
-    --prefix | --from | --revision | --keep)
+    --prefix | --from | --revision | --keep | --features)
         (($# >= 2)) || bad "$1 needs a value"
         case $1 in
         --prefix) prefix=$2 ;;
         --from) from=$2 ;;
         --revision) revision=$2; revision_set=1 ;;
         --keep) keep=$2 ;;
+        --features) features=$2 ;;
         esac
         shift
         ;;
@@ -82,6 +85,14 @@ fi
 if ((revision_set)); then
     [[ $revision =~ ^[0-9A-Za-z.-]+$ ]] || bad "bad --revision: $revision"
 fi
+
+features=${features//,/ }
+list=
+for f in $features; do
+    [[ ,$list, == *",$f,"* ]] || list+=${list:+,}$f
+done
+features=$list
+[[ -z $features || $features =~ ^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$ ]] || bad "bad --features: $features"
 
 root=$prefix/share/$name
 libdir=$prefix/lib/$name
@@ -195,6 +206,15 @@ status() {
     unit_shadows | sed 's/^/shadow: /'
     exe=$(running_exe)
     echo "running: ${exe:-not running}"
+    if [[ $exe == */releases/*/$name && -d ${exe%/*} ]]; then
+        echo "features: $(recorded_features "${exe%/*}")"
+    fi
+}
+
+recorded_features() {
+    local f=
+    [[ ! -f $1/features ]] || f=$(<"$1/features")
+    echo "${f:-default}"
 }
 
 running_exe() {
@@ -306,7 +326,7 @@ if ((dry)); then
     echo "would: install $ver under $root"
     [[ -d $root/releases/$ver ]] && echo "would: reuse existing release $ver"
     if [[ -z $from && ! -d $root/releases/$ver ]]; then
-        echo "would: BUILD_REVISION=$revision cargo build --release --locked"
+        echo "would: BUILD_REVISION=$revision cargo build --release --locked${features:+ --features $features}"
         ((want_module)) && echo "would: SWITCHBOARD_DISPLAY_REVISION=$ver python3 scripts/build-waybar-circles.py"
     fi
     [[ -d $root/releases/$ver ]] || echo "would: copy switchboard.lua switchboard.ts into the release"
@@ -335,7 +355,7 @@ if [[ ! -d $rel ]]; then
     if [[ -n $from ]]; then
         srcdir=$from
     else
-        (cd "$repo" && BUILD_REVISION=$revision cargo build --release --locked)
+        (cd "$repo" && BUILD_REVISION=$revision cargo build --release --locked ${features:+--features "$features"})
         srcdir=${CARGO_TARGET_DIR:-$repo/target}/release
     fi
     for b in "${bins[@]}"; do
@@ -366,10 +386,14 @@ if [[ ! -d $rel ]]; then
             (cd "$repo" && SWITCHBOARD_DISPLAY_REVISION=$ver python3 scripts/build-waybar-circles.py "$stage/$module" >/dev/null)
         fi
     fi
+    printf '%s\n' "$features" >"$stage/features"
     smoke "$stage" "$ver"
     mv "$stage" "$rel"
     stage=
 else
+    have=
+    [[ ! -f $rel/features ]] || have=$(<"$rel/features")
+    [[ $have == "$features" ]] || die "release $ver was built with features '${have:-default}', not '${features:-default}'; use another --revision"
     smoke "$rel" "$ver"
 fi
 

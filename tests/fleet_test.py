@@ -122,6 +122,49 @@ class FleetTest(unittest.TestCase):
         worktrees = self.git("-C", str(self.checkout), "worktree", "list", "--porcelain")
         self.assertNotIn("deploy-", worktrees)
 
+    def feature_map(self, text):
+        path = self.base / "fleet-features"
+        path.write_text(text)
+        return path
+
+    def fleet_with(self, features_file, *args):
+        env = dict(os.environ, HOME=str(self.home), PATH=f"{self.stubs}:{os.environ['PATH']}", SWITCHBOARD_HOSTS=str(self.hosts), SWITCHBOARD_FLEET_FEATURES=str(features_file))
+        return subprocess.run(["bash", str(self.src / "scripts/fleet"), *args], env=env, text=True, capture_output=True)
+
+    def test_should_pass_the_hosts_features_to_install_when_the_map_names_the_host(self):
+        path = self.feature_map("# comment\nlocal attention,dashboard\nother history\n")
+        result = self.fleet_with(path, "local")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.installs(), [f"install --revision {self.short} --no-next --restart --features attention,dashboard"])
+
+    def test_should_pass_no_features_when_the_map_lacks_the_host(self):
+        path = self.feature_map("other attention\n")
+        self.fleet_with(path, "local")
+        self.assertEqual(self.installs(), [f"install --revision {self.short} --no-next --restart"])
+
+    def test_should_pass_no_features_when_the_map_file_is_missing(self):
+        self.fleet_with(self.base / "nope", "local")
+        self.assertEqual(self.installs(), [f"install --revision {self.short} --no-next --restart"])
+
+    def test_should_match_the_short_hostname_when_deploying_locally(self):
+        me = subprocess.run(["hostname", "-s"], text=True, capture_output=True).stdout.strip()
+        path = self.feature_map(f"{me} attention\n")
+        self.fleet_with(path, "local")
+        self.assertEqual(self.installs(), [f"install --revision {self.short} --no-next --restart --features attention"])
+
+    def test_should_refuse_before_contacting_any_host_when_the_map_has_a_bad_feature_name(self):
+        path = self.feature_map("remote a;b\n")
+        result = self.fleet_with(path, "remote")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("bad features", result.stderr)
+        self.assertEqual(self.contacted(), [])
+
+    def test_should_treat_a_host_with_no_features_as_default_when_its_line_has_only_the_name(self):
+        path = self.feature_map("local\n")
+        result = self.fleet_with(path, "local")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.installs(), [f"install --revision {self.short} --no-next --restart"])
+
     def test_should_remove_the_worktree_when_the_install_fails(self):
         self.git("-C", str(self.src), "rm", "-q", "scripts/install")
         failing = self.src / "scripts/install"

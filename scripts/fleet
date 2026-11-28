@@ -4,6 +4,8 @@
 #   scripts/fleet --status [HOST...]
 #   scripts/fleet --hosts
 # Without HOST: local, then each host in the federation hosts file. REV defaults to origin/main.
+# Per-host cargo features: lines of "HOST FEATURES" in $SWITCHBOARD_FLEET_FEATURES
+# (default ~/.config/switchboard/fleet-features). "local" or this machine's name matches local.
 set -euo pipefail
 repo=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
 
@@ -20,7 +22,7 @@ while (($#)); do
     --force) force=1 ;;
     --status) mode=status ;;
     --hosts) mode=hosts ;;
-    -h | --help) sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 0 ;;
     -*) die "unknown flag: $1" ;;
     *) hosts+=("$1") ;;
     esac
@@ -29,6 +31,35 @@ done
 
 hosts_file=${SWITCHBOARD_HOSTS:-${XDG_CONFIG_HOME:-$HOME/.config}/switchboard/hosts}
 valid='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+features_file=${SWITCHBOARD_FLEET_FEATURES:-${XDG_CONFIG_HOME:-$HOME/.config}/switchboard/fleet-features}
+feature_list='^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$'
+
+# Prints the feature list for HOST, or nothing.
+host_features() {
+    local want=$1 line name list me
+    me=$(hostname -s 2>/dev/null || hostname)
+    [[ -f $features_file ]] || return 0
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line%%#*}
+        read -r name list _ <<<"$line"
+        [[ -n $name ]] || continue
+        if [[ $name == "$want" || ($want == local && $name == "$me") ]]; then
+            echo "$list"
+            return 0
+        fi
+    done <"$features_file"
+}
+
+check_feature_map() {
+    local line name list
+    [[ -f $features_file ]] || return 0
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line%%#*}
+        read -r name list _ <<<"$line"
+        [[ -n $name ]] || continue
+        [[ -z $list || $list =~ $feature_list ]] || die "bad features for $name in $features_file: $list"
+    done <"$features_file"
+}
 
 # Same rules as federation::parse_hosts.
 fleet_hosts() {
@@ -53,6 +84,7 @@ fi
 for h in "${hosts[@]}"; do
     [[ $h =~ $valid ]] || die "bad host: $h"
 done
+check_feature_map
 if [[ $mode == hosts ]]; then
     printf '%s\n' "${hosts[@]}"
     exit 0
@@ -80,7 +112,7 @@ host_running() {
 }
 
 host_deploy() {
-    local mode=$1 sha=$2 short=$3 force=$4
+    local mode=$1 sha=$2 short=$3 force=$4 features=${5-}
     export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$HOME/.local/bin:$PATH"
     local checkout=${SWITCHBOARD_CHECKOUT:-$HOME/Projects/switchboard}
     local tree=$HOME/.worktrees/switchboard/deploy-$short
@@ -119,7 +151,7 @@ host_deploy() {
     fi
     # shellcheck disable=SC2064
     trap "git -C '$checkout' worktree remove --force '$tree'" EXIT
-    "$tree/scripts/install" --revision "$short" --no-next --restart
+    "$tree/scripts/install" --revision "$short" --no-next --restart ${features:+--features "$features"}
 }
 
 host_script() {
@@ -130,7 +162,7 @@ host_script() {
 
 ok=() failed=()
 for host in "${hosts[@]}"; do
-    args=("$mode" "$sha" "$short" "$force")
+    args=("$mode" "$sha" "$short" "$force" "$(host_features "$host")")
     if [[ $host == local ]]; then
         run=(bash -s -- "${args[@]}")
     else

@@ -444,6 +444,83 @@ done
         self.assertIn("current: 0.1.0+aaa", result.stdout)
         self.assertIn("not running", result.stdout)
 
+    def features_file(self, rev):
+        return self.root / f"releases/0.1.0+{rev}/features"
+
+    def test_should_pass_features_to_the_release_build_and_record_them_when_features_is_given(self):
+        self.install("--revision", "abc", "--no-module", "--features", "attention")
+        self.assertIn("cargo build --release --locked --features attention BUILD_REVISION=abc", self.calls())
+        self.assertEqual(self.features_file("abc").read_text().strip(), "attention")
+
+    def test_should_take_features_from_the_environment_when_the_flag_is_absent(self):
+        cmd = [str(self.repo / "scripts/install"), "--prefix", str(self.prefix), "--revision", "abc", "--no-module"]
+        run(*cmd, cwd=self.repo, env=dict(self.env(), SWITCHBOARD_FEATURES="attention"))
+        self.assertIn("--features attention", self.calls())
+
+    def test_should_prefer_the_flag_when_both_flag_and_environment_give_features(self):
+        cmd = [str(self.repo / "scripts/install"), "--prefix", str(self.prefix), "--revision", "abc", "--no-module", "--features", "history"]
+        run(*cmd, cwd=self.repo, env=dict(self.env(), SWITCHBOARD_FEATURES="attention"))
+        self.assertIn("--features history ", self.calls())
+        self.assertNotIn("attention", self.calls())
+
+    def test_should_build_with_default_features_when_the_list_is_empty(self):
+        self.install("--revision", "abc", "--no-module", "--features", "")
+        self.assertNotIn("--features", self.calls())
+        self.assertEqual(self.features_file("abc").read_text().strip(), "")
+
+    def test_should_normalize_commas_and_spaces_when_features_has_both(self):
+        self.install("--revision", "abc", "--no-module", "--features", " dashboard, attention  history,,")
+        self.assertIn("--features dashboard,attention,history ", self.calls())
+
+    def test_should_exit_2_and_build_nothing_when_a_feature_name_is_malformed(self):
+        result = self.install("--revision", "abc", "--no-module", "--features", "a;b", check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(snapshot(self.root), [])
+        self.assertEqual(self.calls(), "")
+
+    def test_should_fail_and_keep_current_when_cargo_rejects_an_unknown_feature(self):
+        self.put("aaa")
+        self.stub("cargo", 'echo "error: unknown feature nope" >&2\nexit 101')
+        result = self.install("--revision", "bbb", "--no-module", "--features", "nope", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown feature nope", result.stderr)
+        self.assertEqual(self.current(), "releases/0.1.0+aaa")
+        self.assertFalse((self.root / "releases/0.1.0+bbb").exists())
+
+    def test_should_refuse_when_a_reused_release_was_built_with_other_features(self):
+        self.install("--revision", "abc", "--no-module", "--features", "attention")
+        result = self.install("--revision", "abc", "--no-module", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("features", result.stderr)
+
+    def test_should_reuse_the_release_when_the_features_match(self):
+        self.install("--revision", "abc", "--no-module", "--features", "attention")
+        result = self.install("--revision", "abc", "--no-module", "--features", "attention")
+        self.assertIn("already current", result.stdout)
+
+    def test_should_show_the_build_features_when_dry_run(self):
+        result = self.install("--revision", "abc", "--no-module", "--dry-run", "--features", "attention")
+        self.assertIn("--features attention", result.stdout)
+        self.assertEqual(self.calls(), "")
+
+    def test_should_print_the_running_releases_features_when_status(self):
+        self.darwin(running=self.full("abc"))
+        self.install("--revision", "abc", "--no-module", "--features", "attention")
+        result = self.install("--status")
+        self.assertIn("features: attention", result.stdout)
+
+    def test_should_print_default_features_when_the_running_release_recorded_none(self):
+        self.darwin(running=self.full("aaa"))
+        self.put("aaa")
+        (self.features_file("aaa")).unlink()
+        result = self.install("--status")
+        self.assertIn("features: default", result.stdout)
+
+    def test_should_print_no_features_when_nothing_is_running(self):
+        self.put("aaa")
+        result = self.install("--status")
+        self.assertNotIn("features:", result.stdout)
+
     def test_should_use_the_new_base_name_when_only_the_name_line_changes(self):
         script = self.repo / "scripts/install"
         script.write_text(script.read_text().replace("name=switchboard\n", "name=altboard\n", 1))
