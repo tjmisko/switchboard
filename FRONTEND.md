@@ -42,8 +42,9 @@ memory collectors are not reintroduced. Session summaries are optional and come 
 - Each switch charges `switch_recovery_ms` (60 s) forward, or until the first
   submit to the target if sooner; a project target has no submits, so it pays
   all 60 s. A submit is the lane going to working from a status that was not
-  running. The daemon's rule is `src/model/operator.rs`. Until the dashboard
-  reads its rows, `contextSwitches` applies the session part to the focus data.
+  running. The daemon's rule is `src/model/operator.rs`; its rows reach
+  `backend.js` as `operator`. The dashboard still renders from `contextSwitches`,
+  which applies the session part to the focus data.
 - Presence is activity plus focus arrivals, each extended by `awayAfterMs`. With
   no activity stream nobody is assumed away. With no focus stream, steering and
   the wall-clock split show — rather than a flattering guess.

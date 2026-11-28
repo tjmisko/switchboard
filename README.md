@@ -235,7 +235,11 @@ What it adds:
   replaces them.
 - Reader windows tied to the session they show.
 - The operator state machine in `src/model/operator.rs`, which counts switches
-  and recovery. Its rows are not stored or served yet.
+  and recovery. Its rows are stored in `operator_contexts`, `operator_switches`,
+  `operator_recovery` and `operator_away`, each stamped with the rule version, and
+  `/api/timeline` returns them under an `operator` key. After a rule change,
+  `switchboard rebuild operator --since YYYY-MM-DD` replays the raw edges and
+  replaces rows from an older rule.
 
 ### Readers
 
