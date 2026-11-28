@@ -761,6 +761,11 @@
     return out;
   }
 
+  // Labels sit under their segments unless any one is too narrow for its text.
+  function splitLabelMode(labels) {
+    return (labels || []).some((l) => !(l.needPx <= l.havePx)) ? "row" : "inline";
+  }
+
   // Takes switches, recovery and away from data.operator when the server sent it, else from focus and activity.
   function operatorTime(data, lanes, rules) {
     const runPairs = [], focusPairs = [], focusSpans = [];
@@ -1731,7 +1736,7 @@
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,
     spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneInstanceKey, incomingFocus, outgoingFocus, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
-    spansToMs, unionMs, intersectMs, subtractMs, operatorTime, operatorSwitchList, switchReasonCounts, switchReasonsLabel,
+    spansToMs, unionMs, intersectMs, subtractMs, operatorTime, splitLabelMode, operatorSwitchList, switchReasonCounts, switchReasonsLabel,
     deflickerIntervals, deflickerLanes, shownStatus, collapsedStatus, FLICKER_MS,
     packLanes, workingSpans, aloftFlightSpans, agentUptimeMs, workIntervalsMs, concurrencyProfile, graphAwareAttention,
     alignLiveTail,

@@ -7,7 +7,7 @@ const {
   normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
   collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneInstanceKey, incomingFocus, outgoingFocus, laneUnblocks, switchRecoveries,
   deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
-  operatorTime, operatorSwitchList, switchReasonCounts, switchReasonsLabel,
+  operatorTime, splitLabelMode, operatorSwitchList, switchReasonCounts, switchReasonsLabel,
   presenceSplitMs, awayIdleMs, packLanes,
   workingSpans, aloftFlightSpans, agentUptimeMs, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
   projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs,
@@ -3535,4 +3535,21 @@ test("should not call a process's other lane focus reading when a process has se
   const operator = operatorRows({ contexts: [[0, 300, here], [500, 800, here], [850, 950, here]] });
   const t = operatorTime({ lanes: [early, late], operator }, [early, late], OPR_RULES);
   assert.deepEqual([...t.readerFocus.entries()], [[laneInstanceKey(late), [[baseMs + 850000, baseMs + 950000]]]]);
+});
+
+test("should keep labels under their segments when every label fits", () => {
+  assert.equal(splitLabelMode([{ needPx: 90, havePx: 300 }, { needPx: 60, havePx: 60 }]), "inline");
+});
+
+test("should move labels to one row when any segment is too narrow for its label", () => {
+  assert.equal(splitLabelMode([{ needPx: 120, havePx: 400 }, { needPx: 80, havePx: 30 }]), "row");
+});
+
+test("should keep inline when there are no labels", () => {
+  assert.equal(splitLabelMode([]), "inline");
+  assert.equal(splitLabelMode(null), "inline");
+});
+
+test("should move labels to a row when a width is not a number", () => {
+  assert.equal(splitLabelMode([{ needPx: 50, havePx: NaN }]), "row");
 });

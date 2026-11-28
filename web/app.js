@@ -3145,6 +3145,7 @@ function renderAttentionCard(summary, op) {
 
   attachFormulaTips(el.cardAttention);
   layoutFreeBlocks(el.cardAttention);
+  layoutSplitLabels(el.cardAttention);
 }
 
 function wallSplitHTML(op) {
@@ -3185,7 +3186,7 @@ function wallSplitHTML(op) {
     `<span class="sb-seg" style="width:${width(p)};background:${p.c}"></span>`).join("");
   const labels = parts.map((p) =>
     `<span class="sb-lab has-tip" style="width:${width(p)}" data-tip="${partTip(p)}">`
-    + `<span class="sb-k">${p.k}</span> <span class="sb-v">${humanDurationCoarseMs(p.ms)}</span>`
+    + `<span class="sb-sw" style="background:${p.c}"></span><span class="sb-k">${p.k}</span> <span class="sb-v">${humanDurationCoarseMs(p.ms)}</span>`
     + `</span>`).join("");
 
   const aria = "wall clock while agents ran: "
@@ -3312,6 +3313,15 @@ function bucketTip(b, s) {
       + b.note.charAt(0).toUpperCase() + b.note.slice(1) + ".",
     color: `var(--fb-${b.key})`,
   };
+}
+
+function layoutSplitLabels(root) {
+  const wall = (root || document).querySelector(".wall");
+  if (!wall) return;
+  wall.classList.remove("sb-row");
+  const labels = [...wall.querySelectorAll(".sb-lab")];
+  const fit = labels.map((lab) => ({ needPx: lab.scrollWidth, havePx: lab.clientWidth }));
+  if (splitLabelMode(fit) === "row") wall.classList.add("sb-row");
 }
 
 function layoutFreeBlocks(root) {
@@ -4225,6 +4235,7 @@ function init() {
       if (win.pending) renderSkeleton();
       else if (lastData) renderChartArea(lastData);
       layoutFreeBlocks(el.cardAttention);
+      layoutSplitLabels(el.cardAttention);
     }, 120);
   });
 
