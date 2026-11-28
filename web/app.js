@@ -1077,26 +1077,30 @@ function renderTopline(data, op) {
   const ratio = (v) => (v == null ? "—" : v >= 100 ? Math.round(v) + "×" : v.toFixed(1) + "×");
   const steerStr = steerMs == null ? "—" : dur(steerMs);
 
+  const durHTML = (ms) => {
+    const p = fmtToplineDuration(ms);
+    return (p.hours ? `<span class="th-h">${p.hours}</span>` : "") + `<span class="th-m">${p.minutes}</span>`;
+  };
   const fig = (val, key, tipObj, cls = "") =>
     `<div class="th-block has-tip" data-tip="${escapeHTML(formulaTipHTML(tipObj))}">`
     + `<div class="th-val ${cls}">${val}</div><div class="th-key">${key}</div></div>`;
   const op_ = (sym) => `<div class="th-op" aria-hidden="true">${sym}</div>`;
 
-  const equation = fig(dur(sessionMs), "agent session time", {
+  const equation = fig(durHTML(sessionMs), "agent session time", {
       title: "Agent session time",
       formula: "Σ working + permission time, per session and subagent",
       result: dur(sessionMs),
       why: "Time agents spent mid-turn. Parallel sessions and subagents each count.",
     })
     + op_("−")
-    + fig(dur(toolMs), "tool wait", {
+    + fig(durHTML(toolMs), "tool wait", {
       title: "Tool wait",
       formula: "tool calls of 30 s or more, minus permission holds",
       result: dur(toolMs),
       why: "Agents blocked on long-running commands: builds, tests, sleeps. The tools tab breaks it down.",
     })
     + op_("−")
-    + fig(dur(permissionMs), "permission wait", {
+    + fig(durHTML(permissionMs), "permission wait", {
       title: "Permission wait",
       formula: "time an agent waited on your approval or answer",
       result: dur(permissionMs),
@@ -1104,7 +1108,7 @@ function renderTopline(data, op) {
       color: "var(--c-permission)",
     })
     + op_("=")
-    + fig(dur(usefulMs), "useful agent time", {
+    + fig(durHTML(usefulMs), "useful agent time", {
       title: "Useful agent time",
       formula: "session time − tool wait − permission wait" + (unverifiedMs > 0 ? " − unverified" : ""),
       substitution: `${dur(sessionMs)} − ${dur(toolMs)} − ${dur(permissionMs)}`
@@ -1114,12 +1118,12 @@ function renderTopline(data, op) {
       color: "var(--c-working)",
     }, "green");
 
-  const attentionGroup = fig(dur(activeMs), "active time", {
+  const attentionGroup = fig(durHTML(activeMs), "active time", {
       title: "Active time",
       formula: "wall clock with at least one agent working",
       result: dur(activeMs),
     })
-    + fig(steerStr, "active user steering", {
+    + fig(durHTML(steerMs), "active user steering", {
       title: "Active user steering",
       formula: "(prompting ∪ switch recovery) ∩ agents running",
       substitution: steerMs == null ? null

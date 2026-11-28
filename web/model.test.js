@@ -18,7 +18,7 @@ const {
   fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
   summaryTasks, summaryBodyHTML, summaryHintText,
   fmtTokens, shortModel, tokenBilled, tokenTotals, tokenRowsHTML,
-  callsOverlappingMs, rankWaitCategories, truncateText,
+  callsOverlappingMs, rankWaitCategories, truncateText, fmtToplineDuration,
 } = require("./model.js");
 
 const BASE = "2026-06-26T17:00:00-07:00";
@@ -2591,4 +2591,45 @@ test("truncateText should cut long text with an ellipsis and tolerate non-string
   assert.equal(truncateText("abcdef", 4), "abc\u2026");
   assert.equal(truncateText("abc", 4), "abc");
   assert.equal(truncateText(null, 4), "");
+});
+
+test("fmtToplineDuration should show minutes only when the duration is under an hour", () => {
+  assert.deepEqual(fmtToplineDuration(14 * 60000), { hours: null, minutes: "14m" });
+  assert.deepEqual(fmtToplineDuration(59 * 60000), { hours: null, minutes: "59m" });
+});
+
+test("fmtToplineDuration should pad minutes to two digits when hours are shown", () => {
+  assert.deepEqual(fmtToplineDuration(3600000), { hours: "1h", minutes: "00m" });
+  assert.deepEqual(fmtToplineDuration(3600000 + 5 * 60000), { hours: "1h", minutes: "05m" });
+});
+
+test("fmtToplineDuration should not pad hours", () => {
+  assert.equal(fmtToplineDuration(2 * 3600000).hours, "2h");
+  assert.deepEqual(fmtToplineDuration(35 * 3600000 + 28 * 60000), { hours: "35h", minutes: "28m" });
+});
+
+test("fmtToplineDuration should show 0m when the duration is zero", () => {
+  assert.deepEqual(fmtToplineDuration(0), { hours: null, minutes: "0m" });
+});
+
+test("fmtToplineDuration should round to the nearest minute when seconds remain", () => {
+  assert.equal(fmtToplineDuration(14 * 60000 + 29999).minutes, "14m");
+  assert.equal(fmtToplineDuration(14 * 60000 + 30000).minutes, "15m");
+});
+
+test("fmtToplineDuration should carry into the hour when minutes round to 60", () => {
+  assert.deepEqual(fmtToplineDuration(59 * 60000 + 31000), { hours: "1h", minutes: "00m" });
+  assert.deepEqual(fmtToplineDuration(3600000 + 59 * 60000 + 40000), { hours: "2h", minutes: "00m" });
+});
+
+test("fmtToplineDuration should return a dash when the duration is null or not finite", () => {
+  const dash = { hours: null, minutes: "—" };
+  assert.deepEqual(fmtToplineDuration(null), dash);
+  assert.deepEqual(fmtToplineDuration(undefined), dash);
+  assert.deepEqual(fmtToplineDuration(NaN), dash);
+  assert.deepEqual(fmtToplineDuration(Infinity), dash);
+});
+
+test("fmtToplineDuration should show 0m when the duration is negative", () => {
+  assert.deepEqual(fmtToplineDuration(-5 * 60000), { hours: null, minutes: "0m" });
 });

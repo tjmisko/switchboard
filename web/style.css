@@ -206,8 +206,9 @@ main { padding: 16px 18px 36px; }
 .topline .th-group { display: flex; align-items: flex-end; gap: 32px; }
 .topline .th-group.th-eq { gap: 16px; }
 .topline .th-block { text-align: center; }
-.topline .th-op { align-self: flex-start; font-size: 38px; line-height: 42px; font-weight: 300; color: var(--fg-dim); }
-.topline .th-val { font-family: var(--mono); font-size: 42px; font-weight: 700; letter-spacing: -1.2px; line-height: 1; }
+.topline .th-op { align-self: flex-start; font-size: 29px; line-height: 32px; font-weight: 300; color: var(--fg-dim); }
+.topline .th-val { font-family: var(--mono); font-size: 32px; font-weight: 700; letter-spacing: -0.9px; line-height: 1; font-variant-numeric: tabular-nums; }
+.topline .th-val .th-m:not(:first-child) { margin-left: 0.15em; }
 .topline .th-val.green { color: var(--c-working); }
 .topline .th-val.red { color: var(--c-permission); }
 .topline .th-key { font-size: 11px; color: var(--fg-muted); margin-top: 7px; text-transform: uppercase; letter-spacing: 0.7px; }
@@ -1049,7 +1050,7 @@ body.view-tools .boxes { grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.7f
   border-radius: 4px;
   color: transparent;
 }
-.topline .th-val.ghost-text { height: 42px; margin-bottom: 2px; }
+.topline .th-val.ghost-text { height: 32px; margin-bottom: 2px; }
 .topline .th-key.ghost-text { height: 9px; margin-top: 11px; border-radius: 3px; }
 .status-key .sk .ghost-text,
 .card .ghost-text { height: 10px; }

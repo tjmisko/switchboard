@@ -803,6 +803,15 @@
     return Number.isFinite(v) ? v : null;
   }
 
+  function fmtToplineDuration(ms) {
+    if (ms == null || !Number.isFinite(ms)) return { hours: null, minutes: "—" };
+    const total = Math.max(0, Math.round(ms / 60000));
+    const h = Math.floor(total / 60);
+    const m = total % 60;
+    if (h === 0) return { hours: null, minutes: m + "m" };
+    return { hours: h + "h", minutes: String(m).padStart(2, "0") + "m" };
+  }
+
   const BYTES_MB = 1024 * 1024;
   const BYTES_GB = 1024 * BYTES_MB;
   function fmtBytes(bytes) {
@@ -1243,7 +1252,7 @@
     projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs, suspectTailMs,
     freeBlockStats, FREE_BLOCK_DEEP_MS, FREE_BLOCK_FRAG_MS,
     freeBucketStats, FREE_BUCKETS,
-    fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
+    fmtToplineDuration, fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
     summaryTasks, summaryBodyHTML, summaryHintText, normalizeView,
     fmtTokens, shortModel, tokenBilled, tokenTotals, tokenRowsHTML,
     VIEW_ORDER, stepView,
