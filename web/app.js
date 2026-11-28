@@ -2492,12 +2492,10 @@ function updateChartStats(prof, workProf) {
 function concurrencyTipHTML(h, t) {
   const n = h.levelAt(t);
   const w = h.workingLevelAt(t);
-  const avg = h.prof.avgActive;
   let html = `<div class="t-status" style="color:var(--c-working)">${n} agent${n === 1 ? "" : "s"} aloft</div>`
     + `<div class="t-row">${w} working</div>`
     + `<div class="t-row">${fmtClock(new Date(t).toISOString())}</div>`;
   if (h.smoothOn) html += `<div class="t-row" style="color:var(--accent)">30-min avg ${h.windowedAvg(t).toFixed(1)}</div>`;
-  if (avg != null) html += `<div class="t-row">day avg ${avg.toFixed(1)}×</div>`;
   return html;
 }
 
