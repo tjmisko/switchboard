@@ -833,11 +833,22 @@ function computeOperatorTime(data) {
   const switchList = contextSwitches(lanes, {
     switch_engage_ms: OP.switchEngageMs, excursion_limit_ms: OP.excursionLimitMs,
   });
-  const laneByKey = new Map(lanes.map((lane) => [laneIdentity(lane), lane]));
+  const lanesByKey = new Map();
+  for (const lane of lanes) {
+    const key = laneIdentity(lane);
+    if (!lanesByKey.has(key)) lanesByKey.set(key, []);
+    lanesByKey.get(key).push(lane);
+  }
   const arrivals = switchList.map(({ at, toLane }) => {
-    const lane = laneByKey.get(toLane);
-    const visit = ((lane && lane.focus) || []).find((f) => Date.parse(f.start) <= at && at < Date.parse(f.end));
-    return { at, until: visit ? Date.parse(visit.end) : Infinity, unblocks: laneUnblocks(lane && lane.intervals) };
+    const group = lanesByKey.get(toLane) || [];
+    let until = Infinity;
+    const unblocks = [];
+    for (const lane of group) {
+      const visit = (lane.focus || []).find((f) => Date.parse(f.start) <= at && at < Date.parse(f.end));
+      if (visit) until = until === Infinity ? Date.parse(visit.end) : Math.max(until, Date.parse(visit.end));
+      unblocks.push(...laneUnblocks(lane.intervals));
+    }
+    return { at, until, unblocks: unblocks.sort((p, q) => p - q) };
   });
   // switchRecoveries skips its first arrival, so a placeholder goes first.
   const ctxRecovery = unionMs(switchRecoveries([{ at: -Infinity, until: -Infinity, unblocks: [] }, ...arrivals], OP.switchRecoveryMs));
@@ -1704,13 +1715,18 @@ function drawSwitchArrows(switchList, dataLanes, groups, x, t0, t1) {
   const laneY = {};
   for (const g of groups) for (const row of g.rows) {
     const mid = row.top + GEO.PAD_TOP + GEO.NAME_H + GEO.BAR_H / 2;
-    for (const lane of row.lanes) laneY[laneIdentity(lane)] = mid;
+    for (const lane of row.lanes) laneY[laneInstanceKey(lane)] = mid;
   }
-  const laneByKey = new Map((dataLanes || []).map((lane) => [laneIdentity(lane), lane]));
+  const lanesByKey = new Map();
+  for (const lane of dataLanes || []) {
+    const key = laneIdentity(lane);
+    if (!lanesByKey.has(key)) lanesByKey.set(key, []);
+    lanesByKey.get(key).push(lane);
+  }
   const { arrows, capped, total } = switchArrows(switchList, {
-    laneY, x, t0, t1, halfH: GEO.BAR_H / 2 + 1.5,
-    spanFrom: (key, atMs) => lastFocusSpanBefore(laneByKey.get(key), atMs),
-    spanTo: (key, atMs) => focusSpanAt(laneByKey.get(key), atMs),
+    laneY, x, t0, t1, halfH: GEO.BAR_H / 2 + 1.5, excursionLimitMs: OP.excursionLimitMs,
+    spanFrom: (key, atMs) => outgoingFocus(lanesByKey.get(key), atMs),
+    spanTo: (key, atMs) => incomingFocus(lanesByKey.get(key), atMs),
   });
   if (capped && label) label.title = `Toggle with Shift+C. ${total} switches in view, over the 400 limit, so no arrows are drawn. Zoom in to see them.`;
   if (!arrows.length) return;

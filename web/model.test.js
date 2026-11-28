@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const {
   laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
   normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
-  collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneUnblocks, switchRecoveries,
+  collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneInstanceKey, incomingFocus, outgoingFocus, laneUnblocks, switchRecoveries,
   deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
   presenceSplitMs, awayIdleMs, packLanes,
   workingSpans, aloftFlightSpans, agentUptimeMs, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
@@ -3206,4 +3206,42 @@ test("should hide a topline term when it rounds to zero minutes", () => {
   assert.equal(toplineTermShown(29000), false);
   assert.equal(toplineTermShown(30000), true);
   assert.equal(toplineTermShown(NaN), false);
+});
+
+test("should not anchor an arrow to a span that does not contain the switch time", () => {
+  const lane = { focus: [{ start: at(0), end: at(1) }, { start: at(200), end: at(210) }] };
+  assert.equal(focusSpanAt(lane, baseMs + 30 * 60000), null);
+  assert.deepEqual(focusSpanAt(lane, baseMs + 60000 + 500), [baseMs, baseMs + 60000]);
+  assert.equal(focusSpanAt(lane, baseMs + 60000 + 5000), null);
+});
+
+test("should find the incoming span on any lane of a resumed session", () => {
+  const first = { session_id: "s", pid: 1, start: at(0), focus: [{ start: at(0), end: at(1) }] };
+  const second = { session_id: "s", pid: 2, start: at(10), focus: [{ start: at(11), end: at(13) }] };
+  const hit = incomingFocus([first, second], baseMs + 12 * 60000);
+  assert.deepEqual(hit.span, [baseMs + 11 * 60000, baseMs + 13 * 60000]);
+  assert.equal(hit.laneKey, laneInstanceKey(second));
+  assert.notEqual(laneInstanceKey(first), laneInstanceKey(second));
+  assert.equal(incomingFocus([first, second], baseMs + 6 * 60000), null);
+  const out = outgoingFocus([first, second], baseMs + 20 * 60000);
+  assert.equal(out.laneKey, laneInstanceKey(second));
+});
+
+test("should skip the arrow when the source span is older than the excursion limit", () => {
+  const old = { ...ARROW_CTX, t1: 1e7, excursionLimitMs: 600000, spanFrom: (k, atMs) => [atMs - 900000, atMs - 700000] };
+  assert.deepEqual(switchArrows([sw(2000000, "a", "b")], old).arrows, []);
+  const recent = { ...ARROW_CTX, t1: 1e7, excursionLimitMs: 600000, spanFrom: (k, atMs) => [atMs - 500000, atMs - 400000] };
+  assert.equal(switchArrows([sw(2000000, "a", "b")], recent).arrows.length, 1);
+});
+
+test("should place the arrow on the row of the lane that holds the span", () => {
+  const ctx = {
+    ...ARROW_CTX,
+    laneY: { a: 100, "a|2": 150, b: 200, "b|9": 250 },
+    spanFrom: (k, atMs) => ({ span: [atMs - 100, atMs - 20], laneKey: "a|2" }),
+    spanTo: (k, atMs) => ({ span: [atMs, atMs + 200], laneKey: "b|9" }),
+  };
+  const { arrows } = switchArrows([sw(1000, "a", "b")], ctx);
+  assert.equal(arrows[0].points[0][1], 155);
+  assert.equal(arrows[0].points[1][1], 245);
 });

@@ -528,12 +528,37 @@
     return best;
   }
 
+  const FOCUS_AT_TOLERANCE_MS = 1000;
+
   function focusSpanAt(lane, atMs) {
     let best = null;
     for (const f of (lane && lane.focus) || []) {
       const s = Date.parse(f.start), e = Date.parse(f.end);
       if (!isFinite(s) || !isFinite(e)) continue;
+      if (atMs < s - FOCUS_AT_TOLERANCE_MS || atMs >= e + FOCUS_AT_TOLERANCE_MS) continue;
       if (best == null || Math.abs(s - atMs) < Math.abs(best[0] - atMs)) best = [s, e];
+    }
+    return best;
+  }
+
+  function laneInstanceKey(lane) {
+    return laneIdentity(lane) + "|" + (lane && lane.pid != null ? lane.pid : "") + "|" + (lane && lane.start != null ? lane.start : "");
+  }
+
+  function incomingFocus(lanes, atMs) {
+    let best = null;
+    for (const lane of lanes || []) {
+      const span = focusSpanAt(lane, atMs);
+      if (span && (best == null || Math.abs(span[0] - atMs) < Math.abs(best.span[0] - atMs))) best = { span, laneKey: laneInstanceKey(lane) };
+    }
+    return best;
+  }
+
+  function outgoingFocus(lanes, atMs) {
+    let best = null;
+    for (const lane of lanes || []) {
+      const span = lastFocusSpanBefore(lane, atMs);
+      if (span && (best == null || span[1] > best.span[1])) best = { span, laneKey: laneInstanceKey(lane) };
     }
     return best;
   }
@@ -559,10 +584,14 @@
     const head = 4;
     const arrows = [];
     for (const s of switches || []) {
-      const yFrom = laneY[s.fromLane], yTo = laneY[s.toLane];
+      const fromHit = spanFrom(s.fromLane, s.at), toHit = spanTo(s.toLane, s.at);
+      if (!fromHit || !toHit) continue;
+      const from = Array.isArray(fromHit) ? fromHit : fromHit.span;
+      const to = Array.isArray(toHit) ? toHit : toHit.span;
+      const yFrom = laneY[Array.isArray(fromHit) ? s.fromLane : fromHit.laneKey];
+      const yTo = laneY[Array.isArray(toHit) ? s.toLane : toHit.laneKey];
       if (!isFinite(yFrom) || !isFinite(yTo)) continue;
-      const from = spanFrom(s.fromLane, s.at), to = spanTo(s.toLane, s.at);
-      if (!from || !to) continue;
+      if (isFinite(ctx.excursionLimitMs) && s.at - from[1] > ctx.excursionLimitMs) continue;
       const fromMs = (from[0] + from[1]) / 2, toMs = (to[0] + to[1]) / 2;
       if (!isFinite(fromMs) || !isFinite(toMs)) continue;
       const inView = (t) => t >= t0 && t <= t1;
@@ -1457,7 +1486,7 @@
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,
-    spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
+    spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneInstanceKey, incomingFocus, outgoingFocus, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
     deflickerIntervals, deflickerLanes, shownStatus, collapsedStatus, FLICKER_MS,
     packLanes, workingSpans, aloftFlightSpans, agentUptimeMs, workIntervalsMs, concurrencyProfile, graphAwareAttention,
     alignLiveTail,
