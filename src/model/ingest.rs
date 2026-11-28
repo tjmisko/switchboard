@@ -622,7 +622,8 @@ mod tests {
         }
 
         #[test]
-        fn should_replay_the_same_rows_as_live_ingestion_when_the_same_edges_are_stored() {
+        fn should_give_the_same_rows_when_edges_are_replayed_as_when_ingested_live() {
+            // Fixture avoids open-run submits, same-ms edges, 1 ms focus stamping and agents whose session or cwd changed.
             let (sender, receiver) = std::sync::mpsc::channel();
             let mut history = History::detached(sender);
             let mut board = Switchboard::new();
@@ -657,8 +658,8 @@ mod tests {
             let mut conn = crate::history::open(std::path::Path::new(":memory:")).unwrap();
             let mut live = Vec::new();
             for message in receiver.try_iter() {
-                if let crate::history::Message::Settled(settled) = message {
-                    live.extend(settled.operator.clone());
+                if let crate::history::Message::Settled(mut settled) = message {
+                    live.extend(std::mem::take(&mut settled.operator));
                     crate::history::write_settled(&mut conn, &settled).unwrap();
                 }
             }
@@ -667,8 +668,10 @@ mod tests {
             assert_eq!(count(|row| matches!(row, OperatorRow::Recovery { .. })), 2, "{live:?}");
             assert_eq!(count(|row| matches!(row, OperatorRow::Away { .. })), 1, "{live:?}");
             assert_eq!(count(|row| matches!(row, OperatorRow::Context { .. })), 2, "{live:?}");
-            let mut replayed =
-                crate::history::operator::replay(&conn, START - 1, at(400_000), crate::model::operator::OperatorRules::default()).unwrap();
+            let day = START - START % 86_400_000;
+            let rules = crate::model::operator::OperatorRules::default();
+            crate::history::operator::rebuild(&mut conn, day, at(400_000), rules).unwrap();
+            let mut replayed = crate::history::operator::read(&conn, day, day + 86_400_000).unwrap();
             replayed.sort_by_key(order);
             live.sort_by_key(order);
             assert_eq!(replayed, live);
