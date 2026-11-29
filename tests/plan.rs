@@ -2,7 +2,7 @@
 mod common;
 
 use serde_json::json;
-use switchboard::plan::{Sample, Spend, attribute, claude_samples, codex_samples, last_rate_limits, latest, newest_rollouts};
+use switchboard::plan::{Sample, Spend, attribute, claude_samples, codex_samples, feed_samples, last_rate_limits, latest, newest_rollouts};
 
 const RESET: &str = "2026-11-25T04:00:00.296013+00:00";
 const RESET_MS: i64 = 1_795_579_200_296;
@@ -218,4 +218,47 @@ fn should_double_the_wait_after_a_429_within_five_minutes_and_six_hours() {
     assert_eq!(backoff(Duration::from_secs(5 * 60 * 60), None), Duration::from_secs(6 * 60 * 60));
     assert_eq!(backoff(min, Some(Duration::from_secs(10))), min);
     assert_eq!(backoff(min, Some(Duration::from_secs(1800))), Duration::from_secs(1800));
+}
+
+#[test]
+fn should_take_claude_limits_from_a_feed_with_the_ids_polling_gives() {
+    let feed = json!({"version": 1, "claude": {"fetched_at": 7, "windows": {
+        "limit:weekly_all": {"label": "Weekly", "model": null, "percent": 93.0, "resets_at": RESET_MS},
+        "limit:weekly_scoped:fable": {"label": "Weekly · Fable", "model": "fable", "percent": 28.0, "resets_at": RESET_MS},
+        "seven_day": {"label": "Weekly", "model": null, "percent": 93.0, "resets_at": RESET_MS}}}});
+    let samples = feed_samples(&feed);
+    let ids: Vec<_> = samples.iter().map(Sample::id).collect();
+    assert_eq!(ids, ["claude:weekly_all", "claude:weekly_scoped:fable"]);
+    assert_eq!(samples[1].model.as_deref(), Some("fable"));
+    assert_eq!(samples[1].at, 7);
+    assert_eq!(samples[1].resets_at, Some(RESET_MS));
+}
+
+#[test]
+fn should_take_named_claude_windows_and_codex_windows_from_a_feed() {
+    let feed = json!({
+        "claude": {"fetched_at": 7, "windows": {
+            "five_hour": {"label": "5-hour", "percent": 12.0},
+            "seven_day_opus": {"label": "Weekly · Opus", "model": "opus", "percent": 60.0}}},
+        "codex": {"fetched_at": 9, "windows": {
+            "window_43200m": {"label": "30-day", "percent": 0.0, "resets_at": 1_797_882_900_000_i64}}}});
+    let samples = feed_samples(&feed);
+    let ids: Vec<_> = samples.iter().map(Sample::id).collect();
+    assert_eq!(ids, ["claude:five_hour", "claude:seven_day_opus", "codex:window_43200m"]);
+    assert_eq!(samples[2].at, 9);
+    assert_eq!(samples[2].label, "30-day");
+}
+
+#[test]
+fn should_skip_feed_windows_without_a_reading_time_label_or_usable_percent() {
+    let feed = json!({
+        "claude": {"windows": {"five_hour": {"label": "5-hour", "percent": 12.0}}},
+        "codex": {"fetched_at": 9, "windows": {
+            "window_300m": {"label": "", "percent": 5.0},
+            "window_10080m": {"label": "Weekly", "percent": -1.0},
+            "window_60m": {"label": "1-hour", "percent": "5"},
+            "": {"label": "x", "percent": 1.0}}}});
+    assert!(feed_samples(&feed).is_empty());
+    assert!(feed_samples(&json!(null)).is_empty());
+    assert!(feed_samples(&json!({"claude": {"fetched_at": 1, "windows": []}})).is_empty());
 }

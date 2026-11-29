@@ -99,6 +99,46 @@ pub fn codex_samples(line: &Value) -> Vec<Sample> {
         .collect()
 }
 
+// A publisher's feed (publisher's current.json) in place of polling. Claude windows from
+// publisher's `limits[]` keep switchboard's ids, so history stays one series.
+pub fn feed_samples(body: &Value) -> Vec<Sample> {
+    let mut samples = Vec::new();
+    if let Some(at) = body["claude"]["fetched_at"].as_i64() {
+        let windows = body["claude"]["windows"].as_object();
+        let has_limits = windows.is_some_and(|w| w.keys().any(|key| key.starts_with("limit:")));
+        for (key, window) in windows.into_iter().flatten() {
+            let limit = match key.strip_prefix("limit:") {
+                Some(limit) => limit,
+                None if has_limits => continue,
+                None => key.as_str(),
+            };
+            samples.extend(feed_sample("claude", limit, window, at));
+        }
+    }
+    if let Some(at) = body["codex"]["fetched_at"].as_i64() {
+        for (key, window) in body["codex"]["windows"].as_object().into_iter().flatten() {
+            samples.extend(feed_sample("codex", key, window, at));
+        }
+    }
+    samples
+}
+
+fn feed_sample(provider: &str, limit: &str, window: &Value, at: i64) -> Option<Sample> {
+    if limit.is_empty() || limit.len() > 200 {
+        return None;
+    }
+    let label = window["label"].as_str().filter(|label| !label.is_empty() && label.len() <= 200)?;
+    Some(Sample {
+        provider: provider.into(),
+        limit: limit.into(),
+        label: label.into(),
+        model: window["model"].as_str().filter(|model| !model.is_empty() && model.len() <= 64).map(String::from),
+        at,
+        percent: percent(&window["percent"])?,
+        resets_at: window["resets_at"].as_i64(),
+    })
+}
+
 fn percent(value: &Value) -> Option<f64> {
     value.as_f64().filter(|p| p.is_finite() && *p >= 0.0)
 }
@@ -195,7 +235,7 @@ pub use poll::{backoff, limited, poll};
 
 #[cfg(feature = "dashboard")]
 mod poll {
-    use super::{Sample, claude_samples, codex_samples};
+    use super::{Sample, claude_samples, codex_samples, feed_samples};
     use serde_json::Value;
     use std::{
         io::{Read, Seek, SeekFrom},
@@ -205,6 +245,7 @@ mod poll {
     use tokio::io::AsyncWriteExt;
 
     const EVERY: Duration = Duration::from_secs(5 * 60);
+    const FEED_EVERY: Duration = Duration::from_secs(60);
     const CLAUDE_USAGE: &str = "https://api.anthropic.com/api/oauth/usage";
     const ROLLOUT_TAIL: u64 = 1 << 20;
     const MAX_BACKOFF: Duration = Duration::from_secs(6 * 60 * 60);
@@ -228,6 +269,9 @@ mod poll {
     }
 
     pub async fn poll(history: PathBuf) {
+        if let Some(feed) = std::env::var_os("SWITCHBOARD_PLAN_FEED").filter(|path| !path.is_empty()) {
+            return follow(PathBuf::from(feed), history).await;
+        }
         let mut tick = tokio::time::interval(EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut wait = EVERY;
@@ -250,19 +294,45 @@ mod poll {
                 next_claude = tokio::time::Instant::now() + wait;
             }
             samples.extend(tokio::task::spawn_blocking(codex).await.unwrap_or_default());
-            if samples.is_empty() {
+            save(&history, samples).await;
+        }
+    }
+
+    // Reads the publisher's file instead of asking Anthropic or scanning Codex rollouts.
+    async fn follow(feed: PathBuf, history: PathBuf) {
+        let mut tick = tokio::time::interval(FEED_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut warned = false;
+        loop {
+            tick.tick().await;
+            let path = feed.clone();
+            let bytes = tokio::task::spawn_blocking(move || std::fs::read(path)).await.ok().and_then(Result::ok);
+            let body = bytes.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            let Some(body) = body else {
+                if !warned {
+                    eprintln!("switchboard: plan feed {} unreadable; waiting for it", feed.display());
+                    warned = true;
+                }
                 continue;
-            }
-            let path = history.clone();
-            let written = tokio::task::spawn_blocking(move || -> rusqlite::Result<()> {
-                let mut conn = crate::history::open(&path)?;
-                conn.busy_timeout(Duration::from_secs(10))?;
-                crate::history::write_plan(&mut conn, &samples)
-            })
-            .await;
-            if let Ok(Err(error)) = written {
-                eprintln!("switchboard: plan usage not saved: {error}");
-            }
+            };
+            warned = false;
+            save(&history, feed_samples(&body)).await;
+        }
+    }
+
+    async fn save(history: &Path, samples: Vec<Sample>) {
+        if samples.is_empty() {
+            return;
+        }
+        let path = history.to_path_buf();
+        let written = tokio::task::spawn_blocking(move || -> rusqlite::Result<()> {
+            let mut conn = crate::history::open(&path)?;
+            conn.busy_timeout(Duration::from_secs(10))?;
+            crate::history::write_plan(&mut conn, &samples)
+        })
+        .await;
+        if let Ok(Err(error)) = written {
+            eprintln!("switchboard: plan usage not saved: {error}");
         }
     }
 
