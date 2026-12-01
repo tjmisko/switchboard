@@ -1,0 +1,204 @@
+{
+  "id": "example",
+  "title": "Example run",
+  "subtitle": "Context tokens per minute in an invented run. The data is synthetic.",
+  "source": "Synthetic data, not a measured run.",
+  "timezone": "UTC",
+  "csv": {
+    "model": "retro/example-model.csv",
+    "phase": "retro/example-phase.csv"
+  },
+  "live": {
+    "columns": [
+      "live_build",
+      "live_review"
+    ],
+    "label": "agents active"
+  },
+  "breakdowns": {
+    "model": {
+      "label": "Model",
+      "file": "model",
+      "note": "Split by model.",
+      "series": [
+        {
+          "key": "large",
+          "label": "Large",
+          "context": [
+            "large:context"
+          ]
+        },
+        {
+          "key": "medium",
+          "label": "Medium",
+          "context": [
+            "medium:context"
+          ]
+        },
+        {
+          "key": "small",
+          "label": "Small",
+          "context": [
+            "small:context"
+          ]
+        }
+      ],
+      "cost": {
+        "column": "usd",
+        "split": false
+      }
+    },
+    "stage": {
+      "label": "Stage",
+      "file": "phase",
+      "note": "Grouped stages.",
+      "series": [
+        {
+          "key": "prepare",
+          "label": "Prepare",
+          "context": [
+            "survey:context",
+            "plan:context"
+          ],
+          "usd": [
+            "survey:usd",
+            "plan:usd"
+          ]
+        },
+        {
+          "key": "work",
+          "label": "Work",
+          "context": [
+            "build:context",
+            "fix:context"
+          ],
+          "usd": [
+            "build:usd",
+            "fix:usd"
+          ]
+        },
+        {
+          "key": "check",
+          "label": "Check",
+          "context": [
+            "review:context"
+          ],
+          "usd": [
+            "review:usd"
+          ]
+        },
+        {
+          "key": "other",
+          "label": "Other",
+          "context": [
+            "other:context"
+          ],
+          "usd": [
+            "other:usd"
+          ]
+        }
+      ],
+      "cost": {
+        "split": true
+      }
+    },
+    "phase": {
+      "label": "Phase",
+      "file": "phase",
+      "note": "Every phase.",
+      "series": [
+        {
+          "key": "survey",
+          "label": "Survey",
+          "context": [
+            "survey:context"
+          ],
+          "usd": [
+            "survey:usd"
+          ]
+        },
+        {
+          "key": "plan",
+          "label": "Plan",
+          "context": [
+            "plan:context"
+          ],
+          "usd": [
+            "plan:usd"
+          ]
+        },
+        {
+          "key": "build",
+          "label": "Build",
+          "context": [
+            "build:context"
+          ],
+          "usd": [
+            "build:usd"
+          ]
+        },
+        {
+          "key": "review",
+          "label": "Review",
+          "context": [
+            "review:context"
+          ],
+          "usd": [
+            "review:usd"
+          ]
+        },
+        {
+          "key": "fix",
+          "label": "Fix",
+          "context": [
+            "fix:context"
+          ],
+          "usd": [
+            "fix:usd"
+          ]
+        },
+        {
+          "key": "other",
+          "label": "Other",
+          "context": [
+            "other:context"
+          ],
+          "usd": [
+            "other:usd"
+          ]
+        }
+      ],
+      "cost": {
+        "split": true
+      }
+    }
+  },
+  "ranges": [
+    {
+      "key": "spike",
+      "label": "The spike (10:30-13:30)",
+      "from": "2026-01-01 10:30",
+      "to": "2026-01-01 13:30"
+    },
+    {
+      "key": "all",
+      "label": "Whole run",
+      "from": "2026-01-01 09:00",
+      "to": "2026-01-01 15:00"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-01-01 09:00",
+      "label": "survey starts"
+    },
+    {
+      "at": "2026-01-01 10:45",
+      "label": "build starts"
+    },
+    {
+      "at": "2026-01-01 12:30",
+      "label": "review starts"
+    }
+  ]
+}
