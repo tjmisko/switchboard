@@ -99,8 +99,8 @@ pub fn codex_samples(line: &Value) -> Vec<Sample> {
         .collect()
 }
 
-// A publisher's feed (publisher's current.json) in place of polling. Claude windows from
-// publisher's `limits[]` keep switchboard's ids, so history stays one series.
+// A publisher's feed in place of polling. Claude windows from
+// the publisher's `limits[]` keep switchboard's ids, so history stays one series.
 pub fn feed_samples(body: &Value) -> Vec<Sample> {
     let mut samples = Vec::new();
     if let Some(at) = body["claude"]["fetched_at"].as_i64() {
