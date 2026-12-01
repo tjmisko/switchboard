@@ -64,3 +64,27 @@ Validation:
 ```sh
 node --test web/*.test.js
 ```
+
+## Retrospectives (`/retro.html`)
+
+A second page charts a finished run from preserved data rather than the live
+timeline: stacked context tokens or list cost per minute, broken down by model,
+stage or phase, with a strip of agents active each minute and the run's events
+marked. A run is a descriptor plus CSVs under `web/retro/`; `<id>.json` names the
+columns that make up each series, the time ranges and the events. Each file is
+listed in `asset()` in `src/web.rs`, so adding a run means adding its routes. The
+shipped run, `example`, is synthetic.
+
+- `retro.html?run=<id>&by=model|stage|phase&metric=context|cost&range=<key>`
+  picks the view; the page keeps the choice in the URL.
+- `&embed=1` hides the top bar and description, for an iframe pointed at a
+  running daemon. **Copy iframe** copies that snippet.
+- **Export for iframe** downloads one self-contained HTML file (styles, scripts
+  and CSVs inlined, no requests), for embedding where the daemon is not running.
+  `scripts/export-retro <id> <out.html> [by=…] [metric=…] [range=…]` writes the
+  same file with node.
+
+`web/retro-model.js` is the DOM-free half (CSV parsing, series folding,
+stacking, the standalone builder), covered by `web/retro-model.test.js`, which
+also checks that every column a shipped descriptor names exists in its CSV.
+`web/retro.js` is the DOM.

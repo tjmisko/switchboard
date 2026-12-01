@@ -1,0 +1,94 @@
+/* Retrospective spike chart (retro.html). Self-contained: the standalone export
+   inlines only this file, so every token it uses is defined here. The categorical
+   slots are the dataviz reference palette, light and dark steps, in fixed order. */
+.retro-root {
+  color-scheme: light;
+  --r-surface: #ffffff;
+  --r-surface-2: #f6f8fa;
+  --r-text: #1f2328;
+  --r-text-2: #57606a;
+  --r-text-3: #818b98;
+  --r-rule: #d8dee4;
+  --r-grid: #eaeef2;
+  --r-live: #57606a;
+  --r-s1: #257de0; --r-s2: #f47230; --r-s3: #00b894; --r-s4: #f2a600;
+  --r-s5: #ee7fac; --r-s6: #008a17; --r-s7: #6a4ce2; --r-s8: #ec4647;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  color: var(--r-text);
+  background: var(--r-surface);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .retro-root {
+    color-scheme: dark;
+    --r-surface: #0d1117; --r-surface-2: #161b22; --r-text: #e6edf3; --r-text-2: #9da7b3; --r-text-3: #6e7681;
+    --r-rule: #30363d; --r-grid: #21262d; --r-live: #9da7b3;
+    --r-s1: #338ced; --r-s2: #e76624; --r-s3: #00a888; --r-s4: #d28e05;
+    --r-s5: #e24d8b; --r-s6: #0aac23; --r-s7: #9887ef; --r-s8: #eb6263;
+  }
+}
+:root[data-theme="dark"] .retro-root {
+  color-scheme: dark;
+  --r-surface: #0d1117; --r-surface-2: #161b22; --r-text: #e6edf3; --r-text-2: #9da7b3; --r-text-3: #6e7681;
+  --r-rule: #30363d; --r-grid: #21262d; --r-live: #9da7b3;
+  --r-s1: #338ced; --r-s2: #e76624; --r-s3: #00a888; --r-s4: #d28e05;
+  --r-s5: #e24d8b; --r-s6: #0aac23; --r-s7: #9887ef; --r-s8: #eb6263;
+}
+
+body.retro-body { margin: 0; }
+body.retro-embed { background: transparent; }
+.retro-root { padding: 16px 20px 20px; box-sizing: border-box; min-height: 100%; }
+.retro-root *, .retro-root *::before, .retro-root *::after { box-sizing: border-box; min-width: 0; }
+.retro-embed .retro-root { padding: 8px 10px 10px; }
+.retro-root h2 { font-size: 20px; line-height: 1.2; margin: 0 0 4px; font-weight: 600; letter-spacing: -0.01em; }
+.retro-sub { color: var(--r-text-2); margin: 0 0 12px; max-width: 72ch; }
+.retro-embed .retro-sub { display: none; }
+
+.retro-controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 0 0 10px; }
+.retro-seg { display: inline-flex; border: 1px solid var(--r-rule); border-radius: 6px; overflow: hidden; }
+.retro-seg button {
+  font: inherit; font-size: 13px; padding: 4px 10px; border: 0; background: transparent; color: var(--r-text-2); cursor: pointer;
+}
+.retro-seg button + button { border-left: 1px solid var(--r-rule); }
+.retro-seg button[aria-pressed="true"] { background: var(--r-surface-2); color: var(--r-text); font-weight: 600; }
+.retro-seg button:focus-visible, .retro-controls select:focus-visible, .retro-actions button:focus-visible { outline: 2px solid var(--r-s1); outline-offset: 1px; }
+.retro-controls select { font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid var(--r-rule); border-radius: 6px; background: var(--r-surface); color: var(--r-text); }
+.retro-actions { margin-left: auto; display: inline-flex; gap: 8px; }
+.retro-actions button { font: inherit; font-size: 13px; padding: 4px 10px; border: 1px solid var(--r-rule); border-radius: 6px; background: var(--r-surface); color: var(--r-text-2); cursor: pointer; }
+.retro-embed .retro-actions { display: none; }
+
+.retro-stats { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0 0 6px; color: var(--r-text-2); font-size: 13px; }
+.retro-stats b { color: var(--r-text); font-variant-numeric: tabular-nums; }
+.retro-note { color: var(--r-text-3); font-size: 12px; margin: 2px 0 0; }
+
+.retro-plot { position: relative; height: clamp(280px, 46vh, 460px); }
+.retro-embed .retro-plot { height: calc(100vh - 150px); min-height: 220px; }
+.retro-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.retro-plot text { font-size: 12px; fill: var(--r-text-2); }
+.retro-plot .ev text { fill: var(--r-text); }
+.retro-plot .halo { paint-order: stroke; stroke: var(--r-surface); stroke-width: 4px; stroke-linejoin: round; }
+.retro-tip {
+  position: absolute; pointer-events: none; background: var(--r-surface); border: 1px solid var(--r-rule); border-radius: 6px;
+  padding: 6px 8px; font-size: 12px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); white-space: nowrap; z-index: 2;
+}
+.retro-tip table { border-collapse: collapse; }
+.retro-tip td { padding: 1px 4px; }
+.retro-tip td.n { text-align: right; font-variant-numeric: tabular-nums; }
+.retro-tip .t { font-weight: 600; margin-bottom: 2px; }
+.retro-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
+
+.retro-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0; font-size: 13px; color: var(--r-text-2); }
+.retro-legend span b { color: var(--r-text); font-weight: 600; font-variant-numeric: tabular-nums; margin-left: 4px; }
+.retro-legend .retro-sw { margin-right: 6px; }
+
+.retro-table { margin-top: 10px; font-size: 13px; }
+.retro-table summary { cursor: pointer; color: var(--r-text-2); }
+.retro-table table { border-collapse: collapse; margin-top: 6px; }
+.retro-table th, .retro-table td { text-align: left; padding: 3px 14px 3px 0; border-bottom: 1px solid var(--r-grid); }
+.retro-table td.n, .retro-table th.n { text-align: right; font-variant-numeric: tabular-nums; }
+.retro-src { color: var(--r-text-3); font-size: 12px; margin-top: 10px; max-width: 90ch; }
+.retro-embed .retro-src { margin-top: 4px; }
+.retro-err { color: var(--r-s8); }
+
+@media (forced-colors: active) {
+  .retro-plot path.band { forced-color-adjust: none; }
+}

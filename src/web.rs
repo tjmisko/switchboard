@@ -585,9 +585,39 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
             include_bytes!("../web/backend.js"),
         ),
         "/favicon.svg" => ("image/svg+xml", include_bytes!("../web/favicon.svg")),
+        // The retrospective chart: a finished run charted from preserved CSVs (FRONTEND.md).
+        "/retro.html" => (
+            "text/html; charset=utf-8",
+            include_bytes!("../web/retro.html"),
+        ),
+        "/retro.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../web/retro.css"),
+        ),
+        "/retro.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/retro.js"),
+        ),
+        "/retro-model.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/retro-model.js"),
+        ),
+        "/retro/example.json" => (
+            "application/json",
+            include_bytes!("../web/retro/example.json"),
+        ),
+        "/retro/example-model.csv" => (
+            "text/csv; charset=utf-8",
+            include_bytes!("../web/retro/example-model.csv"),
+        ),
+        "/retro/example-phase.csv" => (
+            "text/csv; charset=utf-8",
+            include_bytes!("../web/retro/example-phase.csv"),
+        ),
         _ => return None,
     })
 }
+
 
 async fn respond(
     stream: &mut TcpStream,
@@ -598,4 +628,37 @@ async fn respond(
 ) -> io::Result<()> {
     stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\n{extra}\r\n", bytes.len()).as_bytes()).await?;
     stream.write_all(bytes).await
+}
+
+#[cfg(test)]
+mod asset_tests {
+    use super::asset;
+
+    #[test]
+    fn should_serve_every_retrospective_asset_when_the_page_loads() {
+        for path in [
+            "/retro.html",
+            "/retro.css",
+            "/retro.js",
+            "/retro-model.js",
+            "/retro/example.json",
+            "/retro/example-model.csv",
+            "/retro/example-phase.csv",
+        ] {
+            let (_, bytes) = asset(path).unwrap_or_else(|| panic!("{path} is not served"));
+            assert!(!bytes.is_empty(), "{path} is empty");
+        }
+    }
+
+    #[test]
+    fn should_serve_the_page_when_the_url_carries_a_query() {
+        assert!(asset("/retro.html?run=example&embed=1").is_some());
+    }
+
+    #[test]
+    fn should_not_serve_test_files_or_unknown_runs() {
+        assert!(asset("/retro-model.test.js").is_none());
+        assert!(asset("/retro/other-run.json").is_none());
+        assert!(asset("/retro/../web.rs").is_none());
+    }
 }
