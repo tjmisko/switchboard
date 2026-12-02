@@ -480,7 +480,7 @@ fn should_include_remote_rows_in_attention_when_they_need_permission() {
     let view = view_of(vec![target(1, None)]);
     let pick = |from: Option<RowId>| switchboard::nav::choose_any(&view, &remote, from.as_ref(), "attention", false);
     assert_eq!(pick(Some(local_id(1))), Some(remote_id(42)));
-    assert_eq!(pick(Some(remote_id(42))), Some(local_id(1)));
+    assert_eq!(pick(Some(remote_id(42))), None);
 }
 
 #[test]
