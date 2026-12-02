@@ -1851,7 +1851,7 @@ function drawOperatorLane(op, rowTop, x, W) {
   for (const [s, e] of op.occupied) {
     const bx = x(s), bw = Math.max(1, x(e) - bx);
     const r = svgEl("rect", { class: "op-bar op-occupied", x: bx, y: barY, width: bw, height: GEO.OP_BAR_H, rx: 2, fill: OP_OCCUPIED_COLOR });
-    attachTip(r, () => opSegTipHTML("occupied", s, e));
+    attachTip(r, () => opSegTipHTML("occupied", s, e) + readerRowsHTML(readersDuring(lastData && lastData.readers, s, e)));
     el.svg.appendChild(r);
   }
 }
@@ -2011,9 +2011,11 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal,
       const shown = haveActivity ? intersectMs(reading, activeGlobal) : reading;
       for (const [s, e] of shown) {
         const ox = x(s), ow = Math.max(1, x(e) - ox);
-        el.svg.appendChild(svgEl("rect", {
+        const overlay = svgEl("rect", {
           class: "reader-overlay", x: ox, y: barY - 1.5, width: ow, height: GEO.BAR_H + 3, rx: 2, fill: "none",
-        }));
+        });
+        attachTip(overlay, () => readerTipHTML(lane, s, e));
+        el.svg.appendChild(overlay);
       }
     }
   }
@@ -2789,6 +2791,16 @@ function intervalTaskHTML(lane, startMs, endMs) {
   return label ? `<div class="t-task">${escapeHTML(label)}</div>` : "";
 }
 
+function readerRowsHTML(list) {
+  return (list || []).map((r) => `<div class="t-row">${escapeHTML(r.label)}`
+    + ` <span class="dim">w${r.window} · ${humanDurationMs(r.ms)}</span></div>`).join("");
+}
+
+function readerTipHTML(lane, s, e) {
+  return tipHead("Reading", null, `${fmtClock(new Date(s).toISOString())} – ${fmtClock(new Date(e).toISOString())}`, e - s,
+    readerRowsHTML(readersDuring(lastData && lastData.readers, s, e, lane.session_id)));
+}
+
 function opSegTipHTML(kind, s, e) {
   const free = kind === "free";
   return tipHead(free ? "Free" : "Occupied", free ? OP_FREE_COLOR : "#e5534b",
@@ -3088,6 +3100,8 @@ function gutterTipHTML(lane, name) {
     + `<span class="t-span">${fmtClock(lane.start)} → ${fmtClock(lane.end)}</span></div>`
     + (sum && sum.description ? `<div class="t-desc">${escapeHTML(sum.description)}</div>` : "")
     + railHTML(cells);
+  const readingMs = laneReadingMs(lane, lastData && lastData.readers);
+  if (readingMs > 0) html += `<div class="t-row">Reading <b>${humanDurationMs(readingMs)}</b></div>`;
   if (lane.suspect) {
     html += `<div class="t-suspect">Unverified stretch to ${fmtClock(lane.end)}`
       + `<div class="t-suspect-why">${escapeHTML(lane.suspect_reason || "")}</div></div>`;

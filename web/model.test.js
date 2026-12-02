@@ -8,6 +8,7 @@ const {
   collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneInstanceKey, incomingFocus, outgoingFocus, laneUnblocks, switchRecoveries,
   deflickerIntervals, deflickerLanes, shownStatus, FLICKER_MS,
   operatorTime, splitLabelMode, operatorSwitchList, switchReasonCounts, switchReasonsLabel,
+  readerLabel, readersDuring, laneReadingMs,
   presenceSplitMs, awayIdleMs, packLanes,
   workingSpans, aloftFlightSpans, agentUptimeMs, workIntervalsMs, concurrencyProfile, graphAwareAttention, alignLiveTail,
   projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs,
@@ -3601,4 +3602,47 @@ test("should keep inline when there are no labels", () => {
 
 test("should move labels to a row when a width is not a number", () => {
   assert.equal(splitLabelMode([{ needPx: 50, havePx: NaN }]), "row");
+});
+
+const READ_T0 = Date.parse("2026-11-05T10:00:00Z");
+const readAt = (ms) => new Date(READ_T0 + ms).toISOString();
+function readSpan(startMs, endMs, extra) {
+  return { start: readAt(startMs), end: readAt(endMs), pid: 7, window: 1, resource: "/c/abc/answer.md", title: "Answer", session_id: "abc", ...extra };
+}
+
+test("should label a reader by its title when it has one", () => {
+  assert.equal(readerLabel(readSpan(0, 1)), "Answer");
+});
+
+test("should label a reader by the page basename when the title is empty", () => {
+  assert.equal(readerLabel(readSpan(0, 1, { title: "" })), "answer.md");
+  assert.equal(readerLabel(readSpan(0, 1, { title: "", resource: "" })), "reader");
+  assert.equal(readerLabel(null), "reader");
+});
+
+test("should sum the overlap per page and window when reader spans cross the hovered segment", () => {
+  const readers = [
+    readSpan(0, 60000),
+    readSpan(120000, 180000),
+    readSpan(60000, 300000, { window: 2, title: "Plan" }),
+    readSpan(0, 600000, { session_id: "other", title: "Elsewhere" }),
+  ];
+  assert.deepEqual(readersDuring(readers, READ_T0 + 30000, READ_T0 + 150000, "abc"), [
+    { label: "Plan", window: 2, ms: 90000 },
+    { label: "Answer", window: 1, ms: 60000 },
+  ]);
+  assert.equal(readersDuring(readers, READ_T0 + 30000, READ_T0 + 150000).length, 3);
+});
+
+test("should list no readers when none overlap the segment or the list is missing", () => {
+  assert.deepEqual(readersDuring([readSpan(0, 1000)], READ_T0 + 1000, READ_T0 + 2000), []);
+  assert.deepEqual(readersDuring(undefined, 0, 1), []);
+});
+
+test("should count overlapping reader windows once when totalling a session's reading time", () => {
+  const readers = [readSpan(0, 60000), readSpan(30000, 90000, { pid: 8 }), readSpan(0, 999999, { session_id: "other" })];
+  assert.equal(laneReadingMs({ session_id: "abc" }, readers), 90000);
+  assert.equal(laneReadingMs({ session_id: "none" }, readers), 0);
+  assert.equal(laneReadingMs({}, readers), 0);
+  assert.equal(laneReadingMs({ session_id: "abc" }, null), 0);
 });

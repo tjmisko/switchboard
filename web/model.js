@@ -761,6 +761,34 @@
     return out;
   }
 
+  function readerLabel(reader) {
+    if (reader && reader.title) return reader.title;
+    const path = (reader && reader.resource) || "";
+    return path.split("/").filter(Boolean).pop() || "reader";
+  }
+
+  // Pages read during [s, e], one entry per page and window, longest first; sessionId narrows to one session.
+  function readersDuring(readers, s, e, sessionId) {
+    const byPage = new Map();
+    for (const r of readers || []) {
+      if (sessionId != null && r.session_id !== sessionId) continue;
+      const a = Math.max(s, Date.parse(r.start)), b = Math.min(e, Date.parse(r.end));
+      if (!(b > a)) continue;
+      const label = readerLabel(r), key = `${label}\u0000${r.window}`;
+      const seen = byPage.get(key) || { label, window: r.window, ms: 0 };
+      seen.ms += b - a;
+      byPage.set(key, seen);
+    }
+    return [...byPage.values()].sort((p, q) => q.ms - p.ms);
+  }
+
+  function laneReadingMs(lane, readers) {
+    const id = lane && lane.session_id;
+    if (!id) return 0;
+    const pairs = (readers || []).filter((r) => r.session_id === id).map((r) => [Date.parse(r.start), Date.parse(r.end)]);
+    return sumMs(unionMs(pairs.filter(([s, e]) => isFinite(s) && isFinite(e) && e > s)));
+  }
+
   // Labels sit under their segments unless any one is too narrow for its text.
   function splitLabelMode(labels) {
     return (labels || []).some((l) => !(l.needPx <= l.havePx)) ? "row" : "inline";
@@ -1736,7 +1764,7 @@
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,
     spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneInstanceKey, incomingFocus, outgoingFocus, laneUnblocks, switchRecoveries, presenceSplitMs, awayIdleMs,
-    spansToMs, unionMs, intersectMs, subtractMs, operatorTime, splitLabelMode, operatorSwitchList, switchReasonCounts, switchReasonsLabel,
+    spansToMs, unionMs, intersectMs, subtractMs, operatorTime, splitLabelMode, readerLabel, readersDuring, laneReadingMs, operatorSwitchList, switchReasonCounts, switchReasonsLabel,
     deflickerIntervals, deflickerLanes, shownStatus, collapsedStatus, FLICKER_MS,
     packLanes, workingSpans, aloftFlightSpans, agentUptimeMs, workIntervalsMs, concurrencyProfile, graphAwareAttention,
     alignLiveTail,
