@@ -20,7 +20,7 @@ pub struct Query {
     pub window: crate::view::Window,
     pub reply: oneshot::Sender<crate::view::History>,
     #[cfg(feature = "attention")]
-    pub operator: Option<oneshot::Sender<Vec<crate::model::operator::OperatorRow>>>,
+    pub operator: Option<oneshot::Sender<crate::stored::LiveTail>>,
 }
 
 impl Query {
@@ -96,7 +96,8 @@ pub async fn run(
                 if let Some(operator) = query.operator {
                     let mut rows = history.operator_recent();
                     rows.extend(board.operator.open_tail(chrono::Utc::now().timestamp_millis()));
-                    let _ = operator.send(rows);
+                    let readers = history.readers_recent();
+                    let _ = operator.send(crate::stored::LiveTail { operator: rows, readers });
                 }
                 continue;
             }
@@ -199,9 +200,10 @@ pub async fn run(
                     #[cfg(feature = "attention")]
                     EventKind::Input { active } => history.edge(event.at, Edge::Input(active)),
                     #[cfg(feature = "attention")]
-                    EventKind::ReaderAttach { pid, starttime, agent, session } => {
-                        history.edge(event.at, Edge::ReaderAttach { pid, starttime, agent, session })
-                    }
+                    EventKind::ReaderAttach { pid, starttime, window, resource, title, agent, session } => history.edge(
+                        event.at,
+                        Edge::ReaderAttach { pid, starttime, window, resource, title, agent, session },
+                    ),
                     #[cfg(feature = "attention")]
                     EventKind::ReaderDetach { pid } => history.edge(event.at, Edge::ReaderDetach { pid }),
                     _ => {}
@@ -600,8 +602,8 @@ mod tests {
                     EventKind::Focus(target) => Edge::Focus(target),
                     EventKind::Window(window) => Edge::Window(window),
                     EventKind::Input { active } => Edge::Input(active),
-                    EventKind::ReaderAttach { pid, starttime, agent, session } => {
-                        Edge::ReaderAttach { pid, starttime, agent, session }
+                    EventKind::ReaderAttach { pid, starttime, window, resource, title, agent, session } => {
+                        Edge::ReaderAttach { pid, starttime, window, resource, title, agent, session }
                     }
                     EventKind::ReaderDetach { pid } => Edge::ReaderDetach { pid },
                     _ => continue,
@@ -646,7 +648,15 @@ mod tests {
                 },
                 Event {
                     at: at(6_002),
-                    kind: EventKind::ReaderAttach { pid: 77, starttime: 1, agent: Some("pi".into()), session: Some("sa".into()) },
+                    kind: EventKind::ReaderAttach {
+                        pid: 77,
+                        starttime: 1,
+                        window: 2,
+                        resource: "/r/sa.md".into(),
+                        title: "Plan".into(),
+                        agent: Some("pi".into()),
+                        session: Some("sa".into()),
+                    },
                 },
                 Event { at: at(20_000), kind: EventKind::Input { active: false } },
                 Event { at: at(200_000), kind: EventKind::Input { active: true } },
@@ -661,6 +671,12 @@ mod tests {
                     crate::history::write_settled(&mut conn, &settled).unwrap();
                 }
             }
+            let reader: (i64, String, String) = conn
+                .query_row("SELECT \"window\", resource, title FROM reader_edges", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .unwrap();
+            assert_eq!(reader, (2, "/r/sa.md".into(), "Plan".into()));
             let count = |wanted: fn(&OperatorRow) -> bool| live.iter().filter(|row| wanted(row)).count();
             assert_eq!(count(|row| matches!(row, OperatorRow::Switch { .. })), 2, "{live:?}");
             assert_eq!(count(|row| matches!(row, OperatorRow::Recovery { .. })), 2, "{live:?}");

@@ -273,7 +273,10 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             starttime INTEGER NOT NULL DEFAULT 0,
             agent TEXT NOT NULL DEFAULT '',
             session TEXT NOT NULL DEFAULT '',
-            UNIQUE (at, attached, pid, starttime, agent, session)
+            \"window\" INTEGER NOT NULL DEFAULT 0,
+            resource TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL DEFAULT '',
+            UNIQUE (at, attached, pid, starttime, agent, session, \"window\", resource)
         );
         CREATE INDEX IF NOT EXISTS reader_edges_at ON reader_edges (at);
         CREATE TABLE IF NOT EXISTS operator_contexts (
@@ -308,6 +311,12 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         );
         CREATE INDEX IF NOT EXISTS operator_away_start ON operator_away (start);",
     )?;
+    #[cfg(feature = "attention")]
+    for (column, kind) in [("window", "INTEGER NOT NULL DEFAULT 0"), ("resource", "TEXT NOT NULL DEFAULT ''"), ("title", "TEXT NOT NULL DEFAULT ''")] {
+        if !has_column(&conn, "reader_edges", column)? {
+            conn.execute_batch(&format!("ALTER TABLE reader_edges ADD COLUMN \"{column}\" {kind}"))?;
+        }
+    }
     migrate(&conn)?;
     Ok(conn)
 }
@@ -840,9 +849,9 @@ fn write_attention_edges(tx: &rusqlite::Transaction, edges: &[(i64, Edge)]) -> r
             Edge::Input(active) => tx
                 .prepare_cached("INSERT OR IGNORE INTO input_edges (at, active) VALUES (?1, ?2)")?
                 .execute(params![at, active])?,
-            Edge::ReaderAttach { pid, starttime, agent, session } => tx
-                .prepare_cached("INSERT OR IGNORE INTO reader_edges (at, attached, pid, starttime, agent, session) VALUES (?1, 1, ?2, ?3, ?4, ?5)")?
-                .execute(params![at, pid, sql_count(*starttime), agent.as_deref().unwrap_or(""), session.as_deref().unwrap_or("")])?,
+            Edge::ReaderAttach { pid, starttime, window, resource, title, agent, session } => tx
+                .prepare_cached("INSERT OR IGNORE INTO reader_edges (at, attached, pid, starttime, agent, session, \"window\", resource, title) VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?
+                .execute(params![at, pid, sql_count(*starttime), agent.as_deref().unwrap_or(""), session.as_deref().unwrap_or(""), window, resource, title])?,
             Edge::ReaderDetach { pid } => tx
                 .prepare_cached("INSERT OR IGNORE INTO reader_edges (at, attached, pid) VALUES (?1, 0, ?2)")?
                 .execute(params![at, pid])?,
@@ -1209,6 +1218,12 @@ pub fn read_stored(
     } else {
         Vec::new()
     };
+    #[cfg(feature = "attention")]
+    let readers = if has_table("reader_edges")? {
+        read_reader_edges(conn, window_start, window_end)?
+    } else {
+        Vec::new()
+    };
     Ok(Stored {
         workflows: workflows.into_values().collect(),
         workers,
@@ -1226,6 +1241,8 @@ pub fn read_stored(
         input,
         #[cfg(feature = "attention")]
         operator_since,
+        #[cfg(feature = "attention")]
+        readers,
     })
 }
 
@@ -1250,6 +1267,50 @@ fn read_input_edges(conn: &Connection, window_start: i64, window_end: i64) -> ru
         .collect::<rusqlite::Result<_>>()?;
     input.extend(after);
     Ok(input)
+}
+
+#[cfg(feature = "attention")]
+const READER_LOOKBACK_MS: i64 = 86_400_000;
+
+// The last attach before the window opens a span that is still held when the window starts.
+#[cfg(feature = "attention")]
+fn read_reader_edges(conn: &Connection, window_start: i64, window_end: i64) -> rusqlite::Result<Vec<(i64, Edge)>> {
+    let extra = if has_column(conn, "reader_edges", "title")? { "\"window\", resource, title" } else { "0, '', ''" };
+    let edge = |row: &rusqlite::Row| -> rusqlite::Result<(i64, Edge)> {
+        let at = row.get(0)?;
+        if !row.get::<_, bool>(1)? {
+            return Ok((at, Edge::ReaderDetach { pid: row.get(2)? }));
+        }
+        let text = |i: usize| row.get::<_, String>(i).map(|s| (!s.is_empty()).then_some(s));
+        Ok((at, Edge::ReaderAttach {
+            pid: row.get(2)?,
+            starttime: row.get::<_, i64>(3)?.max(0) as u64,
+            agent: text(4)?,
+            session: text(5)?,
+            window: row.get::<_, i64>(6)?.clamp(0, u32::MAX as i64) as u32,
+            resource: row.get(7)?,
+            title: row.get(8)?,
+        }))
+    };
+    let mut edges = conn
+        .prepare(&format!(
+            "SELECT at, attached, pid, starttime, agent, session, {extra} FROM reader_edges r
+            WHERE attached = 1 AND at < ?1 AND at >= ?2
+            AND NOT EXISTS (SELECT 1 FROM reader_edges d WHERE d.pid = r.pid AND d.at < ?1
+                AND (d.at > r.at OR (d.at = r.at AND d.rowid > r.rowid)))
+            ORDER BY at, rowid"
+        ))?
+        .query_map(params![window_start, window_start - READER_LOOKBACK_MS], edge)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let inside = conn
+        .prepare(&format!(
+            "SELECT at, attached, pid, starttime, agent, session, {extra} FROM reader_edges
+            WHERE at >= ?1 AND at < ?2 ORDER BY at, rowid"
+        ))?
+        .query_map(params![window_start, window_end], edge)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    edges.extend(inside);
+    Ok(edges)
 }
 
 pub fn read_stored_file(path: &Path, window_start: i64, window_end: i64) -> Stored {
@@ -1839,6 +1900,8 @@ pub struct Writer {
     pub(super) entries: Vec<journal::Entry>,
     #[cfg(feature = "attention")]
     recent: Vec<(Instant, OperatorRow)>,
+    #[cfg(feature = "attention")]
+    recent_readers: Vec<(Instant, i64, Edge)>,
 }
 
 const HISTORY_RETRY: Duration = Duration::from_secs(1);
@@ -1859,6 +1922,8 @@ impl Writer {
             entries: Vec::new(),
             #[cfg(feature = "attention")]
             recent: Vec::new(),
+            #[cfg(feature = "attention")]
+            recent_readers: Vec::new(),
         };
         Ok((writer, events))
     }
@@ -1872,6 +1937,8 @@ impl Writer {
             entries: Vec::new(),
             #[cfg(feature = "attention")]
             recent: Vec::new(),
+            #[cfg(feature = "attention")]
+            recent_readers: Vec::new(),
         }
     }
 
@@ -1891,6 +1958,16 @@ impl Writer {
             .iter()
             .filter(|(at, _)| now.duration_since(*at) < OPERATOR_RECENT)
             .map(|(_, row)| row.clone())
+            .collect()
+    }
+
+    #[cfg(feature = "attention")]
+    pub(super) fn recent_readers(&self) -> Vec<(i64, Edge)> {
+        let now = Instant::now();
+        self.recent_readers
+            .iter()
+            .filter(|(seen, _, _)| now.duration_since(*seen) < OPERATOR_RECENT)
+            .map(|(_, at, edge)| (*at, edge.clone()))
             .collect()
     }
 
@@ -1914,6 +1991,11 @@ impl Writer {
     pub(super) fn edge(&mut self, at: i64, edge: Edge) -> bool {
         #[cfg(feature = "attention")]
         if !matches!(edge, Edge::Activity(_) | Edge::Focus(_)) {
+            if matches!(edge, Edge::ReaderAttach { .. } | Edge::ReaderDetach { .. }) {
+                let now = Instant::now();
+                self.recent_readers.retain(|(seen, _, _)| now.duration_since(*seen) < OPERATOR_RECENT);
+                self.recent_readers.push((now, at, edge.clone()));
+            }
             let settled = Settled { attention_edges: vec![(at, edge)], ..Settled::default() };
             return self.sender.send(Message::Settled(settled)).is_ok();
         }

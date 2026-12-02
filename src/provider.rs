@@ -34,7 +34,7 @@ const PREFIXED_MAX: usize = 256;
 pub enum Datagram {
     Provider(Box<Event>),
     #[cfg(feature = "attention")]
-    Reader(crate::readers::Message, Option<i32>),
+    Reader(crate::limpid::Message),
     Ignored,
 }
 
@@ -54,16 +54,19 @@ fn decode(bytes: &[u8]) -> Result<serde_json::Map<String, Value>, &'static str> 
 }
 
 pub fn dispatch(bytes: &[u8], now: i64) -> Result<Datagram, &'static str> {
+    if bytes.starts_with(crate::limpid::MAGIC) {
+        if bytes.len() > PROVIDER_MAX {
+            return Err("datagram too large");
+        }
+        #[cfg(feature = "attention")]
+        return crate::limpid::decode(bytes, now).map(Datagram::Reader);
+        #[cfg(not(feature = "attention"))]
+        return Ok(Datagram::Ignored);
+    }
     let object = decode(bytes)?;
     match object.get("kind") {
         None => provided(&object, now).map(|event| Datagram::Provider(Box::new(event))),
         Some(Value::String(kind)) if kind == "provider" => provided(&object, now).map(|event| Datagram::Provider(Box::new(event))),
-        #[cfg(feature = "attention")]
-        Some(Value::String(kind)) if kind == "reader" => {
-            crate::readers::parse(&object).map(|(message, claimed)| Datagram::Reader(message, claimed))
-        }
-        #[cfg(not(feature = "attention"))]
-        Some(Value::String(kind)) if kind == "reader" => Ok(Datagram::Ignored),
         Some(_) => Err("bad kind"),
     }
 }
@@ -380,12 +383,12 @@ pub async fn listen(
         let mut event = match dispatch(&bytes[..n], now) {
             Ok(Datagram::Provider(event)) => *event,
             #[cfg(feature = "attention")]
-            Ok(Datagram::Reader(message, claimed)) => {
-                let Some(pid) = crate::readers::resolve_pid(sender, claimed) else {
-                    reject("reader sender unknown");
+            Ok(Datagram::Reader(message)) => {
+                let Some(pid) = crate::readers::resolve_pid(sender, message.pid) else {
+                    reject("reader pid does not match the sender");
                     continue;
                 };
-                let report = crate::readers::Report { pid, at: now, message };
+                let report = crate::readers::Report { pid, at: message.at, window: message.window, kind: message.kind };
                 if readers.try_send(report).is_err() {
                     reject("reader queue full");
                 }

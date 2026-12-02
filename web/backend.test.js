@@ -376,6 +376,24 @@ test("should adapt since to an ISO time when the timeline sends it", () => {
   assert.equal(data.operator.since, "2026-11-04T23:59:58.000Z");
 });
 
+test("should adapt reader spans into ISO times and close an open one at the live edge", () => {
+  const raw = fixture();
+  raw.readers = [
+    { start: 1000, end: 2500, pid: 9, window: 2, resource: "/c/a.md", title: "A", session_id: "root" },
+    { start: 3000, end: null, pid: 9, window: 1, resource: "/c/b.md", title: "", session_id: "root" },
+  ];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
+  assert.deepEqual(data.readers, [
+    { start: "2026-11-05T00:00:01.000Z", end: "2026-11-05T00:00:02.500Z", pid: 9, window: 2, resource: "/c/a.md", title: "A", session_id: "root" },
+    { start: "2026-11-05T00:00:03.000Z", end: "2026-11-05T00:00:04.000Z", pid: 9, window: 1, resource: "/c/b.md", title: "", session_id: "root" },
+  ]);
+});
+
+test("should leave the readers key out when the timeline has none", () => {
+  const data = adaptSwitchboardTimeline(fixture(), Date.parse("2026-11-05T00:00:04Z"));
+  assert.equal("readers" in data, false);
+});
+
 test("should leave the operator key out when the timeline has none", () => {
   const raw = fixture();
   const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);

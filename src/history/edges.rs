@@ -13,7 +13,7 @@ pub enum Edge {
     #[cfg(feature = "attention")]
     Input(bool),
     #[cfg(feature = "attention")]
-    ReaderAttach { pid: i32, starttime: u64, agent: Option<String>, session: Option<String> },
+    ReaderAttach { pid: i32, starttime: u64, window: u32, resource: String, title: String, agent: Option<String>, session: Option<String> },
     #[cfg(feature = "attention")]
     ReaderDetach { pid: i32 },
 }

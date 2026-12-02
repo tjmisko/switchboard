@@ -14,9 +14,10 @@ use std::{
 use switchboard::{
     Event,
     config::Reader,
+    limpid::{self, Kind, Page},
     model::events::EventKind,
     provider::{self, Datagram},
-    readers::{self, Change, Found, Message, Readers, Report, Row, Session, Snapshot},
+    readers::{self, Change, Found, Readers, Report, Row, Session, Snapshot},
     sys::{ProcState, Stat},
 };
 use tokio::sync::{mpsc, watch};
@@ -24,115 +25,216 @@ use tokio::sync::{mpsc, watch};
 const NOW: i64 = 1_800_000_000_000;
 const BEAT: i64 = readers::HEARTBEAT_MS;
 
-fn session(agent: &str, id: &str) -> Session {
-    Session {
+fn show(page: &str, agent: &str, session: &str) -> Kind {
+    Kind::Show(Page {
+        page: page.into(),
+        title: format!("title of {page}"),
         agent: agent.into(),
-        id: id.into(),
+        session: session.into(),
+    })
+}
+
+fn attach(pid: i32, window: u32, page: &str, agent: &str, session: &str) -> Change {
+    Change::Attach {
+        pid,
+        starttime: 7,
+        window,
+        resource: page.into(),
+        title: format!("title of {page}"),
+        agent: Some(agent.into()),
+        session: Some(session.into()),
     }
 }
 
-fn bytes(value: Value) -> Vec<u8> {
-    value.to_string().into_bytes()
-}
-
-fn show(session_id: Value) -> Value {
-    let agent = if session_id.is_null() {
-        Value::Null
-    } else {
-        json!("claude")
-    };
-    json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "show", "agent": agent, "session": session_id})
-}
-
-fn reader_message(value: Value) -> Result<(Message, Option<i32>), &'static str> {
-    match provider::dispatch(&bytes(value), NOW)? {
-        Datagram::Reader(message, claimed) => Ok((message, claimed)),
-        _ => Err("not a reader message"),
-    }
-}
-
-#[test]
-fn should_attach_when_a_reader_sends_show_with_a_session() {
+// Pid 10 has window 1 on session "abc" and window 2 on session "def"; neither is focused.
+fn two_windows() -> Readers {
     let mut readers = Readers::default();
-    let out = readers.show(10, 7, "limpid", Some(session("claude", "abc")), NOW);
-    assert_eq!(
-        out,
-        [Change::Attach {
-            pid: 10,
-            starttime: 7,
-            agent: Some("claude".into()),
-            session: Some("abc".into()),
-        }]
-    );
-}
-
-#[test]
-fn should_detach_when_a_reader_sends_show_with_no_session() {
-    let mut readers = Readers::default();
-    readers.show(10, 7, "limpid", Some(session("claude", "abc")), NOW);
-    let out = readers.show(10, 7, "limpid", None, NOW + 1);
-    assert_eq!(out, [Change::Detach { pid: 10 }]);
-}
-
-#[test]
-fn should_emit_nothing_when_a_reader_with_no_session_shows_again() {
-    let mut readers = Readers::default();
-    assert!(readers.show(10, 7, "limpid", None, NOW).is_empty());
-    assert!(readers.show(10, 7, "limpid", None, NOW + BEAT).is_empty());
-}
-
-#[test]
-fn should_detach_when_a_reader_sends_close() {
-    let mut readers = Readers::default();
-    readers.show(10, 7, "limpid", Some(session("claude", "abc")), NOW);
-    assert_eq!(readers.close(10), [Change::Detach { pid: 10 }]);
-    assert!(readers.close(10).is_empty());
-}
-
-#[test]
-fn should_not_repeat_the_attach_when_a_heartbeat_names_the_same_session() {
-    let mut readers = Readers::default();
-    readers.show(10, 7, "limpid", Some(session("claude", "abc")), NOW);
     assert!(
         readers
-            .show(10, 7, "limpid", Some(session("claude", "abc")), NOW + BEAT)
+            .apply(10, 7, NOW, 1, show("/a.md", "claude", "abc"))
+            .is_empty()
+    );
+    assert!(
+        readers
+            .apply(10, 7, NOW, 2, show("/d.md", "codex", "def"))
+            .is_empty()
+    );
+    readers
+}
+
+fn focused_on_abc() -> Readers {
+    let mut readers = two_windows();
+    assert_eq!(
+        readers.apply(10, 7, NOW + 1, 1, Kind::Focus),
+        [attach(10, 1, "/a.md", "claude", "abc")]
+    );
+    readers
+}
+
+#[test]
+fn should_not_attach_when_a_window_shows_a_session_but_has_no_focus() {
+    let mut readers = Readers::default();
+    assert!(readers.apply(10, 7, NOW, 1, Kind::Open).is_empty());
+    assert!(
+        readers
+            .apply(10, 7, NOW, 1, show("/a.md", "claude", "abc"))
             .is_empty()
     );
 }
 
 #[test]
-fn should_attach_again_when_a_reader_shows_another_session() {
-    let mut readers = Readers::default();
-    readers.show(10, 7, "limpid", Some(session("claude", "abc")), NOW);
-    let out = readers.show(10, 7, "limpid", Some(session("codex", "def")), NOW + 5);
+fn should_attach_to_the_focused_window_when_one_pid_has_two_windows_on_different_sessions() {
+    let mut readers = focused_on_abc();
     assert_eq!(
-        out,
-        [Change::Attach {
-            pid: 10,
-            starttime: 7,
-            agent: Some("codex".into()),
-            session: Some("def".into())
-        }]
+        readers.apply(10, 7, NOW + 2, 2, Kind::Focus),
+        [attach(10, 2, "/d.md", "codex", "def")]
+    );
+    assert_eq!(
+        readers.apply(10, 7, NOW + 3, 1, Kind::Focus),
+        [attach(10, 1, "/a.md", "claude", "abc")]
     );
 }
 
 #[test]
-fn should_detach_then_attach_when_a_pid_is_reused_by_a_new_process() {
-    let mut readers = Readers::default();
-    readers.show(10, 7, "limpid", Some(session("claude", "abc")), NOW);
-    let out = readers.show(10, 8, "limpid", Some(session("claude", "abc")), NOW + 5);
-    assert_eq!(out.len(), 2);
-    assert_eq!(out[0], Change::Detach { pid: 10 });
-    assert!(matches!(out[1], Change::Attach { starttime: 8, .. }));
+fn should_keep_each_window_with_its_own_session_when_one_pid_has_two_windows() {
+    let readers = focused_on_abc();
+    let snapshot = Snapshot::build(&readers, &[], None);
+    let rows: Vec<_> = snapshot
+        .rows
+        .iter()
+        .map(|r| (r.window, r.session.clone(), r.resource.clone(), r.focused))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (1, Some("abc".into()), "/a.md".into(), true),
+            (2, Some("def".into()), "/d.md".into(), false),
+        ]
+    );
 }
 
 #[test]
-fn should_drop_a_reader_after_three_missed_heartbeats() {
-    let mut readers = Readers::default();
-    readers.show(10, 7, "limpid", Some(session("claude", "abc")), NOW);
-    assert!(readers.expire(NOW + 3 * BEAT).is_empty());
+fn should_not_attach_when_an_unfocused_window_changes_buffer() {
+    let mut readers = focused_on_abc();
+    assert!(
+        readers
+            .apply(10, 7, NOW + 2, 2, show("/e.md", "claude", "xyz"))
+            .is_empty()
+    );
+}
+
+#[test]
+fn should_move_attention_when_the_focused_window_switches_buffer() {
+    let mut readers = focused_on_abc();
     assert_eq!(
-        readers.expire(NOW + 3 * BEAT + 1),
+        readers.apply(10, 7, NOW + 2, 1, show("/b.md", "claude", "abc")),
+        [attach(10, 1, "/b.md", "claude", "abc")]
+    );
+    assert_eq!(
+        readers.apply(10, 7, NOW + 3, 1, show("/x.md", "claude", "xyz")),
+        [attach(10, 1, "/x.md", "claude", "xyz")]
+    );
+}
+
+#[test]
+fn should_detach_when_the_focused_window_moves_to_a_page_with_no_session() {
+    let mut readers = focused_on_abc();
+    assert_eq!(
+        readers.apply(10, 7, NOW + 2, 1, show("/notes.md", "", "")),
+        [Change::Detach { pid: 10 }]
+    );
+    assert!(
+        readers
+            .apply(10, 7, NOW + 3, 1, show("/other.md", "", ""))
+            .is_empty()
+    );
+}
+
+#[test]
+fn should_give_no_attachment_when_a_focused_page_names_no_session() {
+    let mut readers = Readers::default();
+    readers.apply(10, 7, NOW, 1, show("/notes.md", "claude", ""));
+    assert!(readers.apply(10, 7, NOW, 1, Kind::Focus).is_empty());
+    assert!(
+        readers
+            .apply(10, 7, NOW, 1, show("/bad.md", "claude", "a\nb"))
+            .is_empty()
+    );
+}
+
+#[test]
+fn should_not_repeat_the_attach_when_a_heartbeat_resends_show_and_focus() {
+    let mut readers = focused_on_abc();
+    for beat in 1..4 {
+        let at = NOW + beat * BEAT;
+        assert!(
+            readers
+                .apply(10, 7, at, 1, show("/a.md", "claude", "abc"))
+                .is_empty()
+        );
+        assert!(
+            readers
+                .apply(10, 7, at, 2, show("/d.md", "codex", "def"))
+                .is_empty()
+        );
+        assert!(readers.apply(10, 7, at, 1, Kind::Focus).is_empty());
+    }
+}
+
+#[test]
+fn should_not_attach_again_when_only_the_title_changes() {
+    let mut readers = focused_on_abc();
+    let retitled = Kind::Show(Page {
+        page: "/a.md".into(),
+        title: "New title".into(),
+        agent: "claude".into(),
+        session: "abc".into(),
+    });
+    assert!(readers.apply(10, 7, NOW + 2, 1, retitled).is_empty());
+}
+
+#[test]
+fn should_detach_when_every_window_is_blurred() {
+    let mut readers = focused_on_abc();
+    assert!(readers.apply(10, 7, NOW + 2, 2, Kind::Blur).is_empty());
+    assert_eq!(
+        readers.apply(10, 7, NOW + 3, 1, Kind::Blur),
+        [Change::Detach { pid: 10 }]
+    );
+    assert_eq!(
+        readers.apply(10, 7, NOW + 4, 1, Kind::Focus),
+        [attach(10, 1, "/a.md", "claude", "abc")]
+    );
+}
+
+#[test]
+fn should_detach_when_the_focused_window_closes() {
+    let mut readers = focused_on_abc();
+    assert!(readers.apply(10, 7, NOW + 2, 2, Kind::Close).is_empty());
+    assert_eq!(
+        readers.apply(10, 7, NOW + 3, 1, Kind::Close),
+        [Change::Detach { pid: 10 }]
+    );
+    assert!(Snapshot::build(&readers, &[], None).rows.is_empty());
+}
+
+#[test]
+fn should_detach_when_the_reader_exits() {
+    let mut readers = focused_on_abc();
+    assert_eq!(
+        readers.apply(10, 7, NOW + 2, 0, Kind::Exit),
+        [Change::Detach { pid: 10 }]
+    );
+    assert!(readers.is_empty());
+    assert!(readers.apply(10, 7, NOW + 3, 0, Kind::Exit).is_empty());
+}
+
+#[test]
+fn should_detach_after_three_missed_heartbeats_when_the_reader_goes_silent() {
+    let mut readers = focused_on_abc();
+    assert!(readers.expire(NOW + 1 + 3 * BEAT).is_empty());
+    assert_eq!(
+        readers.expire(NOW + 2 + 3 * BEAT),
         [Change::Detach { pid: 10 }]
     );
     assert!(readers.expire(NOW + 10 * BEAT).is_empty());
@@ -140,133 +242,99 @@ fn should_drop_a_reader_after_three_missed_heartbeats() {
 
 #[test]
 fn should_keep_a_reader_when_heartbeats_keep_arriving() {
-    let mut readers = Readers::default();
-    readers.show(10, 7, "limpid", Some(session("claude", "abc")), NOW);
-    readers.show(
-        10,
-        7,
-        "limpid",
-        Some(session("claude", "abc")),
-        NOW + 2 * BEAT,
-    );
+    let mut readers = focused_on_abc();
+    readers.apply(10, 7, NOW + 2 * BEAT, 1, show("/a.md", "claude", "abc"));
     assert!(readers.expire(NOW + 4 * BEAT).is_empty());
 }
 
 #[test]
-fn should_ignore_a_death_when_the_starttime_belongs_to_another_process() {
-    let mut readers = Readers::default();
-    readers.show(10, 7, "limpid", Some(session("claude", "abc")), NOW);
+fn should_detach_when_the_pid_dies_and_ignore_a_death_of_another_process() {
+    let mut readers = focused_on_abc();
     assert!(readers.died(10, 99).is_empty());
     assert_eq!(readers.died(10, 7), [Change::Detach { pid: 10 }]);
 }
 
 #[test]
-fn should_keep_parsing_provider_datagrams_when_they_have_no_kind() {
+fn should_detach_then_attach_when_a_pid_is_reused_by_a_new_process() {
+    let mut readers = focused_on_abc();
+    readers.apply(10, 8, NOW + 5, 1, show("/a.md", "claude", "abc"));
+    let out = readers.apply(10, 8, NOW + 5, 1, Kind::Focus);
+    assert!(
+        matches!(out[..], [Change::Attach { starttime: 8, .. }]),
+        "{out:?}"
+    );
+    let mut readers = focused_on_abc();
+    let out = readers.apply(10, 8, NOW + 5, 1, Kind::Focus);
+    assert_eq!(out.first(), Some(&Change::Detach { pid: 10 }));
+}
+
+#[test]
+fn should_prefix_the_session_with_the_source_when_the_agent_is_a_provider() {
+    assert_eq!(
+        readers::session_for("aider", "one"),
+        Some(Session {
+            agent: "aider".into(),
+            id: "aider:one".into()
+        })
+    );
+    assert_eq!(readers::session_for("claude", "abc").unwrap().id, "abc");
+    assert_eq!(readers::session_for("", "abc").unwrap().id, "abc");
+    assert_eq!(readers::session_for("claude", ""), None);
+}
+
+#[test]
+fn should_send_limpid_datagrams_to_the_reader_path_and_json_to_the_provider_path() {
+    let message = limpid::Message {
+        pid: 42,
+        window: 1,
+        at: NOW,
+        kind: Kind::Focus,
+    };
+    let bytes = limpid::encode(&message);
+    assert!(matches!(provider::dispatch(&bytes, NOW), Ok(Datagram::Reader(m)) if m == message));
     let plain = json!({"v": 1, "source": "aider", "session_id": "one", "event": "RunStart"});
     assert!(matches!(
-        provider::dispatch(&bytes(plain.clone()), NOW),
+        provider::dispatch(plain.to_string().as_bytes(), NOW),
         Ok(Datagram::Provider(_))
     ));
     let mut tagged = plain;
     tagged["kind"] = json!("provider");
     assert!(matches!(
-        provider::dispatch(&bytes(tagged), NOW),
+        provider::dispatch(tagged.to_string().as_bytes(), NOW),
         Ok(Datagram::Provider(_))
     ));
 }
 
 #[test]
-fn should_parse_a_show_with_a_session_when_the_agent_is_a_built_in_harness() {
-    let (message, claimed) = reader_message(show(json!("b2a07c4c"))).unwrap();
-    assert_eq!(claimed, None);
-    assert_eq!(
-        message,
-        Message::Show {
-            name: "limpid".into(),
-            session: Some(session("claude", "b2a07c4c"))
-        }
-    );
+fn should_reject_a_json_reader_message_when_it_uses_the_old_format() {
+    let old = json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "close"});
+    assert!(provider::dispatch(old.to_string().as_bytes(), NOW).is_err());
 }
 
 #[test]
-fn should_prefix_the_session_with_the_source_when_the_agent_is_a_provider() {
-    let mut value = show(json!("one"));
-    value["agent"] = json!("aider");
-    let (message, _) = reader_message(value).unwrap();
-    assert_eq!(
-        message,
-        Message::Show {
-            name: "limpid".into(),
-            session: Some(session("aider", "aider:one"))
-        }
-    );
-}
-
-#[test]
-fn should_parse_a_show_with_no_session_when_agent_and_session_are_null() {
-    let (message, _) = reader_message(show(Value::Null)).unwrap();
-    assert_eq!(
-        message,
-        Message::Show {
-            name: "limpid".into(),
-            session: None
-        }
-    );
-}
-
-#[test]
-fn should_parse_a_close() {
-    let value = json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "close"});
-    let (message, _) = reader_message(value).unwrap();
-    assert_eq!(message, Message::Close);
-}
-
-#[test]
-fn should_reject_an_oversized_or_malformed_reader_message() {
-    let mut oversized = show(json!("abc"));
-    oversized["pad"] = json!("x".repeat(provider::PROVIDER_MAX));
-    assert!(provider::dispatch(&bytes(oversized), NOW).is_err());
-    let cases = [
-        json!({"v": 1, "kind": "reader", "event": "show"}),
-        json!({"v": 1, "kind": "reader", "reader": "", "event": "show"}),
-        json!({"v": 1, "kind": "reader", "reader": "Lim Pid", "event": "close"}),
-        json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "open"}),
-        json!({"v": 1, "kind": "reader", "reader": "limpid"}),
-        json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "show", "agent": "claude", "session": null}),
-        json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "show", "agent": null, "session": "abc"}),
-        json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "show", "agent": "Claude Code", "session": "abc"}),
-        json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "show", "agent": "claude", "session": "a\nb"}),
-        json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "show", "agent": "claude", "session": ""}),
-        json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "show", "agent": "claude", "session": 5}),
-        json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "close", "pid": "x"}),
-        json!({"v": 2, "kind": "reader", "reader": "limpid", "event": "close"}),
-        json!({"v": 1, "kind": 5, "reader": "limpid", "event": "close"}),
-        json!({"v": 1, "kind": "other", "reader": "limpid", "event": "close"}),
-        json!([1, 2]),
-    ];
-    for case in cases {
-        assert!(
-            provider::dispatch(&bytes(case.clone()), NOW).is_err(),
-            "{case}"
-        );
-    }
-    let long = json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "show", "agent": "claude", "session": "s".repeat(300)});
-    assert!(provider::dispatch(&bytes(long), NOW).is_err());
-    assert!(provider::dispatch(b"\xff\xfe", NOW).is_err());
+fn should_reject_a_limpid_datagram_when_it_is_larger_than_a_provider_datagram() {
+    let mut bytes = limpid::encode(&limpid::Message {
+        pid: 42,
+        window: 1,
+        at: NOW,
+        kind: Kind::Focus,
+    });
+    bytes.resize(provider::PROVIDER_MAX + 1, 0);
+    assert!(provider::dispatch(&bytes, NOW).is_err());
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn should_take_the_pid_from_the_kernel_credentials_and_ignore_a_payload_pid_on_linux() {
-    assert_eq!(readers::resolve_pid(Some(42), Some(1)), Some(42));
-    assert_eq!(readers::resolve_pid(Some(42), None), Some(42));
-    assert_eq!(readers::resolve_pid(None, Some(1)), None);
+fn should_reject_a_reader_when_the_header_pid_is_not_the_kernel_pid_on_linux() {
+    assert_eq!(readers::resolve_pid(Some(42), 42), Some(42));
+    assert_eq!(readers::resolve_pid(Some(42), 1), None);
+    assert_eq!(readers::resolve_pid(None, 42), None);
 }
 
 #[cfg(target_os = "macos")]
 #[test]
-fn should_take_the_payload_pid_on_macos() {
-    assert_eq!(readers::resolve_pid(None, Some(5)), Some(5));
+fn should_take_the_header_pid_on_macos() {
+    assert_eq!(readers::resolve_pid(None, 5), Some(5));
 }
 
 fn stat(pid: i32, comm: &str) -> Stat {
@@ -330,19 +398,23 @@ fn should_match_a_comm_cut_to_fifteen_characters_when_the_configured_comm_is_lon
 #[test]
 fn should_list_a_discovered_reader_once_when_it_also_sent_a_message() {
     let mut known = Readers::default();
-    known.show(2, 102, "limpid", Some(session("claude", "abc")), NOW);
+    known.apply(2, 102, NOW, 1, show("/a.md", "claude", "abc"));
     let found = readers::discover(&[stat(2, "limpid")], &configured(), |_| true, |_| None);
     let snapshot = Snapshot::build(&known, &found, None);
     assert_eq!(snapshot.rows.len(), 1);
     assert_eq!(snapshot.rows[0].session.as_deref(), Some("abc"));
+    assert_eq!(snapshot.rows[0].window, 1);
 }
 
 #[test]
-fn should_mark_the_focused_reader_when_its_pid_is_the_active_window() {
-    let mut known = Readers::default();
-    known.show(2, 102, "limpid", None, NOW);
-    known.show(3, 103, "limpid", None, NOW);
-    let snapshot = Snapshot::build(&known, &[], Some(3));
+fn should_mark_a_discovered_reader_focused_when_its_pid_is_the_active_window() {
+    let found = readers::discover(
+        &[stat(2, "limpid"), stat(3, "limpid")],
+        &configured(),
+        |_| true,
+        |_| None,
+    );
+    let snapshot = Snapshot::build(&Readers::default(), &found, Some(3));
     let focused: Vec<_> = snapshot.rows.iter().map(|r| (r.pid, r.focused)).collect();
     assert_eq!(focused, [(2, false), (3, true)]);
 }
@@ -350,7 +422,10 @@ fn should_mark_the_focused_reader_when_its_pid_is_the_active_window() {
 fn row(pid: i32, session: Option<&str>) -> Row {
     Row {
         pid,
+        window: 1,
         name: "limpid".into(),
+        resource: "/r.md".into(),
+        title: "R".into(),
         session: session.map(String::from),
         since: NOW,
         focused: pid == 5,
@@ -414,6 +489,9 @@ fn should_put_readers_under_their_target_and_the_rest_in_unattached_readers() {
     assert_eq!(first[0]["focused"], false);
     assert_eq!(first[0]["name"], "limpid");
     assert_eq!(first[0]["since"], NOW);
+    assert_eq!(first[0]["window"], 1);
+    assert_eq!(first[0]["resource"], "/r.md");
+    assert_eq!(first[0]["title"], "R");
     assert_eq!(json["targets"][1]["readers"], json!([]));
     let loose = json["unattached_readers"].as_array().unwrap();
     assert_eq!(
@@ -460,6 +538,23 @@ fn start_task() -> (
     (reports_tx, events_rx, snapshot)
 }
 
+async fn report(reports: &mpsc::Sender<Report>, pid: i32, window: u32, kind: Kind) {
+    reports
+        .send(Report {
+            pid,
+            at: NOW,
+            window,
+            kind,
+        })
+        .await
+        .unwrap();
+}
+
+async fn focus_abc(reports: &mpsc::Sender<Report>, pid: i32) {
+    report(reports, pid, 1, show("/a.md", "claude", "abc")).await;
+    report(reports, pid, 1, Kind::Focus).await;
+}
+
 #[tokio::test]
 async fn should_send_an_attach_event_when_a_report_names_a_live_process() {
     let mut child = std::process::Command::new("sleep")
@@ -468,27 +563,16 @@ async fn should_send_an_attach_event_when_a_report_names_a_live_process() {
         .unwrap();
     let (reports, mut events, snapshot) = start_task();
     let pid = child.id() as i32;
-    let message = Message::Show {
-        name: "limpid".into(),
-        session: Some(session("claude", "abc")),
-    };
-    reports
-        .send(Report {
-            pid,
-            at: NOW,
-            message,
-        })
-        .await
-        .unwrap();
+    focus_abc(&reports, pid).await;
     let kind = next_kind(&mut events).await;
     assert!(
-        matches!(&kind, EventKind::ReaderAttach { pid: p, session: Some(s), .. } if *p == pid && s == "abc"),
+        matches!(&kind, EventKind::ReaderAttach { pid: p, window: 1, resource, session: Some(s), .. } if *p == pid && s == "abc" && resource == "/a.md"),
         "{kind:?}"
     );
     let mut snapshot = snapshot;
     tokio::time::timeout(
         Duration::from_secs(5),
-        snapshot.wait_for(|s| s.rows.iter().any(|r| r.pid == pid)),
+        snapshot.wait_for(|s| s.rows.iter().any(|r| r.pid == pid && r.window == 1)),
     )
     .await
     .unwrap()
@@ -498,25 +582,14 @@ async fn should_send_an_attach_event_when_a_report_names_a_live_process() {
 }
 
 #[tokio::test]
-async fn should_detach_when_the_reader_process_dies() {
+async fn should_detach_immediately_when_the_reader_process_dies() {
     let mut child = std::process::Command::new("sleep")
         .arg("60")
         .spawn()
         .unwrap();
     let (reports, mut events, mut snapshot) = start_task();
     let pid = child.id() as i32;
-    let message = Message::Show {
-        name: "limpid".into(),
-        session: Some(session("claude", "abc")),
-    };
-    reports
-        .send(Report {
-            pid,
-            at: NOW,
-            message,
-        })
-        .await
-        .unwrap();
+    focus_abc(&reports, pid).await;
     assert!(matches!(
         next_kind(&mut events).await,
         EventKind::ReaderAttach { .. }
@@ -540,31 +613,9 @@ async fn should_detach_when_the_reader_process_dies() {
 #[tokio::test]
 async fn should_ignore_a_report_when_the_pid_is_not_a_live_process() {
     let (reports, mut events, _) = start_task();
-    let message = Message::Show {
-        name: "limpid".into(),
-        session: Some(session("claude", "abc")),
-    };
-    reports
-        .send(Report {
-            pid: i32::MAX,
-            at: NOW,
-            message,
-        })
-        .await
-        .unwrap();
-    let after = Message::Show {
-        name: "limpid".into(),
-        session: Some(session("claude", "abc")),
-    };
+    focus_abc(&reports, i32::MAX).await;
     let own = std::process::id() as i32;
-    reports
-        .send(Report {
-            pid: own,
-            at: NOW,
-            message: after,
-        })
-        .await
-        .unwrap();
+    focus_abc(&reports, own).await;
     let kind = next_kind(&mut events).await;
     assert!(
         matches!(&kind, EventKind::ReaderAttach { pid, .. } if *pid == own),
@@ -573,33 +624,15 @@ async fn should_ignore_a_report_when_the_pid_is_not_a_live_process() {
 }
 
 #[tokio::test]
-async fn should_detach_when_a_close_report_arrives() {
+async fn should_detach_when_a_close_report_arrives_for_the_focused_window() {
     let (reports, mut events, _) = start_task();
     let own = std::process::id() as i32;
-    let message = Message::Show {
-        name: "limpid".into(),
-        session: Some(session("claude", "abc")),
-    };
-    reports
-        .send(Report {
-            pid: own,
-            at: NOW,
-            message,
-        })
-        .await
-        .unwrap();
+    focus_abc(&reports, own).await;
     assert!(matches!(
         next_kind(&mut events).await,
         EventKind::ReaderAttach { .. }
     ));
-    reports
-        .send(Report {
-            pid: own,
-            at: NOW + 1,
-            message: Message::Close,
-        })
-        .await
-        .unwrap();
+    report(&reports, own, 1, Kind::Close).await;
     let kind = next_kind(&mut events).await;
     assert!(
         matches!(kind, EventKind::ReaderDetach { pid } if pid == own),
@@ -684,10 +717,22 @@ impl Daemon {
     }
 
     fn send_json(&self, value: Value) {
+        self.send(value.to_string().as_bytes());
+    }
+
+    fn send(&self, bytes: &[u8]) {
         let socket = UnixDatagram::unbound().unwrap();
-        socket
-            .send_to(value.to_string().as_bytes(), self.socket())
-            .unwrap();
+        socket.send_to(bytes, self.socket()).unwrap();
+    }
+
+    fn send_limpid(&self, pid: i32, window: u32, kind: Kind) {
+        let at = chrono::Utc::now().timestamp_millis();
+        self.send(&limpid::encode(&limpid::Message {
+            pid,
+            window,
+            at,
+            kind,
+        }));
     }
 
     fn unattached(&self) -> Vec<Value> {
@@ -708,12 +753,11 @@ impl Drop for Daemon {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn should_list_the_sender_pid_from_the_kernel_when_the_payload_claims_another_pid() {
+fn should_reject_a_datagram_when_its_header_pid_is_not_the_sender_pid() {
     let daemon = Daemon::start("credentials", None);
-    let mut message = show(json!("nosuch"));
-    message["pid"] = json!(1);
-    daemon.send_json(message);
-    let own = std::process::id() as i64;
+    daemon.send_limpid(1, 1, Kind::Open);
+    let own = std::process::id() as i32;
+    daemon.send_limpid(own, 1, Kind::Open);
     daemon.wait_for(|| daemon.unattached().iter().any(|r| r["pid"] == own));
     assert!(daemon.unattached().iter().all(|r| r["pid"] != 1));
 }
@@ -727,30 +771,25 @@ fn aider_row(live: &Value) -> Value {
         .unwrap_or(Value::Null)
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_list_readers_under_their_agent_row_when_a_show_names_its_session() {
     let daemon = Daemon::start("under", None);
     daemon.send_json(json!({"v": 1, "source": "aider", "session_id": "one", "event": "RunStart", "cwd": "/tmp/project"}));
-    daemon.wait_for(|| {
-        daemon
-            .live()
-            .is_some_and(|l| !aider_row(&l).is_null())
-    });
-    let mut message = show(json!("one"));
-    message["agent"] = json!("aider");
-    daemon.send_json(message);
-    let own = std::process::id() as i64;
+    daemon.wait_for(|| daemon.live().is_some_and(|l| !aider_row(&l).is_null()));
+    let own = std::process::id() as i32;
+    daemon.send_limpid(own, 1, show("/one.md", "aider", "one"));
+    daemon.send_limpid(own, 1, Kind::Focus);
     daemon.wait_for(|| {
         daemon.live().is_some_and(|l| {
-            aider_row(&l)["readers"]
-                .as_array()
-                .is_some_and(|r| r.iter().any(|r| r["pid"] == own))
+            aider_row(&l)["readers"].as_array().is_some_and(|r| {
+                r.iter()
+                    .any(|r| r["pid"] == own && r["window"] == 1 && r["resource"] == "/one.md")
+            })
         })
     });
     assert!(daemon.unattached().is_empty());
-    let mut close = json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "close"});
-    close["pid"] = json!(own);
-    daemon.send_json(close);
+    daemon.send_limpid(own, 1, Kind::Close);
     daemon.wait_for(|| {
         daemon
             .live()

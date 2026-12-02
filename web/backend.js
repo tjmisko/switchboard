@@ -177,9 +177,12 @@
       away: (raw.away || []).map(operatorSpan),
       since: Number.isFinite(raw.since) ? iso(t0 + raw.since) : null,
     } : undefined;
+    const readers = (Array.isArray(data.readers) ? data.readers : []).map((r) => ({
+      ...r, start: iso(t0 + r.start), end: iso(r.end == null ? limit : Math.min(t0 + r.end, data.window_end)),
+    })).filter((r) => Date.parse(r.end) > Date.parse(r.start));
     const from = lanes.length ? Math.min(...lanes.map((lane) => Date.parse(lane.start))) : t0;
     const to = lanes.length ? Math.max(...lanes.map((lane) => Date.parse(lane.end))) : limit;
-    return { ...data, ...(operator ? { operator } : {}), switchboard: true, lanes, activity, focus_remote: focusRemote, summary: {
+    return { ...data, ...(operator ? { operator } : {}), ...(data.readers ? { readers } : {}), switchboard: true, lanes, activity, focus_remote: focusRemote, summary: {
       from: iso(from), to: iso(Math.max(from + 1, to)), sessions: data.summary && data.summary.sessions || lanes.length,
       by_status: byStatus, attention_union: duration(union(allWork)) * 1e6,
       attention_per_session: perSession * 1e6, attention_fanout: fanout * 1e6,

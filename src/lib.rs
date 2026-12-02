@@ -23,6 +23,7 @@ pub mod hook;
 pub mod journal;
 pub mod keys;
 pub mod limit;
+pub mod limpid;
 pub mod model;
 pub mod names;
 pub mod nav;

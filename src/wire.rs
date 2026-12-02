@@ -186,7 +186,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         #[cfg(feature = "attention")]
         EventKind::Input { .. } => 21,
         #[cfg(feature = "attention")]
-        EventKind::ReaderAttach { .. } => 22,
+        EventKind::ReaderAttach { .. } => 24,
         #[cfg(feature = "attention")]
         EventKind::ReaderDetach { .. } => 23,
         EventKind::BlockSighting(_) => return Err(invalid()),
@@ -442,14 +442,21 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         #[cfg(feature = "attention")]
         EventKind::Input { active } => out.push(u8::from(*active)),
         #[cfg(feature = "attention")]
-        EventKind::ReaderAttach { pid, starttime, agent, session } => {
+        EventKind::ReaderAttach { pid, starttime, window, resource, title, agent, session } => {
             out.extend(pid.to_le_bytes());
             out.extend(starttime.to_le_bytes());
+            out.extend(window.to_le_bytes());
             if let Some(agent) = agent {
                 field(&mut out, 1, agent.as_bytes())?;
             }
             if let Some(session) = session {
                 field(&mut out, 2, session.as_bytes())?;
+            }
+            if !resource.is_empty() {
+                field(&mut out, 3, resource.as_bytes())?;
+            }
+            if !title.is_empty() {
+                field(&mut out, 4, title.as_bytes())?;
             }
         }
         #[cfg(feature = "attention")]
@@ -1163,16 +1170,19 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             EventKind::Input { active }
         }
         #[cfg(feature = "attention")]
-        22 => {
+        kind @ (22 | 24) => {
             let pid = i32::from_le_bytes(r.take()?);
             let starttime = u64::from_le_bytes(r.take()?);
+            let window = if kind == 24 { u32::from_le_bytes(r.take()?) } else { 0 };
             let fields = r.fields()?;
             let (agent, session) = (text(&fields, 1)?, text(&fields, 2)?);
+            let resource = text(&fields, 3)?.unwrap_or_default();
+            let title = text(&fields, 4)?.unwrap_or_default();
             let bad = |v: &Option<String>| v.as_ref().is_some_and(|s| s.is_empty() || s.len() > 256);
-            if pid <= 0 || bad(&agent) || bad(&session) {
+            if pid <= 0 || bad(&agent) || bad(&session) || resource.len() > 4096 || title.len() > 1024 {
                 return Err(invalid());
             }
-            EventKind::ReaderAttach { pid, starttime, agent, session }
+            EventKind::ReaderAttach { pid, starttime, window, resource, title, agent, session }
         }
         #[cfg(feature = "attention")]
         23 => {

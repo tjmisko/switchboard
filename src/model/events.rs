@@ -89,6 +89,9 @@ pub enum EventKind {
     ReaderAttach {
         pid: i32,
         starttime: u64,
+        window: u32,
+        resource: String,
+        title: String,
         agent: Option<String>,
         session: Option<String>,
     },

@@ -267,7 +267,62 @@ pub fn envelope_priced(
 fn with_operator(mut value: Value, stored: &Stored, window: &Window) -> Value {
     value["operator"] = operator_json(&stored.operator, window);
     value["operator"]["since"] = json!(stored.operator_since.map(|since| since - window.start));
+    value["readers"] = readers_json(&stored.readers, window, chrono::Utc::now().timestamp_millis());
     value
+}
+
+#[cfg(feature = "attention")]
+struct Reading {
+    start: i64,
+    window: u32,
+    resource: String,
+    title: String,
+    session: String,
+}
+
+// A pid holds one attachment; its next edge ends it.
+#[cfg(feature = "attention")]
+pub fn readers_json(edges: &[(i64, crate::history::Edge)], window: &Window, now: i64) -> Value {
+    use crate::history::Edge;
+    let mut held: std::collections::BTreeMap<i32, Reading> = std::collections::BTreeMap::new();
+    let mut spans: Vec<(i32, Reading, Option<i64>)> = Vec::new();
+    let mut ordered: Vec<&(i64, Edge)> = edges.iter().collect();
+    ordered.sort_by_key(|(at, _)| *at);
+    for (at, edge) in ordered {
+        let pid = match edge {
+            Edge::ReaderAttach { pid, .. } | Edge::ReaderDetach { pid } => *pid,
+            _ => continue,
+        };
+        if let Some(reading) = held.remove(&pid) {
+            spans.push((pid, reading, Some(*at)));
+        }
+        if let Edge::ReaderAttach { window, resource, title, session: Some(session), .. } = edge {
+            held.insert(pid, Reading { start: *at, window: *window, resource: resource.clone(), title: title.clone(), session: session.clone() });
+        }
+    }
+    spans.extend(held.into_iter().map(|(pid, reading)| (pid, reading, None)));
+    spans.sort_by_key(|(pid, reading, _)| (reading.start, *pid));
+    let mut out = Vec::new();
+    for (pid, reading, end) in spans {
+        let start = reading.start.max(window.start);
+        let end = match end {
+            None if window.end > now => None,
+            end => Some(end.unwrap_or(window.end).min(window.end)),
+        };
+        if start >= window.end || end.is_some_and(|end| end <= start) {
+            continue;
+        }
+        out.push(json!({
+            "start": start - window.start,
+            "end": end.map(|end| end - window.start),
+            "pid": pid,
+            "window": reading.window,
+            "resource": reading.resource,
+            "title": reading.title,
+            "session_id": reading.session,
+        }));
+    }
+    out.into()
 }
 
 #[cfg(not(feature = "attention"))]

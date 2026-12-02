@@ -22,6 +22,15 @@ pub struct Stored {
     pub input: Vec<(i64, bool)>,
     #[cfg(feature = "attention")]
     pub operator_since: Option<i64>,
+    #[cfg(feature = "attention")]
+    pub readers: Vec<(i64, crate::history::Edge)>,
+}
+
+#[cfg(feature = "attention")]
+#[derive(Debug, Default)]
+pub struct LiveTail {
+    pub operator: Vec<crate::model::operator::OperatorRow>,
+    pub readers: Vec<(i64, crate::history::Edge)>,
 }
 
 #[cfg(feature = "attention")]
@@ -35,5 +44,20 @@ impl Stored {
             }
         }
         self
+    }
+
+    pub fn with_live_readers(mut self, live: Vec<(i64, crate::history::Edge)>) -> Self {
+        for edge in live {
+            if !self.readers.contains(&edge) {
+                self.readers.push(edge);
+            }
+        }
+        self.readers.sort_by_key(|(at, _)| *at);
+        self
+    }
+
+    pub fn with_live(self, live: LiveTail) -> Self {
+        self.with_live_operator(live.operator)
+            .with_live_readers(live.readers)
     }
 }
