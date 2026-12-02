@@ -2332,7 +2332,7 @@ function renderConcurrencyChart(data) {
       ctx.fillStyle = C.text;
       ctx.font = "12px " + MONO;
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText("No agent activity for this window.", CGEO.LEFT + plotW / 2, H / 2);
+      ctx.fillText("No agent activity for this window.", visiblePlotCenter(el.wrap.scrollLeft, el.wrap.clientWidth, CGEO.LEFT, plotW), H / 2);
       return;
     }
 
