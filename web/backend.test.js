@@ -368,6 +368,12 @@ test("should adapt operator rows into ISO spans and map a local who to its lane 
   assert.deepEqual(data.operator.switches, [{ at: "2026-11-05T00:00:03.000Z", from: { kind: "session", who: "42:7", session_id: "root" }, to: { kind: "project", project: "/work/a" }, reason: "project" }]);
   assert.deepEqual(data.operator.recovery, [{ start: "2026-11-05T00:00:03.000Z", end: "2026-11-05T00:00:04.000Z" }]);
   assert.deepEqual(data.operator.away, [{ start: "2026-11-05T00:00:03.500Z", end: "2026-11-05T00:00:03.900Z" }]);
+  assert.equal(data.operator.since, null);
+});
+
+test("should adapt since to an ISO time when the timeline sends it", () => {
+  const data = adaptSwitchboardTimeline(withOperator({ contexts: [], switches: [], recovery: [], away: [], since: -2000 }), Date.parse("2026-11-05T00:00:04Z"));
+  assert.equal(data.operator.since, "2026-11-04T23:59:58.000Z");
 });
 
 test("should leave the operator key out when the timeline has none", () => {
@@ -378,7 +384,7 @@ test("should leave the operator key out when the timeline has none", () => {
 
 test("should give empty lists when operator has no rows", () => {
   const data = adaptSwitchboardTimeline(withOperator({ contexts: [], switches: [], recovery: [], away: [] }), Date.parse("2026-11-05T00:00:04Z"));
-  assert.deepEqual(data.operator, { contexts: [], switches: [], recovery: [], away: [] });
+  assert.deepEqual(data.operator, { contexts: [], switches: [], recovery: [], away: [], since: null });
 });
 
 test("should keep a remote who without a lane and an unknown local who without a session_id", () => {
@@ -414,7 +420,7 @@ test("should tolerate an operator value that is not an object", () => {
 
 test("should tolerate operator lists that are missing", () => {
   const data = adaptSwitchboardTimeline(withOperator({}), Date.parse("2026-11-05T00:00:04Z"));
-  assert.deepEqual(data.operator, { contexts: [], switches: [], recovery: [], away: [] });
+  assert.deepEqual(data.operator, { contexts: [], switches: [], recovery: [], away: [], since: null });
 });
 
 test("status code 7 reads as waiting and counts its own time", () => {
