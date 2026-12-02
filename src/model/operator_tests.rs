@@ -396,6 +396,33 @@ fn should_treat_a_reader_attached_to_a_session_as_that_session() {
 }
 
 #[test]
+fn should_take_the_reader_session_at_once_when_it_attaches_after_a_startup_window_context() {
+    let mut rig = Rig::new();
+    rig.window(secs(0), 77);
+    rig.step(
+        secs(3),
+        OperatorInput::ReaderAttach {
+            pid: 77,
+            session: Some("sess-s".into()),
+        },
+    );
+    rig.tick(secs(60));
+    let tail = rig.op.open_tail(secs(60));
+    assert!(tail.contains(&OperatorRow::Context {
+        start: secs(3),
+        end: secs(60),
+        ctx: session(&s())
+    }));
+    assert!(!tail.iter().any(|row| matches!(
+        row,
+        OperatorRow::Context {
+            ctx: Ctx::Elsewhere,
+            ..
+        }
+    )));
+}
+
+#[test]
 fn should_treat_an_unattached_reader_as_elsewhere() {
     let mut rig = Rig::new();
     rig.visit(secs(0), secs(30), &s());
