@@ -38,4 +38,3 @@ jobs:
       - run: python3 -m unittest tests/install_launchd_test.py
       - run: python3 -m unittest tests/install_test.py
       - run: python3 -m unittest tests/fleet_test.py
-      - run: python3 -m unittest tests/federation_key_test.py

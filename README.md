@@ -313,24 +313,25 @@ The hosts file lists one host name per line: `~/.config/switchboard/hosts`, or
 the path in `SWITCHBOARD_HOSTS`. For each host the hub runs
 `ssh HOST ~/.local/bin/switchboard stream` with a key made for that host only.
 
-`scripts/federation-key [--from HUB_ADDRESS] [NAME...]` does the steps below and
-the check, for each host in the hosts file when no NAME is given.
+Set up each host NAME by hand. The key can run only `switchboard stream` on the
+host, so the hub never holds a shell login there.
 
-On the hub, per host NAME:
+1. On the hub, make the key:
 
-```
-ssh-keygen -t ed25519 -f ~/.ssh/switchboard_NAME -N ''
-```
+   ```
+   ssh-keygen -t ed25519 -f ~/.ssh/switchboard_NAME -N ''
+   ```
 
-On the host, add this line to `~/.ssh/authorized_keys`, with the public key from
-`~/.ssh/switchboard_NAME.pub`:
+2. Allow the key on the host, restricted to the stream. This appends one line to
+   the host's `~/.ssh/authorized_keys` over your normal login:
 
-```
-restrict,command="~/.local/bin/switchboard stream" ssh-ed25519 AAAA...
-```
+   ```
+   echo "restrict,command=\"~/.local/bin/switchboard stream\" $(cat ~/.ssh/switchboard_NAME.pub)" | ssh NAME 'cat >> ~/.ssh/authorized_keys'
+   ```
 
-To limit the key to the hub's address, add `from="HUB_ADDRESS"` after the
-command, with the real address in place of `HUB_ADDRESS`.
+   The line reads `restrict,command="~/.local/bin/switchboard stream" ssh-ed25519 AAAA...`.
+   To limit the key to the hub's address, add `,from="HUB_ADDRESS"` after the
+   command, with the real address in place of `HUB_ADDRESS`.
 
 The host must already be in `~/.ssh/known_hosts`; ssh runs in BatchMode and
 will not ask. Without the key file the host stays down, and a key added later
