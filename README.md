@@ -251,23 +251,20 @@ What it adds:
 
 ### Readers
 
-A reader is a window that shows an agent session, such as limpid. It sends one
-JSON datagram to `providers.sock`; datagrams without `kind` are still provider
-sessions. Each message carries the reader's whole state:
+A reader is a window that shows an agent's response, such as limpid. limpid does
+not know switchboard: it sends its own binary lifecycle datagrams, described in
+limpid's `EVENTS.md`, to every socket in its `[events] sockets` list. Add
+`providers.sock` there. Switchboard keeps a limpid adapter, as it does for Claude and
+Codex hooks; datagrams that start with `LMPD` go to it, and JSON datagrams are
+provider sessions.
 
-```json
-{"v": 1, "kind": "reader", "reader": "limpid", "event": "show", "agent": "claude", "session": "b2a07c4c-…"}
-{"v": 1, "kind": "reader", "reader": "limpid", "event": "close"}
-```
+The adapter tracks each limpid window: its page, title and the session named in the
+page's `.meta.json`. A window counts as reading only while it is focused and its page
+names a session; other pages give no attention credit. Closing or blurring that
+window, `exit`, the process dying, or three missed 60 s heartbeats ends the reading.
 
-`reader` is 1 to 32 characters of `a-z`, `0-9`, `_` and `-`. `agent` and `session`
-come together or both are null; a `show` with neither leaves the reader
-unattached. A reader sends `show` on a buffer change, on window focus and every
-60 s, and `close` on exit. A reader silent for three heartbeats, or whose process
-dies, is dropped.
-
-On Linux the sender's pid comes from the kernel's socket credentials, and a `pid`
-in the payload is ignored. On macOS the payload `pid` is used.
+On Linux the kernel's socket credentials must match the pid in the header, or the
+datagram is dropped. On macOS the header pid is used.
 
 A reader attached to session S counts as attention to S. To list silent readers
 too, add a line to the config file:
@@ -276,8 +273,9 @@ too, add a line to the config file:
 reader limpid limpid limpid    # name, process comm, window class
 ```
 
-`live.json` targets carry a `readers` array (`pid`, `name`, `since`, `focused`) and the file has
-a top-level `unattached_readers`. `scripts/waybar-actions.py picker` lists each
+`live.json` targets carry a `readers` array, one entry per window (`pid`, `window`,
+`name`, `resource`, `title`, `since`, `focused`), and the file has a top-level
+`unattached_readers`. `/api/timeline` returns reading spans under `readers`. `scripts/waybar-actions.py picker` lists each
 agent with its readers under it. `switchboard focus-reader PID` focuses a reader
 window.
 
@@ -288,6 +286,7 @@ window.
 | Focused window's app id (e.g. `org.mozilla.firefox`) | Window titles, URLs, document names |
 | Project path of a focused terminal, from its foreground process's cwd | Command lines, file names, buffer contents |
 | Agent or reader-attached session of the focused window | Anything else about non-agent processes |
+| Page path and title of a focused reader window that names a session | |
 | Input idle and active edges, at 5 s granularity | Key codes, key counts, mouse positions, clicks |
 
 Keyboard input goes to the focused window, so focus with input tells which window
