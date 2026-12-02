@@ -6,7 +6,7 @@ aliases:
   - switchboard
 ---
 
-# switchboard
+# Switchboard
 
 Linux and macOS agent discovery, keyboard navigation, and a local timeline.
 
