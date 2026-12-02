@@ -314,6 +314,9 @@ The hosts file lists one host name per line: `~/.config/switchboard/hosts`, or
 the path in `SWITCHBOARD_HOSTS`. For each host the hub runs
 `ssh HOST ~/.local/bin/switchboard stream` with a key made for that host only.
 
+`scripts/federation-key [--from HUB_ADDRESS] [NAME...]` does the steps below and
+the check, for each host in the hosts file when no NAME is given.
+
 On the hub, per host NAME:
 
 ```
