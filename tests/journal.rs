@@ -889,7 +889,7 @@ fn sleeper() -> (std::process::Child, Process) {
 
 #[test]
 fn should_serve_navigation_with_the_replayed_status_within_a_second_of_startup() {
-    let root = temp("daemon-start");
+    let root = temp("daemon");
     let (mut sleep, agent) = sleeper();
     let now = chrono::Utc::now().timestamp_millis();
     let hook = |action, at| Event {
