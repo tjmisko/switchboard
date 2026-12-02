@@ -124,6 +124,38 @@ pub fn activity_spans(edges: &[(i64, bool)], window: &Window, now: i64) -> Vec<V
     out
 }
 
+#[cfg(feature = "attention")]
+pub const INPUT_IDLE_AFTER_MS: i64 = 60_000;
+
+#[cfg(feature = "attention")]
+pub fn input_activity(edges: &[(i64, bool)], now: i64) -> Vec<(i64, bool)> {
+    let mut out = Vec::new();
+    let mut state = None;
+    for (i, (at, active)) in edges.iter().copied().enumerate() {
+        if active {
+            if state != Some(true) {
+                out.push((at, true));
+            }
+            state = Some(true);
+            continue;
+        }
+        if state.is_none() {
+            out.push((at, true));
+            state = Some(true);
+        }
+        if state == Some(false) {
+            continue;
+        }
+        let next = edges.get(i + 1).map_or(now, |edge| edge.0);
+        let idle_at = at.saturating_add(INPUT_IDLE_AFTER_MS);
+        if next >= idle_at {
+            out.push((idle_at, false));
+            state = Some(false);
+        }
+    }
+    out
+}
+
 pub fn focus_spans<'a>(
     edges: &'a [(i64, Focus)],
     window: &Window,
@@ -202,6 +234,15 @@ pub fn envelope_priced(
         .filter(|edge| first.is_none_or(|first| edge.0 < first))
         .collect();
     edges.extend(activity);
+    #[cfg(feature = "attention")]
+    if stored.input.first().is_some_and(|edge| edge.0 < window.end) {
+        let now = generated_at.max(chrono::Utc::now().timestamp_millis());
+        let input = input_activity(&stored.input, now);
+        if let Some(first) = input.first().map(|edge| edge.0) {
+            edges.retain(|edge| edge.0 < first);
+            edges.extend(input);
+        }
+    }
     let first = focus.first().map(|edge| edge.0);
     let mut focus_edges: Vec<_> = stored
         .focus

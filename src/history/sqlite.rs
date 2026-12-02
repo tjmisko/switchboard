@@ -1200,6 +1200,12 @@ pub fn read_stored(
     } else {
         Vec::new()
     };
+    #[cfg(feature = "attention")]
+    let input = if has_table("input_edges")? {
+        read_input_edges(conn, window_start, window_end)?
+    } else {
+        Vec::new()
+    };
     Ok(Stored {
         workflows: workflows.into_values().collect(),
         workers,
@@ -1213,7 +1219,32 @@ pub fn read_stored(
         focus,
         #[cfg(feature = "attention")]
         operator,
+        #[cfg(feature = "attention")]
+        input,
     })
+}
+
+#[cfg(feature = "attention")]
+fn read_input_edges(conn: &Connection, window_start: i64, window_end: i64) -> rusqlite::Result<Vec<(i64, bool)>> {
+    let edge = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?));
+    let mut input: Vec<(i64, bool)> = conn
+        .prepare_cached("SELECT at, active FROM input_edges WHERE at < ?1 ORDER BY at DESC, rowid DESC LIMIT 1")?
+        .query_map(params![window_start], edge)?
+        .collect::<rusqlite::Result<_>>()?;
+    let inside: Vec<(i64, bool)> = conn
+        .prepare_cached("SELECT at, active FROM input_edges WHERE at >= ?1 AND at < ?2 ORDER BY at, rowid")?
+        .query_map(params![window_start, window_end], edge)?
+        .collect::<rusqlite::Result<_>>()?;
+    input.extend(inside);
+    if input.is_empty() {
+        return Ok(input);
+    }
+    let after: Vec<(i64, bool)> = conn
+        .prepare_cached("SELECT at, active FROM input_edges WHERE at >= ?1 ORDER BY at, rowid LIMIT 1")?
+        .query_map(params![window_end], edge)?
+        .collect::<rusqlite::Result<_>>()?;
+    input.extend(after);
+    Ok(input)
 }
 
 pub fn read_stored_file(path: &Path, window_start: i64, window_end: i64) -> Stored {

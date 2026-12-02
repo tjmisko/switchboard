@@ -18,6 +18,8 @@ pub struct Stored {
     pub focus: Vec<(i64, Focus)>,
     #[cfg(feature = "attention")]
     pub operator: Vec<crate::model::operator::OperatorRow>,
+    #[cfg(feature = "attention")]
+    pub input: Vec<(i64, bool)>,
 }
 
 #[cfg(feature = "attention")]
