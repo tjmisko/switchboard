@@ -19,9 +19,12 @@ pub fn read_live_view() -> Option<Value> {
 
 pub use crate::sys::hostname;
 
-pub fn snapshot_line(view: &Value, hostname: &str) -> String {
+pub fn snapshot_line(view: &Value, hostname: &str, forced: bool) -> String {
     let mut view = view.clone();
     view["hostname"] = hostname.into();
+    if forced {
+        view["forced"] = true.into();
+    }
     if let Some(targets) = view["targets"].as_array_mut() {
         targets.retain(|t| t["remote"] != true);
     }
@@ -43,8 +46,12 @@ pub fn snapshot_line(view: &Value, hostname: &str) -> String {
     view.to_string()
 }
 
-pub fn heartbeat_line(hostname: &str, at: i64) -> String {
-    json!({"v": 2, "heartbeat": true, "hostname": hostname, "generated_at": at}).to_string()
+pub fn heartbeat_line(hostname: &str, at: i64, forced: bool) -> String {
+    let mut line = json!({"v": 2, "heartbeat": true, "hostname": hostname, "generated_at": at});
+    if forced {
+        line["forced"] = true.into();
+    }
+    line.to_string()
 }
 
 pub fn mark_reattach(view: &mut Value, reattachable: &mut impl FnMut(i64, u64) -> bool) {
@@ -64,6 +71,7 @@ pub fn mark_reattach(view: &mut Value, reattachable: &mut impl FnMut(i64, u64) -
 pub async fn stream<W: AsyncWrite + Unpin>(
     mut source: impl FnMut() -> Option<Value>,
     hostname: &str,
+    forced: bool,
     mut out: W,
     poll: Duration,
     heartbeat: Duration,
@@ -72,13 +80,13 @@ pub async fn stream<W: AsyncWrite + Unpin>(
     let mut written = Instant::now();
     loop {
         if let Some(view) = source() {
-            let line = snapshot_line(&view, hostname);
+            let line = snapshot_line(&view, hostname, forced);
             let changed = last.as_deref() != Some(line.as_str());
             if changed || written.elapsed() >= heartbeat {
                 let text = if changed {
                     line.clone()
                 } else {
-                    heartbeat_line(hostname, chrono::Utc::now().timestamp_millis())
+                    heartbeat_line(hostname, chrono::Utc::now().timestamp_millis(), forced)
                 };
                 out.write_all(format!("{text}\n").as_bytes()).await?;
                 out.flush().await?;
@@ -106,7 +114,8 @@ pub async fn run() -> io::Result<()> {
         known = seen;
         Some(view)
     };
-    stream(source, &hostname(), tokio::io::stdout(), POLL, HEARTBEAT).await
+    let forced = std::env::var_os("SSH_ORIGINAL_COMMAND").is_some();
+    stream(source, &hostname(), forced, tokio::io::stdout(), POLL, HEARTBEAT).await
 }
 
 fn reattachable(pid: i64, starttime: u64) -> bool {

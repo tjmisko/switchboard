@@ -140,9 +140,11 @@ pub enum Line {
     Snapshot {
         hostname: Option<String>,
         snapshot: Snapshot,
+        forced: bool,
     },
     Heartbeat {
         hostname: Option<String>,
+        forced: bool,
     },
 }
 
@@ -209,8 +211,9 @@ pub fn parse_line(bytes: &[u8]) -> Result<Line, String> {
                 && h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         })
         .map(str::to_owned);
+    let forced = value["forced"] == true;
     if value["heartbeat"] == true {
-        return Ok(Line::Heartbeat { hostname });
+        return Ok(Line::Heartbeat { hostname, forced });
     }
     let missing = || "snapshot lacks publisher identity".to_string();
     let publisher = (
@@ -221,6 +224,7 @@ pub fn parse_line(bytes: &[u8]) -> Result<Line, String> {
     let rows = value["targets"].as_array().ok_or("snapshot lacks targets")?;
     Ok(Line::Snapshot {
         hostname,
+        forced,
         snapshot: Snapshot {
             publisher,
             version: value["version"].as_u64().ok_or("snapshot lacks version")?,
@@ -288,8 +292,8 @@ impl Hosts {
         state.reason = None;
         state.last_seen = now;
         let (name, snapshot) = match line {
-            Line::Snapshot { hostname, snapshot } => (hostname, Some(snapshot)),
-            Line::Heartbeat { hostname } => (hostname, None),
+            Line::Snapshot { hostname, snapshot, .. } => (hostname, Some(snapshot)),
+            Line::Heartbeat { hostname, .. } => (hostname, None),
         };
         if name.is_some() {
             state.hostname = name;

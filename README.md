@@ -335,6 +335,10 @@ is picked up without a restart.
 Check that the key gets the stream and not a shell:
 `ssh -i ~/.ssh/switchboard_NAME NAME id` prints stream lines, not `id` output.
 
+The hub refuses a stream that was not started by the forced command, and the
+host stays down. A fallback `IdentityFile` in `~/.ssh/config` would otherwise
+log in with a different key and get a full shell without any sign of it.
+
 `scripts/fleet` and `switchboard attach` keep using your normal ssh key.
 
 ## Paths and configuration

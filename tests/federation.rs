@@ -91,13 +91,13 @@ fn should_reject_a_snapshot_when_the_publisher_identity_is_missing() {
 #[test]
 fn should_parse_a_heartbeat_when_the_line_says_so() {
     let line = parse_line(br#"{"v":2,"heartbeat":true,"hostname":"box"}"#).unwrap();
-    assert_eq!(line, Line::Heartbeat { hostname: Some("box".into()) });
+    assert_eq!(line, Line::Heartbeat { hostname: Some("box".into()), forced: false });
 }
 
 #[test]
 fn should_ignore_a_hostname_when_it_contains_odd_characters() {
     let line = parse_line(br#"{"v":2,"heartbeat":true,"hostname":"a b:c"}"#).unwrap();
-    assert_eq!(line, Line::Heartbeat { hostname: None });
+    assert_eq!(line, Line::Heartbeat { hostname: None, forced: false });
 }
 
 #[test]
@@ -183,7 +183,7 @@ fn should_mark_the_host_stale_when_the_transport_drops() {
     hosts.disconnected("alpha", "gone", 0);
     assert!(hosts.stale("alpha", 2000));
     assert_eq!(hosts.rows().count(), 1);
-    hosts.apply("alpha", Line::Heartbeat { hostname: None }, 3000);
+    hosts.apply("alpha", Line::Heartbeat { hostname: None, forced: false }, 3000);
     assert!(!hosts.stale("alpha", 3001));
 }
 
@@ -693,8 +693,8 @@ fn should_track_status_and_since_when_a_host_goes_down_and_up() {
     assert_eq!((status.up, status.reason.as_deref(), status.since), (false, Some("cannot resolve alpha"), 100));
     hosts.disconnected("alpha", "other", 300);
     assert_eq!(hosts.statuses()[0].since, 300);
-    hosts.apply("alpha", Line::Heartbeat { hostname: None }, 400);
-    hosts.apply("alpha", Line::Heartbeat { hostname: None }, 500);
+    hosts.apply("alpha", Line::Heartbeat { hostname: None, forced: false }, 400);
+    hosts.apply("alpha", Line::Heartbeat { hostname: None, forced: false }, 500);
     let status = &hosts.statuses()[0];
     assert_eq!((status.up, status.reason.clone(), status.since), (true, None, 400));
     hosts.disconnected("alpha", "gone", 600);
@@ -735,4 +735,22 @@ fn should_publish_hosts_when_there_are_no_remote_rows() {
     assert_eq!(json["targets"], before);
     assert_eq!(json["hosts"][0], json!({"name": "alpha", "up": false, "reason": "cannot resolve alpha", "since": 55}));
     assert_eq!(json["hosts"][1], json!({"name": "beta", "up": true, "reason": null, "since": 66}));
+}
+
+#[test]
+fn should_read_forced_when_the_line_says_true_false_or_nothing() {
+    let flag = |text: &str| match parse_line(text.as_bytes()).unwrap() {
+        Line::Heartbeat { forced, .. } | Line::Snapshot { forced, .. } => forced,
+    };
+    assert!(flag(r#"{"v":2,"heartbeat":true,"forced":true}"#));
+    assert!(!flag(r#"{"v":2,"heartbeat":true,"forced":false}"#));
+    assert!(!flag(r#"{"v":2,"heartbeat":true}"#));
+    let snapshot = |extra: &str| {
+        format!(
+            r#"{{"v":2,"version":1,"publisher_pid":9,"publisher_started":50,"publisher_boot":"b","targets":[]{extra}}}"#
+        )
+    };
+    assert!(flag(&snapshot(r#","forced":true"#)));
+    assert!(!flag(&snapshot("")));
+    assert!(!flag(&snapshot(r#","forced":"yes""#)));
 }

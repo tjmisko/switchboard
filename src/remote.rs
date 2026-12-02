@@ -158,6 +158,7 @@ pub fn next_backoff(current: Duration) -> Duration {
 pub enum Ending {
     Eof { accepted: u64 },
     Silent { accepted: u64 },
+    Unrestricted,
     Spawn(String),
 }
 
@@ -171,7 +172,7 @@ impl Ended {
     pub fn accepted(&self) -> u64 {
         match self.ending {
             Ending::Eof { accepted } | Ending::Silent { accepted } => accepted,
-            Ending::Spawn(_) => 0,
+            Ending::Unrestricted | Ending::Spawn(_) => 0,
         }
     }
 }
@@ -194,6 +195,11 @@ pub fn down_reason(host: &str, ending: &Ending, status: Option<i32>, stderr: &st
     let key = format!("~/.ssh/switchboard_{host}");
     match ending {
         Ending::Spawn(error) => return format!("cannot start ssh: {error}"),
+        Ending::Unrestricted => {
+            return format!(
+                "{host} logged in without the restricted key: its authorized_keys line lacks command=, or ~/.ssh/config offers another IdentityFile"
+            );
+        }
         Ending::Silent { .. } => {
             return format!("{host} went silent for {}s", federation::SILENT_MS / 1000);
         }
@@ -288,6 +294,7 @@ pub async fn session_report_within(
     let mut reader = BufReader::new(stdout);
     let mut accepted = 0;
     let mut silent = false;
+    let mut unrestricted = false;
     loop {
         let read =
             tokio::time::timeout(read_timeout, federation::read_line(&mut reader, MAX_LINE)).await;
@@ -303,6 +310,13 @@ pub async fn session_report_within(
         let Ok(line) = federation::parse_line(&bytes) else {
             continue;
         };
+        let forced = match &line {
+            Line::Snapshot { forced, .. } | Line::Heartbeat { forced, .. } => *forced,
+        };
+        if !forced {
+            unrestricted = true;
+            break;
+        }
         let message = Msg::Line {
             host: host.to_owned(),
             line,
@@ -312,7 +326,7 @@ pub async fn session_report_within(
         }
         accepted += 1;
     }
-    let exited = if silent {
+    let exited = if silent || unrestricted {
         None
     } else {
         tokio::time::timeout(Duration::from_secs(1), child.wait())
@@ -334,7 +348,9 @@ pub async fn session_report_within(
             String::new()
         }
     };
-    let ending = if silent {
+    let ending = if unrestricted {
+        Ending::Unrestricted
+    } else if silent {
         Ending::Silent { accepted }
     } else {
         Ending::Eof { accepted }

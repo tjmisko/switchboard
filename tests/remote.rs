@@ -16,7 +16,7 @@ const BOOT: &str = "00000000000000000000000000000001";
 
 fn snapshot_text(version: u64, pid: i64) -> String {
     json!({"v": 2, "version": version, "hostname": "box", "publisher_pid": 9, "publisher_started": 50,
-        "publisher_boot": BOOT, "targets": [{"pid": pid, "starttime": 100, "boot": BOOT, "title": "t",
+        "publisher_boot": BOOT, "forced": true, "targets": [{"pid": pid, "starttime": 100, "boot": BOOT, "title": "t",
         "project": "p", "status": 3, "observed_at": 1}]})
     .to_string()
 }
@@ -439,6 +439,7 @@ async fn should_carry_snapshots_end_to_end_when_a_child_runs_switchboard_stream(
     command
         .arg("stream")
         .env("SWITCHBOARD_RUNTIME_DIR", &dir)
+        .env("SSH_ORIGINAL_COMMAND", "switchboard stream")
         .env("HOME", &dir)
         .env("XDG_CONFIG_HOME", &dir)
         .env_remove("SWITCHBOARD_PROJECTS")
@@ -452,7 +453,7 @@ async fn should_carry_snapshots_end_to_end_when_a_child_runs_switchboard_stream(
     task.abort();
     let Msg::Line {
         host,
-        line: Line::Snapshot { snapshot, hostname },
+        line: Line::Snapshot { snapshot, hostname, .. },
     } = message
     else {
         panic!("expected a snapshot");
@@ -579,7 +580,7 @@ fn should_name_not_installed_only_when_the_missing_file_is_switchboard() {
 #[tokio::test]
 async fn should_count_accepted_lines_when_the_session_goes_silent_after_streaming() {
     let (tx, mut rx) = mpsc::channel(4);
-    let command = fake_ssh("silent", "echo '{\"v\":2,\"heartbeat\":true}'\nsleep 30");
+    let command = fake_ssh("silent", "echo '{\"v\":2,\"heartbeat\":true,\"forced\":true}'\nsleep 30");
     let ended = remote::session_report_within("alpha", command, &tx, Duration::from_secs(3)).await;
     assert!(matches!(
         ended.ending,
@@ -719,4 +720,37 @@ async fn should_bump_the_revision_when_only_the_reason_changes() {
     .unwrap();
     settle(&mut view, |v| v.hosts[0].reason.as_deref() == Some("two")).await;
     assert!(view.borrow().revision > revision);
+}
+
+fn unforced_snapshot() -> String {
+    snapshot_text(1, 42).replace("\"forced\":true,", "")
+}
+
+#[tokio::test]
+async fn should_refuse_the_session_and_send_no_rows_when_the_stream_lacks_forced() {
+    let (tx, mut rx) = mpsc::channel(4);
+    let command = fake_ssh("unforced", &format!("echo '{}'\nsleep 30", unforced_snapshot()));
+    let ended = tokio::time::timeout(
+        Duration::from_secs(10),
+        remote::session_report("alpha", command, &tx),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(ended.ending, remote::Ending::Unrestricted));
+    assert_eq!(ended.accepted(), 0);
+    assert!(rx.try_recv().is_err());
+    let reason = remote::down_reason("alpha", &ended.ending, ended.status, &ended.stderr);
+    assert_eq!(
+        reason,
+        "alpha logged in without the restricted key: its authorized_keys line lacks command=, or ~/.ssh/config offers another IdentityFile"
+    );
+}
+
+#[tokio::test]
+async fn should_accept_the_session_when_the_stream_says_forced() {
+    let (tx, mut rx) = mpsc::channel(4);
+    let command = fake_ssh("forced", &format!("echo '{}'", snapshot_text(1, 42)));
+    let ended = remote::session_report("alpha", command, &tx).await;
+    assert!(matches!(ended.ending, remote::Ending::Eof { accepted: 1 }));
+    assert!(rx.try_recv().is_ok());
 }
