@@ -439,8 +439,14 @@ fn should_leave_a_suspended_session_out_of_the_attention_ring_when_other_session
     let key = |pid| switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
     let mut seen = Vec::new();
     let mut at = Some(key(2));
+    for from in [None, Some(key(1)), Some(key(2)), Some(key(3))] {
+        if let Some(next) = switchboard::nav::choose(&view, from, "attention") {
+            seen.push(next.process().unwrap().pid);
+        }
+    }
+    assert_eq!(seen, vec![2, 2, 2]);
     for _ in 0..4 {
-        at = switchboard::nav::choose(&view, at, "attention");
+        at = switchboard::nav::choose(&view, at, "attention").or(at);
         seen.push(at.unwrap().process().unwrap().pid);
     }
     assert!(!seen.contains(&1), "{seen:?}");
@@ -580,7 +586,8 @@ fn should_ring_waiting_with_working_and_scheduled_with_idle_when_picking_attenti
     use switchboard::{model::status::Status, nav::attention_pick};
     let rows = [(1, Status::Waiting), (2, Status::Scheduled), (3, Status::Unknown)];
     assert_eq!(attention_pick(&rows, None), Some(2));
-    assert_eq!(attention_pick(&rows, Some(&2)), Some(1));
+    assert_eq!(attention_pick(&rows, Some(&2)), None);
+    assert_eq!(attention_pick(&rows, Some(&1)), Some(2));
     let busy = [(1, Status::Waiting), (2, Status::Working), (3, Status::Suspended)];
     assert_eq!(attention_pick(&busy, Some(&1)), Some(2));
     assert_eq!(attention_pick(&busy, Some(&2)), Some(1));

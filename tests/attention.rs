@@ -64,8 +64,30 @@ fn should_cycle_permission_peers_to_the_right_of_focus() {
 }
 
 #[test]
-fn should_toggle_to_idle_when_every_permission_row_is_focused() {
-    assert_eq!(attention_target(&rows(&[3, 2, 1]), Some(key(1).into())), Some(key(2).into()));
+fn should_stay_on_the_only_permission_row_when_it_is_focused_and_idle_rows_exist() {
+    assert_eq!(attention_target(&rows(&[3, 2, 1]), Some(key(1).into())), None);
+}
+
+#[test]
+fn should_stay_on_the_only_idle_row_when_it_is_focused_between_working_rows() {
+    assert_eq!(attention_target(&rows(&[1, 2, 1]), Some(key(2).into())), None);
+}
+
+#[test]
+fn should_move_to_the_only_idle_row_when_focus_is_on_a_working_row() {
+    let r = rows(&[1, 2, 1]);
+    assert_eq!(attention_target(&r, Some(key(1).into())), Some(key(2).into()));
+    assert_eq!(attention_target(&r, Some(key(3).into())), Some(key(2).into()));
+}
+
+#[test]
+fn should_move_to_the_only_working_row_when_nothing_is_focused() {
+    assert_eq!(attention_target(&rows(&[1]), None), Some(key(1).into()));
+}
+
+#[test]
+fn should_stay_on_the_only_working_row_when_it_is_focused() {
+    assert_eq!(attention_target(&rows(&[1, 0]), Some(key(1).into())), None);
 }
 
 #[test]
@@ -74,10 +96,11 @@ fn should_never_reach_working_when_a_permission_row_exists() {
 }
 
 #[test]
-fn should_reach_working_and_delegating_when_idle_is_the_top_layer() {
+fn should_never_reach_working_or_delegating_when_an_idle_row_exists() {
     let r = rows(&[2, 1, 4]);
-    assert_eq!(attention_target(&r, Some(key(1).into())), Some(key(2).into()));
+    assert_eq!(attention_target(&r, Some(key(1).into())), None);
     assert_eq!(attention_target(&r, Some(key(2).into())), Some(key(1).into()));
+    assert_eq!(attention_target(&r, Some(key(3).into())), Some(key(1).into()));
 }
 
 #[test]

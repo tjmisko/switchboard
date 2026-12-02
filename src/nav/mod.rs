@@ -230,9 +230,9 @@ pub fn attention_pick<K: Clone + PartialEq>(rows: &[(K, Status)], focused: Optio
         }
     }
     let ring = if !permission.is_empty() {
-        [permission, idle].concat()
+        permission
     } else if !idle.is_empty() {
-        [idle, working].concat()
+        idle
     } else {
         working
     };
