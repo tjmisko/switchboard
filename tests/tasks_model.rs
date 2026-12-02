@@ -1,8 +1,8 @@
 mod common;
 
-use switchboard::model::events::{Action, Descendant, Event, EventKind, Hook, TaskDeclared, TreeDiff};
+use switchboard::model::events::{Action, CommodoreTask, Descendant, Event, EventKind, Hook, TaskDeclared, TreeDiff};
 use switchboard::model::tasks::{
-    Candidate, Classifier, Decided, EndReason, Origin, ProcessOrigin, Role, Signal, TASK_EXPIRE_MS, Task, TaskId, TaskKind, Tasks,
+    Candidate, Classifier, Decided, EndReason, Origin, ProcessOrigin, Role, ServiceState, Signal, TASK_EXPIRE_MS, Task, TaskId, TaskKind, Tasks,
 };
 use switchboard::{Harness, Process, Switchboard, process::ProcessKey};
 
@@ -143,12 +143,50 @@ fn should_end_an_open_declared_task_as_withdrawn_when_a_snapshot_omits_it_after_
 }
 
 #[test]
-fn should_keep_a_declared_task_open_when_a_snapshot_omits_it_and_no_snapshot_ever_listed_it() {
+fn should_end_a_declared_task_as_withdrawn_when_a_snapshot_omits_it_and_no_snapshot_ever_listed_it() {
     let mut tasks = in_turn(1_000);
     tasks.declared(&bash("a", "x", 1_100));
     tasks.snapshot(&[bash("other-id", "x", 1_100)], 2_000);
-    assert_eq!(task(&tasks, "a").end, None);
+    assert_eq!(task(&tasks, "a").end, Some((2_000, EndReason::Withdrawn)));
     assert_eq!(task(&tasks, "other-id").end, None);
+}
+
+#[test]
+fn should_end_a_shell_moved_to_the_background_when_it_was_stopped_before_the_run_ended() {
+    let mut tasks = in_turn(1_000);
+    tasks.declared(&bash("bmoved", "cargo test | tail -30", 601_000));
+    tasks.turn_ended(606_000, false);
+    tasks.snapshot(&[], 606_000);
+    assert_eq!(task(&tasks, "bmoved").end, Some((606_000, EndReason::Withdrawn)));
+}
+
+#[test]
+fn should_keep_an_observed_process_open_when_a_snapshot_omits_it() {
+    let mut tasks = in_turn(1_000);
+    tasks.observed(&diff(vec![process(10, HARNESS, 1_500, "npm test", ProcessOrigin::Tool)], vec![]), 1_500);
+    tasks.turn_ended(2_000, false);
+    tasks.snapshot(&[], 2_000);
+    let observed = tasks.task(&TaskId::Process(key(10))).unwrap();
+    assert_eq!(observed.end, None);
+}
+
+#[test]
+fn should_keep_a_commodore_service_open_when_a_snapshot_omits_it() {
+    let mut tasks = in_turn(1_000);
+    tasks.commodore(
+        &[CommodoreTask {
+            id: "dev".into(),
+            name: "dev".into(),
+            session: "s".into(),
+            command: Some("npm run dev".into()),
+            start: 1_100,
+            port: Some(5173),
+            state: ServiceState::Ready,
+        }],
+        1_200,
+    );
+    tasks.snapshot(&[], 2_000);
+    assert_eq!(task(&tasks, "commodore:dev").end, None);
 }
 
 #[test]

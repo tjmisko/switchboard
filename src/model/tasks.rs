@@ -307,7 +307,8 @@ impl Tasks {
     }
 
     pub fn snapshot(&mut self, listed: &[TaskDeclared], at: i64) {
-        for task in self.tasks.iter_mut().filter(|task| task.end.is_none() && task.listed) {
+        let declared = |task: &Task| matches!(task.id, TaskId::Harness(_)) && task.service.is_none();
+        for task in self.tasks.iter_mut().filter(|task| task.end.is_none() && declared(task)) {
             if listed.iter().any(|declared| declared.id == task.id) {
                 continue;
             }

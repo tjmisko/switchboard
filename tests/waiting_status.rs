@@ -276,7 +276,7 @@ fn should_end_an_agent_task_when_the_child_with_its_id_ends() {
 }
 
 #[test]
-fn should_not_bind_an_agent_declared_by_agent_id_to_a_stop_entry_with_another_id() {
+fn should_withdraw_an_agent_declared_by_agent_id_when_the_stop_lists_only_another_id() {
     let mut board = board();
     stopped(&mut board);
     board.apply(started("a1", TaskKind::Agent, None, 21));
@@ -284,16 +284,11 @@ fn should_not_bind_an_agent_declared_by_agent_id_to_a_stop_entry_with_another_id
         vec![declared("t9", TaskKind::Agent, None, 22)],
         22,
     ));
-    assert_eq!(status(&board), Status::Delegating);
+    assert_eq!(status(&board), Status::Idle);
     let tasks = board.agents().next().unwrap().spans.tasks.tasks().to_vec();
-    assert!(
-        tasks
-            .iter()
-            .find(|t| t.id == TaskId::Harness("a1".into()))
-            .unwrap()
-            .end
-            .is_none()
-    );
+    let end = |id: &str| tasks.iter().find(|t| t.id == TaskId::Harness(id.into())).unwrap().end;
+    assert_eq!(end("a1"), Some((22, EndReason::Withdrawn)));
+    assert_eq!(end("t9"), None);
 }
 
 #[test]
