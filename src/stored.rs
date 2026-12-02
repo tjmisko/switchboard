@@ -18,12 +18,16 @@ pub struct Stored {
     pub focus: Vec<(i64, Focus)>,
     #[cfg(feature = "attention")]
     pub operator: Vec<crate::model::operator::OperatorRow>,
+    #[cfg(feature = "attention")]
+    pub operator_since: Option<i64>,
 }
 
 #[cfg(feature = "attention")]
 impl Stored {
     pub fn with_live_operator(mut self, live: Vec<crate::model::operator::OperatorRow>) -> Self {
         for row in live {
+            let at = crate::history::operator::anchor(&row);
+            self.operator_since = Some(self.operator_since.map_or(at, |since| since.min(at)));
             if !self.operator.contains(&row) {
                 self.operator.push(row);
             }

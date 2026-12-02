@@ -1195,10 +1195,13 @@ pub fn read_stored(
         .collect::<rusqlite::Result<_>>()?;
     focus.extend(after);
     #[cfg(feature = "attention")]
-    let operator = if has_table("operator_contexts")? {
-        super::operator::read(conn, window_start, window_end)?
+    let (operator, operator_since) = if has_table("operator_contexts")? {
+        (
+            super::operator::read(conn, window_start, window_end)?,
+            super::operator::since(conn)?,
+        )
     } else {
-        Vec::new()
+        (Vec::new(), None)
     };
     Ok(Stored {
         workflows: workflows.into_values().collect(),
@@ -1213,6 +1216,8 @@ pub fn read_stored(
         focus,
         #[cfg(feature = "attention")]
         operator,
+        #[cfg(feature = "attention")]
+        operator_since,
     })
 }
 

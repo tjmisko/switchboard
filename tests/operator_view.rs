@@ -58,7 +58,7 @@ mod attention {
         let data = envelope_stored(history(), &window(), &Stored::default());
         assert_eq!(
             data["operator"],
-            json!({"contexts": [], "switches": [], "recovery": [], "away": []})
+            json!({"contexts": [], "switches": [], "recovery": [], "away": [], "since": null})
         );
     }
 
@@ -98,6 +98,7 @@ mod attention {
                 "switches": [[5_000, ["session", "42:7"], ["project", "/work/a"], "project"]],
                 "recovery": [[5_000, 3_000]],
                 "away": [[20_000, 10_000]],
+                "since": null,
             })
         );
     }
@@ -217,7 +218,7 @@ mod attention {
         let data = envelope_stored(history(), &window(), &stored(rows));
         assert_eq!(
             data["operator"],
-            json!({"contexts": [], "switches": [], "recovery": [], "away": []})
+            json!({"contexts": [], "switches": [], "recovery": [], "away": [], "since": null})
         );
     }
 
@@ -253,5 +254,57 @@ mod attention {
         let merged = stored(vec![row.clone()]).with_live_operator(vec![row, tail.clone()]);
         assert_eq!(merged.operator.len(), 2);
         assert!(merged.operator.contains(&tail));
+    }
+
+    #[test]
+    fn should_send_since_as_an_offset_from_the_window_start_when_rows_exist() {
+        let early = Stored {
+            operator_since: Some(4_000),
+            ..Default::default()
+        };
+        let data = envelope_stored(history(), &window(), &early);
+        assert_eq!(data["operator"]["since"], json!(-6_000));
+        let late = Stored {
+            operator_since: Some(30_000),
+            ..Default::default()
+        };
+        let data = envelope_stored(history(), &window(), &late);
+        assert_eq!(data["operator"]["since"], json!(20_000));
+    }
+
+    #[test]
+    fn should_move_since_to_the_earliest_live_row_when_live_rows_predate_the_stored_ones() {
+        let base = Stored {
+            operator_since: Some(30_000),
+            ..Default::default()
+        };
+        let merged = base.with_live_operator(vec![
+            OperatorRow::Away {
+                start: 40_000,
+                end: 45_000,
+            },
+            OperatorRow::Switch {
+                at: 25_000,
+                from: local(),
+                to: Ctx::Elsewhere,
+                reason: Reason::Session,
+            },
+        ]);
+        assert_eq!(merged.operator_since, Some(25_000));
+    }
+
+    #[test]
+    fn should_take_since_from_live_rows_when_nothing_is_stored() {
+        let merged = Stored::default().with_live_operator(vec![OperatorRow::Recovery {
+            start: 12_000,
+            end: 13_000,
+        }]);
+        assert_eq!(merged.operator_since, Some(12_000));
+        assert_eq!(
+            Stored::default()
+                .with_live_operator(Vec::new())
+                .operator_since,
+            None
+        );
     }
 }

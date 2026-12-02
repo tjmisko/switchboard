@@ -225,6 +225,7 @@ pub fn envelope_priced(
 #[cfg(feature = "attention")]
 fn with_operator(mut value: Value, stored: &Stored, window: &Window) -> Value {
     value["operator"] = operator_json(&stored.operator, window);
+    value["operator"]["since"] = json!(stored.operator_since.map(|since| since - window.start));
     value
 }
 
