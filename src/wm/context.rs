@@ -274,12 +274,24 @@ fn parse_active(reply: &[u8]) -> Option<Active> {
 }
 
 pub async fn run(live: watch::Receiver<Arc<LiveView>>, events: mpsc::WeakSender<Event>) {
+    run_with("/proc", live, events).await
+}
+
+pub async fn run_with(
+    proc_root: impl Into<PathBuf>,
+    live: watch::Receiver<Arc<LiveView>>,
+    events: mpsc::WeakSender<Event>,
+) {
     use tokio::io::AsyncBufReadExt;
-    let resolver = Arc::new(Mutex::new(Resolver::new("/proc", terminal_classes())));
+    let resolver = Arc::new(Mutex::new(Resolver::new(proc_root, terminal_classes())));
     loop {
         if let Some(dir) = super::hyprland_instance()
             && let Ok(stream) = tokio::net::UnixStream::connect(dir.join(".socket2.sock")).await
         {
+            // The event socket reports only changes, so read the window already focused.
+            if !resolve_active(&resolver, &live, &events).await {
+                return;
+            }
             let mut lines = tokio::io::BufReader::new(stream).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let Some(("activewindowv2", payload)) = line.split_once(">>") else {
@@ -294,34 +306,41 @@ pub async fn run(live: watch::Receiver<Arc<LiveView>>, events: mpsc::WeakSender<
                 if !wanted {
                     continue;
                 }
-                let Ok(reply) = super::hyprland_request("j/activewindow").await else {
-                    continue;
-                };
-                let Some(active) = parse_active(&reply) else {
-                    continue;
-                };
-                let agents = agent_ttys(&live);
-                let shared = resolver.clone();
-                let observed = tokio::task::spawn_blocking(move || {
-                    let mut resolver = shared.lock().unwrap_or_else(|e| e.into_inner());
-                    resolver.observe(&active, &agents, Instant::now(), &project_root)
-                })
-                .await;
-                let Ok(Some(context)) = observed else {
-                    continue;
-                };
-                let Some(events) = events.upgrade() else {
-                    return;
-                };
-                if events
-                    .send(Event::now(EventKind::Window(context)))
-                    .await
-                    .is_err()
-                {
+                if !resolve_active(&resolver, &live, &events).await {
                     return;
                 }
             }
         }
         tokio::time::sleep(RETRY).await;
     }
+}
+
+async fn resolve_active(
+    resolver: &Arc<Mutex<Resolver>>,
+    live: &watch::Receiver<Arc<LiveView>>,
+    events: &mpsc::WeakSender<Event>,
+) -> bool {
+    let Ok(reply) = super::hyprland_request("j/activewindow").await else {
+        return true;
+    };
+    let Some(active) = parse_active(&reply) else {
+        return true;
+    };
+    let agents = agent_ttys(live);
+    let shared = resolver.clone();
+    let observed = tokio::task::spawn_blocking(move || {
+        let mut resolver = shared.lock().unwrap_or_else(|e| e.into_inner());
+        resolver.observe(&active, &agents, Instant::now(), &project_root)
+    })
+    .await;
+    let Ok(Some(context)) = observed else {
+        return true;
+    };
+    let Some(events) = events.upgrade() else {
+        return false;
+    };
+    events
+        .send(Event::now(EventKind::Window(context)))
+        .await
+        .is_ok()
 }
