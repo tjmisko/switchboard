@@ -5,7 +5,10 @@ use crate::{
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::{Value, json};
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 pub const VERSION: u32 = 2;
 pub const V1: u32 = 1;
@@ -39,8 +42,20 @@ pub fn open_read_only_within(path: &Path, busy: Duration) -> Result<Connection, 
         return Err(format!("history database not found at {}", path.display()));
     }
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(path, flags).map_err(|e| format!("cannot open history database: {e}"))?;
-    conn.busy_timeout(busy).map_err(|e| format!("cannot open history database: {e}"))?;
+    let mut conn = Connection::open_with_flags(path, flags).map_err(|e| format!("cannot open history database: {e}"))?;
+    let mut waiting_since = Instant::now();
+    conn.busy_handler(Some(move |count: i32| {
+        if count == 0 {
+            waiting_since = Instant::now();
+        }
+        let remaining = busy.saturating_sub(waiting_since.elapsed());
+        if remaining.is_zero() {
+            return false;
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(5)));
+        true
+    }))
+    .map_err(|e| format!("cannot open history database: {e}"))?;
     check_schema(&conn)?;
     Ok(conn)
 }
