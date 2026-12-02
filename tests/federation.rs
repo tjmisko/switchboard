@@ -91,13 +91,13 @@ fn should_reject_a_snapshot_when_the_publisher_identity_is_missing() {
 #[test]
 fn should_parse_a_heartbeat_when_the_line_says_so() {
     let line = parse_line(br#"{"v":2,"heartbeat":true,"hostname":"box"}"#).unwrap();
-    assert_eq!(line, Line::Heartbeat { hostname: Some("box".into()) });
+    assert_eq!(line, Line::Heartbeat { hostname: Some("box".into()), forced: false });
 }
 
 #[test]
 fn should_ignore_a_hostname_when_it_contains_odd_characters() {
     let line = parse_line(br#"{"v":2,"heartbeat":true,"hostname":"a b:c"}"#).unwrap();
-    assert_eq!(line, Line::Heartbeat { hostname: None });
+    assert_eq!(line, Line::Heartbeat { hostname: None, forced: false });
 }
 
 #[test]
@@ -180,10 +180,10 @@ fn should_ignore_lines_when_the_host_is_not_configured() {
 fn should_mark_the_host_stale_when_the_transport_drops() {
     let mut hosts = hosts_with(vec![row(1, 1, 1)]);
     assert!(!hosts.stale("alpha", 2000));
-    hosts.disconnected("alpha");
+    hosts.disconnected("alpha", "gone", 0);
     assert!(hosts.stale("alpha", 2000));
     assert_eq!(hosts.rows().count(), 1);
-    hosts.apply("alpha", Line::Heartbeat { hostname: None }, 3000);
+    hosts.apply("alpha", Line::Heartbeat { hostname: None, forced: false }, 3000);
     assert!(!hosts.stale("alpha", 3001));
 }
 
@@ -197,7 +197,7 @@ fn should_mark_the_host_stale_when_the_stream_goes_silent() {
 #[test]
 fn should_drop_rows_when_the_host_stays_stale_past_the_bound() {
     let mut hosts = hosts_with(vec![row(1, 1, 1)]);
-    hosts.disconnected("alpha");
+    hosts.disconnected("alpha", "gone", 0);
     hosts.expire(1000 + DROP_MS);
     assert_eq!(hosts.rows().count(), 1);
     hosts.expire(1001 + DROP_MS);
@@ -406,7 +406,7 @@ fn should_keep_the_local_order_when_there_are_no_remote_rows() {
 #[test]
 fn should_render_unbound_rows_as_not_navigable_and_stale_when_the_host_dropped() {
     let mut hosts = hosts_with(vec![row(42, 100, 3)]);
-    hosts.disconnected("alpha");
+    hosts.disconnected("alpha", "gone", 0);
     let rows = rendered(&hosts, &[], 1001);
     let json = &rows[0].json;
     assert_eq!(json["navigable"], false);
@@ -480,7 +480,7 @@ fn should_include_remote_rows_in_attention_when_they_need_permission() {
     let view = view_of(vec![target(1, None)]);
     let pick = |from: Option<RowId>| switchboard::nav::choose_any(&view, &remote, from.as_ref(), "attention", false);
     assert_eq!(pick(Some(local_id(1))), Some(remote_id(42)));
-    assert_eq!(pick(Some(remote_id(42))), Some(local_id(1)));
+    assert_eq!(pick(Some(remote_id(42))), None);
 }
 
 #[test]
@@ -526,6 +526,7 @@ fn should_interleave_remote_rows_into_the_published_targets_when_combining() {
     let remote = RemoteView {
         revision: 3,
         rows: remote_rows(&hosts, &[(42, (7, 1, 3), Some(place(1, 50)))]),
+        hosts: Vec::new(),
     };
     let view = view_of(vec![target(1, Some(place(1, 10))), target(2, Some(place(1, 90)))]);
     let mut json = view.json();
@@ -539,7 +540,7 @@ fn should_interleave_remote_rows_into_the_published_targets_when_combining() {
 #[test]
 fn should_mark_only_the_focused_remote_row_when_combining_with_a_remote_focus() {
     let hosts = hosts_with(vec![row(42, 100, 1), row(43, 100, 2)]);
-    let remote = RemoteView { revision: 1, rows: remote_rows(&hosts, &[]) };
+    let remote = RemoteView { revision: 1, rows: remote_rows(&hosts, &[]), hosts: Vec::new() };
     let view = view_of(vec![target(1, None)]);
     let focused = remote.rows.iter().find(|r| r.key.pid == 43).unwrap().key.clone();
     let mut json = view.json();
@@ -552,7 +553,7 @@ fn should_mark_only_the_focused_remote_row_when_combining_with_a_remote_focus() 
 #[test]
 fn should_not_mark_a_remote_row_focused_when_the_focus_is_local_or_none() {
     let hosts = hosts_with(vec![row(42, 100, 1)]);
-    let remote = RemoteView { revision: 1, rows: remote_rows(&hosts, &[]) };
+    let remote = RemoteView { revision: 1, rows: remote_rows(&hosts, &[]), hosts: Vec::new() };
     let view = view_of(vec![target(1, None)]);
     let local = view.targets[0].key;
     for focus in [Focus::None, Focus::Local(local)] {
@@ -566,7 +567,7 @@ fn should_not_mark_a_remote_row_focused_when_the_focus_is_local_or_none() {
 #[test]
 fn should_not_mark_a_remote_row_focused_when_the_focus_names_another_host() {
     let hosts = hosts_with(vec![row(42, 100, 1)]);
-    let remote = RemoteView { revision: 1, rows: remote_rows(&hosts, &[]) };
+    let remote = RemoteView { revision: 1, rows: remote_rows(&hosts, &[]), hosts: Vec::new() };
     let view = view_of(vec![]);
     let mut other = remote.rows[0].key.clone();
     other.host = "beta".into();
@@ -578,7 +579,7 @@ fn should_not_mark_a_remote_row_focused_when_the_focus_names_another_host() {
 #[test]
 fn should_add_the_remote_class_when_a_waybar_row_is_remote() {
     let hosts = hosts_with(vec![row(42, 100, 0)]);
-    let remote = RemoteView { revision: 1, rows: remote_rows(&hosts, &[]) };
+    let remote = RemoteView { revision: 1, rows: remote_rows(&hosts, &[]), hosts: Vec::new() };
     let focused = remote.rows[0].key.clone();
     let view = view_of(vec![]);
     let mut json = view.json();
@@ -679,4 +680,77 @@ fn should_not_bind_through_an_alias_when_the_session_lives_on_another_host() {
     let mut bindings = Bindings::default();
     let other = format!("beta:boot:{BOOT}:pid:42:start:100");
     assert_eq!(bindings.bind(&hosts, &other, (7, 1, 3), 0), Err(BindError::UnknownSession));
+}
+
+#[test]
+fn should_track_status_and_since_when_a_host_goes_down_and_up() {
+    let mut hosts = Hosts::new(&["alpha".into(), "beta".into()]);
+    let names: Vec<_> = hosts.statuses().iter().map(|s| (s.name.clone(), s.up)).collect();
+    assert_eq!(names, [("alpha".to_owned(), false), ("beta".to_owned(), false)]);
+    hosts.disconnected("alpha", "cannot resolve alpha", 100);
+    hosts.disconnected("alpha", "cannot resolve alpha", 200);
+    let status = &hosts.statuses()[0];
+    assert_eq!((status.up, status.reason.as_deref(), status.since), (false, Some("cannot resolve alpha"), 100));
+    hosts.disconnected("alpha", "other", 300);
+    assert_eq!(hosts.statuses()[0].since, 300);
+    hosts.apply("alpha", Line::Heartbeat { hostname: None, forced: false }, 400);
+    hosts.apply("alpha", Line::Heartbeat { hostname: None, forced: false }, 500);
+    let status = &hosts.statuses()[0];
+    assert_eq!((status.up, status.reason.clone(), status.since), (true, None, 400));
+    hosts.disconnected("alpha", "gone", 600);
+    assert_eq!(hosts.statuses()[0].since, 600);
+}
+
+fn status(up: bool, reason: Option<&str>) -> switchboard::federation::HostStatus {
+    switchboard::federation::HostStatus { name: "alpha".into(), up, reason: reason.map(str::to_owned), since: 0 }
+}
+
+#[test]
+fn should_log_only_when_the_reason_changes_across_repeated_failures() {
+    use switchboard::federation::transition_log as log;
+    let first = log(&status(false, None), &status(false, Some("bad key")));
+    assert_eq!(first.as_deref(), Some("switchboard: federation host alpha down: bad key"));
+    assert_eq!(log(&status(false, Some("bad key")), &status(false, Some("bad key"))), None);
+    assert!(log(&status(false, Some("bad key")), &status(false, Some("refused"))).is_some());
+    assert!(log(&status(true, None), &status(false, Some("bad key"))).is_some());
+    assert_eq!(log(&status(false, Some("bad key")), &status(true, None)).as_deref(), Some("switchboard: federation host alpha up"));
+    assert_eq!(log(&status(true, None), &status(true, None)), None);
+    assert_eq!(log(&status(false, None), &status(true, None)), None);
+}
+
+#[test]
+fn should_publish_hosts_when_there_are_no_remote_rows() {
+    let view = view_of(vec![target(1, None)]);
+    let remote = RemoteView {
+        revision: 2,
+        rows: Vec::new(),
+        hosts: vec![
+            switchboard::federation::HostStatus { name: "alpha".into(), up: false, reason: Some("cannot resolve alpha".into()), since: 55 },
+            switchboard::federation::HostStatus { name: "beta".into(), up: true, reason: None, since: 66 },
+        ],
+    };
+    let mut json = view.json();
+    let before = json["targets"].clone();
+    switchboard::feed::combine(&mut json, &view, &remote, &Focus::None);
+    assert_eq!(json["targets"], before);
+    assert_eq!(json["hosts"][0], json!({"name": "alpha", "up": false, "reason": "cannot resolve alpha", "since": 55}));
+    assert_eq!(json["hosts"][1], json!({"name": "beta", "up": true, "reason": null, "since": 66}));
+}
+
+#[test]
+fn should_read_forced_when_the_line_says_true_false_or_nothing() {
+    let flag = |text: &str| match parse_line(text.as_bytes()).unwrap() {
+        Line::Heartbeat { forced, .. } | Line::Snapshot { forced, .. } => forced,
+    };
+    assert!(flag(r#"{"v":2,"heartbeat":true,"forced":true}"#));
+    assert!(!flag(r#"{"v":2,"heartbeat":true,"forced":false}"#));
+    assert!(!flag(r#"{"v":2,"heartbeat":true}"#));
+    let snapshot = |extra: &str| {
+        format!(
+            r#"{{"v":2,"version":1,"publisher_pid":9,"publisher_started":50,"publisher_boot":"b","targets":[]{extra}}}"#
+        )
+    };
+    assert!(flag(&snapshot(r#","forced":true"#)));
+    assert!(!flag(&snapshot("")));
+    assert!(!flag(&snapshot(r#","forced":"yes""#)));
 }

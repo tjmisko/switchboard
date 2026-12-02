@@ -233,9 +233,9 @@ fn should_round_trip_every_state_through_its_letter() {
 fn should_match_the_start_time_ps_reports_when_reading_a_child_stat() {
     let mut child = sleeper();
     let stat = sys::stat(child.id() as i32).unwrap().unwrap();
-    let lstart = Command::new("ps").args(["-o", "lstart=", "-p", &child.id().to_string()]).env("TZ", "UTC").env("LC_ALL", "C").output().unwrap();
+    let lstart = Command::new("/bin/ps").args(["-o", "lstart=", "-p", &child.id().to_string()]).env("TZ", "UTC").env("LC_ALL", "C").output().unwrap();
     let lstart = String::from_utf8_lossy(&lstart.stdout).trim().to_owned();
-    let date = Command::new("date").args(["-j", "-f", "%a %b %e %T %Y", &lstart, "+%s"]).env("TZ", "UTC").env("LC_ALL", "C").output().unwrap();
+    let date = Command::new("/bin/date").args(["-j", "-f", "%a %b %e %T %Y", &lstart, "+%s"]).env("TZ", "UTC").env("LC_ALL", "C").output().unwrap();
     let ps_seconds: u64 = String::from_utf8_lossy(&date.stdout).trim().parse().unwrap();
     let ours = stat.starttime / 1_000_000;
     child.kill().unwrap();

@@ -30,8 +30,12 @@ class InstallLaunchdTest(unittest.TestCase):
         self.stubs = self.base / "stubs"
         self.stubs.mkdir()
         self.log = self.base / "calls.log"
-        for name in ("launchctl", "plutil", "codesign"):
-            self.stub(name, f'echo "{name} $*" >> {self.log}\n[ "$1" = print ] && exit 1\nexit 0')
+        # print succeeds only for the gui domain itself, and only when a GUI login exists.
+        self.stub("launchctl", f'echo "launchctl $*" >> {self.log}\nif [ "$1" = print ]; then\n  case $2 in gui/*/*) exit 1 ;; gui/*) [ -z "$NO_GUI" ] && exit 0 ;; esac\n  exit 1\nfi\nexit 0')
+        for name in ("plutil", "codesign"):
+            self.stub(name, f'echo "{name} $*" >> {self.log}\nexit 0')
+        self.uid = os.getuid()
+        self.agents = self.home / "Library/LaunchAgents"
         self.stub("cc", f'echo "cc $*" >> {self.log}\nwhile [ "$1" != -o ]; do shift; done\necho built > "$2"\nchmod +x "$2"')
         self.launcher = self.home / "Library/Application Support/switchboard/switchboard-launch"
 
@@ -45,9 +49,16 @@ class InstallLaunchdTest(unittest.TestCase):
         shipped.write_text(text)
         shipped.chmod(0o755)
 
-    def run_script(self):
+    def run_script(self, *args, gui=True):
         env = dict(os.environ, HOME=str(self.home), PATH=f"{self.stubs}:{os.environ['PATH']}")
-        return subprocess.run(["bash", str(self.tree / "scripts/install-launchd.sh"), str(self.bin)], env=env, text=True, capture_output=True)
+        env.pop("NO_GUI", None)
+        if not gui:
+            env["NO_GUI"] = "1"
+        args = args or (str(self.bin),)
+        return subprocess.run(["bash", str(self.tree / "scripts/install-launchd.sh"), *args], env=env, text=True, capture_output=True)
+
+    def bootstraps(self):
+        return [line for line in self.calls().splitlines() if line.startswith("launchctl bootstrap")]
 
     def calls(self):
         return self.log.read_text() if self.log.exists() else ""
@@ -89,6 +100,59 @@ class InstallLaunchdTest(unittest.TestCase):
         self.assertIn("cc -O2", self.calls())
         self.assertIn("codesign --force --sign -", self.calls())
         self.assertEqual(self.launcher.read_text(), "built\n")
+
+    def test_should_load_the_daemon_and_the_board_in_the_gui_domain_when_a_gui_login_exists(self):
+        self.ship("shipped-1")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.bootstraps(), [
+            f"launchctl bootstrap gui/{self.uid} {self.agents}/com.switchboard.daemon.plist",
+            f"launchctl bootstrap gui/{self.uid} {self.agents}/com.switchboard.ui.plist",
+        ])
+        daemon = (self.agents / "com.switchboard.daemon.plist").read_text()
+        self.assertIn("<string>Aqua</string>", daemon)
+        self.assertNotIn("Background", daemon)
+
+    def test_should_load_only_the_daemon_in_the_background_session_when_there_is_no_gui_login(self):
+        self.ship("shipped-1")
+        result = self.run_script(gui=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.bootstraps(), [
+            f"launchctl bootstrap user/{self.uid} {self.agents}/com.switchboard.daemon.plist",
+        ])
+        daemon = (self.agents / "com.switchboard.daemon.plist").read_text()
+        self.assertIn("<key>LimitLoadToSessionType</key>\n  <string>Background</string>", daemon)
+        self.assertNotIn("Aqua", daemon)
+        self.assertFalse((self.agents / "com.switchboard.ui.plist").exists())
+        self.assertIn("needs a GUI login", result.stdout)
+
+    def test_should_leave_an_existing_board_agent_alone_when_installing_without_a_gui_login(self):
+        self.ship("shipped-1")
+        self.assertEqual(self.run_script().returncode, 0)
+        board = (self.agents / "com.switchboard.ui.plist").read_text()
+        self.log.write_text("")
+        self.assertEqual(self.run_script(gui=False).returncode, 0)
+        self.assertEqual((self.agents / "com.switchboard.ui.plist").read_text(), board)
+        self.assertNotIn("com.switchboard.ui", self.calls())
+
+    def test_should_boot_out_the_daemon_from_both_domains_before_loading_it(self):
+        self.ship("shipped-1")
+        self.assertEqual(self.run_script(gui=False).returncode, 0)
+        calls = self.calls().splitlines()
+        load = calls.index(f"launchctl bootstrap user/{self.uid} {self.agents}/com.switchboard.daemon.plist")
+        before = calls[:load]
+        self.assertIn(f"launchctl bootout gui/{self.uid}/com.switchboard.daemon", before)
+        self.assertIn(f"launchctl bootout user/{self.uid}/com.switchboard.daemon", before)
+
+    def test_should_unload_every_agent_from_both_domains_when_uninstalling(self):
+        self.ship("shipped-1")
+        self.assertEqual(self.run_script().returncode, 0)
+        result = self.run_script("--uninstall", gui=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for label in ("com.switchboard.daemon", "com.switchboard.ui", "com.switchboard.keys"):
+            self.assertIn(f"launchctl bootout gui/{self.uid}/{label}", self.calls())
+            self.assertIn(f"launchctl bootout user/{self.uid}/{label}", self.calls())
+            self.assertFalse((self.agents / f"{label}.plist").exists())
 
 
 if __name__ == "__main__":

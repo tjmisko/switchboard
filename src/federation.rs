@@ -140,9 +140,11 @@ pub enum Line {
     Snapshot {
         hostname: Option<String>,
         snapshot: Snapshot,
+        forced: bool,
     },
     Heartbeat {
         hostname: Option<String>,
+        forced: bool,
     },
 }
 
@@ -209,8 +211,9 @@ pub fn parse_line(bytes: &[u8]) -> Result<Line, String> {
                 && h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         })
         .map(str::to_owned);
+    let forced = value["forced"] == true;
     if value["heartbeat"] == true {
-        return Ok(Line::Heartbeat { hostname });
+        return Ok(Line::Heartbeat { hostname, forced });
     }
     let missing = || "snapshot lacks publisher identity".to_string();
     let publisher = (
@@ -221,6 +224,7 @@ pub fn parse_line(bytes: &[u8]) -> Result<Line, String> {
     let rows = value["targets"].as_array().ok_or("snapshot lacks targets")?;
     Ok(Line::Snapshot {
         hostname,
+        forced,
         snapshot: Snapshot {
             publisher,
             version: value["version"].as_u64().ok_or("snapshot lacks version")?,
@@ -235,6 +239,34 @@ struct HostState {
     hostname: Option<String>,
     last_seen: i64,
     connected: bool,
+    reason: Option<String>,
+    since: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostStatus {
+    pub name: String,
+    pub up: bool,
+    pub reason: Option<String>,
+    pub since: i64,
+}
+
+impl HostStatus {
+    pub fn json(&self) -> Value {
+        json!({"name": self.name, "up": self.up, "reason": self.reason, "since": self.since})
+    }
+}
+
+pub fn transition_log(before: &HostStatus, after: &HostStatus) -> Option<String> {
+    if after.up {
+        before.reason.as_ref()?;
+        return Some(format!("switchboard: federation host {} up", after.name));
+    }
+    let reason = after.reason.as_ref()?;
+    if before.reason.as_ref() == Some(reason) {
+        return None;
+    }
+    Some(format!("switchboard: federation host {} down: {reason}", after.name))
 }
 
 #[derive(Default)]
@@ -253,11 +285,15 @@ impl Hosts {
         let Some(state) = self.hosts.get_mut(host) else {
             return false;
         };
+        if !state.connected {
+            state.since = now;
+        }
         state.connected = true;
+        state.reason = None;
         state.last_seen = now;
         let (name, snapshot) = match line {
-            Line::Snapshot { hostname, snapshot } => (hostname, Some(snapshot)),
-            Line::Heartbeat { hostname } => (hostname, None),
+            Line::Snapshot { hostname, snapshot, .. } => (hostname, Some(snapshot)),
+            Line::Heartbeat { hostname, .. } => (hostname, None),
         };
         if name.is_some() {
             state.hostname = name;
@@ -279,10 +315,27 @@ impl Hosts {
         newer
     }
 
-    pub fn disconnected(&mut self, host: &str) {
-        if let Some(state) = self.hosts.get_mut(host) {
-            state.connected = false;
+    pub fn disconnected(&mut self, host: &str, reason: &str, now: i64) {
+        let Some(state) = self.hosts.get_mut(host) else {
+            return;
+        };
+        if state.connected || state.reason.as_deref() != Some(reason) {
+            state.since = now;
         }
+        state.connected = false;
+        state.reason = Some(reason.to_owned());
+    }
+
+    pub fn statuses(&self) -> Vec<HostStatus> {
+        self.hosts
+            .iter()
+            .map(|(name, state)| HostStatus {
+                name: name.clone(),
+                up: state.connected,
+                reason: state.reason.clone(),
+                since: state.since,
+            })
+            .collect()
     }
 
     pub fn expire(&mut self, now: i64) {
@@ -422,6 +475,7 @@ pub struct RemoteRow {
 pub struct RemoteView {
     pub revision: u64,
     pub rows: Vec<RemoteRow>,
+    pub hosts: Vec<HostStatus>,
 }
 
 pub fn render(

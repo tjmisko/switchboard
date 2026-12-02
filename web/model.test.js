@@ -14,7 +14,7 @@ const {
   projectHoursMs, suspectSinceMs, clipSpanMs, laneActiveMs,
   freeBlockStats, FREE_BLOCK_DEEP_MS, FREE_BLOCK_FRAG_MS,
   freeBucketStats, FREE_BUCKETS,
-  suspectTailMs, normalizeView, VIEW_ORDER, stepView, scaleGeometry, fitAloftSpan, dayViewAction,
+  suspectTailMs, normalizeView, VIEW_ORDER, stepView, scaleGeometry, visiblePlotCenter, fitAloftSpan, dayViewAction,
   parseISODate, stepISODate, stepISOMonth, clampISODate, monthGrid,
   localDayBoundsMs, dayWindowMs, formulaRowsHTML,
   fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
@@ -2375,7 +2375,29 @@ test("scaleGeometry should fall back to the plot width for an empty window", () 
   assert.equal(g.atFit, false);
 });
 
-const FLICK_BASE = Date.parse("2026-08-13T12:00:00.000Z");
+test("visiblePlotCenter should centre on the plot when the chart fits the container", () => {
+  assert.equal(visiblePlotCenter(0, 900, 34, 848), 34 + 848 / 2);
+});
+
+test("visiblePlotCenter should centre on the visible part when a wide chart is scrolled to the start", () => {
+  assert.equal(visiblePlotCenter(0, 900, 34, 2832), (34 + 900) / 2);
+});
+
+test("visiblePlotCenter should centre between the frozen axis and the right edge when a wide chart is scrolled to the end", () => {
+  const plotW = 2832, viewW = 900, end = 34 + plotW + 18 - viewW;
+  assert.equal(visiblePlotCenter(end, viewW, 34, plotW), (end + 34 + 34 + plotW) / 2);
+});
+
+test("visiblePlotCenter should stay inside the container when the container is narrower than the plot", () => {
+  const x = visiblePlotCenter(100, 400, 34, 2832);
+  assert.ok(x > 100 + 34 && x < 100 + 400);
+});
+
+test("visiblePlotCenter should fall back to the plot centre when none of the plot is visible", () => {
+  assert.equal(visiblePlotCenter(0, 20, 34, 848), 34 + 848 / 2);
+});
+
+const FLICK_BASE =Date.parse("2026-08-13T12:00:00.000Z");
 function iv(status, fromSec, toSec) {
   return {
     status,

@@ -475,6 +475,37 @@ mod stored {
     }
 
     #[test]
+    fn should_give_up_on_a_locked_database_within_its_busy_budget() {
+        let home = Home::new("q-busy-budget");
+        seed(&home);
+        let holder = rusqlite::Connection::open(home.history_path()).unwrap();
+        holder.pragma_update(None, "journal_mode", "DELETE").unwrap();
+        holder.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        let started = std::time::Instant::now();
+        let opened = switchboard::history::query::open_read_only_within(&home.history_path(), std::time::Duration::from_millis(50));
+        let elapsed = started.elapsed();
+        assert!(opened.is_err());
+        assert!(elapsed >= std::time::Duration::from_millis(50), "took {elapsed:?}");
+        assert!(elapsed < std::time::Duration::from_millis(100), "took {elapsed:?}");
+    }
+
+    #[test]
+    fn should_open_a_database_whose_lock_clears_within_the_busy_budget() {
+        let home = Home::new("q-busy-clears");
+        seed(&home);
+        let holder = rusqlite::Connection::open(home.history_path()).unwrap();
+        holder.pragma_update(None, "journal_mode", "DELETE").unwrap();
+        holder.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            holder.execute_batch("COMMIT").unwrap();
+        });
+        let opened = switchboard::history::query::open_read_only_within(&home.history_path(), std::time::Duration::from_secs(2));
+        release.join().unwrap();
+        assert!(opened.is_ok(), "{:?}", opened.err());
+    }
+
+    #[test]
     fn should_not_use_the_database_when_a_pid_is_given() {
         let home = Home::new("q-whoami-db-pid");
         seed(&home);
