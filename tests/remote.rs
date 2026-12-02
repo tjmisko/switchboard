@@ -453,7 +453,9 @@ async fn should_carry_snapshots_end_to_end_when_a_child_runs_switchboard_stream(
     task.abort();
     let Msg::Line {
         host,
-        line: Line::Snapshot { snapshot, hostname, .. },
+        line: Line::Snapshot {
+            snapshot, hostname, ..
+        },
     } = message
     else {
         panic!("expected a snapshot");
@@ -531,7 +533,8 @@ fn should_name_the_cause_when_ssh_reports_it_on_stderr() {
         ),
         (Some(3), "boom", "ssh exited with status 3: boom".into()),
         (Some(3), "", "ssh exited with status 3".into()),
-        (None, "", "ssh exited with status signal".into()),
+        (None, "", "ssh was killed by a signal".into()),
+        (None, "boom", "ssh was killed by a signal: boom".into()),
     ];
     for (status, stderr, want) in cases {
         assert_eq!(
@@ -580,8 +583,12 @@ fn should_name_not_installed_only_when_the_missing_file_is_switchboard() {
 #[tokio::test]
 async fn should_count_accepted_lines_when_the_session_goes_silent_after_streaming() {
     let (tx, mut rx) = mpsc::channel(4);
-    let command = fake_ssh("silent", "echo '{\"v\":2,\"heartbeat\":true,\"forced\":true}'\nsleep 30");
-    let ended = remote::session_report_within("alpha", command, &tx, Duration::from_secs(3)).await;
+    let command = fake_ssh(
+        "silent",
+        "echo '{\"v\":2,\"heartbeat\":true,\"forced\":true}'\nexec sleep 30",
+    );
+    let ended =
+        remote::session_report_within("alpha", command, &tx, Duration::from_millis(500)).await;
     assert!(matches!(
         ended.ending,
         remote::Ending::Silent { accepted: 1 }
@@ -729,7 +736,10 @@ fn unforced_snapshot() -> String {
 #[tokio::test]
 async fn should_refuse_the_session_and_send_no_rows_when_the_stream_lacks_forced() {
     let (tx, mut rx) = mpsc::channel(4);
-    let command = fake_ssh("unforced", &format!("echo '{}'\nsleep 30", unforced_snapshot()));
+    let command = fake_ssh(
+        "unforced",
+        &format!("echo '{}'\nexec sleep 30", unforced_snapshot()),
+    );
     let ended = tokio::time::timeout(
         Duration::from_secs(10),
         remote::session_report("alpha", command, &tx),

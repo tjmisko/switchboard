@@ -321,19 +321,22 @@ ssh-keygen -t ed25519 -f ~/.ssh/switchboard_NAME -N ''
 ```
 
 On the host, add this line to `~/.ssh/authorized_keys`, with the public key from
-`~/.ssh/switchboard_NAME.pub`. `from="ADDR"` is optional and limits the key to
-the hub's address:
+`~/.ssh/switchboard_NAME.pub`:
 
 ```
-restrict,command="~/.local/bin/switchboard stream",from="ADDR" ssh-ed25519 AAAA...
+restrict,command="~/.local/bin/switchboard stream" ssh-ed25519 AAAA...
 ```
+
+To limit the key to the hub's address, add `from="HUB_ADDRESS"` after the
+command, with the real address in place of `HUB_ADDRESS`.
 
 The host must already be in `~/.ssh/known_hosts`; ssh runs in BatchMode and
 will not ask. Without the key file the host stays down, and a key added later
 is picked up without a restart.
 
 Check that the key gets the stream and not a shell:
-`ssh -i ~/.ssh/switchboard_NAME NAME id` prints stream lines, not `id` output.
+`ssh -o IdentitiesOnly=yes -i ~/.ssh/switchboard_NAME NAME id` prints stream
+lines, not `id` output.
 
 The hub refuses a stream that was not started by the forced command, and the
 host stays down. A fallback `IdentityFile` in `~/.ssh/config` would otherwise

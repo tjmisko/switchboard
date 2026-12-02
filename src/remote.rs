@@ -229,11 +229,14 @@ pub fn down_reason(host: &str, ending: &Ending, status: Option<i32>, stderr: &st
     {
         return format!("stream from {host} ended");
     }
-    let code = status.map_or("signal".to_owned(), |c| c.to_string());
+    let exit = match status {
+        Some(code) => format!("ssh exited with status {code}"),
+        None => "ssh was killed by a signal".to_owned(),
+    };
     if stderr.is_empty() {
-        return format!("ssh exited with status {code}");
+        return exit;
     }
-    format!("ssh exited with status {code}: {stderr}")
+    format!("{exit}: {stderr}")
 }
 
 async fn keep_tail(mut stderr: tokio::process::ChildStderr) -> Vec<u8> {
