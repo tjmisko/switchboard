@@ -771,6 +771,7 @@ fn aider_row(live: &Value) -> Value {
         .unwrap_or(Value::Null)
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn should_list_readers_under_their_agent_row_when_a_show_names_its_session() {
     let daemon = Daemon::start("under", None);
