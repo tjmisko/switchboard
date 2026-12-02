@@ -1719,6 +1719,12 @@
     };
   }
 
+  function visiblePlotCenter(scrollLeft, viewW, plotLeft, plotW) {
+    const left = Math.max(plotLeft, scrollLeft + (scrollLeft > 0 ? plotLeft : 0));
+    const right = Math.min(plotLeft + plotW, scrollLeft + viewW);
+    return right > left ? (left + right) / 2 : plotLeft + plotW / 2;
+  }
+
   function fitAloftSpan(spans, windowStartMs, windowEndMs, plotWidth, margin, min, max) {
     let first = Infinity, last = -Infinity;
     for (const x of spans || []) {
@@ -1801,7 +1807,7 @@
 
   return {
     restoreToggle, guideKeyAction, callsOverlappingMs, rankWaitCategories, truncateText, toplineTermShown, resolveGuideTab, resolveEvidenceTab, stepGuideTab,
-    scaleGeometry, fitAloftSpan, dayViewAction,
+    scaleGeometry, visiblePlotCenter, fitAloftSpan, dayViewAction,
     laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
     normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
     leadLabel, nameSegments, buildBar, buildBars,
