@@ -5,15 +5,25 @@
 set -euo pipefail
 repo=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 agents=$HOME/Library/LaunchAgents
-domain=gui/$(id -u)
+uid=$(id -u)
+# Without a GUI login (only ssh), run the daemon in the user's Background session.
+domain=gui/$uid
+session=Aqua
+if ! launchctl print "gui/$uid" >/dev/null 2>&1; then
+  domain=user/$uid
+  session=Background
+fi
 
 # bootout returns before launchd finishes removing the job; bootstrapping
 # again too early fails with "Input/output error".
 unload() {
-  launchctl bootout "$domain/$1" 2>/dev/null || true
-  for _ in $(seq 50); do
-    launchctl print "$domain/$1" >/dev/null 2>&1 || return 0
-    sleep 0.1
+  local d
+  for d in "gui/$uid" "user/$uid"; do
+    launchctl bootout "$d/$1" 2>/dev/null || true
+    for _ in $(seq 50); do
+      launchctl print "$d/$1" >/dev/null 2>&1 || break
+      sleep 0.1
+    done
   done
 }
 
@@ -52,10 +62,16 @@ fi
 # com.switchboard.keys is replaced by com.switchboard.ui, which registers the hotkeys itself.
 unload com.switchboard.keys
 rm -f "$agents/com.switchboard.keys.plist"
-for pair in switchboard:com.switchboard.daemon switchboard-ui:com.switchboard.ui; do
+pairs=(switchboard:com.switchboard.daemon switchboard-ui:com.switchboard.ui)
+if [ "$session" = Background ]; then
+  pairs=(switchboard:com.switchboard.daemon)
+  echo "no GUI login for uid $uid: the daemon runs in user/$uid; the menu-bar board needs a GUI login"
+fi
+for pair in "${pairs[@]}"; do
   example=${pair%%:*} label=${pair#*:}
   sed -e "s#/Users/YOU/Projects/switchboard/target/release/switchboard#$bin#" \
     -e "s#/Users/YOU/Library/Application Support/switchboard/switchboard-launch#$launcher#" -e "s#/Users/YOU#$HOME#" \
+    -e "s#<string>Aqua</string>#<string>$session</string>#" \
     "$repo/examples/$example.plist" >| "$agents/$label.plist"
   plutil -lint -s "$agents/$label.plist"
   unload "$label"
