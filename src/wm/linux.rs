@@ -233,6 +233,12 @@ impl Wm {
                 let clients = hyprland_request("j/clients").await?;
                 let clients = serde_json::from_slice(&clients).map_err(io::Error::other)?;
                 let mut windows = parse_hyprland_windows(&clients);
+                // focusHistoryID keeps the last window at 0 on an empty workspace.
+                if let Ok(active) = self.active_address().await {
+                    for window in &mut windows {
+                        window.focused = active.as_deref() == Some(window.address.as_str());
+                    }
+                }
                 TILED
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
