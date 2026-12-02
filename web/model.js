@@ -824,7 +824,7 @@
     };
   }
 
-  // Takes switches, recovery and away from data.operator when the server sent it, else from focus and activity.
+  // Takes switches, recovery and away from data.operator from operator.since on, and from focus and activity before it.
   function operatorTime(data, lanes, rules) {
     const runPairs = [], focusPairs = [], focusSpans = [];
     for (const lane of lanes) {
