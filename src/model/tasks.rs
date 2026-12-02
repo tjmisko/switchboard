@@ -164,6 +164,7 @@ pub struct Tasks {
     in_turn: bool,
     swept: bool,
     turn_start: i64,
+    turn_interrupted: Option<i64>,
     first_turn: Option<i64>,
 }
 
@@ -201,6 +202,7 @@ impl Tasks {
         if self.in_turn && !prompted {
             return;
         }
+        self.turn_interrupted = self.in_turn.then_some(self.turn_start);
         if !self.swept {
             self.close_turn();
         }
@@ -589,7 +591,7 @@ impl Tasks {
                 .filter(|(key, process)| {
                     self.owned(process)
                         && process.command.as_deref() == Some(command)
-                        && (low..=high).contains(&process.start)
+                        && ((low..=high).contains(&process.start) || self.carried(**key))
                         && self.root(process)
                         && !self
                             .tasks
@@ -612,6 +614,15 @@ impl Tasks {
         self.tasks.retain(|task| {
             !(task.origin == Origin::Observed && task.end.is_none() && task.pid.is_some_and(|pid| merged.contains(&pid)))
         });
+    }
+
+    fn carried(&self, key: ProcessKey) -> bool {
+        let Some(turn) = self.turn_interrupted else {
+            return false;
+        };
+        self.tasks
+            .iter()
+            .any(|task| task.origin == Origin::Observed && task.end.is_none() && task.pid == Some(key) && task.turn == turn)
     }
 
     fn trim(&mut self) {
