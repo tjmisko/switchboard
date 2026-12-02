@@ -102,6 +102,14 @@ impl History {
         }
     }
 
+    #[cfg(feature = "attention")]
+    pub fn readers_recent(&self) -> Vec<(i64, Edge)> {
+        match self {
+            History::On(writer) => writer.recent_readers(),
+            History::Off => Vec::new(),
+        }
+    }
+
     pub fn usage(&mut self, at: i64, usage: Usage) {
         #[cfg(feature = "history")]
         if let History::On(writer) = self

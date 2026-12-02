@@ -3,10 +3,16 @@
 use switchboard::provider::{self, Datagram};
 
 #[test]
-fn should_ignore_a_reader_datagram_when_attention_is_off() {
-    let bytes = br#"{"v":1,"kind":"reader","reader":"limpid","event":"close"}"#;
+fn should_ignore_a_limpid_datagram_when_attention_is_off() {
+    let message = switchboard::limpid::Message {
+        pid: 7,
+        window: 1,
+        at: 0,
+        kind: switchboard::limpid::Kind::Focus,
+    };
+    let bytes = switchboard::limpid::encode(&message);
     assert!(matches!(
-        provider::dispatch(bytes, 0),
+        provider::dispatch(&bytes, 0),
         Ok(Datagram::Ignored)
     ));
 }

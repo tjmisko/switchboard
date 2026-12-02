@@ -453,6 +453,44 @@ fn should_follow_a_reader_to_elsewhere_when_it_detaches_while_focused() {
 }
 
 #[test]
+fn should_not_count_a_switch_when_focus_moves_between_a_reader_window_and_its_own_session() {
+    let mut rig = Rig::new();
+    rig.step(
+        secs(0),
+        OperatorInput::ReaderAttach {
+            pid: 77,
+            session: Some("sess-s".into()),
+        },
+    );
+    rig.visit(secs(0), secs(30), &s());
+    rig.window(secs(30), 77);
+    rig.focus(secs(90), &s());
+    rig.blur(secs(150));
+    rig.window(secs(150), 77);
+    rig.tick(secs(300));
+    assert!(rig.switches().is_empty());
+}
+
+#[test]
+fn should_count_a_switch_when_focus_moves_from_a_reader_of_one_session_to_another_agent() {
+    let mut rig = Rig::new();
+    rig.step(
+        secs(0),
+        OperatorInput::ReaderAttach {
+            pid: 77,
+            session: Some("sess-s".into()),
+        },
+    );
+    rig.window(secs(0), 77);
+    rig.focus(secs(60), &c());
+    rig.tick(secs(200));
+    assert_eq!(
+        rig.switches(),
+        vec![(secs(60), session(&s()), session(&c()), Reason::Session)]
+    );
+}
+
+#[test]
 fn should_never_count_the_first_engagement() {
     let mut rig = Rig::new();
     rig.visit(secs(0), secs(60), &s());

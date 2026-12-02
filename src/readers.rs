@@ -1,6 +1,7 @@
 use crate::{
     config,
-    harness::{Harness, Source},
+    harness::Source,
+    limpid::Kind,
     model::{
         events::{Event, EventKind},
         live::Target,
@@ -8,11 +9,10 @@ use crate::{
     process::{self, ProcessKey},
     sys::{self, ProcState, Stat},
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
     io,
-    str::FromStr,
     sync::Arc,
     time::Duration,
 };
@@ -21,9 +21,7 @@ use tokio::sync::{mpsc, watch};
 pub const HEARTBEAT_MS: i64 = 60_000;
 pub const MISSED_HEARTBEATS: i64 = 3;
 
-const NAME_MAX: usize = 32;
-const AGENT_MAX: usize = 32;
-const SESSION_MAX: usize = 200;
+const READER: &str = "limpid";
 const PREFIXED_MAX: usize = 256;
 const COMM_MAX: usize = 15;
 
@@ -38,19 +36,13 @@ pub struct Session {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Message {
-    Show {
-        name: String,
-        session: Option<Session>,
-    },
-    Close,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     Attach {
         pid: i32,
         starttime: u64,
+        window: u32,
+        resource: String,
+        title: String,
         agent: Option<String>,
         session: Option<String>,
     },
@@ -65,11 +57,17 @@ impl From<Change> for EventKind {
             Change::Attach {
                 pid,
                 starttime,
+                window,
+                resource,
+                title,
                 agent,
                 session,
             } => EventKind::ReaderAttach {
                 pid,
                 starttime,
+                window,
+                resource,
+                title,
                 agent,
                 session,
             },
@@ -82,105 +80,54 @@ impl From<Change> for EventKind {
 pub struct Report {
     pub pid: i32,
     pub at: i64,
-    pub message: Message,
-}
-
-fn nullable<'a>(
-    object: &'a Map<String, Value>,
-    name: &str,
-    error: &'static str,
-) -> Result<Option<&'a str>, &'static str> {
-    match object.get(name) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text)),
-        Some(_) => Err(error),
-    }
+    pub window: u32,
+    pub kind: Kind,
 }
 
 // Built-in harnesses keep their own session ids; provider sessions are keyed `source:id`.
-fn session_for(agent: &str, id: &str) -> Result<Session, &'static str> {
-    if agent.len() > AGENT_MAX {
-        return Err("bad agent");
+pub fn session_for(agent: &str, id: &str) -> Option<Session> {
+    if id.is_empty() || id.chars().any(char::is_control) {
+        return None;
     }
-    if !(1..=SESSION_MAX).contains(&id.len()) || id.chars().any(char::is_control) {
-        return Err("bad session");
-    }
-    let key = if Source::parse(agent).is_some() {
-        format!("{agent}:{id}")
-    } else if Harness::from_str(agent).is_ok() {
-        id.to_owned()
-    } else {
-        return Err("bad agent");
+    let key = match Source::parse(agent) {
+        Some(_) => format!("{agent}:{id}"),
+        None => id.to_owned(),
     };
-    if key.len() > PREFIXED_MAX {
-        return Err("bad session");
-    }
-    Ok(Session {
+    (key.len() <= PREFIXED_MAX).then(|| Session {
         agent: agent.to_owned(),
         id: key,
     })
 }
 
-pub fn parse(object: &Map<String, Value>) -> Result<(Message, Option<i32>), &'static str> {
-    let name = object
-        .get("reader")
-        .and_then(Value::as_str)
-        .filter(|name| (1..=NAME_MAX).contains(&name.len()))
-        .filter(|name| {
-            name.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-        })
-        .ok_or("bad reader")?;
-    let claimed = match object.get("pid") {
-        None | Some(Value::Null) => None,
-        Some(pid) => Some(
-            pid.as_i64()
-                .and_then(|pid| i32::try_from(pid).ok())
-                .filter(|pid| *pid > 0)
-                .ok_or("bad pid")?,
-        ),
-    };
-    match object
-        .get("event")
-        .and_then(Value::as_str)
-        .ok_or("bad event")?
-    {
-        "close" => Ok((Message::Close, claimed)),
-        "show" => {
-            let agent = nullable(object, "agent", "bad agent")?;
-            let id = nullable(object, "session", "bad session")?;
-            let session = match (agent, id) {
-                (None, None) => None,
-                (Some(agent), Some(id)) => Some(session_for(agent, id)?),
-                _ => return Err("agent and session come together"),
-            };
-            Ok((
-                Message::Show {
-                    name: name.to_owned(),
-                    session,
-                },
-                claimed,
-            ))
-        }
-        _ => Err("bad event"),
-    }
-}
-
-// The kernel names the sender on Linux; elsewhere the payload has to.
-pub fn resolve_pid(kernel: Option<i32>, claimed: Option<i32>) -> Option<i32> {
+// The kernel names the sender on Linux and must agree with the header; elsewhere the header is trusted.
+pub fn resolve_pid(kernel: Option<i32>, claimed: i32) -> Option<i32> {
     if cfg!(target_os = "linux") {
-        let _ = claimed;
-        return kernel;
+        return kernel.filter(|pid| *pid == claimed);
     }
     let _ = kernel;
-    claimed
+    Some(claimed)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Window {
+    page: String,
+    title: String,
+    session: Option<Session>,
+    focused: bool,
+    since: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Attached {
+    window: u32,
+    page: String,
+    session: String,
 }
 
 struct Entry {
-    name: String,
     starttime: u64,
-    session: Option<Session>,
-    since: i64,
+    windows: BTreeMap<u32, Window>,
+    attached: Option<Attached>,
     last: i64,
 }
 
@@ -190,13 +137,13 @@ pub struct Readers {
 }
 
 impl Readers {
-    pub fn show(
+    pub fn apply(
         &mut self,
         pid: i32,
         starttime: u64,
-        name: &str,
-        session: Option<Session>,
         at: i64,
+        window: u32,
+        kind: Kind,
     ) -> Vec<Change> {
         let mut out = Vec::new();
         if self
@@ -206,34 +153,88 @@ impl Readers {
         {
             out.extend(self.remove(pid));
         }
+        if kind == Kind::Exit {
+            out.extend(self.remove(pid));
+            return out;
+        }
         let entry = self.map.entry(pid).or_insert_with(|| Entry {
-            name: name.to_owned(),
             starttime,
-            session: None,
-            since: at,
+            windows: BTreeMap::new(),
+            attached: None,
             last: at,
         });
         entry.last = at;
-        entry.name = name.to_owned();
-        if entry.session == session {
-            return out;
+        match kind {
+            Kind::Close => {
+                entry.windows.remove(&window);
+            }
+            Kind::Open => {
+                entry.windows.entry(window).or_insert_with(|| Window {
+                    since: at,
+                    ..Window::default()
+                });
+            }
+            Kind::Focus => {
+                for (id, shown) in entry.windows.iter_mut() {
+                    shown.focused = *id == window;
+                }
+                entry.windows.entry(window).or_insert_with(|| Window {
+                    focused: true,
+                    since: at,
+                    ..Window::default()
+                });
+            }
+            Kind::Blur => {
+                if let Some(shown) = entry.windows.get_mut(&window) {
+                    shown.focused = false;
+                }
+            }
+            Kind::Show(page) => {
+                let session = session_for(&page.agent, &page.session);
+                let shown = entry.windows.entry(window).or_insert_with(|| Window {
+                    since: at,
+                    ..Window::default()
+                });
+                if shown.page != page.page || shown.session != session {
+                    shown.since = at;
+                }
+                shown.page = page.page;
+                shown.title = page.title;
+                shown.session = session;
+            }
+            Kind::Exit => {}
         }
-        entry.since = at;
-        entry.session = session.clone();
-        out.push(match session {
-            Some(session) => Change::Attach {
-                pid,
-                starttime,
-                agent: Some(session.agent),
-                session: Some(session.id),
-            },
-            None => Change::Detach { pid },
-        });
+        out.extend(Self::follow(pid, entry));
         out
     }
 
-    pub fn close(&mut self, pid: i32) -> Vec<Change> {
-        self.remove(pid)
+    fn follow(pid: i32, entry: &mut Entry) -> Option<Change> {
+        let focused = entry
+            .windows
+            .iter()
+            .find(|(_, shown)| shown.focused)
+            .and_then(|(id, shown)| Some((*id, shown, shown.session.as_ref()?)));
+        let wanted = focused.map(|(id, shown, session)| Attached {
+            window: id,
+            page: shown.page.clone(),
+            session: session.id.clone(),
+        });
+        if entry.attached == wanted {
+            return None;
+        }
+        entry.attached = wanted;
+        let Some((window, shown, session)) = focused else {
+            return Some(Change::Detach { pid });
+        };
+        Some(Change::Attach {
+            pid,
+            starttime: entry.starttime,
+            window,
+            resource: shown.page.clone(),
+            title: shown.title.clone(),
+            agent: Some(session.agent.clone()).filter(|agent| !agent.is_empty()),
+            session: Some(session.id.clone()),
+        })
     }
 
     pub fn died(&mut self, pid: i32, starttime: u64) -> Vec<Change> {
@@ -262,7 +263,7 @@ impl Readers {
 
     fn remove(&mut self, pid: i32) -> Vec<Change> {
         match self.map.remove(&pid) {
-            Some(entry) if entry.session.is_some() => vec![Change::Detach { pid }],
+            Some(entry) if entry.attached.is_some() => vec![Change::Detach { pid }],
             _ => Vec::new(),
         }
     }
@@ -310,7 +311,10 @@ pub fn discover(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub pid: i32,
+    pub window: u32,
     pub name: String,
+    pub resource: String,
+    pub title: String,
     pub session: Option<String>,
     pub since: i64,
     pub focused: bool,
@@ -326,21 +330,34 @@ impl Snapshot {
         let mut rows: Vec<Row> = known
             .map
             .iter()
-            .map(|(pid, entry)| Row {
-                pid: *pid,
-                name: entry.name.clone(),
-                session: entry.session.as_ref().map(|session| session.id.clone()),
-                since: entry.since,
-                focused: focused == Some(*pid),
+            .flat_map(|(pid, entry)| {
+                entry.windows.iter().map(|(window, shown)| Row {
+                    pid: *pid,
+                    window: *window,
+                    name: READER.into(),
+                    resource: shown.page.clone(),
+                    title: shown.title.clone(),
+                    session: shown.session.as_ref().map(|session| session.id.clone()),
+                    since: shown.since,
+                    focused: shown.focused,
+                })
             })
             .collect();
         rows.extend(
             found
                 .iter()
-                .filter(|f| !known.map.contains_key(&f.pid))
+                .filter(|f| {
+                    known
+                        .map
+                        .get(&f.pid)
+                        .is_none_or(|entry| entry.windows.is_empty())
+                })
                 .map(|f| Row {
                     pid: f.pid,
+                    window: 0,
                     name: f.name.clone(),
+                    resource: String::new(),
+                    title: String::new(),
                     session: None,
                     since: f.since,
                     focused: focused == Some(f.pid),
@@ -351,7 +368,15 @@ impl Snapshot {
 }
 
 fn reader_json(row: &Row) -> Value {
-    json!({"pid": row.pid, "name": row.name, "since": row.since, "focused": row.focused})
+    json!({
+        "pid": row.pid,
+        "window": row.window,
+        "name": row.name,
+        "resource": row.resource,
+        "title": row.title,
+        "since": row.since,
+        "focused": row.focused,
+    })
 }
 
 pub fn annotate(json: &mut Value, targets: &[Target], snapshot: &Snapshot) {
@@ -470,19 +495,15 @@ pub async fn run(
         let changes = tokio::select! {
             report = reports.recv() => {
                 let Some(report) = report else { return };
-                match report.message {
-                    Message::Close => known.close(report.pid),
-                    Message::Show { name, session } => {
-                        let Some(key) = process::key_for_pid(report.pid) else { continue };
-                        if !watched.contains(&key)
-                            && let Some(watch) = process::open_watch(key)
-                        {
-                            watched.insert(key);
-                            tokio::spawn(watch_death(key, watch, deaths_tx.clone()));
-                        }
-                        known.show(report.pid, key.starttime, &name, session, report.at)
-                    }
+                let Some(key) = process::key_for_pid(report.pid) else { continue };
+                if report.kind != Kind::Exit
+                    && !watched.contains(&key)
+                    && let Some(watch) = process::open_watch(key)
+                {
+                    watched.insert(key);
+                    tokio::spawn(watch_death(key, watch, deaths_tx.clone()));
                 }
+                known.apply(report.pid, key.starttime, report.at, report.window, report.kind)
             }
             Some(key) = deaths.recv() => {
                 watched.remove(&key);
@@ -494,7 +515,7 @@ pub async fn run(
                 Vec::new()
             }
             _ = looking.tick() => {
-                focused = match known.is_empty() && found.is_empty() {
+                focused = match found.is_empty() {
                     true => None,
                     false => active_pid().await,
                 };

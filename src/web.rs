@@ -191,7 +191,7 @@ async fn connection(
                 window.end,
             );
             #[cfg(feature = "attention")]
-            let stored = stored.with_live_operator(live);
+            let stored = stored.with_live(live);
             let plan = crate::history::read_plan_file(
                 &crate::config::history_path(),
                 window.start - PLAN_LOOKBACK_MS,
