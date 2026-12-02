@@ -20,6 +20,7 @@ fn start(shared: &Shared) -> tokio::io::Lines<BufReader<tokio::io::DuplexStream>
     tokio::spawn(stream::stream(
         move || shared.lock().unwrap().clone(),
         "alpha",
+        true,
         writer,
         Duration::from_millis(250),
         Duration::from_secs(10),
@@ -77,7 +78,7 @@ async fn should_not_heartbeat_when_the_published_view_is_unavailable() {
 fn should_leave_remote_rows_out_when_building_a_snapshot_line() {
     let mut v = view(1);
     v["targets"].as_array_mut().unwrap().push(json!({"pid": 9, "remote": true, "host": "beta"}));
-    let line: Value = serde_json::from_str(&stream::snapshot_line(&v, "alpha")).unwrap();
+    let line: Value = serde_json::from_str(&stream::snapshot_line(&v, "alpha", true)).unwrap();
     assert_eq!(line["targets"].as_array().unwrap().len(), 1);
 }
 
@@ -86,7 +87,7 @@ fn should_stay_under_the_line_limit_when_the_snapshot_is_oversized() {
     let mut v = view(1);
     let row = json!({"pid": 1, "title": "x".repeat(4000)});
     v["targets"] = Value::Array(vec![row; 600]);
-    let line = stream::snapshot_line(&v, "alpha");
+    let line = stream::snapshot_line(&v, "alpha", true);
     assert!(line.len() <= MAX_LINE);
     let parsed: Value = serde_json::from_str(&line).unwrap();
     let kept = parsed["targets"].as_array().unwrap().len();
@@ -98,7 +99,7 @@ fn should_stay_under_the_line_limit_when_the_snapshot_is_oversized() {
 fn should_write_a_single_line_when_the_title_contains_a_newline() {
     let mut v = view(1);
     v["targets"][0]["title"] = "a\nb".into();
-    assert!(!stream::snapshot_line(&v, "alpha").contains('\n'));
+    assert!(!stream::snapshot_line(&v, "alpha", true).contains('\n'));
 }
 
 #[test]
@@ -125,4 +126,17 @@ fn should_leave_the_view_alone_when_it_has_no_targets() {
     let mut view = json!({"v": 2});
     stream::mark_reattach(&mut view, &mut |_, _| true);
     assert_eq!(view, json!({"v": 2}));
+}
+
+#[test]
+fn should_mark_lines_forced_only_when_the_flag_is_set() {
+    let v = view(1);
+    let on: Value = serde_json::from_str(&stream::snapshot_line(&v, "alpha", true)).unwrap();
+    let off: Value = serde_json::from_str(&stream::snapshot_line(&v, "alpha", false)).unwrap();
+    assert_eq!(on["forced"], true);
+    assert!(off.get("forced").is_none());
+    let beat_on: Value = serde_json::from_str(&stream::heartbeat_line("alpha", 1, true)).unwrap();
+    let beat_off: Value = serde_json::from_str(&stream::heartbeat_line("alpha", 1, false)).unwrap();
+    assert_eq!(beat_on["forced"], true);
+    assert!(beat_off.get("forced").is_none());
 }

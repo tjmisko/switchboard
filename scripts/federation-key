@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Set up the hub's restricted federation key for each host.
+#   scripts/federation-key [--from ADDRESS] [--check] [HOST...]
+# Without HOST: each host in the federation hosts file.
+# Makes ~/.ssh/switchboard_HOST if missing, puts its restricted line in the host's
+# authorized_keys over your normal key, then checks the key gets the stream, not a shell.
+# --check only checks. --from limits the key to the hub's address.
+set -euo pipefail
+
+die() { echo "federation-key: $*" >&2; exit 1; }
+
+from=""
+check_only=0
+hosts=()
+while (($#)); do
+    case $1 in
+    --from) [[ $# -ge 2 ]] || die "--from needs a value"; from=$2; shift ;;
+    --check) check_only=1 ;;
+    -h | --help) sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -*) die "unknown flag: $1" ;;
+    *) hosts+=("$1") ;;
+    esac
+    shift
+done
+
+hosts_file=${SWITCHBOARD_HOSTS:-${XDG_CONFIG_HOME:-$HOME/.config}/switchboard/hosts}
+valid='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+[[ -z $from || $from =~ ^[A-Za-z0-9.:/*?,!-]+$ ]] || die "bad --from: $from"
+
+# Same rules as federation::parse_hosts.
+if ((${#hosts[@]} == 0)); then
+    [[ -f $hosts_file ]] || die "no HOST given and no hosts file at $hosts_file"
+    while IFS= read -r line || [[ -n $line ]]; do
+        name=${line%%#*}
+        name=${name#"${name%%[![:space:]]*}"}
+        name=${name%"${name##*[![:space:]]}"}
+        [[ $name =~ $valid ]] || continue
+        [[ " ${hosts[*]} " == *" $name "* ]] && continue
+        hosts+=("$name")
+    done <"$hosts_file"
+    ((${#hosts[@]})) || die "no hosts in $hosts_file"
+fi
+for host in "${hosts[@]}"; do
+    [[ $host =~ $valid ]] || die "bad host name: $host"
+done
+
+me=$(hostname -s 2>/dev/null || hostname)
+[[ $me =~ $valid ]] || me=hub
+
+# Prints the authorized_keys line for HOST's key, making the key if missing.
+key_line() {
+    local host=$1 key=$HOME/.ssh/switchboard_$1 type blob options
+    if [[ ! -f $key ]]; then
+        [[ -d $HOME/.ssh ]] || mkdir -m 700 "$HOME/.ssh" || die "cannot make $HOME/.ssh"
+        ssh-keygen -q -t ed25519 -N '' -C "switchboard-hub-$me" -f "$key" </dev/null || die "ssh-keygen failed for $host"
+        echo "[$host] made $key" >&2
+    fi
+    read -r type blob _ <"$key.pub"
+    [[ $type == ssh-ed25519 && $blob =~ ^[A-Za-z0-9+/]+=*$ ]] || die "unexpected public key in $key.pub"
+    options='restrict,command="~/.local/bin/switchboard stream"'
+    [[ -z $from ]] || options+=",from=\"$from\""
+    echo "$options $type $blob switchboard-hub-$me"
+}
+
+install() {
+    local host=$1 line blob
+    line=$(key_line "$host") || return 1
+    read -r _ blob _ <"$HOME/.ssh/switchboard_$host.pub" || return 1
+    # shellcheck disable=SC2087 # line and blob are filled in here, on the hub
+    ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$host" sh -s <<EOF
+set -eu
+line='$line'
+blob='$blob'
+umask 077
+mkdir -p "\$HOME/.ssh"
+f="\$HOME/.ssh/authorized_keys"
+touch "\$f"
+if grep -qxF "\$line" "\$f"; then
+    echo "[$host] authorized_keys already has the line"
+    exit 0
+fi
+tmp="\$f.switchboard.\$\$"
+rc=0
+grep -vF "\$blob" "\$f" >"\$tmp" || rc=\$?
+if [ "\$rc" -gt 1 ]; then
+    rm -f "\$tmp"
+    echo "[$host] cannot read \$f" >&2
+    exit 1
+fi
+printf '%s\n' "\$line" >>"\$tmp"
+mv "\$tmp" "\$f"
+echo "[$host] installed the restricted line in authorized_keys"
+EOF
+}
+
+# The forced command ignores "id"; a shell would run it.
+check() {
+    local host=$1 key=$HOME/.ssh/switchboard_$1 out rc=0
+    [[ -f $key ]] || { echo "[$host] FAIL: no key at $key" >&2; return 1; }
+    out=$(timeout 12 ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -i "$key" -- "$host" id 2>&1 </dev/null) || rc=$?
+    if [[ ${out%%$'\n'*} =~ \"forced\":\ ?true ]]; then
+        echo "[$host] ok: the key gets the stream"
+        return 0
+    fi
+    if [[ $out == *"daemon is not running"* ]]; then
+        echo "[$host] ok: the key gets the stream command, but no daemon runs there"
+        return 0
+    fi
+    if [[ $out == *uid=* ]]; then
+        echo "[$host] FAIL: the key gets a shell; authorized_keys lacks command= for it" >&2
+        return 1
+    fi
+    echo "[$host] FAIL (exit $rc): ${out##*$'\n'}" >&2
+    return 1
+}
+
+failed=()
+for host in "${hosts[@]}"; do
+    if ((!check_only)) && ! install "$host"; then
+        failed+=("$host")
+        continue
+    fi
+    check "$host" || failed+=("$host")
+done
+((${#failed[@]} == 0)) || die "failed: ${failed[*]}"
