@@ -2,7 +2,7 @@ use crate::federation::{
     self, Bindings, Hosts, Line, PaneId, Read, RemoteView, render,
 };
 use crate::{model::events::Place, stream::MAX_LINE};
-use std::{collections::HashMap, io, sync::Arc, time::Duration};
+use std::{collections::HashMap, io, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::BufReader,
     process::Command,
@@ -36,10 +36,12 @@ pub fn start(hosts: Vec<String>) -> (Link, Vec<tokio::task::AbortHandle>) {
     let (hub, inbox) = mpsc::channel(HUB_QUEUE);
     let (out, view) = watch::channel(Arc::new(RemoteView::default()));
     let ticking = !hosts.is_empty();
+    let key_dir = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".ssh");
     let mut handles = vec![tokio::spawn(run(Hosts::new(&hosts), ticking, inbox, out)).abort_handle()];
     for host in hosts {
         let hub = hub.clone();
-        handles.push(tokio::spawn(subscribe(host.clone(), hub, move || ssh_command(&host))).abort_handle());
+        let key_dir = key_dir.clone();
+        handles.push(tokio::spawn(subscribe(host.clone(), hub, move || ssh_command(&host, &key_dir))).abort_handle());
     }
     (Link { hub, view }, handles)
 }
@@ -89,7 +91,11 @@ pub async fn run(mut hosts: Hosts, ticking: bool, mut inbox: mpsc::Receiver<Msg>
     }
 }
 
-pub fn ssh_command(host: &str) -> Command {
+pub fn ssh_command(host: &str, key_dir: &Path) -> Result<Command, String> {
+    let key = key_dir.join(format!("switchboard_{host}"));
+    if !key.exists() {
+        return Err(format!("no key at ~/.ssh/switchboard_{host}; see README, Federation"));
+    }
     let mut command = Command::new("ssh");
     command
         .args([
@@ -102,12 +108,16 @@ pub fn ssh_command(host: &str) -> Command {
             "ServerAliveInterval=15",
             "-o",
             "ServerAliveCountMax=2",
-            "--",
+            "-o",
+            "IdentitiesOnly=yes",
         ])
+        .arg("-i")
+        .arg(&key)
+        .arg("--")
         .arg(host)
         .arg(format!("~/.local/bin/{}", crate::config::NAME))
         .arg("stream");
-    command
+    Ok(command)
 }
 
 pub fn next_backoff(current: Duration) -> Duration {
@@ -145,10 +155,13 @@ pub async fn session(host: &str, mut command: Command, hub: &mpsc::Sender<Msg>) 
     Ok(accepted)
 }
 
-pub async fn subscribe(host: String, hub: mpsc::Sender<Msg>, command: impl Fn() -> Command) {
+pub async fn subscribe(host: String, hub: mpsc::Sender<Msg>, command: impl Fn() -> Result<Command, String>) {
     let mut backoff = BACKOFF_FIRST;
     loop {
-        let accepted = session(&host, command(), &hub).await.unwrap_or(0);
+        let accepted = match command() {
+            Ok(command) => session(&host, command, &hub).await.unwrap_or(0),
+            Err(_) => 0,
+        };
         if hub.send(Msg::Down { host: host.clone() }).await.is_err() {
             return;
         }

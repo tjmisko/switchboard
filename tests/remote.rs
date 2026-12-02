@@ -85,7 +85,7 @@ async fn should_end_the_session_quietly_when_the_child_exits_without_output() {
 #[tokio::test]
 async fn should_mark_the_host_down_when_the_session_ends() {
     let (tx, mut rx) = mpsc::channel(16);
-    let task = tokio::spawn(remote::subscribe("alpha".into(), tx, || shell("exit 1")));
+    let task = tokio::spawn(remote::subscribe("alpha".into(), tx, || Ok(shell("exit 1"))));
     let message = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
     assert!(matches!(message, Msg::Down { host } if host == "alpha"));
     task.abort();
@@ -104,7 +104,8 @@ fn should_double_the_backoff_up_to_the_cap_when_reconnects_keep_failing() {
 
 #[test]
 fn should_build_a_batch_mode_ssh_command_when_subscribing_to_a_host() {
-    let command = remote::ssh_command("alpha");
+    let keys = key_dir("batch", &["alpha"]);
+    let command = remote::ssh_command("alpha", &keys).unwrap();
     let std = command.as_std();
     assert_eq!(std.get_program(), "ssh");
     let args: Vec<String> = std.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -113,8 +114,18 @@ fn should_build_a_batch_mode_ssh_command_when_subscribing_to_a_host() {
     assert_eq!(&args[args.len() - 4..], ["--", "alpha", format!("~/.local/bin/{}", switchboard::config::NAME).as_str(), "stream"]);
 }
 
+fn key_dir(case: &str, hosts: &[&str]) -> std::path::PathBuf {
+    let dir = common::scratch(format!("switchboard-remote-keys-{}-{case}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for host in hosts {
+        std::fs::write(dir.join(format!("switchboard_{host}")), "key").unwrap();
+    }
+    dir
+}
+
 fn remote_args(host: &str) -> Vec<String> {
-    let command = remote::ssh_command(host);
+    let keys = key_dir("args", &[host]);
+    let command = remote::ssh_command(host, &keys).unwrap();
     let args: Vec<String> = command.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
     let at = args.iter().position(|a| a == host).unwrap();
     args[at + 1..].to_vec()
@@ -156,11 +167,74 @@ fn should_expand_the_home_directory_when_it_contains_a_space() {
 
 #[test]
 fn should_keep_the_host_after_the_option_terminator_when_the_host_looks_like_an_option() {
-    let command = remote::ssh_command("-oProxyCommand=x");
+    let keys = key_dir("option", &["-oProxyCommand=x"]);
+    let command = remote::ssh_command("-oProxyCommand=x", &keys).unwrap();
     let args: Vec<String> = command.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
     let dashes = args.iter().position(|a| a == "--").unwrap();
     assert_eq!(args[dashes + 1], "-oProxyCommand=x");
     assert_eq!(&args[args.len() - 2..], [format!("~/.local/bin/{}", switchboard::config::NAME).as_str(), "stream"]);
+}
+
+#[test]
+fn should_pass_the_dedicated_key_before_the_option_terminator_when_the_key_exists() {
+    let keys = key_dir("dedicated", &["alpha"]);
+    let command = remote::ssh_command("alpha", &keys).unwrap();
+    let args: Vec<String> = command.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    let dashes = args.iter().position(|a| a == "--").unwrap();
+    let key = keys.join("switchboard_alpha").to_string_lossy().into_owned();
+    let before = &args[..dashes];
+    assert!(before.windows(2).any(|w| w == ["-i", key.as_str()]));
+    assert!(before.windows(2).any(|w| w == ["-o", "IdentitiesOnly=yes"]));
+}
+
+#[test]
+fn should_refuse_to_build_a_command_when_the_key_is_missing() {
+    let keys = key_dir("missing", &["beta"]);
+    let reason = remote::ssh_command("alpha", &keys).unwrap_err();
+    assert!(reason.contains("switchboard_alpha"));
+    assert!(reason.contains("README"));
+}
+
+#[tokio::test]
+async fn should_report_down_without_spawning_when_the_key_is_missing() {
+    let keys = key_dir("nospawn", &[]);
+    let spawned = keys.join("spawned");
+    let marker = spawned.clone();
+    let (tx, mut rx) = mpsc::channel(16);
+    let task = tokio::spawn(remote::subscribe("alpha".into(), tx, move || {
+        remote::ssh_command("alpha", &keys)?;
+        Ok(shell(&format!("touch {}", marker.display())))
+    }));
+    let message = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
+    task.abort();
+    assert!(matches!(message, Msg::Down { host } if host == "alpha"));
+    assert!(!spawned.exists());
+}
+
+#[tokio::test]
+async fn should_use_the_key_on_retry_when_it_appears_after_a_failed_attempt() {
+    let keys = key_dir("retry", &[]);
+    let fake = keys.join("fake-ssh");
+    let record = keys.join("argv");
+    std::fs::write(&fake, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\n", record.display())).unwrap();
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let dir = keys.clone();
+    let (tx, mut rx) = mpsc::channel(16);
+    let task = tokio::spawn(remote::subscribe("alpha".into(), tx, move || {
+        let real = remote::ssh_command("alpha", &dir)?;
+        let mut command = Command::new(&fake);
+        command.args(real.as_std().get_args());
+        Ok(command)
+    }));
+    let first = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
+    assert!(matches!(first, Msg::Down { .. }));
+    assert!(!record.exists());
+    std::fs::write(keys.join("switchboard_alpha"), "key").unwrap();
+    let second = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
+    task.abort();
+    assert!(matches!(second, Msg::Down { .. }));
+    let argv = std::fs::read_to_string(&record).unwrap();
+    assert!(argv.contains(&keys.join("switchboard_alpha").to_string_lossy().into_owned()));
 }
 
 fn hub() -> (mpsc::Sender<Msg>, watch::Receiver<Arc<switchboard::federation::RemoteView>>) {

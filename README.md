@@ -308,6 +308,35 @@ attention. Scans run on binding changes, rescan hooks, and a 20-second check.
 Usage replaces the previous report for the same session and message, including
 after resume. Unreported cost stays null.
 
+## Federation
+
+The hosts file lists one host name per line: `~/.config/switchboard/hosts`, or
+the path in `SWITCHBOARD_HOSTS`. For each host the hub runs
+`ssh HOST ~/.local/bin/switchboard stream` with a key made for that host only.
+
+On the hub, per host NAME:
+
+```
+ssh-keygen -t ed25519 -f ~/.ssh/switchboard_NAME -N ''
+```
+
+On the host, add this line to `~/.ssh/authorized_keys`, with the public key from
+`~/.ssh/switchboard_NAME.pub`. `from="ADDR"` is optional and limits the key to
+the hub's address:
+
+```
+restrict,command="~/.local/bin/switchboard stream",from="ADDR" ssh-ed25519 AAAA...
+```
+
+The host must already be in `~/.ssh/known_hosts`; ssh runs in BatchMode and
+will not ask. Without the key file the host stays down, and a key added later
+is picked up without a restart.
+
+Check that the key gets the stream and not a shell:
+`ssh -i ~/.ssh/switchboard_NAME NAME id` prints stream lines, not `id` output.
+
+`scripts/fleet` and `switchboard attach` keep using your normal ssh key.
+
 ## Paths and configuration
 
 | Variable | Default |
