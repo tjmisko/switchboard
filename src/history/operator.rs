@@ -342,7 +342,7 @@ pub fn replay(
     Ok(out)
 }
 
-fn anchor(row: &OperatorRow) -> i64 {
+pub fn anchor(row: &OperatorRow) -> i64 {
     match row {
         OperatorRow::Context { start, .. }
         | OperatorRow::Recovery { start, .. }
@@ -432,6 +432,15 @@ pub fn rebuild(
         days: stale.len(),
         rows: kept.len(),
     })
+}
+
+pub fn since(conn: &Connection) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT min(at) FROM (SELECT min(start) AS at FROM operator_contexts UNION ALL SELECT min(at) FROM operator_switches
+        UNION ALL SELECT min(start) FROM operator_recovery UNION ALL SELECT min(start) FROM operator_away)",
+        [],
+        |row| row.get(0),
+    )
 }
 
 pub fn first_edge(conn: &Connection) -> rusqlite::Result<Option<i64>> {

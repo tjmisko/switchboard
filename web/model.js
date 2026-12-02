@@ -766,7 +766,65 @@
     return (labels || []).some((l) => !(l.needPx <= l.havePx)) ? "row" : "inline";
   }
 
-  // Takes switches, recovery and away from data.operator when the server sent it, else from focus and activity.
+  function operatorServedParts(served, lanes, focusSpans) {
+    const switchList = operatorSwitchList(served.switches, lanes);
+    const ctxRecovery = unionMs(spansToMs(served.recovery));
+    const away = unionMs(spansToMs(served.away));
+    const contexts = (served.contexts || []).filter((row) => row && row.ctx && (row.ctx.kind === "session" || row.ctx.kind === "project"));
+    const engagedCtx = unionMs(spansToMs(contexts));
+    const attending = subtractMs(engagedCtx, away);
+    const edges = lanes.flatMap((lane) => [Date.parse(lane.start), Date.parse(lane.end)]).concat(away.flat()).filter(isFinite);
+    const present = edges.length ? subtractMs([[Math.min(...edges), Math.max(...edges)]], away) : [];
+    return {
+      switchList, ctxRecovery, attending, present,
+      hasActivity: true,
+      hasAttention: focusSpans.length > 0 || engagedCtx.length > 0,
+      readerFocus: operatorReaderFocus(contexts, lanes),
+    };
+  }
+
+  function operatorFallbackParts(data, lanes, rules, focusPairs, focusSpans) {
+    const engaged = unionMs(focusPairs);
+    const switchStarts = switchArrivals(focusSpans, rules.switchFlickerMs);
+    const switchList = contextSwitches(lanes, {
+      switch_engage_ms: rules.switchEngageMs, excursion_limit_ms: rules.excursionLimitMs,
+    });
+    const lanesByKey = new Map();
+    for (const lane of lanes) {
+      const key = laneIdentity(lane);
+      if (!lanesByKey.has(key)) lanesByKey.set(key, []);
+      lanesByKey.get(key).push(lane);
+    }
+    const arrivals = switchList.map(({ at, toLane }) => {
+      const group = lanesByKey.get(toLane) || [];
+      let until = Infinity;
+      const unblocks = [];
+      for (const lane of group) {
+        const visit = (lane.focus || []).find((f) => Date.parse(f.start) <= at && at < Date.parse(f.end));
+        if (visit) until = until === Infinity ? Date.parse(visit.end) : Math.max(until, Date.parse(visit.end));
+        unblocks.push(...laneUnblocks(lane.intervals));
+      }
+      return { at, until, unblocks: unblocks.sort((p, q) => p - q) };
+    });
+    // switchRecoveries skips its first arrival, so a placeholder goes first.
+    const ctxRecovery = unionMs(switchRecoveries([{ at: -Infinity, until: -Infinity, unblocks: [] }, ...arrivals], rules.switchRecoveryMs));
+
+    const active = spansToMs(((data && data.activity) || []).filter((a) => a.state === "active"));
+    const haveActivityStream = ((data && data.activity) || []).length > 0;
+    const present = unionMs([
+      ...active.map(([s, e]) => [s, e + rules.awayAfterMs]),
+      ...(haveActivityStream ? switchStarts.map((t) => [t, t + rules.awayAfterMs]) : []),
+    ]);
+    const attending = present.length ? intersectMs(engaged, present) : engaged;
+    return {
+      switchList, ctxRecovery, attending, present,
+      hasActivity: haveActivityStream,
+      hasAttention: focusSpans.length > 0,
+      readerFocus: new Map(),
+    };
+  }
+
+  // Takes switches, recovery and away from data.operator from operator.since on, and from focus and activity before it.
   function operatorTime(data, lanes, rules) {
     const runPairs = [], focusPairs = [], focusSpans = [];
     for (const lane of lanes) {
@@ -786,56 +844,40 @@
     const running = unionMs(runPairs);
     const raw = data && data.operator;
     const served = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : null;
+    const since = served ? Date.parse(served.since) : NaN;
+    const laneStarts = lanes.map((lane) => Date.parse(lane.start)).filter(isFinite);
+    const laneEnds = lanes.map((lane) => Date.parse(lane.end)).filter(isFinite);
+    const firstMs = laneStarts.length ? Math.min(...laneStarts) : Infinity;
+    const lastMs = laneEnds.length ? Math.max(...laneEnds) : -Infinity;
 
-    let switchList, ctxRecovery, attending, present, hasActivity, hasAttention, readerFocus = new Map();
-    if (served) {
-      switchList = operatorSwitchList(served.switches, lanes);
-      ctxRecovery = unionMs(spansToMs(served.recovery));
-      const away = unionMs(spansToMs(served.away));
-      const contexts = (served.contexts || []).filter((row) => row && row.ctx && (row.ctx.kind === "session" || row.ctx.kind === "project"));
-      const engagedCtx = unionMs(spansToMs(contexts));
-      attending = subtractMs(engagedCtx, away);
-      const edges = lanes.flatMap((lane) => [Date.parse(lane.start), Date.parse(lane.end)]).concat(away.flat()).filter(isFinite);
-      present = edges.length ? subtractMs([[Math.min(...edges), Math.max(...edges)]], away) : [];
-      hasActivity = true;
-      hasAttention = focusSpans.length > 0 || engagedCtx.length > 0;
-      readerFocus = operatorReaderFocus(contexts, lanes);
-    } else {
-      const engaged = unionMs(focusPairs);
-      const switchStarts = switchArrivals(focusSpans, rules.switchFlickerMs);
-      switchList = contextSwitches(lanes, {
-        switch_engage_ms: rules.switchEngageMs, excursion_limit_ms: rules.excursionLimitMs,
-      });
-      const lanesByKey = new Map();
-      for (const lane of lanes) {
-        const key = laneIdentity(lane);
-        if (!lanesByKey.has(key)) lanesByKey.set(key, []);
-        lanesByKey.get(key).push(lane);
+    let parts;
+    if (!isFinite(since)) parts = operatorFallbackParts(data, lanes, rules, focusPairs, focusSpans);
+    else if (since <= firstMs) parts = operatorServedParts(served, lanes, focusSpans);
+    else if (since >= lastMs) parts = operatorFallbackParts(data, lanes, rules, focusPairs, focusSpans);
+    else {
+      // Rows cover only from since, so earlier time comes from focus and activity.
+      const before = [[-Infinity, since]], after = [[since, Infinity]];
+      const early = operatorFallbackParts(data, lanes, rules, focusPairs, focusSpans);
+      const late = operatorServedParts(served, lanes, focusSpans);
+      const readerFocus = new Map();
+      for (const [key, pairs] of late.readerFocus) {
+        const kept = intersectMs(pairs, after);
+        if (kept.length) readerFocus.set(key, kept);
       }
-      const arrivals = switchList.map(({ at, toLane }) => {
-        const group = lanesByKey.get(toLane) || [];
-        let until = Infinity;
-        const unblocks = [];
-        for (const lane of group) {
-          const visit = (lane.focus || []).find((f) => Date.parse(f.start) <= at && at < Date.parse(f.end));
-          if (visit) until = until === Infinity ? Date.parse(visit.end) : Math.max(until, Date.parse(visit.end));
-          unblocks.push(...laneUnblocks(lane.intervals));
-        }
-        return { at, until, unblocks: unblocks.sort((p, q) => p - q) };
-      });
-      // switchRecoveries skips its first arrival, so a placeholder goes first.
-      ctxRecovery = unionMs(switchRecoveries([{ at: -Infinity, until: -Infinity, unblocks: [] }, ...arrivals], rules.switchRecoveryMs));
-
-      const active = spansToMs(((data && data.activity) || []).filter((a) => a.state === "active"));
-      const haveActivityStream = ((data && data.activity) || []).length > 0;
-      present = unionMs([
-        ...active.map(([s, e]) => [s, e + rules.awayAfterMs]),
-        ...(haveActivityStream ? switchStarts.map((t) => [t, t + rules.awayAfterMs]) : []),
-      ]);
-      attending = present.length ? intersectMs(engaged, present) : engaged;
-      hasActivity = haveActivityStream;
-      hasAttention = focusSpans.length > 0;
+      parts = {
+        switchList: [...early.switchList.filter((sw) => sw.at < since), ...late.switchList.filter((sw) => sw.at >= since)],
+        ctxRecovery: unionMs([...intersectMs(early.ctxRecovery, before), ...intersectMs(late.ctxRecovery, after)]),
+        attending: unionMs([...intersectMs(early.attending, before), ...intersectMs(late.attending, after)]),
+        present: unionMs([
+          ...(early.hasActivity ? intersectMs(early.present, before) : [[firstMs, since]]),
+          ...intersectMs(late.present, after),
+        ]),
+        hasActivity: true,
+        hasAttention: early.hasAttention || late.hasAttention,
+        readerFocus,
+      };
     }
+    const { switchList, ctxRecovery, attending, present, hasActivity, hasAttention, readerFocus } = parts;
 
     const occupiedAll = unionMs([...ctxRecovery, ...attending]);
     const occupied = intersectMs(occupiedAll, running);

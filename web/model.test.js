@@ -3377,6 +3377,7 @@ function operatorRows(parts) {
     switches: (parts.switches || []).map(([at, from, to, reason]) => ({ at: sec(at), from, to, reason })),
     recovery: (parts.recovery || []).map(secSpan),
     away: (parts.away || []).map(secSpan),
+    since: parts.since === undefined ? sec(0) : parts.since,
   };
 }
 const opSplit = (t) => ({ promptMs: t.promptMs, refocusMs: t.refocusMs, freeMs: t.freeMs, runningMs: t.runningMs, switches: t.switches });
@@ -3584,6 +3585,114 @@ test("should not call a process's other lane focus reading when a process has se
   const operator = operatorRows({ contexts: [[0, 300, here], [500, 800, here], [850, 950, here]] });
   const t = operatorTime({ lanes: [early, late], operator }, [early, late], OPR_RULES);
   assert.deepEqual([...t.readerFocus.entries()], [[laneInstanceKey(late), [[baseMs + 850000, baseMs + 950000]]]]);
+});
+
+function straddleLanes() {
+  const a = opLane("a", [[0, 300], [700, 900]], [[0, 1000]]);
+  const b = opLane("b", [[300, 700]], [[0, 1000]], { pid: 2 });
+  return [a, b];
+}
+function straddleRows(since) {
+  return operatorRows({
+    contexts: [[500, 700, sessionCtx("b")], [700, 900, sessionCtx("a")]],
+    switches: [[700, sessionCtx("b"), sessionCtx("a"), "session"]],
+    recovery: [[700, 760]],
+    since,
+  });
+}
+
+test("should give the served result when operator rows cover the whole window", () => {
+  const lanes = straddleLanes();
+  const operator = operatorRows({
+    contexts: [[0, 300, sessionCtx("a")], [300, 700, sessionCtx("b")], [700, 900, sessionCtx("a")], [920, 960, sessionCtx("a")]],
+    switches: [[300, sessionCtx("a"), sessionCtx("b"), "session"], [700, sessionCtx("b"), sessionCtx("a"), "session"]],
+    recovery: [[300, 360], [700, 760]],
+    away: [[960, 1000]],
+  });
+  const atStart = operatorTime({ lanes, operator }, lanes, OPR_RULES);
+  const longBefore = operatorTime({ lanes, operator: { ...operator, since: sec(-86400) } }, lanes, OPR_RULES);
+  assert.deepEqual(atStart, longBefore);
+  assert.equal(atStart.switches, 2);
+  assert.equal(atStart.refocusMs, 120000);
+  assert.equal(atStart.promptMs, 820000);
+  assert.equal(atStart.readMs, 40000);
+  assert.deepEqual([...atStart.readerFocus.keys()], [laneInstanceKey(lanes[0])]);
+  assert.deepEqual(atStart.present, [[baseMs, baseMs + 960000], [baseMs + 1000000, baseMs + 3600000]]);
+});
+
+test("should give the fallback result when operator rows cover none of the window", () => {
+  const lanes = straddleLanes();
+  const data = { lanes, activity: [{ ...secSpan([0, 600]), state: "active" }, { ...secSpan([600, 3600]), state: "idle" }] };
+  const fallback = operatorTime(data, lanes, OPR_RULES);
+  const rows = straddleRows(null);
+  assert.deepEqual(operatorTime({ ...data, operator: rows }, lanes, OPR_RULES), fallback);
+  const { since, ...noSince } = rows;
+  assert.deepEqual(operatorTime({ ...data, operator: noSince }, lanes, OPR_RULES), fallback);
+  assert.deepEqual(operatorTime({ ...data, operator: { ...rows, since: "garbage" } }, lanes, OPR_RULES), fallback);
+  assert.deepEqual(operatorTime({ ...data, operator: { ...rows, since: sec(3600) } }, lanes, OPR_RULES), fallback);
+  assert.equal(fallback.switches, 2);
+});
+
+test("should take switches from both sides when the window straddles since", () => {
+  const lanes = straddleLanes();
+  const t = operatorTime({ lanes, operator: straddleRows(sec(500)) }, lanes, OPR_RULES);
+  assert.deepEqual(t.switchTimes, [baseMs + 300000, baseMs + 700000]);
+  assert.deepEqual(t.switchList.map((s) => [s.fromLane, s.toLane]), [["a", "b"], ["b", "a"]]);
+  assert.equal(t.switches, 2);
+  assert.deepEqual(t.switchReasons, { session: 2, project: 0, resumed: 0 });
+  assert.equal(t.refocusMs, 120000);
+  assert.equal(t.occupiedMs, 900000);
+  assert.equal(t.promptMs, 780000);
+  assert.equal(t.freeMs, 100000);
+  assert.equal(t.occupiedMs + t.freeMs, t.runningMs);
+  assert.equal(t.hasActivity, true);
+  assert.equal(t.hasAttention, true);
+});
+
+test("should count a switch once when both sides report it at since", () => {
+  const lanes = straddleLanes();
+  const operator = operatorRows({
+    contexts: [[300, 700, sessionCtx("b")], [700, 900, sessionCtx("a")]],
+    switches: [[300, sessionCtx("a"), sessionCtx("b"), "session"], [700, sessionCtx("b"), sessionCtx("a"), "session"]],
+    recovery: [[300, 360], [700, 760]],
+    since: sec(300),
+  });
+  const t = operatorTime({ lanes, operator }, lanes, OPR_RULES);
+  assert.deepEqual(t.switchTimes, [baseMs + 300000, baseMs + 700000]);
+  assert.equal(t.refocusMs, 120000);
+  assert.equal(t.occupiedMs + t.freeMs, t.runningMs);
+});
+
+test("should clip a fallback recovery at since when it runs past the boundary", () => {
+  const lanes = straddleLanes();
+  const t = operatorTime({ lanes, operator: straddleRows(sec(330)) }, lanes, OPR_RULES);
+  assert.deepEqual(t.switchTimes, [baseMs + 300000, baseMs + 700000]);
+  assert.equal(t.refocusMs, 90000);
+  assert.equal(t.occupiedMs + t.freeMs, t.runningMs);
+});
+
+test("should keep the early span present when the window straddles since and has no activity stream", () => {
+  const lanes = straddleLanes();
+  const t = operatorTime({ lanes, operator: straddleRows(sec(500)) }, lanes, OPR_RULES);
+  assert.deepEqual(t.present, [[baseMs, baseMs + 3600000]]);
+});
+
+test("should take the early span's presence from activity when the window straddles since", () => {
+  const lanes = straddleLanes();
+  const data = { lanes, activity: [{ ...secSpan([0, 100]), state: "active" }, { ...secSpan([100, 3600]), state: "idle" }] };
+  const operator = { ...straddleRows(sec(500)), away: [secSpan([900, 3600])] };
+  const t = operatorTime({ ...data, operator }, lanes, OPR_RULES);
+  assert.deepEqual(t.present, [[baseMs, baseMs + 220000], [baseMs + 300000, baseMs + 420000], [baseMs + 500000, baseMs + 900000]]);
+  assert.equal(t.promptMs, (220000 + 120000 - 60000) + (400000 - 60000));
+  assert.equal(t.occupiedMs + t.freeMs, t.runningMs);
+});
+
+test("should keep served reader focus only after since when the window straddles since", () => {
+  const a = opLane("a", [], [[0, 1000]]);
+  const operator = operatorRows({ contexts: [[100, 400, sessionCtx("a")]], since: sec(200) });
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  assert.deepEqual([...t.readerFocus.entries()], [[laneInstanceKey(a), [[baseMs + 200000, baseMs + 400000]]]]);
+  assert.equal(t.promptMs, 200000);
 });
 
 test("should keep labels under their segments when every label fits", () => {

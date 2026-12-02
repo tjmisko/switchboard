@@ -175,6 +175,7 @@
       switches: (raw.switches || []).map(([offset, from, to, reason]) => ({ at: iso(t0 + offset), from: operatorCtx(from), to: operatorCtx(to), reason })),
       recovery: (raw.recovery || []).map(operatorSpan),
       away: (raw.away || []).map(operatorSpan),
+      since: Number.isFinite(raw.since) ? iso(t0 + raw.since) : null,
     } : undefined;
     const from = lanes.length ? Math.min(...lanes.map((lane) => Date.parse(lane.start))) : t0;
     const to = lanes.length ? Math.max(...lanes.map((lane) => Date.parse(lane.end))) : limit;

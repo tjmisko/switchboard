@@ -9,7 +9,7 @@ use switchboard::{
         Edge, open,
         operator::{
             Report, ctx_parse, ctx_text, first_edge, read, rebuild, rebuild_before_start, replay,
-            who_parse, who_text, write,
+            since, who_parse, who_text, write,
         },
         write_settled,
     },
@@ -286,6 +286,7 @@ fn should_read_no_operator_rows_when_the_tables_are_missing_from_an_older_file()
         .unwrap();
     let stored = switchboard::history::read_stored(&conn, 0, 100_000).unwrap();
     assert!(stored.operator.is_empty());
+    assert_eq!(stored.operator_since, None);
 }
 
 #[test]
@@ -294,6 +295,41 @@ fn should_fill_stored_operator_rows_when_a_window_is_read() {
     write(&mut conn, &all_rows(), RULES).unwrap();
     let stored = switchboard::history::read_stored(&conn, 0, 100_000).unwrap();
     assert_eq!(stored.operator, all_rows());
+}
+
+#[test]
+fn should_give_no_since_when_the_operator_tables_are_empty() {
+    let conn = db("operator-persistence-since-empty");
+    assert_eq!(since(&conn).unwrap(), None);
+    let stored = switchboard::history::read_stored(&conn, 0, 100_000).unwrap();
+    assert_eq!(stored.operator_since, None);
+}
+
+#[test]
+fn should_take_since_from_the_earliest_row_of_any_kind_when_it_lies_before_the_window() {
+    let mut conn = db("operator-persistence-since");
+    let rows = vec![
+        OperatorRow::Away {
+            start: 500,
+            end: 900,
+        },
+        OperatorRow::Context {
+            start: 2_000,
+            end: 3_000,
+            ctx: project("/work/a"),
+        },
+        OperatorRow::Switch {
+            at: 2_000,
+            from: project("/work/a"),
+            to: Ctx::Elsewhere,
+            reason: Reason::Project,
+        },
+    ];
+    write(&mut conn, &rows, RULES).unwrap();
+    assert_eq!(since(&conn).unwrap(), Some(500));
+    let stored = switchboard::history::read_stored(&conn, 50_000, 100_000).unwrap();
+    assert!(stored.operator.is_empty());
+    assert_eq!(stored.operator_since, Some(500));
 }
 
 #[test]
