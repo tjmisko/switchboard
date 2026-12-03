@@ -1,4 +1,4 @@
-//! An agent's activity, attention and status over time.
+//! Per agent activity, attention and status spans.
 
 use crate::model::events::{Action, ChildObservation, Hook};
 use crate::model::status::Status;
@@ -92,7 +92,10 @@ fn between(held: Candidate) -> Option<Status> {
 
 impl Spans {
     pub fn new(wakes: bool) -> Self {
-        Self { wakes, ..Self::default() }
+        Self {
+            wakes,
+            ..Self::default()
+        }
     }
 
     pub fn is_suspended(&self) -> bool {
@@ -113,7 +116,9 @@ impl Spans {
 
     fn blocked(&self, open: impl Fn(&Span) -> bool) -> bool {
         self.activity.iter().any(|s| {
-            !s.writer.is_empty() && open(s) && self.children.get(&s.writer).is_some_and(|c| c.blocking)
+            !s.writer.is_empty()
+                && open(s)
+                && self.children.get(&s.writer).is_some_and(|c| c.blocking)
         })
     }
 
@@ -121,11 +126,9 @@ impl Spans {
         let workflow = self.workflows.values().any(|run| run.end.is_none())
             || self.tasked(None).0 == Candidate::Delegating;
         let waiting = self.idle.then(|| between(self.tasked(None).0)).flatten();
-        if let Some(run) = self
-            .claimed
-            .last()
-            .filter(|s| s.end.is_none() && (s.status != Status::Idle || !(workflow || waiting.is_some())))
-        {
+        if let Some(run) = self.claimed.last().filter(|s| {
+            s.end.is_none() && (s.status != Status::Idle || !(workflow || waiting.is_some()))
+        }) {
             run.status
         } else if self.attention.iter().any(|s| s.end.is_none()) {
             Status::Permission
@@ -150,7 +153,10 @@ impl Spans {
     }
 
     pub fn waiting_on(&self) -> Vec<crate::model::tasks::Held> {
-        if !matches!(self.status_underlying(), Status::Waiting | Status::Scheduled) {
+        if !matches!(
+            self.status_underlying(),
+            Status::Waiting | Status::Scheduled
+        ) {
             return Vec::new();
         }
         self.tasks.held(&self.classifier, false)
@@ -177,13 +183,12 @@ impl Spans {
         let mut found: Vec<Evidence> = Vec::new();
         found.extend(open(&self.suspended, "suspended", Status::Suspended));
         let (held, decided) = self.tasked(None);
-        let workflow = self.workflows.values().any(|run| run.end.is_none()) || held == Candidate::Delegating;
+        let workflow =
+            self.workflows.values().any(|run| run.end.is_none()) || held == Candidate::Delegating;
         let waiting = self.idle.then(|| between(held)).flatten();
-        if let Some(run) = self
-            .claimed
-            .last()
-            .filter(|s| s.end.is_none() && (s.status != Status::Idle || !(workflow || waiting.is_some())))
-        {
+        if let Some(run) = self.claimed.last().filter(|s| {
+            s.end.is_none() && (s.status != Status::Idle || !(workflow || waiting.is_some()))
+        }) {
             found.push(Evidence {
                 kind: self.claim_source,
                 status: run.status,
@@ -196,20 +201,45 @@ impl Spans {
         let (root, child): (Vec<_>, Vec<_>) = open(&self.activity, "activity", Status::Working)
             .into_iter()
             .partition(|e| e.writer.is_empty());
-        let root_status = if self.blocked(|s| s.end.is_none()) { Status::Delegating } else { Status::Working };
-        found.extend(root.into_iter().map(|e| Evidence { status: root_status, ..e }));
-        found.extend(child.into_iter().map(|e| Evidence { status: Status::Delegating, ..e }));
-        let mut workflows: Vec<_> = self.workflows.values().filter(|run| run.end.is_none()).collect();
+        let root_status = if self.blocked(|s| s.end.is_none()) {
+            Status::Delegating
+        } else {
+            Status::Working
+        };
+        found.extend(root.into_iter().map(|e| Evidence {
+            status: root_status,
+            ..e
+        }));
+        found.extend(child.into_iter().map(|e| Evidence {
+            status: Status::Delegating,
+            ..e
+        }));
+        let mut workflows: Vec<_> = self
+            .workflows
+            .values()
+            .filter(|run| run.end.is_none())
+            .collect();
         workflows.sort_by_key(|run| (&run.id, run.start));
-        found.extend(workflows.into_iter().map(|run| Evidence { kind: "workflow", status: Status::Delegating,
-            start: run.start, writer: run.id.clone(), correlation: None }));
+        found.extend(workflows.into_iter().map(|run| Evidence {
+            kind: "workflow",
+            status: Status::Delegating,
+            start: run.start,
+            writer: run.id.clone(),
+            correlation: None,
+        }));
         let task = |kind: &'static str, status: Status, id: &TaskId| {
             let task = self.tasks.task(id)?;
             let writer = match id {
                 TaskId::Harness(id) => id.clone(),
                 TaskId::Process(key) => format!("{}:{}", key.pid, key.starttime),
             };
-            Some(Evidence { kind, status, start: task.start, writer, correlation: None })
+            Some(Evidence {
+                kind,
+                status,
+                start: task.start,
+                writer,
+                correlation: None,
+            })
         };
         if let Decided::Agent(id) = &decided {
             found.extend(task("agent task", Status::Delegating, id));
@@ -218,7 +248,15 @@ impl Spans {
         if let Some(status) = waiting
             && let Decided::Work(id, _) | Decided::Timer(id) = &decided
         {
-            found.extend(task(if status == Status::Scheduled { "scheduled task" } else { "waiting task" }, status, id));
+            found.extend(task(
+                if status == Status::Scheduled {
+                    "scheduled task"
+                } else {
+                    "waiting task"
+                },
+                status,
+                id,
+            ));
         }
         if self.idle {
             found.push(Evidence {
@@ -311,7 +349,10 @@ impl Spans {
 
     fn close_raw(&mut self, at: i64) {
         for run in self.workflows.values_mut().filter(|run| run.end.is_none()) {
-            run.end = Some(at.min(run.last_activity.saturating_add(120_000)).max(run.start));
+            run.end = Some(
+                at.min(run.last_activity.saturating_add(120_000))
+                    .max(run.start),
+            );
             run.status = "interrupted".into();
             run.updated_at = at;
             self.workflow_updates.push(run.clone());
@@ -348,7 +389,11 @@ impl Spans {
         changed
     }
 
-    pub(crate) fn answer(&mut self, answer: &crate::model::events::AttentionAnswered, at: i64) -> bool {
+    pub(crate) fn answer(
+        &mut self,
+        answer: &crate::model::events::AttentionAnswered,
+        at: i64,
+    ) -> bool {
         if at < answer.start {
             return false;
         }
@@ -453,9 +498,9 @@ impl Spans {
             }
             Action::AttentionRaise if hook.correlation.is_none() => {
                 let adopted = self.pending.get_mut(&hook.writer).and_then(|calls| {
-                    let i = calls
-                        .iter()
-                        .position(|(tool, _, start)| Some(tool) == hook.tool.as_ref() && *start <= at)?;
+                    let i = calls.iter().position(|(tool, _, start)| {
+                        Some(tool) == hook.tool.as_ref() && *start <= at
+                    })?;
                     Some(calls.remove(i).1)
                 });
                 if let Some(id) = adopted {
@@ -636,11 +681,16 @@ impl Spans {
             return false;
         }
         let mut changed = false;
-        let workflow_id = self.workers.get(writer).map(|worker| worker.workflow.as_str());
+        let workflow_id = self
+            .workers
+            .get(writer)
+            .map(|worker| worker.workflow.as_str());
         for run in self.workflows.values_mut() {
             if workflow_id == Some(run.id.as_str())
                 && matches!(run.status.as_str(), "running" | "stalled")
-                && at > run.last_activity && at - run.last_activity <= 30 * 60_000 {
+                && at > run.last_activity
+                && at - run.last_activity <= 30 * 60_000
+            {
                 run.last_activity = at;
                 run.updated_at = at;
                 run.end = None;
@@ -730,11 +780,15 @@ impl Spans {
             let stop = if at - span.start >= crate::model::bursts::BACKGROUND_LIMIT_MS {
                 span.start + crate::model::bursts::BACKGROUND_LIMIT_MS
             } else {
-                let child = self.children.get(&span.writer).filter(|_| !span.writer.is_empty());
+                let child = self
+                    .children
+                    .get(&span.writer)
+                    .filter(|_| !span.writer.is_empty());
                 child.map_or(at, |c| at.min(c.last_activity.saturating_add(120_000)))
             };
             span.end = Some(stop.max(span.start));
-            self.closed_waits.push((span.writer.clone(), span.start, stop.max(span.start)));
+            self.closed_waits
+                .push((span.writer.clone(), span.start, stop.max(span.start)));
             changed = true;
         }
         changed
@@ -748,7 +802,8 @@ impl Spans {
             }
             let stop = span.start + crate::model::bursts::BACKGROUND_LIMIT_MS;
             span.end = Some(stop);
-            self.closed_waits.push((span.writer.clone(), span.start, stop));
+            self.closed_waits
+                .push((span.writer.clone(), span.start, stop));
             changed = true;
         }
         changed
@@ -762,12 +817,16 @@ impl Spans {
             self.workflows.insert(id.clone(), run);
             true
         };
-        if changed { self.workflow_updates.push(self.workflows[&id].clone()); }
+        if changed {
+            self.workflow_updates.push(self.workflows[&id].clone());
+        }
         changed
     }
 
     pub fn observe_worker(&mut self, worker: crate::workflows::Worker) -> bool {
-        if self.workers.get(&worker.id) == Some(&worker) { return false; }
+        if self.workers.get(&worker.id) == Some(&worker) {
+            return false;
+        }
         self.worker_updates.push(worker.clone());
         self.workers.insert(worker.id.clone(), worker);
         true
@@ -813,13 +872,18 @@ impl Spans {
                 && s.start <= record_end
                 && record.start <= s.end.unwrap_or(i64::MAX)
         });
-        let covered = matched
-            .is_some_and(|i| self.activity[i].end.is_some_and(|end| end >= record.last_activity));
-        let reopen = !covered
-            && old.is_none_or(|c| c.placeholder || record.last_activity > c.last_activity);
+        let covered = matched.is_some_and(|i| {
+            self.activity[i]
+                .end
+                .is_some_and(|end| end >= record.last_activity)
+        });
+        let reopen =
+            !covered && old.is_none_or(|c| c.placeholder || record.last_activity > c.last_activity);
         let last_activity = old
             .filter(|c| !c.placeholder)
-            .map_or(record.last_activity, |c| c.last_activity.max(record.last_activity));
+            .map_or(record.last_activity, |c| {
+                c.last_activity.max(record.last_activity)
+            });
         self.children.insert(
             record.id.clone(),
             Child {
@@ -867,7 +931,8 @@ impl Spans {
             {
                 span.end = Some(end.max(span.start));
             }
-            self.tasks.ended(&TaskId::Harness(record.id.clone()), EndReason::Exited, end);
+            self.tasks
+                .ended(&TaskId::Harness(record.id.clone()), EndReason::Exited, end);
         }
         true
     }
@@ -945,12 +1010,20 @@ impl Spans {
     }
 
     fn child_open(&self, id: &String) -> bool {
-        self.activity.iter().any(|s| &s.writer == id && s.end.is_none())
-            || self.attention.iter().any(|s| &s.writer == id && s.end.is_none())
+        self.activity
+            .iter()
+            .any(|s| &s.writer == id && s.end.is_none())
+            || self
+                .attention
+                .iter()
+                .any(|s| &s.writer == id && s.end.is_none())
     }
 
     pub fn live_children(&self) -> usize {
-        self.children.keys().filter(|id| self.child_open(id)).count()
+        self.children
+            .keys()
+            .filter(|id| self.child_open(id))
+            .count()
     }
 
     pub fn subagents(&self) -> Vec<(String, String, bool)> {
@@ -968,7 +1041,8 @@ impl Spans {
         let waiting = self.open_attention();
         let status = self.status_underlying();
         self.now = self.now.max(at);
-        let changed = self.expire_raw(at) | self.expire_waits(at) | (status != self.status_underlying());
+        let changed =
+            self.expire_raw(at) | self.expire_waits(at) | (status != self.status_underlying());
         self.record_closed(before);
         self.record_attention(waiting);
         changed
@@ -1067,7 +1141,9 @@ impl Spans {
         }
         for run in self.workflows.values() {
             points.push(run.start.max(start));
-            if let Some(at) = run.end { points.push(at.max(start)); }
+            if let Some(at) = run.end {
+                points.push(at.max(start));
+            }
         }
         for span in self.limits.iter().chain(&self.suspended) {
             points.push(span.start.max(start));
@@ -1098,16 +1174,19 @@ impl Spans {
             let contains = |s: &&Span| s.start <= at && s.end.is_none_or(|end| end > at);
             let held = self.tasked(Some(at)).0;
             let idle = self.idle_since.is_some_and(|idle| idle <= at);
-            let workflow = self.workflows.values().any(|run| run.start <= at && run.end.is_none_or(|end| end > at))
+            let workflow = self
+                .workflows
+                .values()
+                .any(|run| run.start <= at && run.end.is_none_or(|end| end > at))
                 || held == Candidate::Delegating;
             let waiting = idle.then(|| between(held)).flatten();
             let status = if self.suspended.iter().any(|s| contains(&s)) {
                 Status::Suspended
-            } else if let Some(run) = self
-                .claimed
-                .iter()
-                .find(|s| s.start <= at && s.end.is_none_or(|end| end > at) && (s.status != Status::Idle || !(workflow || waiting.is_some())))
-            {
+            } else if let Some(run) = self.claimed.iter().find(|s| {
+                s.start <= at
+                    && s.end.is_none_or(|end| end > at)
+                    && (s.status != Status::Idle || !(workflow || waiting.is_some()))
+            }) {
                 run.status
             } else if self.attention.iter().any(|s| contains(&s)) {
                 Status::Permission

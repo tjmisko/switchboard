@@ -1,4 +1,4 @@
-//! The core: agents, events, status and the store. No terminal, desktop or database in it.
+//! Shared Switchboard core: agents, events, status, and store.
 
 pub mod agents;
 pub mod bursts;

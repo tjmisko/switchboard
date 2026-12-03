@@ -1,9 +1,9 @@
-//! The per-agent record and its key.
+//! Per-agent record and key.
 
+use crate::Process;
 use crate::harness::{Harness, Source};
 use crate::model::location::Location;
 use crate::process::ProcessKey;
-use crate::Process;
 
 const REPORTED_PID: i32 = i32::MAX;
 const REPORTED_BOOT: u128 = u128::MAX;
@@ -44,7 +44,11 @@ impl AgentKey {
         if boot == REPORTED_BOOT {
             return AgentKey::Reported { serial: starttime };
         }
-        AgentKey::Process(ProcessKey { pid, starttime, boot })
+        AgentKey::Process(ProcessKey {
+            pid,
+            starttime,
+            boot,
+        })
     }
 
     pub fn to_bytes(self) -> [u8; 28] {

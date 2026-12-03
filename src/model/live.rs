@@ -1,7 +1,7 @@
-//! The live view published after each change.
+//! Live view, republished after each change.
 
-use crate::model::location::Location;
 use crate::model::agents::AgentKey;
+use crate::model::location::Location;
 use crate::model::status::Status;
 use crate::model::switchboard::Switchboard;
 

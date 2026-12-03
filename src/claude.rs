@@ -1,3 +1,3 @@
-//! Claude Code observers beyond the hooks.
+//! Claude Code observers supplementing hooks.
 
 pub mod idle;

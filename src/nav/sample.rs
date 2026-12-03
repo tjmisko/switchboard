@@ -1,4 +1,4 @@
-//! Pane titles sampled on each refresh.
+//! Pane titles. Titles are sampled on each refresh.
 
 use super::Map;
 use crate::model::location::Location;

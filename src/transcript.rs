@@ -1,8 +1,6 @@
-//! The shared transcript line reader.
+//! Shared transcript line reader.
 
-use crate::{
-    model::events::{Action, Event, EventKind, Hook, Usage},
-};
+use crate::model::events::{Action, Event, EventKind, Hook, Usage};
 use serde_json::Value;
 use std::{
     fs::File,
@@ -102,13 +100,28 @@ fn marks(value: &Value) -> Vec<Value> {
             if !inbound.is_empty() {
                 out.push(json!(["in"]));
             }
-            out.extend(inbound.into_iter().filter_map(task_done).map(|task| json!(["done", task])));
+            out.extend(
+                inbound
+                    .into_iter()
+                    .filter_map(task_done)
+                    .map(|task| json!(["done", task])),
+            );
         }
         Some("attachment") if value["attachment"]["type"] == "queued_command" => {
-            out.extend(value["attachment"]["prompt"].as_str().and_then(task_done).map(|task| json!(["done", task])));
+            out.extend(
+                value["attachment"]["prompt"]
+                    .as_str()
+                    .and_then(task_done)
+                    .map(|task| json!(["done", task])),
+            );
         }
         Some("queue-operation") if value["operation"] == "enqueue" => {
-            out.extend(value["content"].as_str().and_then(task_done).map(|task| json!(["done", task])));
+            out.extend(
+                value["content"]
+                    .as_str()
+                    .and_then(task_done)
+                    .map(|task| json!(["done", task])),
+            );
         }
         _ => {}
     }
@@ -126,10 +139,21 @@ fn clip(text: &str, limit: usize) -> String {
 }
 
 fn redact(command: &str) -> String {
-    redact_url_credentials(&redact_headers(&redact_secret_flags(&redact_assignments(command))))
+    redact_url_credentials(&redact_headers(&redact_secret_flags(&redact_assignments(
+        command,
+    ))))
 }
 
-const SECRET_WORDS: [&str; 8] = ["token", "secret", "pass", "key", "authorization", "credential", "bearer", "cookie"];
+const SECRET_WORDS: [&str; 8] = [
+    "token",
+    "secret",
+    "pass",
+    "key",
+    "authorization",
+    "credential",
+    "bearer",
+    "cookie",
+];
 
 fn secret_name(name: &str) -> bool {
     let lower = name.to_lowercase();
@@ -137,7 +161,12 @@ fn secret_name(name: &str) -> bool {
 }
 
 fn opens_word(chars: &[char], at: usize) -> bool {
-    at == 0 || chars[at - 1].is_whitespace() || matches!(chars[at - 1], '\'' | '"' | '(' | ';' | '&' | '|' | '`' | '{')
+    at == 0
+        || chars[at - 1].is_whitespace()
+        || matches!(
+            chars[at - 1],
+            '\'' | '"' | '(' | ';' | '&' | '|' | '`' | '{'
+        )
 }
 
 fn value_end(chars: &[char], from: usize) -> usize {
@@ -145,7 +174,10 @@ fn value_end(chars: &[char], from: usize) -> usize {
         return from;
     };
     if first == '\'' || first == '"' {
-        return chars[from + 1..].iter().position(|c| *c == first).map_or(chars.len(), |n| from + n + 2);
+        return chars[from + 1..]
+            .iter()
+            .position(|c| *c == first)
+            .map_or(chars.len(), |n| from + n + 2);
     }
     chars[from..]
         .iter()
@@ -187,7 +219,13 @@ fn redact_headers(command: &str) -> String {
     if lower.len() != chars.len() {
         return command.to_owned();
     }
-    let starts = |at: usize, needle: &str| lower[at..].iter().take(needle.chars().count()).copied().eq(needle.chars());
+    let starts = |at: usize, needle: &str| {
+        lower[at..]
+            .iter()
+            .take(needle.chars().count())
+            .copied()
+            .eq(needle.chars())
+    };
     let mut out = String::with_capacity(command.len());
     let mut at = 0;
     while at < chars.len() {
@@ -203,7 +241,10 @@ fn redact_headers(command: &str) -> String {
         out.push('…');
         let rest = at + label_len;
         at = if header {
-            chars[rest..].iter().position(|c| matches!(c, '\'' | '"' | '\n')).map_or(chars.len(), |n| rest + n)
+            chars[rest..]
+                .iter()
+                .position(|c| matches!(c, '\'' | '"' | '\n'))
+                .map_or(chars.len(), |n| rest + n)
         } else {
             value_end(&chars, rest)
         };
@@ -246,11 +287,11 @@ fn redact_assignments(command: &str) -> String {
             .iter()
             .position(|c| !(c.is_ascii_alphanumeric() || *c == '_'))
             .map_or(chars.len(), |n| at + n);
-        let named = name_end > at
-            && !chars[at].is_ascii_digit()
-            && chars.get(name_end) == Some(&'=');
+        let named =
+            name_end > at && !chars[at].is_ascii_digit() && chars.get(name_end) == Some(&'=');
         let quoted_start = at > 0 && matches!(chars[at - 1], '\'' | '"');
-        let secret_in_quotes = !quoted_start || secret_name(&chars[at..name_end].iter().collect::<String>());
+        let secret_in_quotes =
+            !quoted_start || secret_name(&chars[at..name_end].iter().collect::<String>());
         if !(word_start && named && secret_in_quotes) {
             out.push(chars[at]);
             at += 1;
@@ -259,7 +300,11 @@ fn redact_assignments(command: &str) -> String {
         out.extend(&chars[at..=name_end]);
         out.push('…');
         at = name_end + 1;
-        let enclosing = name_start.checked_sub(1).and_then(|before| chars.get(before)).copied().filter(|c| matches!(c, '\'' | '"'));
+        let enclosing = name_start
+            .checked_sub(1)
+            .and_then(|before| chars.get(before))
+            .copied()
+            .filter(|c| matches!(c, '\'' | '"'));
         let mut quote = None;
         let mut depth = 0usize;
         while let Some(&c) = chars.get(at) {
@@ -300,7 +345,11 @@ pub fn call_details(value: &Value) -> Vec<(String, CallDetail)> {
         .filter(|mark| mark[0] == "use" && mark[2] == "bash")
         .filter_map(|mark| {
             let id = mark[1].as_str().filter(|id| safe_id(id))?.to_owned();
-            let detail = CallDetail { command: text(mark, 3), description: text(mark, 4), category: text(mark, 5) };
+            let detail = CallDetail {
+                command: text(mark, 3),
+                description: text(mark, 4),
+                category: text(mark, 5),
+            };
             Some((id, detail))
         })
         .collect()
@@ -338,7 +387,9 @@ fn background_task<'a>(value: &'a Value, block: &'a Value) -> Option<&'a str> {
             let (head, tail) = text.split_once("moved to the background (ID: ")?;
             head.starts_with("Command did not complete").then_some(tail)
         })?;
-    let end = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
+    let end = rest
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(rest.len());
     Some(&rest[..end]).filter(|id| safe_id(id))
 }
 
@@ -451,7 +502,12 @@ pub fn task_events(
             let id = TaskId::Harness(mark[1].as_str().filter(|id| safe_id(id))?.to_owned());
             let kind = match mark[0].as_str()? {
                 "end" => {
-                    return Some(EventKind::TaskEnded { key, session: session.into(), id, reason: EndReason::Exited });
+                    return Some(EventKind::TaskEnded {
+                        key,
+                        session: session.into(),
+                        id,
+                        reason: EndReason::Exited,
+                    });
                 }
                 "start" if mark[2] == "agent" => TaskKind::Agent,
                 "start" if mark[2] == "process" => TaskKind::Process,
@@ -500,8 +556,13 @@ pub fn entries(value: &Value) -> Vec<crate::model::bursts::Entry> {
                     bash: mark[2] == "bash",
                     last: mark[2] == "last",
                 },
-                "result" => Mark::ToolResult { id: text(mark, 1)?, background: text(mark, 2) },
-                "done" => Mark::TaskDone { task: text(mark, 1)? },
+                "result" => Mark::ToolResult {
+                    id: text(mark, 1)?,
+                    background: text(mark, 2),
+                },
+                "done" => Mark::TaskDone {
+                    task: text(mark, 1)?,
+                },
                 "seen" => Mark::Activity,
                 _ => return None,
             };
@@ -594,7 +655,13 @@ fn read_lines(path: &Path, from: u64, slimmed: bool, mut each: impl FnMut(Value)
     from + consumed
 }
 
-pub fn usage(value: &Value, key: impl Into<crate::model::agents::AgentKey>, session: &str, prefix: &str, at: i64) -> Option<Event> {
+pub fn usage(
+    value: &Value,
+    key: impl Into<crate::model::agents::AgentKey>,
+    session: &str,
+    prefix: &str,
+    at: i64,
+) -> Option<Event> {
     let message = value.get("message")?;
     let id = message.get("id")?.as_str()?;
     let model = message
@@ -686,7 +753,11 @@ pub fn tool_calls(
                 end,
                 command: detail.command,
                 description: detail.description,
-                category: if detail.category.is_empty() { "?".into() } else { detail.category },
+                category: if detail.category.is_empty() {
+                    "?".into()
+                } else {
+                    detail.category
+                },
             })
         })
         .collect()
@@ -701,7 +772,10 @@ pub fn call_events(
 ) -> Vec<Event> {
     tool_calls(segments, details, skip, writer.session, writer.id)
         .into_iter()
-        .map(|call| Event { at: now, kind: EventKind::ToolCallObserved(call) })
+        .map(|call| Event {
+            at: now,
+            kind: EventKind::ToolCallObserved(call),
+        })
         .collect()
 }
 
@@ -727,7 +801,9 @@ pub fn segment_events(
             let open = burst.end.is_none();
             let in_flight = open && next.in_flight;
             let seen = previous.bursts.contains(burst);
-            if seen && !(open && (next.last != previous.last || next.in_flight != previous.in_flight)) {
+            if seen
+                && !(open && (next.last != previous.last || next.in_flight != previous.in_flight))
+            {
                 continue;
             }
             out.push(Event {
@@ -746,7 +822,11 @@ pub fn segment_events(
             });
         }
     }
-    for wait in next.waits.iter().filter(|wait| !previous.waits.contains(wait)) {
+    for wait in next
+        .waits
+        .iter()
+        .filter(|wait| !previous.waits.contains(wait))
+    {
         out.push(Event {
             at: now,
             kind: EventKind::ToolWaitObserved(ToolWait {

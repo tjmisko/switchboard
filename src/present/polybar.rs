@@ -1,4 +1,4 @@
-//! The Polybar line.
+//! Polybar status line.
 
 use super::Cell;
 use crate::model::status::Status;

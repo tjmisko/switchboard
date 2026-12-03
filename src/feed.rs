@@ -1,4 +1,4 @@
-//! Publishes the live view as `live.json`.
+//! Publishes `live.json` feed.
 
 use crate::model::{events::Focus, live::LiveView};
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -61,7 +61,11 @@ pub fn combine(
     let version = json["version"].as_u64().unwrap_or(0) + remote.revision;
     json["version"] = version.into();
     if !remote.hosts.is_empty() {
-        json["hosts"] = remote.hosts.iter().map(crate::federation::HostStatus::json).collect();
+        json["hosts"] = remote
+            .hosts
+            .iter()
+            .map(crate::federation::HostStatus::json)
+            .collect();
     }
     if remote.rows.is_empty() {
         return;

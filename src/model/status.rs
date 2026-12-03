@@ -1,4 +1,4 @@
-//! What an agent is doing, and the tone each status is shown in.
+//! Agent status.
 
 /// Status: what an agent is doing.
 #[repr(u8)]

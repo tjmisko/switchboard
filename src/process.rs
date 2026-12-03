@@ -11,7 +11,8 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// Passive snapshot of one process read during a process scan.
-/// Just owns its data, no kernel handles or resources
+/// `Process` owns its own data and holds no kernel handles or
+/// resources. @tjm
 #[derive(Debug, Clone)]
 pub struct Process {
     pub pid: i32,
@@ -37,7 +38,7 @@ impl Process {
 
 /// Identity of one process lifetime. PID alone does not distinguish
 /// a pid reused by a new process from one in continual use by the same
-/// process. (pid, starttime) is a minimal id to resolve the difference.
+/// process. (pid, starttime, boot) is a minimal id to resolve the difference. @tjm
 #[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
 pub struct ProcessKey {
     pub pid: i32,
@@ -56,7 +57,12 @@ pub fn key_for_pid(pid: i32) -> Option<ProcessKey> {
 }
 
 pub fn snapshot(key: ProcessKey, customs: &[Custom]) -> Option<Process> {
-    snapshot_using(key, customs, |pid| sys::stat(pid).ok().flatten(), sys::cmdline)
+    snapshot_using(
+        key,
+        customs,
+        |pid| sys::stat(pid).ok().flatten(),
+        sys::cmdline,
+    )
 }
 
 pub fn snapshot_using(
@@ -78,10 +84,13 @@ pub fn snapshot_using(
     let found = identify(key.pid, &stat.comm, customs)?;
     let parent = outer_harness(&stat, customs, &stat_of);
     if stat.tty == 0 {
-        let skip = found.args.or_else(|| cmdline(key.pid)).is_some_and(|args| match found.custom {
-            Some(custom) => !custom.interactive(&args),
-            None => !interactive(found.harness, &args),
-        });
+        let skip = found
+            .args
+            .or_else(|| cmdline(key.pid))
+            .is_some_and(|args| match found.custom {
+                Some(custom) => !custom.interactive(&args),
+                None => !interactive(found.harness, &args),
+            });
         if skip {
             return None;
         }
@@ -100,7 +109,11 @@ pub fn snapshot_using(
     })
 }
 
-fn outer_harness(stat: &sys::Stat, customs: &[Custom], stat_of: &impl Fn(i32) -> Option<sys::Stat>) -> Option<ProcessKey> {
+fn outer_harness(
+    stat: &sys::Stat,
+    customs: &[Custom],
+    stat_of: &impl Fn(i32) -> Option<sys::Stat>,
+) -> Option<ProcessKey> {
     let mut pid = stat.ppid;
     for _ in 0..ANCESTOR_DEPTH {
         if pid <= 1 {
@@ -110,7 +123,11 @@ fn outer_harness(stat: &sys::Stat, customs: &[Custom], stat_of: &impl Fn(i32) ->
         if !matches!(ancestor.state, ProcState::Dead | ProcState::Zombie)
             && identify(pid, &ancestor.comm, customs).is_some()
         {
-            return Some(ProcessKey { pid, starttime: ancestor.starttime, boot: boot_id() });
+            return Some(ProcessKey {
+                pid,
+                starttime: ancestor.starttime,
+                boot: boot_id(),
+            });
         }
         pid = ancestor.ppid;
     }
@@ -184,10 +201,18 @@ pub struct Identified<'a> {
 /// command line when it had to be read, so callers need not read it twice.
 pub fn identify<'a>(pid: i32, comm: &str, customs: &'a [Custom]) -> Option<Identified<'a>> {
     if let Some((harness, custom)) = Harness::from_comm(comm, customs) {
-        return Some(Identified { harness, custom, args: None });
+        return Some(Identified {
+            harness,
+            custom,
+            args: None,
+        });
     }
     let args = sys::cmdline(pid)?;
-    Some(Identified { harness: Harness::from_argv0(&args)?, custom: None, args: Some(args) })
+    Some(Identified {
+        harness: Harness::from_argv0(&args)?,
+        custom: None,
+        args: Some(args),
+    })
 }
 
 pub const DAEMON: [&str; 3] = ["app-server", "--daemon", "--daemonize"];
@@ -203,13 +228,23 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
         .map(String::as_str);
     match harness {
         Harness::Claude => {
-            args.iter().any(|arg| matches!(arg.as_str(), "-p" | "--print"))
-                || !matches!(first, Some("mcp" | "doctor" | "update" | "install" | "daemon"))
+            args.iter()
+                .any(|arg| matches!(arg.as_str(), "-p" | "--print"))
+                || !matches!(
+                    first,
+                    Some("mcp" | "doctor" | "update" | "install" | "daemon")
+                )
         }
         Harness::Codex => !matches!(
             first,
             Some(
-                "exec" | "review" | "login" | "logout" | "mcp" | "mcp-server" | "doctor"
+                "exec"
+                    | "review"
+                    | "login"
+                    | "logout"
+                    | "mcp"
+                    | "mcp-server"
+                    | "doctor"
                     | "app-server"
             )
         ),
@@ -238,11 +273,16 @@ fn scan_stats(stats: &[sys::Stat], customs: &[Custom]) -> Option<Vec<Process>> {
 // Verdicts for ttyed processes, keyed by pid, starttime and comm, so an exec is seen again.
 pub type Verdicts = (usize, HashMap<(i32, u64, String), Option<Harness>>);
 
-static VERDICTS: std::sync::LazyLock<std::sync::Mutex<Verdicts>> = std::sync::LazyLock::new(Default::default);
+static VERDICTS: std::sync::LazyLock<std::sync::Mutex<Verdicts>> =
+    std::sync::LazyLock::new(Default::default);
 
 const ANCESTOR_DEPTH: usize = 64;
 
-fn nearest_harness(stat: &sys::Stat, by_pid: &HashMap<i32, &sys::Stat>, harnesses: &HashSet<i32>) -> Option<i32> {
+fn nearest_harness(
+    stat: &sys::Stat,
+    by_pid: &HashMap<i32, &sys::Stat>,
+    harnesses: &HashSet<i32>,
+) -> Option<i32> {
     let mut pid = stat.ppid;
     for _ in 0..ANCESTOR_DEPTH {
         if harnesses.contains(&pid) {
@@ -273,13 +313,21 @@ pub fn scan_harnesses_in(
         let key = (pid, stat.starttime, stat.comm.clone());
         let verdict = match verdicts.remove(&key) {
             Some(verdict) => verdict,
-            None => identify(pid, &stat.comm, customs).and_then(|Identified { harness, custom, args }| {
-                let skip = args.or_else(|| cmdline(pid)).is_some_and(|args| match custom {
-                    Some(custom) => !custom.interactive(&args),
-                    None => !interactive(harness, &args),
-                });
-                (!skip).then_some(harness)
-            }),
+            None => identify(pid, &stat.comm, customs).and_then(
+                |Identified {
+                     harness,
+                     custom,
+                     args,
+                 }| {
+                    let skip = args
+                        .or_else(|| cmdline(pid))
+                        .is_some_and(|args| match custom {
+                            Some(custom) => !custom.interactive(&args),
+                            None => !interactive(harness, &args),
+                        });
+                    (!skip).then_some(harness)
+                },
+            ),
         };
         kept.insert(key, verdict);
         Some(Process {
@@ -301,7 +349,11 @@ pub fn scan_harnesses_in(
             out.push(process);
         }
     }
-    let mut loose: Vec<&sys::Stat> = stats.iter().filter(live).filter(|stat| stat.tty == 0).collect();
+    let mut loose: Vec<&sys::Stat> = stats
+        .iter()
+        .filter(live)
+        .filter(|stat| stat.tty == 0)
+        .collect();
     loose.sort_by_key(|stat| (stat.starttime, stat.pid));
     for stat in loose {
         if nearest_harness(stat, &by_pid, &found).is_none() {
@@ -316,7 +368,9 @@ pub fn scan_harnesses_in(
     out.retain(|p| !found.contains(&p.ppid));
     let kept: HashSet<i32> = out.iter().map(|p| p.pid).collect();
     for p in &mut out {
-        let Some(stat) = by_pid.get(&p.pid) else { continue };
+        let Some(stat) = by_pid.get(&p.pid) else {
+            continue;
+        };
         p.parent = nearest_harness(stat, &by_pid, &kept).map(|pid| ProcessKey {
             pid,
             starttime: by_pid[&pid].starttime,
@@ -403,8 +457,10 @@ impl Trees {
     ) -> Vec<TreeDiff> {
         let present: HashSet<ProcessKey> = harnesses.iter().map(Process::process_key).collect();
         self.harnesses.retain(|key, _| present.contains(key));
-        let live: Vec<&sys::Stat> =
-            stats.iter().filter(|s| !matches!(s.state, ProcState::Zombie | ProcState::Dead)).collect();
+        let live: Vec<&sys::Stat> = stats
+            .iter()
+            .filter(|s| !matches!(s.state, ProcState::Zombie | ProcState::Dead))
+            .collect();
         let by_pid: HashMap<i32, &sys::Stat> = live.iter().map(|s| (s.pid, *s)).collect();
         let mut children: HashMap<i32, Vec<&sys::Stat>> = HashMap::new();
         for stat in &live {
@@ -417,14 +473,20 @@ impl Trees {
             if !tree.observed && tree.argv.is_none() {
                 tree.argv = cmdline(harness.pid);
             }
-            walked.push(tree.walk(harness, &present, &by_pid, &children, boot, &cmdline, &started, now));
+            walked.push(tree.walk(
+                harness, &present, &by_pid, &children, boot, &cmdline, &started, now,
+            ));
         }
         let mut asked: Vec<i32> = Vec::new();
         for walk in &walked {
             asked.extend(walk.started.iter().map(|d| d.key.pid));
             asked.extend(walk.recheck.iter().map(|key| key.pid));
         }
-        let bound = if asked.is_empty() { HashSet::new() } else { listening(&asked) };
+        let bound = if asked.is_empty() {
+            HashSet::new()
+        } else {
+            listening(&asked)
+        };
         let mut diffs = Vec::new();
         for mut walk in walked {
             let Some(tree) = self.harnesses.get_mut(&walk.harness) else {
@@ -455,10 +517,18 @@ impl Trees {
             }
             let full = !tree.observed;
             tree.observed = true;
-            if !full && walk.started.is_empty() && walk.ended.is_empty() && now_listening.is_empty() {
+            if !full && walk.started.is_empty() && walk.ended.is_empty() && now_listening.is_empty()
+            {
                 continue;
             }
-            chunk(&mut diffs, walk.harness, full, walk.started, walk.ended, now_listening);
+            chunk(
+                &mut diffs,
+                walk.harness,
+                full,
+                walk.started,
+                walk.ended,
+                now_listening,
+            );
         }
         diffs
     }
@@ -477,7 +547,11 @@ impl Tree {
         started: &impl Fn(u64) -> Option<i64>,
         now: i64,
     ) -> Walked {
-        let key_of = |stat: &sys::Stat| ProcessKey { pid: stat.pid, starttime: stat.starttime, boot };
+        let key_of = |stat: &sys::Stat| ProcessKey {
+            pid: stat.pid,
+            starttime: stat.starttime,
+            boot,
+        };
         let mut stack: Vec<(&sys::Stat, Option<ProcessOrigin>)> = Vec::new();
         for key in self.seen.keys() {
             if let Some(stat) = by_pid.get(&key.pid).filter(|stat| key_of(stat) == *key) {
@@ -506,7 +580,10 @@ impl Tree {
                 let args = cmdline(stat.pid);
                 let stale = parent.is_none()
                     && harness.harness.has_tool_runner()
-                    && args.as_ref().and_then(|args| args.first()).is_some_and(|arg0| !named(arg0, &stat.comm));
+                    && args
+                        .as_ref()
+                        .and_then(|args| args.first())
+                        .is_some_and(|arg0| !named(arg0, &stat.comm));
                 if !self.deferred.contains(&key) && args.is_some() && (args == self.argv || stale) {
                     deferred.insert(key);
                     continue;
@@ -528,7 +605,12 @@ impl Tree {
             }
         }
         self.deferred = deferred;
-        let ended: Vec<ProcessKey> = self.seen.keys().filter(|key| !present.contains(key)).copied().collect();
+        let ended: Vec<ProcessKey> = self
+            .seen
+            .keys()
+            .filter(|key| !present.contains(key))
+            .copied()
+            .collect();
         for key in &ended {
             self.seen.remove(key);
         }
@@ -538,12 +620,18 @@ impl Tree {
             .filter(|(_, seen)| {
                 !seen.listening
                     && (now < seen.recheck_until
-                        || (seen.origin != ProcessOrigin::Direct && now >= seen.checked.saturating_add(LISTEN_SLOW_MS)))
+                        || (seen.origin != ProcessOrigin::Direct
+                            && now >= seen.checked.saturating_add(LISTEN_SLOW_MS)))
             })
             .map(|(key, _)| *key)
             .collect();
         fresh.sort_by_key(|d| (d.start, d.key.pid));
-        Walked { harness: harness.process_key(), started: fresh, ended, recheck }
+        Walked {
+            harness: harness.process_key(),
+            started: fresh,
+            ended,
+            recheck,
+        }
     }
 }
 
@@ -552,14 +640,23 @@ fn named(arg0: &str, comm: &str) -> bool {
     name.get(..15).unwrap_or(name) == comm.as_bytes()
 }
 
-fn origin_of(harness: Harness, parent: Option<ProcessOrigin>, comm: &str, args: &[String]) -> (ProcessOrigin, Option<String>) {
-    let joined = Some(crate::transcript::task_command(&args.join(" "))).filter(|command| !command.is_empty());
+fn origin_of(
+    harness: Harness,
+    parent: Option<ProcessOrigin>,
+    comm: &str,
+    args: &[String],
+) -> (ProcessOrigin, Option<String>) {
+    let joined = Some(crate::transcript::task_command(&args.join(" ")))
+        .filter(|command| !command.is_empty());
     match parent {
         Some(ProcessOrigin::Runner | ProcessOrigin::Tool) => (ProcessOrigin::Tool, joined),
         Some(origin) => (origin, joined),
         None if !harness.has_tool_runner() => (ProcessOrigin::Unknown, joined),
         None => match harness.tool_runner(comm, args) {
-            Some(command) => (ProcessOrigin::Runner, Some(crate::transcript::task_command(&command))),
+            Some(command) => (
+                ProcessOrigin::Runner,
+                Some(crate::transcript::task_command(&command)),
+            ),
             None => (ProcessOrigin::Direct, joined),
         },
     }
@@ -574,7 +671,12 @@ fn chunk(
     listening: Vec<ProcessKey>,
 ) {
     use crate::wire::TREE_CHUNK;
-    let count = [started.len(), ended.len(), listening.len()].into_iter().map(|n| n.div_ceil(TREE_CHUNK)).max().unwrap_or(0).max(1);
+    let count = [started.len(), ended.len(), listening.len()]
+        .into_iter()
+        .map(|n| n.div_ceil(TREE_CHUNK))
+        .max()
+        .unwrap_or(0)
+        .max(1);
     let mut started = started.into_iter();
     let mut ended = ended.into_iter();
     let mut listening = listening.into_iter();
@@ -684,8 +786,12 @@ pub async fn poll_processes(
     let mut blind: HashSet<ProcessKey> = HashSet::new();
     for key in &watched {
         match open_watch(*key) {
-            Some(pidfd) => { tokio::spawn(watch_death(*key, pidfd, deaths_tx.clone())); }
-            None => { blind.insert(*key); }
+            Some(pidfd) => {
+                tokio::spawn(watch_death(*key, pidfd, deaths_tx.clone()));
+            }
+            None => {
+                blind.insert(*key);
+            }
         }
     }
     let mut trees = Trees::default();

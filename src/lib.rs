@@ -1,33 +1,34 @@
-//! Switchboard: discovery, keyboard navigation and a local timeline for
+//! Switchboard: discovery, keyboard navigation, and history for
 //! coding-agent sessions.
 //!
-//! One daemon, CLI and dashboard run on Linux and macOS. The platform work sits
-//! at the edges, and the layers depend downward only:
+//! - **Shared Core**:
+//!     - Events in [`collector`], [`hook`], [`provider`];
+//!     - State and history in [`model`], [`history`];
+//!     - Live-published status in [`feed`];
+//!     - ... [`view`]
+//!     - `web`).
 //!
-//! - [`sys`] is the OS boundary: processes, exits and runtime paths, and on
-//!   macOS the desktop.
-//! - [`wm`] models windows and [`terminal`] models panes. [`route`] joins them
-//!   and [`nav`] dispatches focus.
-//! - [`waybar`] and [`board`] are the bars. Both draw the rows in [`present`].
-//! - The rest is the shared core: events in ([`collector`], [`hook`],
-//!   [`provider`]), state and history ([`model`], [`history`]), and the live
-//!   view and timeline out ([`feed`], [`view`], `web`).
-//!
+//! - **Platform and Environment Specific Code**:
+//!     - [`sys`] contains the OS boundary: processes, exits, runtime paths, and macOS desktop.
+//!     - [`wm`] models windows and [`terminal`] models panes.
+//!     - [`route`] joins windows and terminals
+//!     - [`nav`] dispatches focus.
+//!     - [`waybar`] and [`board`] are the bars. Both draw the rows in [`present`].
 //! `docs/design/` has the glossary and the design notes.
 
+pub mod announce;
 #[cfg(target_os = "macos")]
 pub mod apple_terminal;
 pub mod backfill;
 pub mod board;
-pub mod announce;
 pub mod children;
 pub mod claude;
 pub mod cli;
 pub mod codex;
 pub mod collector;
 pub mod commodore;
-pub mod counters;
 pub mod config;
+pub mod counters;
 pub mod explain;
 pub mod federation;
 pub mod feed;
@@ -47,13 +48,13 @@ pub mod nav;
 pub mod plan;
 pub mod present;
 pub mod pricing;
-pub mod readme;
 pub mod process;
 pub mod provider;
 pub mod query_cli;
-pub mod reattach;
 #[cfg(feature = "attention")]
 pub mod readers;
+pub mod readme;
+pub mod reattach;
 pub mod remote;
 pub mod route;
 pub mod scan;
@@ -77,9 +78,9 @@ pub mod workflows;
 #[cfg(target_os = "linux")]
 pub mod x11;
 
-pub use model::events::Event;
 pub use harness::Harness;
-pub use process::Process;
+pub use model::events::Event;
 pub use model::switchboard::Switchboard;
+pub use process::Process;
 
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("BUILD_REVISION"));

@@ -1,4 +1,4 @@
-//! Operator rows on disk: written, read and rebuilt from the raw edges.
+//! Operator edges on disk
 
 use super::sqlite::{focus_from, key_from};
 use crate::{

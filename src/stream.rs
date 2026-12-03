@@ -1,4 +1,4 @@
-//! `switchboard stream`: the live view as lines, for a hub to read over ssh.
+//! `switchboard stream`: live view for a hub to read over ssh
 
 use crate::{config, present};
 use serde_json::{Value, json};
@@ -61,7 +61,8 @@ pub fn mark_reattach(view: &mut Value, reattachable: &mut impl FnMut(i64, u64) -
         return;
     };
     for target in targets.iter_mut().filter(|t| t["remote"] != true) {
-        let (Some(pid), Some(starttime)) = (target["pid"].as_i64(), target["starttime"].as_u64()) else {
+        let (Some(pid), Some(starttime)) = (target["pid"].as_i64(), target["starttime"].as_u64())
+        else {
             continue;
         };
         if reattachable(pid, starttime) {
@@ -109,7 +110,9 @@ pub async fn run() -> io::Result<()> {
         let mut view = read_live_view()?;
         let mut seen = HashMap::new();
         mark_reattach(&mut view, &mut |pid, starttime| {
-            let answer = *known.entry((pid, starttime)).or_insert_with(|| reattachable(pid, starttime));
+            let answer = *known
+                .entry((pid, starttime))
+                .or_insert_with(|| reattachable(pid, starttime));
             seen.insert((pid, starttime), answer);
             answer
         });
@@ -117,12 +120,24 @@ pub async fn run() -> io::Result<()> {
         Some(view)
     };
     let forced = std::env::var_os("SSH_ORIGINAL_COMMAND").is_some();
-    stream(source, &hostname(), forced, tokio::io::stdout(), POLL, HEARTBEAT).await
+    stream(
+        source,
+        &hostname(),
+        forced,
+        tokio::io::stdout(),
+        POLL,
+        HEARTBEAT,
+    )
+    .await
 }
 
 fn reattachable(pid: i64, starttime: u64) -> bool {
     let Ok(pid) = i32::try_from(pid) else {
         return false;
     };
-    crate::reattach::reattachable(crate::process::ProcessKey { pid, starttime, boot: crate::process::boot_id() })
+    crate::reattach::reattachable(crate::process::ProcessKey {
+        pid,
+        starttime,
+        boot: crate::process::boot_id(),
+    })
 }

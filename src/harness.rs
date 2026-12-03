@@ -1,4 +1,4 @@
-//! The agent kinds we track, and the per-harness differences the core reads.
+//! Agent harness types, capabilities, and per-harness differences the core reads.
 
 use crate::process::DAEMON;
 use std::str::FromStr;

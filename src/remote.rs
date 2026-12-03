@@ -1,4 +1,4 @@
-//! One ssh stream per federated host, with reconnect and backoff.
+//! SSH stream per federated host; implements reconnect and backoff.
 
 use crate::federation::{self, Bindings, Hosts, Line, PaneId, Read, RemoteView, render};
 use crate::{model::events::Place, stream::MAX_LINE};

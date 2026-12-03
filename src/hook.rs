@@ -1,10 +1,10 @@
-//! Parses hook payloads into events. Also the body of the `switchboard-hook` emitter.
+//! Parses hook payloads into events.
 
 use crate::{
+    harness::{Custom, Harness},
     model::agents::AgentKey,
     model::events::{Action, ChildObservation, Event, EventKind, Hook, TaskDeclared, Usage},
     model::tasks::{TaskId, TaskKind},
-    harness::{Custom, Harness},
     process::{self, ProcessKey},
     transcript::{safe_id, task_command},
     wire,
@@ -46,9 +46,7 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         "PreToolUse" if user_input => Action::AttentionRaise,
         "PreToolUse" | "ToolStart" => Action::ToolStart,
         "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" | "AttentionClear"
-        | "PermissionResolved" => {
-            Action::AttentionClear
-        }
+        | "PermissionResolved" => Action::AttentionClear,
         "ChildActivity" => Action::RunStart,
         "ChildSpawn" | "ChildStop" | "SubagentStart" | "SubagentStop" => Action::Rescan,
         _ => return None,
@@ -129,7 +127,11 @@ pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64)
         events.push(end);
     }
     let declared = events.first().and_then(|first| match &first.kind {
-        EventKind::Hook(hook) => Some((hook.key, hook.session.clone(), hook.action == Action::RunEnd && hook.writer.is_empty())),
+        EventKind::Hook(hook) => Some((
+            hook.key,
+            hook.session.clone(),
+            hook.action == Action::RunEnd && hook.writer.is_empty(),
+        )),
         _ => None,
     });
     let Some((key, session, run_end)) = declared else {
@@ -138,7 +140,10 @@ pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64)
     if event == "PostToolUse"
         && let Some(task) = started(payload, key, &session, at)
     {
-        events.push(Event { at, kind: EventKind::TaskStarted(task) });
+        events.push(Event {
+            at,
+            kind: EventKind::TaskStarted(task),
+        });
     }
     let background = payload.get("background_tasks").and_then(Value::as_array);
     let crons = payload.get("session_crons").and_then(Value::as_array);
@@ -148,10 +153,22 @@ pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64)
             .flatten()
             .filter(|task| in_flight(task))
             .filter_map(|task| listed(task, key, &session, at))
-            .chain(crons.into_iter().flatten().filter_map(|cron| scheduled(cron, key, &session, at)))
+            .chain(
+                crons
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|cron| scheduled(cron, key, &session, at)),
+            )
             .take(wire::SNAPSHOT_CAP)
             .collect();
-        events.push(Event { at, kind: EventKind::TaskSnapshot { key, session, tasks } });
+        events.push(Event {
+            at,
+            kind: EventKind::TaskSnapshot {
+                key,
+                session,
+                tasks,
+            },
+        });
     }
     events
 }
@@ -185,7 +202,10 @@ fn started(payload: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Op
 }
 
 fn listed(task: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Option<TaskDeclared> {
-    let id = task.get("id").and_then(Value::as_str).filter(|id| safe_id(id))?;
+    let id = task
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| safe_id(id))?;
     let (kind, role) = match task.get("type").and_then(Value::as_str)? {
         "shell" => (TaskKind::Process, None),
         "subagent" | "workflow" | "teammate" | "cloud session" => (TaskKind::Agent, None),
@@ -194,7 +214,10 @@ fn listed(task: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Option
         _ => return None,
     };
     let command = match kind {
-        TaskKind::Process => task.get("command").and_then(Value::as_str).map(task_command),
+        TaskKind::Process => task
+            .get("command")
+            .and_then(Value::as_str)
+            .map(task_command),
         _ => None,
     };
     Some(TaskDeclared {
@@ -209,8 +232,16 @@ fn listed(task: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Option
 }
 
 fn scheduled(cron: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Option<TaskDeclared> {
-    let id = cron.get("id").and_then(Value::as_str).filter(|id| safe_id(id))?;
-    let text = |name: &str| cron.get(name).and_then(Value::as_str).map(task_command).filter(|text| !text.is_empty());
+    let id = cron
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| safe_id(id))?;
+    let text = |name: &str| {
+        cron.get(name)
+            .and_then(Value::as_str)
+            .map(task_command)
+            .filter(|text| !text.is_empty())
+    };
     Some(TaskDeclared {
         key,
         session: session.to_owned(),
@@ -235,8 +266,15 @@ fn child(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
         .take(128)
         .collect();
     let start = payload.get("start")?.as_i64()?;
-    let last_activity = payload.get("last_activity").and_then(Value::as_i64).unwrap_or(at).max(start);
-    let end = payload.get("end").and_then(Value::as_i64).map(|end| end.max(start));
+    let last_activity = payload
+        .get("last_activity")
+        .and_then(Value::as_i64)
+        .unwrap_or(at)
+        .max(start);
+    let end = payload
+        .get("end")
+        .and_then(Value::as_i64)
+        .map(|end| end.max(start));
     Some(Event {
         at,
         kind: EventKind::ChildObserved(ChildObservation {
@@ -329,7 +367,8 @@ fn ancestors() -> impl Iterator<Item = Ancestor> {
         steps += 1;
         let stat = crate::sys::stat(pid).ok()??;
         let args = crate::sys::cmdline(pid).unwrap_or_default();
-        let built_in = Harness::from_comm(&stat.comm, &[]).is_some() || Harness::from_argv0(&args).is_some();
+        let built_in =
+            Harness::from_comm(&stat.comm, &[]).is_some() || Harness::from_argv0(&args).is_some();
         let app_server = built_in && args.iter().any(|arg| arg == "app-server");
         let ancestor = Ancestor {
             key: ProcessKey {

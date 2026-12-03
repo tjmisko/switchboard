@@ -1,4 +1,4 @@
-//! Input idle and active edges from Wayland `ext-idle-notify`.
+//! Input idle and active edges from Wayland (`ext-idle-notify`).
 
 use crate::model::events::{Event, EventKind};
 use std::time::Duration;

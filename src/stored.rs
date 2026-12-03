@@ -1,4 +1,4 @@
-//! What a timeline request reads back from history.
+//! Serves history for the timeline.
 
 use crate::{
     children::Closed,

@@ -1,4 +1,5 @@
-//! Everything kept on disk. `History` is the one handle the ingest loop holds; off is a real state.
+//! Manages all persistence for Switchboard, when `History` is
+//! turned on. `History` is the only handle the ingest loop holds.
 
 mod edges;
 #[cfg(feature = "attention")]
@@ -13,10 +14,10 @@ pub mod sqlite;
 use crate::{
     children::Closed,
     config::Record,
-    model::events::{Event, ToolCall, Usage},
     journal,
-    settled::Settled,
+    model::events::{Event, ToolCall, Usage},
     model::switchboard::Switchboard,
+    settled::Settled,
 };
 pub use edges::{Edge, EdgeLog, Edges};
 #[cfg(feature = "history")]

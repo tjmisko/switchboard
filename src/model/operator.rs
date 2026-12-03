@@ -1,4 +1,4 @@
-//! The operator state machine: contexts, switches and recovery.
+//! Operator state machine: contexts, switches and recovery.
 
 use crate::federation::RemoteKey;
 use crate::model::agents::AgentKey;

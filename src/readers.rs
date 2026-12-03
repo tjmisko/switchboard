@@ -1,4 +1,4 @@
-//! Reader windows and the sessions they show.
+//! Reader windows and reader sessions.
 
 use crate::{
     config,

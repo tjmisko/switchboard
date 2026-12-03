@@ -1,9 +1,9 @@
-//! Reads `live.json` into rows and cells. Every bar draws from these.
+//! Reads `live.json` into rows and cells.
 
 use crate::{
     config,
-    process::{self, ProcessKey},
     model::status::Status,
+    process::{self, ProcessKey},
 };
 use serde_json::Value;
 use std::{io, os::unix::fs::PermissionsExt, path::Path};
@@ -117,7 +117,8 @@ fn publisher_of(view: &Value) -> Option<ProcessKey> {
 
 fn read_json(path: &Path) -> io::Result<Value> {
     let bytes = std::fs::read(path)?;
-    serde_json::from_slice(&bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    serde_json::from_slice(&bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 /// The only JSON parse on the consumer side.
@@ -139,7 +140,9 @@ pub struct Projects(Value);
 
 impl Projects {
     pub fn load() -> Projects {
-        read_json(&crate::names::path()).map(Projects).unwrap_or_default()
+        read_json(&crate::names::path())
+            .map(Projects)
+            .unwrap_or_default()
     }
 
     pub fn from_json(rules: Value) -> Projects {
@@ -172,7 +175,11 @@ pub struct Cell {
 }
 
 pub fn cells(feed: &Feed, projects: &Projects, now: i64) -> Vec<Cell> {
-    feed.rows.iter().filter(|row| !row.nested).map(|row| cell(row, projects, now)).collect()
+    feed.rows
+        .iter()
+        .filter(|row| !row.nested)
+        .map(|row| cell(row, projects, now))
+        .collect()
 }
 
 fn cell(row: &Row, projects: &Projects, now: i64) -> Cell {
@@ -219,7 +226,11 @@ pub fn fallback_name(project: &str, cwd: &str, remote: bool, home: Option<&Path>
     let at_home = !remote
         && !cwd.is_empty()
         && home.is_some_and(|home| !home.as_os_str().is_empty() && Path::new(cwd) == home);
-    if at_home { "~".to_owned() } else { project.to_owned() }
+    if at_home {
+        "~".to_owned()
+    } else {
+        project.to_owned()
+    }
 }
 
 pub fn display_name(row: &Row, projects: &Projects) -> (String, String, String) {
@@ -251,7 +262,10 @@ pub fn display_name(row: &Row, projects: &Projects) -> (String, String, String) 
     let fallback = fallback_name(project, cwd, row.remote, home.as_deref().map(Path::new));
     let short = own
         .short
-        .or_else(|| rule.and_then(|r| r["canonical"].as_str()).map(str::to_owned))
+        .or_else(|| {
+            rule.and_then(|r| r["canonical"].as_str())
+                .map(str::to_owned)
+        })
         .or_else(|| readme_name.clone())
         .unwrap_or_else(|| fallback.clone());
     let full = own
@@ -284,7 +298,9 @@ pub fn task_title(name: &str, projects: &[&str]) -> String {
     if let Some(prefix) = prefixes.iter().find(|p| {
         !p.is_empty()
             && p.len() <= words.len()
-            && p.iter().zip(&words).all(|(a, b)| a.to_lowercase() == b.to_lowercase())
+            && p.iter()
+                .zip(&words)
+                .all(|(a, b)| a.to_lowercase() == b.to_lowercase())
     }) {
         words.drain(..prefix.len());
     }

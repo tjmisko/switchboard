@@ -1,4 +1,4 @@
-//! Joins panes to windows. A route is how to reach one location.
+//! Joins panes to windows.
 
 use crate::{
     model::location::Location,
@@ -7,7 +7,7 @@ use crate::{
 };
 use std::collections::HashMap;
 
-/// Route: how to reach one location.
+/// `Route` maps Terminal Panes to Window Manager windows.
 #[derive(Clone, Debug)]
 pub struct Route {
     pub chain: Vec<Pane>,
@@ -48,6 +48,7 @@ impl Route {
     }
 }
 
+/// Add a short comment explaining:
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Marker {
     pub gui: Option<i64>,
@@ -56,7 +57,10 @@ pub struct Marker {
 
 impl Marker {
     pub fn parse(text: &str) -> Option<Marker> {
-        let (gui, window) = text.strip_prefix("[sbw:")?.strip_suffix(']')?.split_once(':')?;
+        let (gui, window) = text
+            .strip_prefix("[sbw:")?
+            .strip_suffix(']')?
+            .split_once(':')?;
         Some(Marker {
             gui: Self::number(gui)?,
             window: Self::number(window)?,
@@ -140,7 +144,9 @@ fn hint_matches(hint: &WindowHint, window: &Window) -> bool {
                 .flatten()
                 .any(|carried| marker.fits(carried, window.pid))
         }
-        WindowHint::Tag(tag) => window.title.ends_with(tag.as_str()) || window.tag.as_deref() == Some(tag.as_str()),
+        WindowHint::Tag(tag) => {
+            window.title.ends_with(tag.as_str()) || window.tag.as_deref() == Some(tag.as_str())
+        }
         WindowHint::Pid(pid) => window.pid == *pid,
         WindowHint::HostTty(_) => false,
     }
@@ -156,8 +162,10 @@ fn resolve(
     let WindowHint::HostTty(host) = &pane.window else {
         // The app-level window also matches; a single exact window beats it, and
         // when several exact windows claim the pane (equal markers) it stands in.
-        let (wild, exact): (Vec<&Window>, Vec<&Window>) =
-            windows.iter().filter(|w| hint_matches(&pane.window, w)).partition(|w| is_app_wildcard(w));
+        let (wild, exact): (Vec<&Window>, Vec<&Window>) = windows
+            .iter()
+            .filter(|w| hint_matches(&pane.window, w))
+            .partition(|w| is_app_wildcard(w));
         let window = match (&exact[..], &wild[..]) {
             ([window], _) | (_, [window]) => *window,
             _ => return None,

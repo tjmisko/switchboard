@@ -1,4 +1,4 @@
-//! A child agent's span once it has closed.
+//! Closed child agent's span.
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Closed {
@@ -9,4 +9,3 @@ pub struct Closed {
     pub end: i64,
     pub suspect: bool,
 }
-

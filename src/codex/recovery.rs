@@ -1,13 +1,13 @@
-//! Binds a Codex session the hooks never bound, by finding the process that owns its app-server
+//! Binds a Codex session unbound by hooks by finding the process that owns its app-server
 //! connection.
 
-use crate::model::status::Status;
 use super::{JsonRpcTransport, WebSocketTransport, initialize, initialized, request};
+use crate::model::status::Status;
 use crate::{
-    model::events::{Event, EventKind, Snapshot},
     harness::Harness,
-    model::live::{LiveView, Target},
     model::agents::AgentKey,
+    model::events::{Event, EventKind, Snapshot},
+    model::live::{LiveView, Target},
     process::{self, ProcessKey},
 };
 use serde_json::{Value, json};
@@ -44,14 +44,19 @@ pub fn status(thread: &Value) -> Option<Status> {
             {
                 return None;
             }
-            Some(if flags.is_empty() { Status::Working } else { Status::Permission })
+            Some(if flags.is_empty() {
+                Status::Working
+            } else {
+                Status::Permission
+            })
         }
         _ => None,
     }
 }
 
 pub fn identity(thread: &Value) -> (Option<String>, String) {
-    let provider = super::identifier(&thread["modelProvider"]).unwrap_or_else(|| "openai".to_owned());
+    let provider =
+        super::identifier(&thread["modelProvider"]).unwrap_or_else(|| "openai".to_owned());
     (super::identifier(&thread["model"]), provider)
 }
 
@@ -141,7 +146,8 @@ pub fn owner(address: SocketAddr, targets: &[Target]) -> io::Result<Option<Agent
 pub fn live(key: ProcessKey) -> bool {
     process::snapshot(key, &[]).is_some_and(|p| p.harness == Harness::Codex)
         && crate::sys::uid(key.pid) == Some(rustix::process::getuid().as_raw())
-        && crate::sys::cmdline(key.pid).is_some_and(|args| process::interactive(Harness::Codex, &args))
+        && crate::sys::cmdline(key.pid)
+            .is_some_and(|args| process::interactive(Harness::Codex, &args))
 }
 
 struct Client<T> {
@@ -281,7 +287,8 @@ impl<T: JsonRpcTransport> Client<T> {
                 continue;
             };
             if root.session.as_ref() == Some(&session)
-                && (root.status == status || (root.status == Status::Limited && status == Status::Idle))
+                && (root.status == status
+                    || (root.status == Status::Limited && status == Status::Idle))
             {
                 continue;
             }
@@ -326,7 +333,8 @@ impl<T: JsonRpcTransport> Client<T> {
             if state.previous.as_ref() != Some(&state.session) {
                 eprintln!(
                     "switchboard: Codex recovery: thread {} belongs to PID {}",
-                    state.session, state.key.parts().0
+                    state.session,
+                    state.key.parts().0
                 );
             }
             tx.send(event).await.map_err(io::Error::other)?;

@@ -1,4 +1,4 @@
-//! Receives event datagrams on the hooks socket.
+//! Receives event datagrams on hooks socket.
 
 use crate::{
     model::events::{Event, EventKind},
@@ -43,10 +43,15 @@ pub async fn run(
         }
         if matches!(
             event.kind,
-            EventKind::Usage(_) | EventKind::ChildObserved(_) | EventKind::ToolWaitObserved(_)
+            EventKind::Usage(_)
+                | EventKind::ChildObserved(_)
+                | EventKind::ToolWaitObserved(_)
                 | EventKind::ToolCallObserved(_)
-                | EventKind::WorkflowObserved { .. } | EventKind::WorkerObserved { .. }
-                | EventKind::TaskStarted(_) | EventKind::TaskEnded { .. } | EventKind::TaskSnapshot { .. }
+                | EventKind::WorkflowObserved { .. }
+                | EventKind::WorkerObserved { .. }
+                | EventKind::TaskStarted(_)
+                | EventKind::TaskEnded { .. }
+                | EventKind::TaskSnapshot { .. }
         ) {
             if tx.send(event).await.is_err() {
                 return Ok(());

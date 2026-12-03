@@ -1,12 +1,12 @@
-//! Navigation: joins sessions to routes, keeps the selection, and serves the command socket.
+//! Navigation: joins sessions to routes, handles current focus state, and serves the navigation command socket.
 
 use crate::{
-    model::status::{Status, Tone},
     federation::{self, RemoteKey, RemoteRow, RowId},
-    remote::{Link, Msg},
+    model::agents::AgentKey,
     model::live::{LiveView, Target},
     model::location::Location,
-    model::agents::AgentKey,
+    model::status::{Status, Tone},
+    remote::{Link, Msg},
     route::{Route, join},
     terminal::{PaneHandle, Terminal},
     wm::Wm,
@@ -25,7 +25,6 @@ mod state;
 
 pub use sample::{PaneSample, PaneTitle};
 pub use state::{Done, Nav};
-
 
 use focus::FocusStrategy;
 use tokio::{
@@ -77,7 +76,11 @@ pub fn route_for_address(
 ) -> Option<Location> {
     let address = address?;
     let on = |address: &str| -> Vec<Location> {
-        routes.iter().filter(|(_, route)| route.window.address == address).map(|(tty, _)| *tty).collect()
+        routes
+            .iter()
+            .filter(|(_, route)| route.window.address == address)
+            .map(|(tty, _)| *tty)
+            .collect()
     };
     let mut ttys = on(address);
     // A window Accessibility names but no pane claims may still be a window of an app-level route
@@ -96,7 +99,9 @@ pub fn route_for_address(
     if let (Some(tty), None) = (focused.next(), focused.next()) {
         return Some(*tty);
     }
-    current.filter(|tty| ttys.contains(tty)).or(ttys.first().copied())
+    current
+        .filter(|tty| ttys.contains(tty))
+        .or(ttys.first().copied())
 }
 
 #[derive(Clone)]
@@ -137,7 +142,10 @@ pub fn route_for_command(
     now: Instant,
 ) -> Option<(&Route, bool)> {
     let route = routes.get(&tty)?;
-    Some((route, now.saturating_duration_since(sampled) > Duration::from_secs(5)))
+    Some((
+        route,
+        now.saturating_duration_since(sampled) > Duration::from_secs(5),
+    ))
 }
 
 async fn refresh(wm: Option<Wm>) -> io::Result<Map> {
@@ -217,7 +225,10 @@ pub fn attention_target(rows: &[Target], focused: Option<AgentKey>) -> Option<Ag
     attention_pick(&rows, focused.as_ref())
 }
 
-pub fn attention_pick<K: Clone + PartialEq>(rows: &[(K, Status)], focused: Option<&K>) -> Option<K> {
+pub fn attention_pick<K: Clone + PartialEq>(
+    rows: &[(K, Status)],
+    focused: Option<&K>,
+) -> Option<K> {
     let start = focused
         .and_then(|key| rows.iter().position(|(k, _)| k == key))
         .map_or(0, |i| i + 1);
@@ -250,16 +261,22 @@ pub fn choose_any(
 ) -> Option<RowId> {
     if let Some(id) = command.strip_prefix("focus host:") {
         let key = RemoteKey::from_selector(&format!("host:{id}"))?;
-        return remote.iter().find(|r| r.key == key).map(|r| RowId::Remote(r.key.clone()));
+        return remote
+            .iter()
+            .find(|r| r.key == key)
+            .map(|r| RowId::Remote(r.key.clone()));
     }
     let rows: Vec<(RowId, Status)> = federation::merge(&view.targets, remote)
         .into_iter()
         .filter_map(|m| match m {
             federation::Merged::Local(_, t) if !t.navigable() => None,
-            federation::Merged::Local(_, t) => Some((RowId::Local(t.key), ring_status(t.status, t.suspended))),
-            federation::Merged::Remote(r) => {
-                Some((RowId::Remote(r.key.clone()), ring_status(Status::from_u8(r.status), r.suspended)))
+            federation::Merged::Local(_, t) => {
+                Some((RowId::Local(t.key), ring_status(t.status, t.suspended)))
             }
+            federation::Merged::Remote(r) => Some((
+                RowId::Remote(r.key.clone()),
+                ring_status(Status::from_u8(r.status), r.suspended),
+            )),
         })
         .collect();
     if command == "attention" {
@@ -267,10 +284,14 @@ pub fn choose_any(
     }
     let cycling = matches!(command, "next" | "prev" | "cycle");
     if !cycling {
-        let local = choose(view, match selected {
-            Some(RowId::Local(key)) => Some(*key),
-            _ => None,
-        }, command);
+        let local = choose(
+            view,
+            match selected {
+                Some(RowId::Local(key)) => Some(*key),
+                _ => None,
+            },
+            command,
+        );
         return local.map(RowId::Local);
     }
     let rows: Vec<RowId> = rows
@@ -290,7 +311,12 @@ pub fn choose_any(
 }
 
 pub fn choose(view: &LiveView, selected: Option<AgentKey>, command: &str) -> Option<AgentKey> {
-    let rows: Vec<Target> = view.targets.iter().filter(|t| t.navigable()).cloned().collect();
+    let rows: Vec<Target> = view
+        .targets
+        .iter()
+        .filter(|t| t.navigable())
+        .cloned()
+        .collect();
     let rows = &rows;
     if rows.is_empty() {
         return None;
@@ -374,7 +400,10 @@ pub const CHECK_SLACK: Duration = Duration::from_millis(1500);
 /// Whether the route's app is front-most and each pane of its chain has the keyboard
 /// within its terminal: the pane-level check that an app-level address cannot make.
 pub async fn route_landed(wm: Wm, route: &Route) -> bool {
-    let front = tokio::task::spawn_blocking(move || wm.frontmost_pid()).await.ok().flatten();
+    let front = tokio::task::spawn_blocking(move || wm.frontmost_pid())
+        .await
+        .ok()
+        .flatten();
     if front != Some(route.window.pid) {
         return false;
     }
@@ -444,7 +473,9 @@ impl Confirmations {
     }
 
     pub fn record(&mut self, dispatch_us: u128, verified_us: Option<u128>, pid: i64) {
-        self.push(serde_json::json!({"dispatch_us": dispatch_us, "verified_us": verified_us, "pid": pid}));
+        self.push(
+            serde_json::json!({"dispatch_us": dispatch_us, "verified_us": verified_us, "pid": pid}),
+        );
     }
 
     pub fn begin(&mut self, next: Pending, active: Option<&str>, now: Instant) {
@@ -453,7 +484,11 @@ impl Confirmations {
             self.record(old.dispatch_us, None, old.pid);
         }
         if active.is_some_and(|active| crate::wm::addresses_agree(&next.address, active)) {
-            self.record(next.dispatch_us, Some(now.duration_since(next.received).as_micros()), next.pid);
+            self.record(
+                next.dispatch_us,
+                Some(now.duration_since(next.received).as_micros()),
+                next.pid,
+            );
             return;
         }
         self.pending = Some(next);
@@ -467,7 +502,11 @@ impl Confirmations {
         let Some(p) = self.pending.take() else {
             return false;
         };
-        self.record(p.dispatch_us, Some(now.duration_since(p.received).as_micros()), p.pid);
+        self.record(
+            p.dispatch_us,
+            Some(now.duration_since(p.received).as_micros()),
+            p.pid,
+        );
         true
     }
 
@@ -483,13 +522,21 @@ impl Confirmations {
     }
 
     pub fn confirm(&mut self, address: &str, now: Instant) -> bool {
-        if self.pending.as_ref().is_none_or(|p| !crate::wm::addresses_agree(&p.address, address)) {
+        if self
+            .pending
+            .as_ref()
+            .is_none_or(|p| !crate::wm::addresses_agree(&p.address, address))
+        {
             return false;
         }
         let Some(p) = self.pending.take() else {
             return false;
         };
-        self.record(p.dispatch_us, Some(now.duration_since(p.received).as_micros()), p.pid);
+        self.record(
+            p.dispatch_us,
+            Some(now.duration_since(p.received).as_micros()),
+            p.pid,
+        );
         true
     }
 
@@ -543,12 +590,22 @@ async fn accept(
             }
             if let Some(argument) = line.trim().strip_prefix("explain ") {
                 let _ = writer
-                    .write_all(crate::explain::run(&queries, argument, &classifier).await.as_bytes())
+                    .write_all(
+                        crate::explain::run(&queries, argument, &classifier)
+                            .await
+                            .as_bytes(),
+                    )
                     .await;
                 return;
             }
             if let Some(argument) = line.trim().strip_prefix("task ") {
-                let _ = writer.write_all(crate::explain::set_role(&queries, argument).await.as_bytes()).await;
+                let _ = writer
+                    .write_all(
+                        crate::explain::set_role(&queries, argument)
+                            .await
+                            .as_bytes(),
+                    )
+                    .await;
                 return;
             }
             let (reply, response) = oneshot::channel();
@@ -597,7 +654,11 @@ pub async fn serve(
     link: Link,
     classifier: Arc<crate::model::tasks::Classifier>,
 ) {
-    let Publish { focused, focus_edge, samples } = publish;
+    let Publish {
+        focused,
+        focus_edge,
+        samples,
+    } = publish;
     let (desktop_tx, desktop) = watch::channel(None::<Wm>);
     let (tx, mut rx) = mpsc::channel::<Request>(256);
     tokio::spawn(accept(listener, tx, queries, classifier));
@@ -609,7 +670,11 @@ pub async fn serve(
     }));
     let changed = Arc::new(tokio::sync::Notify::new());
     let (active_tx, mut active_rx) = watch::channel(None::<String>);
-    tokio::spawn(crate::wm::watch_layout(changed.clone(), active_tx, desktop_tx));
+    tokio::spawn(crate::wm::watch_layout(
+        changed.clone(),
+        active_tx,
+        desktop_tx,
+    ));
     spawn_desktop_setup(&desktop);
     tokio::spawn(watch_routes(
         maps_tx.clone(),
@@ -684,10 +749,12 @@ async fn watch_routes(
             .map_or_else(|_| HashMap::new(), |m| m.herdr.clone());
         if last_herdr.as_ref() != Some(&herdr) {
             last_herdr = Some(herdr.clone());
-            let event = crate::model::events::Event::now(crate::model::events::EventKind::StatusClaims(crate::model::events::StatusClaims {
-                source: "herdr",
-                claims: herdr,
-            }));
+            let event = crate::model::events::Event::now(
+                crate::model::events::EventKind::StatusClaims(crate::model::events::StatusClaims {
+                    source: "herdr",
+                    claims: herdr,
+                }),
+            );
             let Some(events) = events.upgrade() else {
                 return;
             };
@@ -717,7 +784,9 @@ async fn watch_routes(
             }
             if last.as_ref() != Some(&places) {
                 last = Some(places.clone());
-                let event = crate::model::events::Event::now(crate::model::events::EventKind::Placement(places));
+                let event = crate::model::events::Event::now(
+                    crate::model::events::EventKind::Placement(places),
+                );
                 let Some(events) = events.upgrade() else {
                     return;
                 };
@@ -735,7 +804,10 @@ async fn watch_routes(
 
 fn remote_bound(link: &Link, pane: federation::PaneId) -> Option<RemoteKey> {
     let view = link.view.borrow();
-    view.rows.iter().find(|r| r.pane == Some(pane)).map(|r| r.key.clone())
+    view.rows
+        .iter()
+        .find(|r| r.pane == Some(pane))
+        .map(|r| r.key.clone())
 }
 
 pub async fn client(path: &Path, command: &str) -> io::Result<String> {

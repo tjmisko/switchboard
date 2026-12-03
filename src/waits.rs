@@ -1,4 +1,4 @@
-//! Sums tool and permission waits by command category.
+//! Tool and permission waits aggregated by command category.
 
 use crate::{model::events::ToolCall, view::Window};
 use serde_json::{Value, json};
@@ -45,9 +45,15 @@ fn net_ms(start: i64, end: i64, permission: &[(i64, i64)]) -> i64 {
 pub fn summarize(window: &Window, inputs: &Inputs) -> Value {
     let mut by_writer: HashMap<(&str, &str), Vec<(i64, i64)>> = HashMap::new();
     for (session, writer, start, end) in &inputs.permission {
-        by_writer.entry((session, writer)).or_default().push((*start, *end));
+        by_writer
+            .entry((session, writer))
+            .or_default()
+            .push((*start, *end));
     }
-    let by_writer: HashMap<_, _> = by_writer.into_iter().map(|(key, spans)| (key, merged(spans))).collect();
+    let by_writer: HashMap<_, _> = by_writer
+        .into_iter()
+        .map(|(key, spans)| (key, merged(spans)))
+        .collect();
     let mut categories: BTreeMap<&str, Category> = BTreeMap::new();
     let mut total = 0;
     for call in &inputs.calls {
@@ -68,8 +74,16 @@ pub fn summarize(window: &Window, inputs: &Inputs) -> Value {
         category.ms += ms;
         category.runs += 1;
         *category.projects.entry(project.into()).or_default() += ms;
-        category.longest.push((ms, start, call.session.clone(), call.writer.clone(), call.command.clone()));
-        category.longest.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        category.longest.push((
+            ms,
+            start,
+            call.session.clone(),
+            call.writer.clone(),
+            call.command.clone(),
+        ));
+        category
+            .longest
+            .sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         category.longest.truncate(LONGEST);
     }
     let mut ordered: Vec<_> = categories.into_iter().collect();

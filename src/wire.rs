@@ -1,11 +1,14 @@
-//! The binary encoding of events, on the sockets and in the journal.
+//! Binary encoding of events used over sockets and in the journal.
 
 use crate::model::status::Status;
 use crate::{
-    model::agents::AgentKey,
-    model::events::{Action, ChildObservation, Descendant, Event, EventKind, Hook, TaskDeclared, ToolCall, ToolWait, TreeDiff, Usage},
-    model::tasks::{EndReason, ProcessOrigin, Role, TaskId, TaskKind},
     harness::Harness,
+    model::agents::AgentKey,
+    model::events::{
+        Action, ChildObservation, Descendant, Event, EventKind, Hook, TaskDeclared, ToolCall,
+        ToolWait, TreeDiff, Usage,
+    },
+    model::tasks::{EndReason, ProcessOrigin, Role, TaskId, TaskKind},
     process::{Process, ProcessKey},
 };
 use std::{
@@ -121,7 +124,10 @@ fn descendant(out: &mut Vec<u8>, d: &Descendant) {
 }
 
 fn compact_keys(out: &mut Vec<u8>, tag: u8, keys: &[ProcessKey]) -> io::Result<()> {
-    let joined: Vec<u8> = keys.iter().flat_map(|k| AgentKey::Process(*k).to_bytes()[..12].to_vec()).collect();
+    let joined: Vec<u8> = keys
+        .iter()
+        .flat_map(|k| AgentKey::Process(*k).to_bytes()[..12].to_vec())
+        .collect();
     field(out, tag, &joined)
 }
 
@@ -158,7 +164,10 @@ fn nested(out: &mut Vec<u8>, tag: u8, entries: &[Vec<u8>]) -> io::Result<()> {
 }
 
 fn keys(out: &mut Vec<u8>, tag: u8, keys: &[ProcessKey]) -> io::Result<()> {
-    let joined: Vec<u8> = keys.iter().flat_map(|k| AgentKey::Process(*k).to_bytes()).collect();
+    let joined: Vec<u8> = keys
+        .iter()
+        .flat_map(|k| AgentKey::Process(*k).to_bytes())
+        .collect();
     field(out, tag, &joined)
 }
 
@@ -204,7 +213,11 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
     let mut out = vec![1, kind];
     out.extend(event.at.to_le_bytes());
     match &event.kind {
-        EventKind::ReportedDetect { source, serial, cwd } => {
+        EventKind::ReportedDetect {
+            source,
+            serial,
+            cwd,
+        } => {
             key(&mut out, AgentKey::Reported { serial: *serial });
             out.extend(0i32.to_le_bytes());
             out.extend(0i32.to_le_bytes());
@@ -370,7 +383,12 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             declared(&mut out, d)?;
             field(&mut out, 2, d.session.as_bytes())?;
         }
-        EventKind::TaskEnded { key: k, session, id, reason } => {
+        EventKind::TaskEnded {
+            key: k,
+            session,
+            id,
+            reason,
+        } => {
             optional_key(&mut out, *k);
             out.push(match reason {
                 EndReason::Exited => 0,
@@ -381,7 +399,11 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             field(&mut out, 2, session.as_bytes())?;
             field(&mut out, 3, &task_id(id))?;
         }
-        EventKind::TaskSnapshot { key: k, session, tasks } => {
+        EventKind::TaskSnapshot {
+            key: k,
+            session,
+            tasks,
+        } => {
             if tasks.len() > SNAPSHOT_CAP {
                 return Err(invalid());
             }
@@ -396,7 +418,10 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             nested(&mut out, 10, &entries)?;
         }
         EventKind::ProcessTreeObserved(diff) => {
-            if diff.started.len() > TREE_CHUNK || diff.ended.len() > TREE_CHUNK || diff.listening.len() > TREE_CHUNK {
+            if diff.started.len() > TREE_CHUNK
+                || diff.ended.len() > TREE_CHUNK
+                || diff.listening.len() > TREE_CHUNK
+            {
                 return Err(invalid());
             }
             key(&mut out, AgentKey::Process(diff.harness));
@@ -444,7 +469,15 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
         #[cfg(feature = "attention")]
         EventKind::Input { active } => out.push(u8::from(*active)),
         #[cfg(feature = "attention")]
-        EventKind::ReaderAttach { pid, starttime, window, resource, title, agent, session } => {
+        EventKind::ReaderAttach {
+            pid,
+            starttime,
+            window,
+            resource,
+            title,
+            agent,
+            session,
+        } => {
             out.extend(pid.to_le_bytes());
             out.extend(starttime.to_le_bytes());
             out.extend(window.to_le_bytes());
@@ -578,7 +611,10 @@ fn decode_task_id(bytes: &[u8]) -> io::Result<TaskId> {
     }
 }
 
-fn decode_declared(r: &mut Reader, key: Option<AgentKey>) -> io::Result<(TaskDeclared, Option<String>)> {
+fn decode_declared(
+    r: &mut Reader,
+    key: Option<AgentKey>,
+) -> io::Result<(TaskDeclared, Option<String>)> {
     let kind = match r.byte()? {
         0 => TaskKind::Agent,
         1 => TaskKind::Process,
@@ -600,7 +636,15 @@ fn decode_declared(r: &mut Reader, key: Option<AgentKey>) -> io::Result<(TaskDec
         return Err(invalid());
     }
     let session = text(&fields, 2)?;
-    let declared = TaskDeclared { key, session: String::new(), id, kind, command, role, start };
+    let declared = TaskDeclared {
+        key,
+        session: String::new(),
+        id,
+        kind,
+        command,
+        role,
+        start,
+    };
     Ok((declared, session))
 }
 
@@ -638,12 +682,20 @@ fn decode_compact_keys(bytes: &[u8], boot: u128) -> io::Result<Vec<ProcessKey>> 
         if pid <= 0 {
             return Err(invalid());
         }
-        out.push(ProcessKey { pid, starttime: u64::from_le_bytes(chunk[4..].try_into().unwrap()), boot });
+        out.push(ProcessKey {
+            pid,
+            starttime: u64::from_le_bytes(chunk[4..].try_into().unwrap()),
+            boot,
+        });
     }
     Ok(out)
 }
 
-fn decode_compact_descendant(bytes: &[u8], boot: u128, previous: Option<&str>) -> io::Result<Descendant> {
+fn decode_compact_descendant(
+    bytes: &[u8],
+    boot: u128,
+    previous: Option<&str>,
+) -> io::Result<Descendant> {
     let mut r = Reader(bytes);
     let pid = i32::from_le_bytes(r.take()?);
     let starttime = u64::from_le_bytes(r.take()?);
@@ -672,7 +724,18 @@ fn decode_compact_descendant(bytes: &[u8], boot: u128, previous: Option<&str>) -
     if pid <= 0 || start < 0 {
         return Err(invalid());
     }
-    Ok(Descendant { key: ProcessKey { pid, starttime, boot }, ppid, start, command, origin, listening })
+    Ok(Descendant {
+        key: ProcessKey {
+            pid,
+            starttime,
+            boot,
+        },
+        ppid,
+        start,
+        command,
+        origin,
+        listening,
+    })
 }
 
 fn decode_descendant(bytes: &[u8]) -> io::Result<Descendant> {
@@ -702,7 +765,14 @@ fn decode_descendant(bytes: &[u8]) -> io::Result<Descendant> {
     if start < 0 {
         return Err(invalid());
     }
-    Ok(Descendant { key, ppid, start, command, origin, listening })
+    Ok(Descendant {
+        key,
+        ppid,
+        start,
+        command,
+        origin,
+        listening,
+    })
 }
 
 pub fn decode(bytes: &[u8]) -> io::Result<Event> {
@@ -724,8 +794,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let ppid = i32::from_le_bytes(r.take()?);
             let tty = i32::from_le_bytes(r.take()?);
             let harness = r.byte()?;
-            let state =
-                crate::sys::ProcState::from_char(r.byte()? as char).ok_or_else(invalid)?;
+            let state = crate::sys::ProcState::from_char(r.byte()? as char).ok_or_else(invalid)?;
             let fields = r.fields()?;
             let harness = match harness {
                 0 => Harness::Claude,
@@ -742,10 +811,12 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 .map(|b| PathBuf::from(std::ffi::OsString::from_vec(b.to_vec())));
             let parent = match fields.get(&3) {
                 None => None,
-                Some(bytes) => match AgentKey::from_bytes((*bytes).try_into().map_err(|_| invalid())?) {
-                    AgentKey::Process(parent) => Some(parent),
-                    AgentKey::Reported { .. } => return Err(invalid()),
-                },
+                Some(bytes) => {
+                    match AgentKey::from_bytes((*bytes).try_into().map_err(|_| invalid())?) {
+                        AgentKey::Process(parent) => Some(parent),
+                        AgentKey::Reported { .. } => return Err(invalid()),
+                    }
+                }
             };
             match k {
                 AgentKey::Process(k) => EventKind::ProcessDetect(Process {
@@ -763,7 +834,11 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                     let Harness::External(source) = harness else {
                         return Err(invalid());
                     };
-                    EventKind::ReportedDetect { source, serial, cwd }
+                    EventKind::ReportedDetect {
+                        source,
+                        serial,
+                        cwd,
+                    }
                 }
             }
         }
@@ -972,7 +1047,13 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             if session.is_empty() || session.len() > 256 || writer.len() > 256 {
                 return Err(invalid());
             }
-            EventKind::ToolWaitObserved(ToolWait { key, session, writer, start, end })
+            EventKind::ToolWaitObserved(ToolWait {
+                key,
+                session,
+                writer,
+                start,
+                end,
+            })
         }
         15 => {
             let start = i64::from_le_bytes(r.take()?);
@@ -998,7 +1079,16 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             {
                 return Err(invalid());
             }
-            EventKind::ToolCallObserved(ToolCall { session, writer, id, start, end, command, description, category })
+            EventKind::ToolCallObserved(ToolCall {
+                session,
+                writer,
+                id,
+                start,
+                end,
+                command,
+                description,
+                category,
+            })
         }
         6 => {
             let key = r.key()?;
@@ -1081,7 +1171,9 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
         16 => {
             let key = r.optional_key()?;
             let (mut declared, session) = decode_declared(&mut r, key)?;
-            declared.session = session.filter(|s| !s.is_empty() && s.len() <= 256).ok_or_else(invalid)?;
+            declared.session = session
+                .filter(|s| !s.is_empty() && s.len() <= 256)
+                .ok_or_else(invalid)?;
             EventKind::TaskStarted(declared)
         }
         17 => {
@@ -1096,7 +1188,12 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let fields = r.fields()?;
             let session = session(&fields)?;
             let id = decode_task_id(fields.get(&3).ok_or_else(invalid)?)?;
-            EventKind::TaskEnded { key, session, id, reason }
+            EventKind::TaskEnded {
+                key,
+                session,
+                id,
+                reason,
+            }
         }
         18 => {
             let key = r.optional_key()?;
@@ -1115,7 +1212,11 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 declared.session.clone_from(&session);
                 tasks.push(declared);
             }
-            EventKind::TaskSnapshot { key, session, tasks }
+            EventKind::TaskSnapshot {
+                key,
+                session,
+                tasks,
+            }
         }
         19 => {
             let harness = r.process_key()?;
@@ -1142,17 +1243,29 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 ended = decode_compact_keys(fields.get(&2).ok_or_else(invalid)?, harness.boot)?;
                 listening = decode_compact_keys(fields.get(&3).ok_or_else(invalid)?, harness.boot)?;
             } else {
-                started = listed.into_iter().map(decode_descendant).collect::<io::Result<Vec<_>>>()?;
+                started = listed
+                    .into_iter()
+                    .map(decode_descendant)
+                    .collect::<io::Result<Vec<_>>>()?;
                 ended = decode_keys(fields.get(&2).ok_or_else(invalid)?)?;
                 listening = decode_keys(fields.get(&3).ok_or_else(invalid)?)?;
             }
-            EventKind::ProcessTreeObserved(TreeDiff { harness, full, more, started, ended, listening })
+            EventKind::ProcessTreeObserved(TreeDiff {
+                harness,
+                full,
+                more,
+                started,
+                ended,
+                listening,
+            })
         }
         #[cfg(feature = "attention")]
         20 => {
             let pid = i32::from_le_bytes(r.take()?);
             let fields = r.fields()?;
-            let app = text(&fields, 1)?.filter(|s| !s.is_empty() && s.len() <= 256).ok_or_else(invalid)?;
+            let app = text(&fields, 1)?
+                .filter(|s| !s.is_empty() && s.len() <= 256)
+                .ok_or_else(invalid)?;
             let project = fields
                 .get(&2)
                 .map(|b| PathBuf::from(std::ffi::OsString::from_vec(b.to_vec())));
@@ -1175,16 +1288,34 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
         kind @ (22 | 24) => {
             let pid = i32::from_le_bytes(r.take()?);
             let starttime = u64::from_le_bytes(r.take()?);
-            let window = if kind == 24 { u32::from_le_bytes(r.take()?) } else { 0 };
+            let window = if kind == 24 {
+                u32::from_le_bytes(r.take()?)
+            } else {
+                0
+            };
             let fields = r.fields()?;
             let (agent, session) = (text(&fields, 1)?, text(&fields, 2)?);
             let resource = text(&fields, 3)?.unwrap_or_default();
             let title = text(&fields, 4)?.unwrap_or_default();
-            let bad = |v: &Option<String>| v.as_ref().is_some_and(|s| s.is_empty() || s.len() > 256);
-            if pid <= 0 || bad(&agent) || bad(&session) || resource.len() > 4096 || title.len() > 1024 {
+            let bad =
+                |v: &Option<String>| v.as_ref().is_some_and(|s| s.is_empty() || s.len() > 256);
+            if pid <= 0
+                || bad(&agent)
+                || bad(&session)
+                || resource.len() > 4096
+                || title.len() > 1024
+            {
                 return Err(invalid());
             }
-            EventKind::ReaderAttach { pid, starttime, window, resource, title, agent, session }
+            EventKind::ReaderAttach {
+                pid,
+                starttime,
+                window,
+                resource,
+                title,
+                agent,
+                session,
+            }
         }
         #[cfg(feature = "attention")]
         23 => {

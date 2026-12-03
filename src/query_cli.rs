@@ -1,4 +1,4 @@
-//! `switchboard query`: whoami, session and list.
+//! Implementation for `switchboard query` CLI: whoami, session, and list.
 
 use serde_json::{Value, json};
 use std::io::Write;
@@ -30,13 +30,16 @@ fn boot_hex(boot: u128) -> String {
 
 fn publisher_alive(feed: &Value, host: &Host) -> bool {
     let (Some(pid), Some(started), Some(boot)) = (
-        feed["publisher_pid"].as_i64().and_then(|p| i32::try_from(p).ok()),
+        feed["publisher_pid"]
+            .as_i64()
+            .and_then(|p| i32::try_from(p).ok()),
         feed["publisher_started"].as_u64(),
         feed["publisher_boot"].as_str(),
     ) else {
         return false;
     };
-    boot == boot_hex(host.boot) && (host.stat)(pid).is_some_and(|(_, starttime)| starttime == started)
+    boot == boot_hex(host.boot)
+        && (host.stat)(pid).is_some_and(|(_, starttime)| starttime == started)
 }
 
 fn answer(row: &Value) -> Value {
@@ -67,7 +70,9 @@ pub fn whoami_live(feed: Option<&str>, start: i32, explicit: bool, host: &Host) 
         if pid <= 0 {
             break;
         }
-        let Some((ppid, starttime)) = (host.stat)(pid) else { break };
+        let Some((ppid, starttime)) = (host.stat)(pid) else {
+            break;
+        };
         let hit = rows.iter().find(|row| {
             row["pid"].as_i64() == Some(i64::from(pid))
                 && row["starttime"].as_u64() == Some(starttime)
@@ -85,8 +90,13 @@ pub fn whoami_live(feed: Option<&str>, start: i32, explicit: bool, host: &Host) 
         return Whoami::NotFound;
     }
     for name in SESSION_ENV {
-        let Some(session) = (host.env)(name).filter(|s| !s.is_empty()) else { continue };
-        if let Some(row) = rows.iter().find(|row| row["session"].as_str() == Some(session.as_str())) {
+        let Some(session) = (host.env)(name).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if let Some(row) = rows
+            .iter()
+            .find(|row| row["session"].as_str() == Some(session.as_str()))
+        {
             return Whoami::Found(answer(row));
         }
     }
@@ -124,7 +134,9 @@ fn whoami_db(explicit: bool) -> Option<Value> {
     if explicit {
         return None;
     }
-    let conn = crate::history::query::open_read_only_within(&crate::config::history_path(), DB_BUSY).ok()?;
+    let conn =
+        crate::history::query::open_read_only_within(&crate::config::history_path(), DB_BUSY)
+            .ok()?;
     crate::history::query::whoami_from_env(&conn, |name| std::env::var(name).ok())
 }
 
@@ -144,7 +156,13 @@ fn whoami(args: &[&str]) -> i32 {
                 };
                 explicit = Some(pid);
             }
-            other => return fail(true, EXIT_USAGE, &format!("unknown whoami argument {other:?}; whoami [--pid PID]")),
+            other => {
+                return fail(
+                    true,
+                    EXIT_USAGE,
+                    &format!("unknown whoami argument {other:?}; whoami [--pid PID]"),
+                );
+            }
         }
     }
     match whoami_lookup(explicit) {
@@ -158,11 +176,21 @@ fn whoami(args: &[&str]) -> i32 {
 
 pub fn whoami_lookup(pid: Option<i32>) -> Result<Value, i32> {
     let explicit = pid.is_some();
-    let start = pid.unwrap_or_else(|| rustix::process::getppid().map_or(0, |p| p.as_raw_nonzero().get()));
+    let start =
+        pid.unwrap_or_else(|| rustix::process::getppid().map_or(0, |p| p.as_raw_nonzero().get()));
     let feed = std::fs::read_to_string(crate::config::feed_path()).ok();
-    let stat = |pid: i32| crate::sys::stat(pid).ok().flatten().map(|s| (s.ppid, s.starttime));
+    let stat = |pid: i32| {
+        crate::sys::stat(pid)
+            .ok()
+            .flatten()
+            .map(|s| (s.ppid, s.starttime))
+    };
     let env = |name: &str| std::env::var(name).ok();
-    let host = Host { boot: crate::sys::boot_id(), stat: &stat, env: &env };
+    let host = Host {
+        boot: crate::sys::boot_id(),
+        stat: &stat,
+        env: &env,
+    };
     match whoami_live(feed.as_deref(), start, explicit, &host) {
         Whoami::Unavailable => Err(EXIT_UNAVAILABLE),
         Whoami::Found(value) => Ok(value),
@@ -183,9 +211,15 @@ mod stored {
             return Ok(at.timestamp_millis());
         }
         if let Ok(day) = chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d") {
-            return Ok(day.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis());
+            return Ok(day
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+                .and_utc()
+                .timestamp_millis());
         }
-        Err(format!("invalid time {text:?}, expected epoch milliseconds, RFC 3339 or YYYY-MM-DD"))
+        Err(format!(
+            "invalid time {text:?}, expected epoch milliseconds, RFC 3339 or YYYY-MM-DD"
+        ))
     }
 
     fn at(ms: &Value) -> String {
@@ -222,14 +256,22 @@ mod stored {
         if !process.is_null() {
             out += &format!(
                 "process   {}:{}  {}  {}  {}\n",
-                process["pid"], process["starttime"], text(&process["harness"]), text(&process["project"]), text(&process["title"])
+                process["pid"],
+                process["starttime"],
+                text(&process["harness"]),
+                text(&process["project"]),
+                text(&process["title"])
             );
         }
         if v["provider"].is_string() || v["model"].is_string() {
             out += &format!("model     {} {}\n", text(&v["provider"]), text(&v["model"]));
         }
         if let Some(parent) = v["parent"].as_object() {
-            out += &format!("parent    {} ({})\n", parent["session"].as_str().unwrap_or("-"), parent["kind"].as_str().unwrap_or("-"));
+            out += &format!(
+                "parent    {} ({})\n",
+                parent["session"].as_str().unwrap_or("-"),
+                parent["kind"].as_str().unwrap_or("-")
+            );
         }
         if v["cwd"].is_string() {
             out += &format!("cwd       {}\n", text(&v["cwd"]));
@@ -239,31 +281,57 @@ mod stored {
             out += &format!("resumed   {sessions} sessions in this process\n");
         }
         let runs = &v["runs"];
-        out += &format!("seen      {} .. {} UTC  ({} runs)\n", at(&runs["first_seen"]), at(&runs["last_seen"]), runs["count"]);
+        out += &format!(
+            "seen      {} .. {} UTC  ({} runs)\n",
+            at(&runs["first_seen"]),
+            at(&runs["last_seen"]),
+            runs["count"]
+        );
         for status in runs["by_status"].as_array().into_iter().flatten() {
-            out += &format!("  {:<12} {}\n", text(&status["status"]), span(status["ms"].as_i64().unwrap_or(0)));
+            out += &format!(
+                "  {:<12} {}\n",
+                text(&status["status"]),
+                span(status["ms"].as_i64().unwrap_or(0))
+            );
         }
         let usage = &v["usage"];
         out += &format!(
             "usage     in {}  out {}  cache read {}  cache create {}  cost {}\n",
-            usage["input"], usage["output"], usage["cache_read"], usage["cache_create"],
+            usage["input"],
+            usage["output"],
+            usage["cache_read"],
+            usage["cache_create"],
             dollars(&usage["cost_micros"], &usage["cost_complete"])
         );
         for model in usage["models"].as_array().into_iter().flatten() {
             out += &format!(
                 "  {}  {} messages  in {}  out {}  cost {}\n",
-                text(&model["model"]), model["messages"], model["input"], model["output"],
+                text(&model["model"]),
+                model["messages"],
+                model["input"],
+                model["output"],
                 dollars(&model["cost_micros"], &model["cost_complete"])
             );
         }
         let tools = &v["tools"];
         out += &format!(
             "tools     {} calls ({})  {} waits ({})\n",
-            tools["calls"]["count"], span(tools["calls"]["ms"].as_i64().unwrap_or(0)),
-            tools["waits"]["count"], span(tools["waits"]["ms"].as_i64().unwrap_or(0))
+            tools["calls"]["count"],
+            span(tools["calls"]["ms"].as_i64().unwrap_or(0)),
+            tools["waits"]["count"],
+            span(tools["waits"]["ms"].as_i64().unwrap_or(0))
         );
-        for group in tools["calls"]["by_category"].as_array().into_iter().flatten() {
-            out += &format!("  {:<12} {} ({})\n", text(&group["category"]), group["count"], span(group["ms"].as_i64().unwrap_or(0)));
+        for group in tools["calls"]["by_category"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            out += &format!(
+                "  {:<12} {} ({})\n",
+                text(&group["category"]),
+                group["count"],
+                span(group["ms"].as_i64().unwrap_or(0))
+            );
         }
         out += &format!("children  {}\n", v["children"]["count"]);
         out
@@ -274,7 +342,11 @@ mod stored {
         for row in v["sessions"].as_array().into_iter().flatten() {
             out += &format!(
                 "{}  {:<9} {:<10} {:<20} {}\n",
-                at(&row["last_seen"]), text(&row["harness"]), text(&row["status"]), text(&row["project"]), text(&row["session"])
+                at(&row["last_seen"]),
+                text(&row["harness"]),
+                text(&row["status"]),
+                text(&row["project"]),
+                text(&row["session"])
             );
         }
         match v["next"].as_str() {
@@ -286,7 +358,11 @@ mod stored {
     }
 
     fn version_of(args: &[&str]) -> u32 {
-        if args.contains(&"--v1") { query::V1 } else { query::VERSION }
+        if args.contains(&"--v1") {
+            query::V1
+        } else {
+            query::VERSION
+        }
     }
 
     fn open(v: u32, json: bool) -> Result<rusqlite::Connection, i32> {
@@ -296,16 +372,28 @@ mod stored {
     pub fn session(args: &[&str]) -> i32 {
         let json = args.contains(&"--json");
         let v = version_of(args);
-        let rest: Vec<&&str> = args.iter().filter(|a| **a != "--json" && **a != "--v1").collect();
+        let rest: Vec<&&str> = args
+            .iter()
+            .filter(|a| **a != "--json" && **a != "--v1")
+            .collect();
         let [target] = rest.as_slice() else {
-            return fail_as(v, json, EXIT_USAGE, "session <session-id | pid[:starttime]> [--json] [--v1]");
+            return fail_as(
+                v,
+                json,
+                EXIT_USAGE,
+                "session <session-id | pid[:starttime]> [--json] [--v1]",
+            );
         };
         let conn = match open(v, json) {
             Ok(conn) => conn,
             Err(code) => return code,
         };
         let value = query::lookup_as(&conn, target, v);
-        let value = match (query::is_error(&value), value["found"].as_bool(), value["session"].as_str()) {
+        let value = match (
+            query::is_error(&value),
+            value["found"].as_bool(),
+            value["session"].as_str(),
+        ) {
             (false, Some(true), Some(session)) => query::session_stats_cached_as(&conn, session, v),
             _ => value,
         };
@@ -381,12 +469,20 @@ use stored::{list, session};
 
 #[cfg(not(feature = "history"))]
 fn session(args: &[&str]) -> i32 {
-    fail(args.contains(&"--json"), 1, "this build has no history feature")
+    fail(
+        args.contains(&"--json"),
+        1,
+        "this build has no history feature",
+    )
 }
 
 #[cfg(not(feature = "history"))]
 fn list(args: &[&str]) -> i32 {
-    fail(args.contains(&"--json"), 1, "this build has no history feature")
+    fail(
+        args.contains(&"--json"),
+        1,
+        "this build has no history feature",
+    )
 }
 
 pub fn run(args: &[&str]) -> i32 {

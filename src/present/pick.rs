@@ -1,4 +1,4 @@
-//! The lines `switchboard pick` prints.
+//! Prints agent session lines for custom pickers over agent sessions (`switchboard pick`)
 
 use super::Cell;
 

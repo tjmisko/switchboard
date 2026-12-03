@@ -1,4 +1,4 @@
-//! Board rendering in a terminal.
+//! Board rendering in a terminal. (Occasionally useful, primarily for testing purposes.)
 
 use crate::model::live::LiveView;
 use std::fmt::Write as _; // write!/writeln! into a String
@@ -62,7 +62,9 @@ pub fn watch_body(cells: &[crate::present::Cell]) -> String {
 }
 
 fn printable(text: &str) -> String {
-    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 pub async fn watch(path: std::path::PathBuf, every: Duration) -> std::io::Result<()> {
@@ -80,7 +82,11 @@ pub async fn watch(path: std::path::PathBuf, every: Duration) -> std::io::Result
         let body = match crate::present::read(&path) {
             Ok(feed) => {
                 let now = chrono::Utc::now().timestamp_millis();
-                watch_body(&crate::present::cells(&feed, &crate::present::Projects::load(), now))
+                watch_body(&crate::present::cells(
+                    &feed,
+                    &crate::present::Projects::load(),
+                    now,
+                ))
             }
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => continue,
             Err(_) => "Switchboard is not publishing\n".into(),

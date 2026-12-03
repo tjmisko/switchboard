@@ -1,12 +1,12 @@
-//! Reads Claude's idle marker from the pane title.
+//! Reads Claude's idle marker from pane title.
 
 use crate::{
-    model::events::{Action, Event, EventKind, Hook},
     harness::Harness,
+    model::events::{Action, Event, EventKind, Hook},
     model::live::LiveView,
     model::location::Location,
-    nav::PaneSample,
     model::status::Status,
+    nav::PaneSample,
 };
 use std::{
     collections::HashMap,
@@ -88,7 +88,14 @@ pub fn hint_events(
             continue;
         }
         let idle = idle_hint(&pane.title);
-        if !hints.observe(location, idle, target.status, target.status_since, now, now_ms) {
+        if !hints.observe(
+            location,
+            idle,
+            target.status,
+            target.status_since,
+            now,
+            now_ms,
+        ) {
             continue;
         }
         let Some(session) = target.session.clone() else {

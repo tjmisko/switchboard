@@ -1,4 +1,4 @@
-//! How a desktop brings a session forward and how the result is confirmed.
+//! Handles desktop focus dispatch and confirmation
 
 use crate::{nav::raise_tty, route::Route, terminal::Pane, wm::Wm};
 use std::{future::Future, io};
@@ -55,7 +55,10 @@ impl FocusStrategy {
         match self {
             #[cfg(target_os = "linux")]
             FocusStrategy::ExactWindow | FocusStrategy::ExactWindowUnreported => {
-                exact_window_with(route, activate_pane, |address| async move { wm.focus(&address).await }).await
+                exact_window_with(route, activate_pane, |address| async move {
+                    wm.focus(&address).await
+                })
+                .await
             }
             #[cfg(target_os = "macos")]
             FocusStrategy::AppLevel => app_level(wm, route, raise).await,
@@ -78,7 +81,11 @@ where
     Ok(())
 }
 
-pub async fn exact_window_with<P, PF, W, WF>(route: &Route, activate: P, focus_window: W) -> io::Result<()>
+pub async fn exact_window_with<P, PF, W, WF>(
+    route: &Route,
+    activate: P,
+    focus_window: W,
+) -> io::Result<()>
 where
     P: Fn(Pane) -> PF,
     PF: Future<Output = io::Result<()>>,
@@ -138,7 +145,11 @@ pub async fn raise_window(route: &Route, raise: bool) {
     let _ = tokio::task::spawn_blocking(move || {
         let token = crate::announce::focus_token().ok()?;
         let path = crate::announce::tty_path(tty)?;
-        crate::announce::write_to(&path, &crate::announce::focus_var(&token, &nonce.to_string())).ok()
+        crate::announce::write_to(
+            &path,
+            &crate::announce::focus_var(&token, &nonce.to_string()),
+        )
+        .ok()
     })
     .await;
 }
