@@ -590,8 +590,20 @@ fn should_list_an_agent_task_without_counting_it_when_only_stop_lists_a_subagent
 
 #[test]
 fn should_show_waiting_when_stop_lists_a_monitor() {
-    let spans = stopped_with(json!([running("monitor")]), true);
-    assert_eq!(spans.status(), Status::Waiting);
+    let shell = json!({"id":"b", "type":"monitor", "status":"running", "command":"gh run watch 42"});
+    let mcp = json!({"id":"m", "type":"monitor", "status":"running", "server":"ci", "tool":"watch_run"});
+    for monitor in [shell, mcp] {
+        let spans = stopped_with(json!([monitor]), true);
+        assert_eq!(spans.status(), Status::Waiting, "{monitor}");
+    }
+}
+
+#[test]
+fn should_show_idle_when_stop_lists_only_a_websocket_watch() {
+    let watch = json!({"id":"si3a4vf5s", "type":"monitor", "status":"running", "description":"artifact comments"});
+    let spans = stopped_with(json!([watch]), true);
+    assert!(spans.tasks.tasks().is_empty());
+    assert_eq!(spans.status(), Status::Idle);
 }
 
 #[test]

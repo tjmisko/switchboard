@@ -133,7 +133,7 @@ fn should_emit_a_task_snapshot_of_only_running_and_pending_entries_when_stop_car
         {"id":"w1", "type":"workflow"},
         {"id":"t1", "type":"teammate", "status":"running"},
         {"id":"c1", "type":"cloud session", "status":"running"},
-        {"id":"m1", "type":"monitor", "status":"running"},
+        {"id":"m1", "type":"monitor", "status":"running", "server":"ci", "tool":"watch_run"},
         {"id":"p1", "type":"MCP task", "status":"running"},
         {"id":"f1", "type":"shell", "status":"failed"},
         {"id":"u1", "type":"mystery", "status":"running"},
