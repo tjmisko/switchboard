@@ -189,7 +189,7 @@ fn hook_finding(harness: &Harness) -> Finding {
     finding(
         "hooks",
         Level::Warn,
-        format!("{} has no switchboard hooks", harness.name),
+        format!("{} has no Switchboard hooks", harness.name),
     )
 }
 

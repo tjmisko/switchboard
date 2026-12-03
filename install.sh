@@ -131,7 +131,7 @@ accessibility() {
     launcher="$HOME/Library/Application Support/switchboard/switchboard-launch"
     cat <<EOF
 
-switchboard needs Accessibility to raise the exact terminal window.
+Switchboard needs Accessibility to raise the exact terminal window.
 Opening System Settings > Privacy & Security > Accessibility, and Finder at switchboard-launch.
 Turn on switchboard-launch in the list. If it is not listed, drag it in from the Finder window.
 Waiting up to 5 minutes...
