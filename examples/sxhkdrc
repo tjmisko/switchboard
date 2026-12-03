@@ -1,0 +1,6 @@
+# Add to ~/.config/sxhkd/sxhkdrc, then reload with: pkill -USR1 -x sxhkd
+super + a
+    switchboard attention
+
+super + alt + {Right,Left}
+    switchboard {next,prev}
