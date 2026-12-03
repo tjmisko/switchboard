@@ -1,6 +1,7 @@
 import fcntl
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -37,7 +38,9 @@ class InstallTest(unittest.TestCase):
         self.stubs.mkdir()
         (self.repo / "scripts").mkdir(parents=True)
         shutil.copy(REPO / "scripts/install", self.repo / "scripts/install")
-        shutil.copy(REPO / "Cargo.toml", self.repo / "Cargo.toml")
+        cargo = (REPO / "Cargo.toml").read_text()
+        cargo = re.sub(r'^version = ".*"$', 'version = "0.1.0"', cargo, count=1, flags=re.M)
+        (self.repo / "Cargo.toml").write_text(cargo)
         shutil.copytree(REPO / "systemd", self.repo / "systemd")
         shutil.copytree(REPO / "integrations", self.repo / "integrations")
         shutil.copy(REPO / "scripts/install-hooks.sh", self.repo / "scripts/install-hooks.sh")
