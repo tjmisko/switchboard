@@ -41,6 +41,7 @@ pub mod remote;
 pub mod route;
 pub mod scan;
 pub mod settled;
+pub mod setup;
 pub mod stored;
 pub mod stream;
 pub mod summary;

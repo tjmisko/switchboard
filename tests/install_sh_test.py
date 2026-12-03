@@ -22,6 +22,19 @@ VERSION = re.search(r'^version = "(.*)"$', (REPO / "Cargo.toml").read_text(), re
 FULL = f"{VERSION}+{REVISION}"
 needs_flock = unittest.skipUnless(shutil.which("flock"), "scripts/install needs flock")
 needs_jq = unittest.skipUnless(shutil.which("jq"), "install-hooks.sh needs jq")
+# `switchboard setup`, answered from FAKE_CHECK (exit code) and FAKE_ACCESS (granted, later or denied).
+FAKE_SETUP = """echo "switchboard $*" >> {log}
+case "$1 $2" in
+"setup --check") echo "ok   daemon    fake"; exit "${{FAKE_CHECK:-0}}" ;;
+"setup --dashboard-url") echo http://127.0.0.1:8788 ;;
+"setup --wait-accessibility")
+    case ${{FAKE_ACCESS:-granted}} in
+    granted) echo "Accessibility: granted"; exit 0 ;;
+    later) [ "$3" = 300 ] && {{ echo "Accessibility: granted"; exit 0; }} ;;
+    esac
+    echo "Accessibility: not granted after $3s" >&2; exit 1 ;;
+esac
+"""
 
 
 class InstallShTest(unittest.TestCase):
@@ -88,7 +101,7 @@ class InstallShTest(unittest.TestCase):
         (root / "REVISION").write_text(REVISION + "\n")
         for b in ("switchboard", "switchboard-hook"):
             path = root / b
-            path.write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo "{b} {FULL}"\n')
+            path.write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo "{b} {FULL}" && exit 0\n{FAKE_SETUP.format(log=self.log)}')
             path.chmod(0o755)
         return root
 
@@ -418,9 +431,9 @@ class InstallShTest(unittest.TestCase):
         self.harnesses()
         code, out = self.run_on_tty(["y", "n", ""])
         self.assertEqual(code, 0, out)
-        self.assertIn(f"Install switchboard hooks for Claude Code? This edits {self.home}/.claude/settings.json. [y/N]", out)
-        self.assertIn(f"Install switchboard hooks for Codex? This edits {self.home}/.codex/hooks.json. [y/N]", out)
-        self.assertIn(f"Install switchboard hooks for Pi? This edits {self.home}/.pi/agent/extensions. [y/N]", out)
+        self.assertIn(f"Install Switchboard hooks for Claude Code? This edits {self.home}/.claude/settings.json. [y/N]", out)
+        self.assertIn(f"Install Switchboard hooks for Codex? This edits {self.home}/.codex/hooks.json. [y/N]", out)
+        self.assertIn(f"Install Switchboard hooks for Pi? This edits {self.home}/.pi/agent/extensions. [y/N]", out)
         self.assertIn(f"{self.local}/bin/switchboard-hook claude SessionStart", self.hook_commands(self.home / ".claude/settings.json"))
         self.assertFalse((self.home / ".codex/hooks.json").exists())
         self.assertFalse((self.home / ".pi/agent").exists())
@@ -489,6 +502,106 @@ class InstallShTest(unittest.TestCase):
         result = self.run_script("--no-hooks", SWITCHBOARD_RESTART_TIMEOUT="1")
         self.assertEqual(result.returncode, 1)
         self.assertIn(f"expected {FULL}", result.stderr)
+
+    # A Darwin install with a desktop login: `launchctl print gui/UID` succeeds, nothing else does.
+    def darwin_desktop(self):
+        self.platform("Darwin", "arm64")
+        self.daemon_runs()
+        self.release(target="aarch64-apple-darwin")
+        self.stub("launchctl", f'echo "launchctl $*" >> {self.log}\n[ "$1" = print ] && {{ [ "$2" = "gui/$(id -u)" ] && exit 0; exit 1; }}\nexit 0')
+        self.stub("open", f'echo "open $*" >> {self.log}')
+
+    def launcher(self):
+        return self.home / "Library/Application Support/switchboard/switchboard-launch"
+
+    def test_should_open_accessibility_settings_and_the_launcher_then_wait_when_access_is_not_granted(self):
+        self.darwin_desktop()
+        result = self.run_script("--no-hooks", FAKE_ACCESS="later")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertIn("open x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility\n", calls)
+        self.assertIn(f"open -R {self.launcher()}\n", calls)
+        self.assertIn("switchboard setup --wait-accessibility 300\n", calls)
+        self.assertIn("Waiting up to 5 minutes", result.stdout)
+        self.assertLess(calls.index("--wait-accessibility 300"), calls.index("setup --check"))
+        self.assertIn("open http://127.0.0.1:8788\n", calls)
+
+    def test_should_fail_and_skip_the_check_when_accessibility_is_not_granted_within_five_minutes(self):
+        self.darwin_desktop()
+        result = self.run_script("--no-hooks", FAKE_ACCESS="denied")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"Accessibility was not granted. Turn on {self.launcher()}", result.stderr)
+        self.assertNotIn("setup --check", self.calls())
+
+    def test_should_not_open_settings_when_accessibility_is_already_granted(self):
+        self.darwin_desktop()
+        result = self.run_script("--no-hooks", FAKE_ACCESS="granted")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Accessibility: already granted", result.stdout)
+        self.assertNotIn("x-apple.systempreferences", self.calls())
+        self.assertNotIn("--wait-accessibility 300", self.calls())
+
+    def test_should_skip_accessibility_and_still_pass_when_there_is_no_desktop_login(self):
+        self.platform("Darwin", "arm64")
+        self.daemon_runs()
+        self.release(target="aarch64-apple-darwin")
+        self.stub("open", f'echo "open $*" >> {self.log}')
+        result = self.run_script("--no-hooks", FAKE_ACCESS="denied")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Accessibility: no desktop login", result.stdout)
+        self.assertNotIn("open ", self.calls())
+        self.assertIn("switchboard setup --check", self.calls())
+
+    @needs_flock
+    def test_should_run_the_setup_check_and_print_the_dashboard_when_the_install_finishes(self):
+        self.release()
+        result = self.run_script("--no-hooks")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("switchboard setup --check", self.calls())
+        self.assertIn("Dashboard: http://127.0.0.1:8788", result.stdout)
+        self.assertNotIn("--wait-accessibility", self.calls())
+
+    @needs_flock
+    def test_should_fail_and_say_how_to_recheck_when_the_setup_check_fails(self):
+        self.release()
+        result = self.run_script("--no-hooks", FAKE_CHECK="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"then run: {self.local}/bin/switchboard setup --check", result.stderr)
+
+    def test_should_not_run_the_setup_check_when_given_dry_run(self):
+        self.release()
+        result = self.run_script("--no-hooks", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("setup", self.calls())
+
+    @needs_flock
+    @needs_jq
+    def test_should_skip_harnesses_that_already_have_hooks_when_run_again(self):
+        self.release()
+        self.harnesses()
+        first = self.run_script("--yes")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("Restart open agent sessions", first.stdout)
+        before = (self.home / ".claude/settings.json").read_text()
+        second = self.run_script("--yes")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        for label in ("Claude Code", "Codex", "Pi"):
+            self.assertIn(f"{label} hooks: already installed", second.stdout)
+        self.assertNotIn("Restart open agent sessions", second.stdout)
+        self.assertEqual((self.home / ".claude/settings.json").read_text(), before)
+
+    @needs_flock
+    @needs_jq
+    def test_should_ask_only_about_harnesses_without_hooks_when_run_again_on_a_tty(self):
+        self.release()
+        self.harnesses()
+        self.assertEqual(self.run_script("--yes").returncode, 0)
+        (self.home / ".codex/hooks.json").write_text("{}\n")
+        code, out = self.run_on_tty(["n"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("Claude Code hooks: already installed", out)
+        self.assertIn("Install Switchboard hooks for Codex?", out)
+        self.assertNotIn("Install Switchboard hooks for Claude Code?", out)
 
 
 if __name__ == "__main__":

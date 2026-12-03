@@ -110,6 +110,57 @@ hook() {
     SWITCHBOARD_PREFIX=$prefix bash "$script" "$1" "$2" </dev/null
 }
 
+hooked() {
+    case $1 in
+    pi) [ -e "$2/switchboard.ts" ] ;;
+    *) [ -f "$2" ] && grep -q switchboard-hook "$2" ;;
+    esac
+}
+
+# macOS raises the exact terminal window only with the Accessibility grant, which
+# belongs to the launcher. Opens the settings pane and the launcher's folder, then waits.
+accessibility() {
+    if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+        echo "Accessibility: no desktop login; grant it from the desktop later, then run: $bin setup --check"
+        return 0
+    fi
+    if "$bin" setup --wait-accessibility 5 >/dev/null 2>&1; then
+        echo "Accessibility: already granted"
+        return 0
+    fi
+    launcher="$HOME/Library/Application Support/switchboard/switchboard-launch"
+    cat <<EOF
+
+Switchboard needs Accessibility to raise the exact terminal window.
+Opening System Settings > Privacy & Security > Accessibility, and Finder at switchboard-launch.
+Turn on switchboard-launch in the list. If it is not listed, drag it in from the Finder window.
+Waiting up to 5 minutes...
+EOF
+    open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" </dev/null || true
+    open -R "$launcher" </dev/null || true
+    "$bin" setup --wait-accessibility 300 </dev/null ||
+        die "Accessibility was not granted. Turn on $launcher in System Settings, then run: $bin setup --check"
+}
+
+finish() {
+    bin=$prefix/bin/switchboard
+    if [ "$(uname -s)" = Darwin ]; then
+        accessibility
+    fi
+    echo
+    "$bin" setup --check </dev/null || die "setup is not complete; fix the FAIL lines above, then run: $bin setup --check"
+    url=$("$bin" setup --dashboard-url </dev/null || true)
+    if [ -n "$url" ]; then
+        echo "Dashboard: $url"
+        if [ "$(uname -s)" = Darwin ] && launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+            open "$url" </dev/null || true
+        fi
+    fi
+    if [ "$fresh_hooks" = 1 ]; then
+        echo "Restart open agent sessions so they load the new hooks."
+    fi
+}
+
 offer_hooks() {
     script=$prefix/share/switchboard/current/scripts/install-hooks.sh
     run=$script
@@ -130,8 +181,13 @@ offer_hooks() {
         esac
         [ -d "$config" ] || continue
         found=1
-        if ask "Install switchboard hooks for $label? This edits $path."; then
+        if hooked "$harness" "$path"; then
+            echo "$label hooks: already installed"
+            continue
+        fi
+        if ask "Install Switchboard hooks for $label? This edits $path."; then
             if hook "$harness" "$path"; then
+                fresh_hooks=1
                 continue
             fi
             note "hooks for $label failed"
@@ -201,7 +257,9 @@ main() {
     if [ "$dry" = 1 ]; then
         return 0
     fi
+    fresh_hooks=0
     offer_hooks
+    finish
 }
 
 # Everything runs from main so `curl | sh` has read the whole script before it starts.

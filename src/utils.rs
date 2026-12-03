@@ -81,7 +81,7 @@ pub async fn watch(path: std::path::PathBuf, every: Duration) -> std::io::Result
                 watch_body(&crate::present::cells(&feed, &crate::present::Projects::load(), now))
             }
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => continue,
-            Err(_) => "switchboard is not publishing\n".into(),
+            Err(_) => "Switchboard is not publishing\n".into(),
         };
         draw(&body);
     }

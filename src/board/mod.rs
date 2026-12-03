@@ -293,7 +293,7 @@ pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f
         style: Style,
         opacity: f64,
     }
-    let placeholder = (!model.up).then_some("switchboard down").or(model.sessions.is_empty().then_some("no sessions"));
+    let placeholder = (!model.up).then_some("Switchboard down").or(model.sessions.is_empty().then_some("no sessions"));
     let cells: Vec<Cell> = match placeholder {
         Some(text) => vec![Cell {
             text: text.into(),
@@ -362,7 +362,7 @@ pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f
 
 fn tooltip(model: &Model) -> String {
     if !model.up {
-        return "switchboard is not running".into();
+        return "Switchboard is not running".into();
     }
     match model.sessions.iter().find(|s| s.focused) {
         Some(focused) => focused.tooltip.clone(),
@@ -424,7 +424,7 @@ pub fn menu(model: &Model, mode: Mode, attention: Option<&str>, dashboard: bool)
         })
         .collect();
     if entries.is_empty() {
-        entries.push(item(if model.up { "No sessions" } else { "switchboard down" }, None));
+        entries.push(item(if model.up { "No sessions" } else { "Switchboard down" }, None));
     }
     entries.push(Entry::Separator);
     entries.push(item(
@@ -752,9 +752,9 @@ mod tests {
         let circles = render(&down, Mode::Circles, 2., &chars);
         assert!(circles.segments.is_empty() && circles.targets.is_empty());
         assert!(circles.image.width > 0);
-        assert_eq!(circles.tooltip, "switchboard is not running");
+        assert_eq!(circles.tooltip, "Switchboard is not running");
         let chips = render(&down, Mode::Chips, 2., &chars);
-        assert_eq!(chips.labels[0].text, "switchboard down");
+        assert_eq!(chips.labels[0].text, "Switchboard down");
         assert_eq!(render(&up(vec![]), Mode::Chips, 2., &chars).labels[0].text, "no sessions");
     }
 
@@ -808,7 +808,7 @@ mod tests {
             .filter(|e| matches!(e, Entry::Item(Item { action: Some(Action::Focus(_)), .. })))
             .count();
         assert_eq!(focusable, 0);
-        assert_eq!(titles(&entries)[0], "switchboard down");
+        assert_eq!(titles(&entries)[0], "Switchboard down");
     }
 
     #[test]
@@ -868,7 +868,7 @@ mod tests {
         let mut board = Board::new(path.clone(), None, true, Box::new(chars));
         let missing = board.poll(Mode::Circles).expect("frame without a file");
         assert!(missing.segments.is_empty());
-        assert_eq!(missing.tooltip, "switchboard is not running");
+        assert_eq!(missing.tooltip, "Switchboard is not running");
         // a live file whose publisher started at another time is a dead publisher
         write_view(&path, 1, std::process::id() as i32);
         let text = std::fs::read_to_string(&path).unwrap();

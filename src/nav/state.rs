@@ -203,6 +203,9 @@ impl Nav {
             Command::Metrics => {
                 let _ = reply.send(self.metrics());
             }
+            Command::Health => {
+                let _ = reply.send(format!("{}\n", crate::setup::health_json()));
+            }
             Command::PaneState(state) => {
                 self.on_pane_state(&state, view);
                 let _ = reply.send("ok\n".into());
