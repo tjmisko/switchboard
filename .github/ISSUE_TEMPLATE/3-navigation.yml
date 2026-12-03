@@ -1,0 +1,38 @@
+name: Navigation
+description: next, prev, attention or focus goes to the wrong window, or nowhere.
+labels: [bug]
+body:
+  - type: input
+    id: os
+    attributes:
+      label: OS, window manager and terminal, with versions
+      placeholder: macOS 15.2, WezTerm 20240203
+    validations:
+      required: true
+  - type: textarea
+    id: layout
+    attributes:
+      label: Window layout
+      description: How many terminal windows, tabs and panes, on which workspaces or Spaces, and whether tmux or ssh is involved.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: The command, what happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: metrics
+    attributes:
+      label: switchboard metrics
+      description: Taken just after the failed command.
+      render: json
+  - type: textarea
+    id: check
+    attributes:
+      label: switchboard --version and switchboard setup --check
+      description: On macOS this also says whether Accessibility is granted.
+      render: text
+    validations:
+      required: true

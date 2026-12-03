@@ -1,0 +1,23 @@
+name: Dashboard
+description: Times, cost or the timeline are wrong, or something is drawn badly.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What is wrong, and what you expected
+      description: Say which view and which day. A screenshot helps; crop out project names you would not publish.
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: switchboard --version
+    validations:
+      required: true

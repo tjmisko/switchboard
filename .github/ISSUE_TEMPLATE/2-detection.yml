@@ -1,0 +1,44 @@
+name: Session missing or doubled
+description: A running agent has no row, has two, or has the wrong name or project.
+labels: [bug]
+body:
+  - type: input
+    id: harness
+    attributes:
+      label: Harness and version
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How the agent was started
+      description: The command line, and whether it runs inside tmux, over ssh, or as a child of another agent.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What the board showed, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: list
+    attributes:
+      label: switchboard list
+      description: Remove paths and titles you would not publish.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: switchboard --version and switchboard setup --check
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS, window manager and terminal
+    validations:
+      required: true

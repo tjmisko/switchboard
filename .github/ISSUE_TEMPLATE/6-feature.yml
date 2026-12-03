@@ -1,0 +1,21 @@
+name: Feature or integration
+description: A harness, terminal, window manager or bar that is not supported, or something new.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you want to do
+    validations:
+      required: true
+  - type: textarea
+    id: integration
+    attributes:
+      label: For an integration
+      description: What the tool offers to read or drive it. Hooks, a socket, a CLI that lists panes or windows, a transcript file.
+  - type: checkboxes
+    id: pr
+    attributes:
+      label: Pull request
+      options:
+        - label: I would write this.
