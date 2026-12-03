@@ -616,6 +616,9 @@ impl Tasks {
         });
     }
 
+    /// True when the process is still running from the turn a prompt interrupted.
+    /// A shell moved to the background after that prompt is declared in the new
+    /// turn, so bind must accept it although it started before the new turn.
     fn carried(&self, key: ProcessKey) -> bool {
         let Some(turn) = self.turn_interrupted else {
             return false;
