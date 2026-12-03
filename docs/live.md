@@ -80,43 +80,6 @@ program and its arguments are appended to. The default is
 terminal wezterm start --
 ```
 
-## Commands
+## Consumers
 
-```sh
-switchboard bar              # Waybar JSON
-switchboard bar polybar      # one Polybar line
-switchboard watch            # live view in any terminal, also over SSH
-switchboard pick             # token, label, workspace, cwd; tab separated
-```
-
-`switchboard pick | fzf -d '\t' --with-nth=2,3,4 | cut -f1 | xargs switchboard focus`
-
-For rofi, use `switchboard pick | rofi -dmenu -i -display-columns 2,3,4 -format i`
-and map the index back to the line.
-
-## Polybar
-
-See `examples/polybar.ini`. The module runs `switchboard bar polybar` once a second.
-Each cell is clickable and focuses its session.
-
-## eww
-
-```
-(deflisten agents :initial "[]"
-  "while true; do jq -c '[.targets[] | {project, status: .status_name, workspace, focused}]' \"$XDG_RUNTIME_DIR/switchboard/live.json\"; sleep 1; done")
-```
-
-## i3blocks
-
-```ini
-[switchboard]
-command=jq -r '"\(.targets|length) agents, \([.targets[]|select(.status==3)]|length) need you"' "$XDG_RUNTIME_DIR/switchboard/live.json" 2>/dev/null || echo "switchboard down"
-interval=2
-```
-
-Other one-liners:
-
-```sh
-jq -r '.targets[] | "\(.status_name)\t\(.project)"' "$XDG_RUNTIME_DIR/switchboard/live.json"
-jq '.targets | map(select(.status_name == "permission")) | length' "$XDG_RUNTIME_DIR/switchboard/live.json"
-```
+Bars, pickers and one-line recipes that read this file are in [bars.md](bars.md).

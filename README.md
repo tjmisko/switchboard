@@ -25,7 +25,7 @@ details.
 | Platform | Window managers | Terminals |
 |---|---|---|
 | Linux x86_64 and aarch64, glibc 2.17+ | Hyprland, sway, i3, X11 |  Alacritty, WezTerm, kitty, WezTerm, tmux |
-| macOS 11+, Apple silicon and Intel | none needed | Terminal.app, WezTerm |
+| macOS 11+, Apple silicon and Intel | Quartz Compositor (built in) | Terminal.app, WezTerm |
 
 ## Use
 Switchbord provides the commands below, which can be bound to
@@ -43,9 +43,10 @@ switchboard watch        # live board in a terminal
 switchboard list         # every session and its status
 ```
 
-
-`examples/hyprland.lua` shows how. On macOS Switchboard registers
-Ctrl+Alt+Right, Ctrl+Alt+Left and Ctrl+Alt+A itself.
+On macOS Ctrl+Alt+Right, Ctrl+Alt+Left and Ctrl+Alt+A work once the installer
+has run. On Linux you bind the commands in your compositor.
+[Key bindings](docs/keybindings.md) shows how for each platform, and how to
+change them.
 
 Sessions are found from the process table. Status comes from hooks: without
 them a session is listed with unknown status.
@@ -56,9 +57,10 @@ them a session is listed with unknown status.
 |---|---|
 | [Usage](docs/usage.md) | commands, navigation, hooks, limits |
 | [Configuration](docs/configuration.md) | environment, config file, session summaries, HTTP |
+| [Key bindings](docs/keybindings.md) | binding and changing the keys on each platform |
+| [Bars and pickers](docs/bars.md) | Waybar, the macOS menu bar, Polybar, or any bar that runs a command |
 | [macOS](docs/macos.md) | Accessibility, Terminal.app, hotkeys |
-| [Waybar](docs/waybar.md) | the native bar module |
-| [live.json](docs/live.md) | the published feed, with Polybar, eww and i3blocks recipes |
+| [live.json](docs/live.md) | the published feed, for your own consumers |
 | [Query API](docs/query.md) | ask about a session from a script or an agent |
 | [Providers](docs/providers.md) | report sessions from another tool |
 | [Federation](docs/federation.md) | show and navigate to sessions from other hosts over ssh |

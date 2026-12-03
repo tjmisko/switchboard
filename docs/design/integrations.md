@@ -60,7 +60,7 @@ Linux only.
 |---|---|
 | Waybar circles + bottom chips | yes |
 | Polybar | `switchboard bar polybar` |
-| eww / i3blocks | recipes in [live.md](../live.md) |
+| eww / i3blocks | recipes in [bars.md](../bars.md) |
 | Terminal renderer | `switchboard watch`; stdout board when on a tty |
 | Picker (`pick` for fzf/rofi) | `switchboard pick`, `waybar-actions.py picker` |
 | macOS menu-bar board and global hotkeys | `switchboard ui`, `switchboard keys` |
