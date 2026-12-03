@@ -406,6 +406,44 @@ fn should_close_the_previous_turn_when_a_prompt_arrives_and_its_end_never_did() 
 }
 
 #[test]
+fn should_bind_and_end_a_shell_moved_to_the_background_when_a_prompt_arrived_while_it_ran() {
+    let command = "cd /home/user/project && commodore run --needs os=… -- cargo test ladder:: < /dev/null 2>&1 | rg \"test result|FAILED\"";
+    let mut tasks = in_turn(0);
+    tasks.observed(
+        &diff(
+            vec![
+                process(10, HARNESS, 14_319, command, ProcessOrigin::Runner),
+                process(11, 10, 14_329, "commodore run --needs os=… -- cargo test ladder::", ProcessOrigin::Tool),
+                process(12, 10, 14_329, "rg test result|FAILED", ProcessOrigin::Tool),
+            ],
+            vec![],
+        ),
+        15_521,
+    );
+    tasks.turn_started(259_648);
+    tasks.declared(&bash("bmoved", command, 263_063));
+    let moved = task(&tasks, "bmoved");
+    assert_eq!(moved.pid, Some(key(10)));
+    assert_eq!(moved.origin, Origin::Both);
+    assert!(tasks.task(&TaskId::Process(key(10))).is_none());
+    tasks.observed(&diff(vec![], vec![key(12), key(10)]), 266_925);
+    assert_eq!(task(&tasks, "bmoved").end, Some((266_925, EndReason::Exited)));
+    tasks.turn_ended(270_000, false);
+    assert_eq!(tasks.status_candidate(false, true, &none()).0, Candidate::Idle);
+}
+
+#[test]
+fn should_not_bind_a_declared_task_to_a_process_left_by_a_turn_that_ended_normally() {
+    let mut tasks = in_turn(1_000);
+    tasks.observed(&diff(vec![process(10, HARNESS, 1_500, "npm run dev", ProcessOrigin::Tool)], vec![]), 1_500);
+    tasks.turn_ended(2_000, false);
+    tasks.turn_started(10_000);
+    tasks.declared(&bash("b1", "npm run dev", 10_500));
+    assert_eq!(task(&tasks, "b1").pid, None);
+    assert_eq!(tasks.task(&TaskId::Process(key(10))).unwrap().end, None);
+}
+
+#[test]
 fn should_keep_the_turn_open_when_a_self_wake_arrives_during_a_turn() {
     let mut tasks = in_turn(1_000);
     tasks.observed(&diff(vec![process(10, HARNESS, 1_500, "cargo test", ProcessOrigin::Tool)], vec![]), 1_500);
