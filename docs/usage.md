@@ -67,8 +67,9 @@ compositor event confirms focus within 500 ms.
 Current Hyprland uses Lua dispatch; older builds use the legacy fallback. See
 the [Hyprland CLI documentation](https://wiki.hypr.land/configuring/core/advanced-configuration/using-hyprctl/).
 
-Bind the commands to keys in your compositor; `examples/hyprland.lua` is one
-way. On macOS Switchboard registers the hotkeys itself; see [macos.md](macos.md).
+Bind the commands to keys in your compositor; [keybindings.md](keybindings.md)
+has a tested example for each. On macOS Switchboard registers the hotkeys itself;
+see [macos.md](macos.md).
 
 ## Hooks
 
@@ -103,7 +104,8 @@ through the providers socket; see [providers.md](providers.md).
 
 ## Consumers
 
-`examples/hyprland.lua`, `examples/waybar.json`, `examples/switchboard.service`,
+The key binding examples (`examples/hyprland.lua`, `sway.conf`, `i3.conf`,
+`sxhkdrc`), `examples/waybar.json`, `examples/switchboard.service`,
 and `examples/hypridle.conf` are optional integration examples. They are not installed automatically.
 `switchboard bar` reads the published file directly. It does not enter the command
 queue. Other consumers can read `live.json`; watch its directory and reopen it

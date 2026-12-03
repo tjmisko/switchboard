@@ -37,3 +37,5 @@ jobs:
       - run: python3 -m unittest tests/install_sh_test.py
       - run: python3 -m unittest tests/install_launchd_test.py
       - run: python3 -m unittest tests/install_test.py
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends i3-wm sway libxkbcommon0
+      - run: python3 -m unittest -v tests/keybindings_test.py
