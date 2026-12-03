@@ -30,9 +30,9 @@ What it adds:
 
 ## Readers
 
-A reader is a window that shows an agent's response, such as limpid. limpid does
+A reader is a window that shows an agent's response, such as [limpid](https://github.com/tjmisko/limpid). limpid does
 not know switchboard: it sends its own binary lifecycle datagrams, described in
-limpid's `EVENTS.md`, to every socket in its `[events] sockets` list. Add
+limpid's [`EVENTS.md`](https://github.com/tjmisko/limpid/blob/main/EVENTS.md), to every socket in its `[events] sockets` list. Add
 `providers.sock` there. Switchboard keeps a limpid adapter, as it does for Claude and
 Codex hooks; datagrams that start with `LMPD` go to it, and JSON datagrams are
 provider sessions.
