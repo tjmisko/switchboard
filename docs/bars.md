@@ -8,6 +8,7 @@ least built in.
 
 - **Waybar** (Linux): a native module with one circle or chip per session. The
   installer builds it when `waybar` is on `PATH`. See [waybar.md](waybar.md).
+  A bar of Switchboard's own is planned to replace it; `switchboard bar` stays.
 - **Menu bar** (macOS): `switchboard ui`, which the installer runs. See
   [macos.md](macos.md).
 - **Terminal**: `switchboard watch` draws the board in any terminal, also over
