@@ -43,7 +43,9 @@ with tempfile.TemporaryDirectory(prefix="switchboard-smoke-") as tmp:
     usage = {"timestamp": timestamp.isoformat(), "message": {"id": "message", "model": "test", "usage": {"input_tokens": 10, "output_tokens": 2}, "stop_reason": "end_turn"}}
     (project / f"{session}.jsonl").write_text(json.dumps(usage) + "\n")
     (artifacts / "agent-child.meta.json").write_text('{"agentType":"Explore"}')
-    (artifacts / "agent-child.jsonl").write_text(json.dumps({"timestamp": (timestamp - timedelta(seconds=1)).isoformat()}) + "\n" + json.dumps(usage) + "\n")
+    prompt = {"type": "user", "timestamp": (timestamp - timedelta(seconds=1)).isoformat(), "message": {"role": "user", "content": "explore"}}
+    reply = dict(usage, type="assistant")
+    (artifacts / "agent-child.jsonl").write_text(json.dumps(prompt) + "\n" + json.dumps(reply) + "\n")
     processes = []
     child, fd = pty.fork()
     if child == 0:
