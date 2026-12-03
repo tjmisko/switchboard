@@ -246,7 +246,7 @@ fn should_refuse_to_build_a_command_when_the_key_is_missing() {
     let keys = key_dir("missing", &["beta"]);
     let reason = remote::ssh_command("alpha", &keys).unwrap_err();
     assert!(reason.contains("switchboard_alpha"));
-    assert!(reason.contains("README"));
+    assert!(reason.contains("docs/federation.md"));
 }
 
 #[tokio::test]

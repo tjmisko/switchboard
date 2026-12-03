@@ -1,0 +1,49 @@
+name: Wrong status
+description: A session shows a status it is not in, or changes status late.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: The output below holds project paths and session titles. Remove what you would not publish.
+  - type: input
+    id: harness
+    attributes:
+      label: Harness and version
+      placeholder: Claude Code 2.1.318
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What it showed, and what the agent was doing
+      description: Include how long it stayed wrong, and whether subagents, background shells or a permission prompt were involved.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: explain
+    attributes:
+      label: switchboard explain PID
+      description: Run it while the status is wrong. Add `switchboard explain --tasks PID` if background work is involved.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: switchboard --version and switchboard setup --check
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS, window manager and terminal
+      placeholder: Fedora 44, Hyprland, WezTerm
+    validations:
+      required: true

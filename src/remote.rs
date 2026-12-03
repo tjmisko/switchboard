@@ -124,7 +124,7 @@ pub fn ssh_command(host: &str, key_dir: &Path) -> Result<Command, String> {
     let key = key_dir.join(format!("switchboard_{host}"));
     if !key.exists() {
         return Err(format!(
-            "no key at ~/.ssh/switchboard_{host}; see README, Federation"
+            "no key at ~/.ssh/switchboard_{host}; see docs/federation.md"
         ));
     }
     let mut command = Command::new("ssh");

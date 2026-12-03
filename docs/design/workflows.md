@@ -53,7 +53,7 @@ children. `Scanner::workflows(&mut self, base, roots, at) -> Vec<Event>` in
      (the run dir's mtime when there is no journal), the run is terminal. Emit
      nothing unless this scanner had reported the run as open. Then emit one
      final observation with `end = Some(snapshot mtime)` and the snapshot's
-     `status`, and request a backfill of the run dir (see `BACKFILL.md`).
+     `status`, and request a backfill of the run dir (see `backfill.md`).
      Terminal runs never get a readdir.
    - Otherwise readdir the run dir and take the max mtime over `journal.jsonl`
      and every `agent-*.jsonl`. That is the real activity time.

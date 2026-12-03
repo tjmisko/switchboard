@@ -1,22 +1,20 @@
-# Dashboard port
+# Dashboard
 
-The frontend comes from an earlier dashboard, which
-served the retired Go daemon. The HTML adds `backend.js` before `app.js`. The
-field guide now sits at the bottom of the one dashboard page.
+The dashboard is one page, `web/index.html`, with `model.js`, `backend.js` and
+`app.js` loaded in that order. There is no build step; the daemon compiles the
+files in and serves them on the `listen` address.
 
-`backend.js` adapts the compact Rust envelope to the existing render model:
-millisecond offsets become timestamps and legacy display durations, child spans
+`backend.js` adapts the compact timeline envelope to the render model:
+millisecond offsets become timestamps and display durations, child spans
 become sub-bars, and live tails clamp to the reader's clock. The HTTP contract
 stays compact. Conditional requests reuse ETags while open tails keep growing.
 Cached historical days paint immediately and revalidate in the background so
 late usage revisions can update them.
 
-The existing calendar, zoom, frozen gutter, session grouping, tooltips, pinned
-cards, themes, keyboard controls, agents-aloft chart, and project view remain.
 Costs show provider-reported amounts; missing cost remains unknown. Tokens come
-from the usage the daemon records for each session. Pricing estimates, investigations, and
-memory collectors are not reintroduced. Session summaries are optional and come from
-`/api/summaries`; see "Session summaries" in `README.md`.
+from the usage the daemon records for each session. Session summaries are
+optional and come from `/api/summaries`; see
+[configuration.md](../configuration.md#session-summaries).
 
 ## Design notes
 

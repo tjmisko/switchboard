@@ -1,7 +1,29 @@
 # Install
 
+## From a release
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tjmisko/switchboard/main/install.sh | sh
+```
+
+Works on Linux and macOS. It installs the latest release under
+`~/.local`, starts the daemon (a systemd user service on Linux, LaunchAgents on
+macOS) and checks that the new version is running. It then asks before adding
+hooks to each agent config it finds. Without a terminal to ask on, it changes
+nothing and prints the commands. `sh -s -- --yes` or `--no-hooks` answers for
+you. Set `SWITCHBOARD_VERSION` for another release.
+
+The macOS builds are currently unsigned and unnotarized. `install.sh` downloads with
+curl, which does not quarantine them. For a tarball downloaded in a browser,
+run `xattr -d com.apple.quarantine switchboard-*-apple-darwin.tar.gz` before
+extracting it.
+
+Run `switchboard setup --check` to check health post-install.
+
+## From a checkout
+
 `scripts/install` builds, stages a versioned release, and flips a `current` link.
-It runs on Linux and macOS. Without `--restart` it never touches the service
+Runs on Linux and macOS. Without `--restart` it never touches the service
 manager, except to read the running daemon in `--status`.
 
 `install.sh` downloads a release and runs `scripts/install --from <archive> --restart`
@@ -54,13 +76,3 @@ Tracked changes are refused without `--allow-dirty`.
 The waybar module is built only on Linux, when `waybar` is on PATH.
 
 Run from the main checkout, the script rebuilds `target/release`.
-
-## Rollback
-
-`scripts/install --rollback --restart` flips to the most recently activated other
-release and restarts the daemon. A second `--rollback` flips back.
-
-## Dev tools
-
-Dev tools still use `target/release` on purpose: `scripts/verify-focus.py`,
-`scripts/build-waybar-circles.py` and the README command block.
