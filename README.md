@@ -1,10 +1,15 @@
 # Switchboard
 
-Switchboard finds the coding agents running on your machine, shows what each one
-is doing, and takes you to the one that needs you with a keypress. It also keeps
-a timeline of every session and serves it as a local dashboard.
+Switchboard finds the coding agents running on your machine(s), displays their
+status from a menu bar, and provides custom bindings so you can jump keypress. 
 
-It tracks Claude Code, Codex and Pi. Other tools can report over a socket.
+Since we're already recording status, you can optionally turn on a status recording,
+which presents a timeline of every session served over a local dashboard. Your status
+data never leaves your machine.
+
+Switchboard integrates with Claude Code, Codex and Pi terminal harnesses currently,
+with more integrations on the way. It als supports parsing status datagrams 
+from any harness or tool over a socket.
 
 ## Install
 
@@ -14,30 +19,31 @@ curl -fsSL https://raw.githubusercontent.com/tjmisko/switchboard/main/install.sh
 
 This installs the latest release under `~/.local` and starts the daemon as a
 systemd user service on Linux or a LaunchAgent on macOS. It asks before adding
-hooks to each agent configuration it finds. [INSTALL.md](INSTALL.md) has the
-options, the layout and rollback.
-
-From a checkout: `scripts/install --restart`.
+hooks to each agent configuration it finds. See [INSTALL.md](INSTALL.md) for
+details.
 
 | Platform | Window managers | Terminals |
 |---|---|---|
-| Linux x86_64 and aarch64, glibc 2.17+ | Hyprland, sway, i3, X11 | WezTerm, kitty, foot, Alacritty, tmux |
-| macOS 11+, Apple silicon and Intel | none needed | WezTerm, Terminal.app |
+| Linux x86_64 and aarch64, glibc 2.17+ | Hyprland, sway, i3, X11 |  Alacritty, WezTerm, kitty, WezTerm, tmux |
+| macOS 11+, Apple silicon and Intel | none needed | Terminal.app, WezTerm |
 
 ## Use
+Switchbord provides the commands below, which can be bound to
+global keys for fast navigation into terminal windows containing 
+agent sessions from inside any app.
 
 ```sh
-switchboard list         # every session and its status
-switchboard next         # focus the next session
-switchboard prev
-switchboard attention    # focus the next session that needs you
+# navigation commands: bind to keys in your compositor
+switchboard next         # focus next session on the board (e.g. Super+Right)
+switchboard prev         # focus prev session on the board (e.g. Super+Left)
+switchboard attention    # focus the session with the most urgent status (e.g. Super+A)
+
+# terminal only
 switchboard watch        # live board in a terminal
+switchboard list         # every session and its status
 ```
 
-The dashboard is at `http://127.0.0.1:8788`. `switchboard setup --check` reports
-whether the daemon, the hooks and the dashboard are working.
 
-Bind `next`, `prev` and `attention` to keys in your compositor;
 `examples/hyprland.lua` shows how. On macOS Switchboard registers
 Ctrl+Alt+Right, Ctrl+Alt+Left and Ctrl+Alt+A itself.
 
@@ -55,9 +61,9 @@ them a session is listed with unknown status.
 | [live.json](docs/live.md) | the published feed, with Polybar, eww and i3blocks recipes |
 | [Query API](docs/query.md) | ask about a session from a script or an agent |
 | [Providers](docs/providers.md) | report sessions from another tool |
-| [Federation](docs/federation.md) | show sessions from other hosts over ssh |
+| [Federation](docs/federation.md) | show and navigate to sessions from other hosts over ssh |
 | [Operator attention](docs/attention.md) | optional record of which window you focus |
-| [Design notes](docs/design/architecture.md) | how the daemon is put together |
+| [Architecture](docs/design/architecture.md) | how the daemon is put together |
 
 ## License
 
