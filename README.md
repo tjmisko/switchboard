@@ -1,14 +1,14 @@
 # Switchboard
 
 Switchboard finds the coding agents running on your machine(s), displays their
-status from a menu bar, and provides custom bindings so you can jump keypress. 
+status from a menu bar, and provides custom bindings so you can jump to any of them with a keypress.
 
 Since we're already recording status, you can optionally turn on a status recording,
 which presents a timeline of every session served over a local dashboard. Your status
 data never leaves your machine.
 
 Switchboard integrates with Claude Code, Codex and Pi terminal harnesses currently,
-with more integrations on the way. It als supports parsing status datagrams 
+with more integrations on the way. It also supports parsing status datagrams
 from any harness or tool over a socket.
 
 ## Install
@@ -24,12 +24,13 @@ details.
 
 | Platform | Window managers | Terminals |
 |---|---|---|
-| Linux x86_64 and aarch64, glibc 2.17+ | Hyprland, sway, i3, X11 |  Alacritty, WezTerm, kitty, WezTerm, tmux |
+| Linux x86_64 and aarch64, glibc 2.17+ | Hyprland, sway, i3, X11 | Alacritty, WezTerm, kitty, tmux |
 | macOS 11+, Apple silicon and Intel | Quartz Compositor (built in) | Terminal.app, WezTerm |
 
 ## Use
-Switchbord provides the commands below, which can be bound to
-global keys for fast navigation into terminal windows containing 
+
+Switchboard provides the commands below, which can be bound to
+global keys for fast navigation into terminal windows containing
 agent sessions from inside any app.
 
 ```sh

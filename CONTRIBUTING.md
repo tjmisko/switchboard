@@ -27,8 +27,9 @@ not publish.
 ## Pull requests
 
 Fixes are welcome without asking first. So are extensions: another harness,
-terminal, window manager or bar. For anything larger, open an issue first so the
-shape can be agreed before you write it.
+terminal, window manager or bar. For a bigger change, it helps
+to open an issue first, so we can talk through the approach before you put the
+time in.
 
 A pull request should:
 
