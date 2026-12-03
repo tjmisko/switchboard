@@ -1,3 +1,5 @@
+//! Parses the commands the socket accepts.
+
 use super::{PaneState, parse_pane_state};
 use crate::federation::{self, PaneId};
 

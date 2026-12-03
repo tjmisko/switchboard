@@ -1,3 +1,5 @@
+//! Builds the timeline envelope that `/api/timeline` serves.
+
 use crate::{
     model::status::Status,
     model::agents::Agent,

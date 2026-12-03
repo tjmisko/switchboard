@@ -1,3 +1,5 @@
+//! Sums tool and permission waits by command category.
+
 use crate::{model::events::ToolCall, view::Window};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};

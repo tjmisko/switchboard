@@ -1,3 +1,5 @@
+//! Splits a transcript's marks into segments of activity.
+
 use std::collections::HashMap;
 
 pub const TOOL_WAIT_MIN_MS: i64 = 30_000;

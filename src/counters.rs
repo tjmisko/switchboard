@@ -1,3 +1,5 @@
+//! Process-wide counters, printed by `switchboard metrics`.
+
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 

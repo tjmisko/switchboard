@@ -1,3 +1,5 @@
+//! macOS as a window manager: WezTerm and Terminal.app windows.
+
 use crate::nav::focus::FocusStrategy;
 use super::{Window, app_address, ax_address, focus_with, focused_address, raise_or_press};
 use crate::{route::Marker, terminal::{AppWindows, TerminalApp}};

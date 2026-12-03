@@ -1,3 +1,5 @@
+//! Navigation: joins sessions to routes, keeps the selection, and serves the command socket.
+
 use crate::{
     model::status::{Status, Tone},
     federation::{self, RemoteKey, RemoteRow, RowId},

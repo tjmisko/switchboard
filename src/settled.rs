@@ -1,3 +1,5 @@
+//! Rows for what has ended, on their way to history.
+
 use crate::{model::agents::AgentKey, model::events::Focus};
 
 #[derive(Debug, Clone, PartialEq)]

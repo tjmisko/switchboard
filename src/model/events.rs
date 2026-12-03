@@ -1,3 +1,5 @@
+//! Events flowing to the board.
+
 use crate::model::agents::AgentKey;
 use crate::model::tasks::{EndReason, ProcessOrigin, Role, ServiceState, TaskId, TaskKind};
 use crate::process::{Process, ProcessKey};

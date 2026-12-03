@@ -1,3 +1,5 @@
+//! Reads Claude's idle marker from the pane title.
+
 use crate::{
     model::events::{Action, Event, EventKind, Hook},
     harness::Harness,

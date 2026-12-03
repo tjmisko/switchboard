@@ -1,3 +1,5 @@
+//! One ssh stream per federated host, with reconnect and backoff.
+
 use crate::federation::{self, Bindings, Hosts, Line, PaneId, Read, RemoteView, render};
 use crate::{model::events::Place, stream::MAX_LINE};
 use std::{collections::HashMap, io, path::Path, sync::Arc, time::Duration};

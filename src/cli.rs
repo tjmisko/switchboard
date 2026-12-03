@@ -1,3 +1,5 @@
+//! The `switchboard` subcommands that are not the daemon.
+
 use crate::{config, names, nav, present, utils, waybar};
 use std::io;
 

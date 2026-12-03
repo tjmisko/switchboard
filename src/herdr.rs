@@ -1,3 +1,5 @@
+//! The herdr terminal multiplexer: its panes, read from its server socket.
+
 use crate::{route::WindowHint, terminal::{Pane, PaneHandle, Terminal, tty_number}};
 use serde_json::{Value, json};
 use std::{

@@ -1,3 +1,5 @@
+//! The per-agent record and its key.
+
 use crate::harness::{Harness, Source};
 use crate::model::location::Location;
 use crate::process::ProcessKey;

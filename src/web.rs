@@ -1,3 +1,5 @@
+//! The HTTP server: the dashboard files and the JSON API.
+
 use crate::{
     model::ingest::Query,
     model::live::LiveView,

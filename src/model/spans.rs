@@ -1,3 +1,5 @@
+//! An agent's activity, attention and status over time.
+
 use crate::model::events::{Action, ChildObservation, Hook};
 use crate::model::status::Status;
 use crate::model::tasks::{Candidate, Classifier, Decided, EndReason, TaskId};

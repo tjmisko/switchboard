@@ -1,3 +1,5 @@
+//! Publishes the live view as `live.json`.
+
 use crate::model::{events::Focus, live::LiveView};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::watch;

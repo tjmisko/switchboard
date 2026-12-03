@@ -1,3 +1,5 @@
+//! The herdr desktop app: its terminals, read from the app's socket.
+
 use crate::{
     route::WindowHint,
     terminal::{Pane, PaneHandle, Terminal},

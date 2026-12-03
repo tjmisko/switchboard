@@ -1,3 +1,5 @@
+//! The SQLite schema, its migrations, and the reads and writes over it.
+
 use crate::{
     children::Closed,
     model::events::{Event, Focus, ToolCall, Usage},

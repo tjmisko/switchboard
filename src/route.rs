@@ -1,3 +1,5 @@
+//! Joins panes to windows. A route is how to reach one location.
+
 use crate::{
     model::location::Location,
     terminal::{Pane, PaneHandle},

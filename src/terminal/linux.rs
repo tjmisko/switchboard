@@ -1,3 +1,5 @@
+//! The Linux terminal backends: kitty, tmux, and terminals found by their pty.
+
 use super::{Pane, PaneHandle, Terminal, output, tty_number};
 use crate::route::WindowHint;
 use serde_json::Value;

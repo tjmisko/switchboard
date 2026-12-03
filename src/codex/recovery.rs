@@ -1,3 +1,6 @@
+//! Binds a Codex session the hooks never bound, by finding the process that owns its app-server
+//! connection.
+
 use crate::model::status::Status;
 use super::{JsonRpcTransport, WebSocketTransport, initialize, initialized, request};
 use crate::{

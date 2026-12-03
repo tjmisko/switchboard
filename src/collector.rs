@@ -1,3 +1,5 @@
+//! Receives event datagrams on the hooks socket.
+
 use crate::{
     model::events::{Event, EventKind},
     wire,

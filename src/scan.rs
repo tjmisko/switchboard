@@ -1,3 +1,5 @@
+//! Scans Claude artifacts and Codex rollouts for children, workflows, usage and limits.
+
 use crate::{
     backfill::{self, BackfillRequest},
     model::events::{Action, ChildObservation, Event, EventKind, Hook},

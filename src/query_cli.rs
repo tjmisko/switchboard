@@ -1,3 +1,5 @@
+//! `switchboard query`: whoami, session and list.
+
 use serde_json::{Value, json};
 use std::io::Write;
 

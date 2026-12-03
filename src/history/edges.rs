@@ -1,3 +1,5 @@
+//! The log of activity, focus, window, input and reader edges.
+
 use crate::model::events::Focus;
 use std::collections::VecDeque;
 

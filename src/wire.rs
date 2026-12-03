@@ -1,3 +1,5 @@
+//! The binary encoding of events, on the sockets and in the journal.
+
 use crate::model::status::Status;
 use crate::{
     model::agents::AgentKey,

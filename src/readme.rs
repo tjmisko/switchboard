@@ -1,3 +1,5 @@
+//! Reads the name frontmatter of a project's README.
+
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},

@@ -1,3 +1,5 @@
+//! Window managers. One `match` arm per backend.
+
 use serde_json::Value;
 use std::io;
 

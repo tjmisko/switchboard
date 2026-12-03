@@ -1,3 +1,5 @@
+//! Claude workflow runs and their workers.
+
 use crate::{
     model::events::ChildObservation,
     transcript::{epoch, safe_id},

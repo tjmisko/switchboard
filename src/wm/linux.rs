@@ -1,3 +1,5 @@
+//! Hyprland, i3 and Sway.
+
 use super::{Tiled, Window, desktop_changed, parse_hyprland_windows, parse_i3_windows};
 use crate::nav::focus::FocusStrategy;
 use serde_json::Value;

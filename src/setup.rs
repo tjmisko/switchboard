@@ -1,3 +1,5 @@
+//! `switchboard setup`: checks an install and reports what is wrong.
+
 use crate::config;
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};

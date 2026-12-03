@@ -1,3 +1,5 @@
+//! The core: agents, events, status and the store. No terminal, desktop or database in it.
+
 pub mod agents;
 pub mod bursts;
 pub mod commands;

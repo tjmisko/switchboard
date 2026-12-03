@@ -1,3 +1,5 @@
+//! The navigation state: selected, focused, order and metrics.
+
 use super::{
     CHECK_SLACK, Confirmations, Map, PaneState, Pending, VERIFY_FOR, Work,
     commands::{Command, Verb},

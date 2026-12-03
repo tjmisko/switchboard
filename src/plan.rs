@@ -1,3 +1,5 @@
+//! Plan usage limits: samples from each provider, and how a day's use is shared among sessions.
+
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 

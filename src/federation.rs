@@ -1,3 +1,5 @@
+//! The hosts file and the identity of rows that come from other hosts.
+
 use crate::{model::agents::AgentKey, model::events::Place, model::live::Target};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};

@@ -1,3 +1,5 @@
+//! Read-only answers about sessions for `switchboard query` and `/api/query/`.
+
 use crate::{
     Harness,
     model::{events::Usage, status::Status},

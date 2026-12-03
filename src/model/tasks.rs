@@ -1,3 +1,5 @@
+//! Background tasks an agent started: shells, servers and declared services.
+
 use crate::model::commands;
 use crate::model::events::{CommodoreTask, TaskDeclared, TreeDiff};
 use crate::process::ProcessKey;

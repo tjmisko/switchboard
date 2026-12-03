@@ -1,3 +1,5 @@
+//! Datagrams on the providers socket: sessions reported by other tools.
+
 use crate::{
     Harness, Switchboard,
     model::agents::AgentKey,

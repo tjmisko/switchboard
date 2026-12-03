@@ -1,3 +1,5 @@
+//! `switchboard history rebuild`: rebuilds the stored subagent and tool-wait rows from transcripts.
+
 use crate::{
     children::Closed,
     model::bursts::{Entry, segment},

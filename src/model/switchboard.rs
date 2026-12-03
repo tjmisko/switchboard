@@ -1,3 +1,5 @@
+//! The in-memory agent store.
+
 use crate::model::agents::Agent;
 use crate::model::events::{Action, Event, EventKind};
 use crate::model::location::Location;

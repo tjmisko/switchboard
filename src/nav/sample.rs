@@ -1,3 +1,5 @@
+//! Pane titles sampled on each refresh.
+
 use super::Map;
 use crate::model::location::Location;
 use std::{collections::HashMap, io};

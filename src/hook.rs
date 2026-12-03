@@ -1,3 +1,5 @@
+//! Parses hook payloads into events. Also the body of the `switchboard-hook` emitter.
+
 use crate::{
     model::agents::AgentKey,
     model::events::{Action, ChildObservation, Event, EventKind, Hook, TaskDeclared, Usage},

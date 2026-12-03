@@ -1,3 +1,5 @@
+//! `switchboard explain`: the evidence behind a session's status and tasks.
+
 use crate::{
     model::agents::Agent,
     model::ingest::Query,

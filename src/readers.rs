@@ -1,3 +1,5 @@
+//! Reader windows and the sessions they show.
+
 use crate::{
     config,
     harness::Source,

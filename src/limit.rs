@@ -1,3 +1,5 @@
+//! Recognizes a usage-limit message from each harness.
+
 use serde_json::Value;
 
 fn hit_limit(lower: &str) -> bool {

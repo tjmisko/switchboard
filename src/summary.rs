@@ -1,3 +1,5 @@
+//! Session summaries: the prompt, the command that answers it, and the stored record.
+
 use crate::{harness::Harness, model::live::LiveView, transcript};
 use serde_json::{Value, json};
 use std::{

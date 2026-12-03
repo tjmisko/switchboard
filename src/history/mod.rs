@@ -1,3 +1,5 @@
+//! Everything kept on disk. `History` is the one handle the ingest loop holds; off is a real state.
+
 mod edges;
 #[cfg(feature = "attention")]
 pub mod operator;

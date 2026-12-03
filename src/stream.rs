@@ -1,3 +1,5 @@
+//! `switchboard stream`: the live view as lines, for a hub to read over ssh.
+
 use crate::{config, present};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io, time::Duration};

@@ -1,3 +1,5 @@
+//! The task that owns the board and is its only writer.
+
 use crate::{
     model::agents::AgentKey,
     model::events::{Event, EventKind},

@@ -1,3 +1,5 @@
+//! Classifies a shell command: its category, and whether it is a server or a timer.
+
 const SKIPPED: [&str; 6] = ["cd", "echo", "export", "set", "source", "true"];
 const WRAPPERS: [&str; 5] = ["timeout", "nice", "env", "time", "nohup"];
 const SUBCOMMANDS: [&str; 9] = ["cargo", "npm", "npx", "pnpm", "git", "gh", "commodore", "uv", "go"];

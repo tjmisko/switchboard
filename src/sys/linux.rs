@@ -1,3 +1,6 @@
+//! Linux: processes through procfs, exits through pidfd, and the per-user paths the
+//! daemon needs.
+
 use super::{ProcState, Stat};
 use rustix::process::{Pid, PidfdFlags, Signal};
 use std::collections::{HashMap, HashSet};

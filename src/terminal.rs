@@ -1,3 +1,5 @@
+//! Terminals and their panes. One `match` arm per backend.
+
 use crate::{
     model::location::Location,
     route::{Marker, WindowHint},

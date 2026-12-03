@@ -1,3 +1,5 @@
+//! Reads `live.json` into rows and cells. Every bar draws from these.
+
 use crate::{
     config,
     process::{self, ProcessKey},

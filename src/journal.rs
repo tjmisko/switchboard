@@ -1,3 +1,5 @@
+//! Persisted events: which are kept, how they are written, and the replay at start.
+
 use crate::{
     model::events::{Event, EventKind},
     model::agents::AgentKey,

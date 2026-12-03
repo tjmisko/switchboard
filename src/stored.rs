@@ -1,3 +1,5 @@
+//! What a timeline request reads back from history.
+
 use crate::{
     children::Closed,
     model::events::Focus,

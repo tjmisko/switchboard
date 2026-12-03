@@ -1,3 +1,5 @@
+//! The single Waybar module that `switchboard bar` prints.
+
 use super::Feed;
 use crate::model::status::Status;
 

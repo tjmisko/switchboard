@@ -1,3 +1,5 @@
+//! Operator rows on disk: written, read and rebuilt from the raw edges.
+
 use super::sqlite::{focus_from, key_from};
 use crate::{
     federation::RemoteKey,

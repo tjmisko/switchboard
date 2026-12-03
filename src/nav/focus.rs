@@ -1,3 +1,5 @@
+//! How a desktop brings a session forward and how the result is confirmed.
+
 use crate::{nav::raise_tty, route::Route, terminal::Pane, wm::Wm};
 use std::{future::Future, io};
 

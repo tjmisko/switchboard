@@ -1,3 +1,5 @@
+//! The Codex app-server observer: the requests it may send and what it reads from the replies.
+
 use crate::{
     model::events::{Action, Event, EventKind, Hook, Usage},
     harness::Harness,

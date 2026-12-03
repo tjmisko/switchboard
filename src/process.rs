@@ -1,3 +1,5 @@
+//! Process discovery and death supervision, over `sys`.
+
 use crate::Harness;
 use crate::harness::Custom;
 use crate::model::events::{Descendant, Event, EventKind, TreeDiff};

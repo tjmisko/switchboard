@@ -1,3 +1,6 @@
+//! Tells the local terminal which session a pane shows when the agent runs over ssh, by writing a
+//! user variable to the pane's tty. Also holds the focus token the WezTerm integration checks.
+
 use crate::{model::agents::AgentKey, model::live::LiveView, process::ProcessKey};
 use std::{
     collections::HashSet,

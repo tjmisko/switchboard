@@ -1,3 +1,20 @@
+//! Switchboard: discovery, keyboard navigation and a local timeline for
+//! coding-agent sessions.
+//!
+//! One daemon, CLI and dashboard run on Linux and macOS. The platform work sits
+//! at the edges, and the layers depend downward only:
+//!
+//! - [`sys`] is the OS boundary: processes, exits and runtime paths, and on
+//!   macOS the desktop.
+//! - [`wm`] models windows and [`terminal`] models panes. [`route`] joins them
+//!   and [`nav`] dispatches focus.
+//! - [`waybar`] and [`board`] are the bars. Both draw the rows in [`present`].
+//! - The rest is the shared core: events in ([`collector`], [`hook`],
+//!   [`provider`]), state and history ([`model`], [`history`]), and the live
+//!   view and timeline out ([`feed`], [`view`], `web`).
+//!
+//! `docs/design/` has the glossary and the design notes.
+
 #[cfg(target_os = "macos")]
 pub mod apple_terminal;
 pub mod backfill;

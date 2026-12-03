@@ -1,3 +1,5 @@
+//! X11 windows through EWMH.
+
 use crate::wm::Window;
 use serde_json::{Value, json};
 use std::{io, sync::Arc, time::Duration};

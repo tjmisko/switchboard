@@ -1,3 +1,5 @@
+//! Paths, the config file and the environment variables that override them.
+
 use std::{
     ffi::OsString,
     io,

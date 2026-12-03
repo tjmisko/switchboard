@@ -1,3 +1,5 @@
+//! The lines `switchboard pick` prints.
+
 use super::Cell;
 
 pub fn lines(cells: &[Cell]) -> String {

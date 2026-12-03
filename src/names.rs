@@ -1,3 +1,5 @@
+//! Project names: `projects.json`, and a README's frontmatter.
+
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},

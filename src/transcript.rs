@@ -1,3 +1,5 @@
+//! The shared transcript line reader.
+
 use crate::{
     model::events::{Action, Event, EventKind, Hook, Usage},
 };
