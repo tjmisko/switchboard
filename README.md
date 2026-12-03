@@ -1,11 +1,3 @@
----
-name: switchboard
-canonical: Switchboard
-short: sb
-aliases:
-  - switchboard
----
-
 # Switchboard
 
 Linux and macOS agent discovery, keyboard navigation, and a local timeline.
