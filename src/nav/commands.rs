@@ -25,6 +25,7 @@ impl Verb {
 #[derive(Debug, PartialEq)]
 pub enum Command {
     Metrics,
+    Health,
     List,
     Mode { attention_only: bool },
     PaneState(PaneState),
@@ -37,6 +38,7 @@ pub const UNKNOWN: &str = "target unavailable or unknown command";
 pub fn parse(text: &str) -> Result<Command, &'static str> {
     match text {
         "metrics" => return Ok(Command::Metrics),
+        "health" => return Ok(Command::Health),
         "list" => return Ok(Command::List),
         "mode all" => return Ok(Command::Mode { attention_only: false }),
         "mode attention" => return Ok(Command::Mode { attention_only: true }),

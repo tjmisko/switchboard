@@ -1,0 +1,299 @@
+use std::path::{Path, PathBuf};
+use switchboard::setup::{
+    Agent, Facts, Harness, Health, Level, daemon_pids, evaluate, failed, parse_health, plist_agent,
+    release_of,
+};
+
+const VERSION: &str = "0.1.0+abc1234";
+
+fn health(accessibility: Option<bool>) -> Health {
+    Health {
+        version: VERSION.into(),
+        pid: 42,
+        accessibility,
+    }
+}
+
+fn healthy() -> Facts {
+    Facts {
+        installed: Some(VERSION.into()),
+        health: Some(health(Some(true))),
+        daemon_pids: vec![42],
+        agents: vec![
+            Agent {
+                label: "com.switchboard.daemon".into(),
+                program: "/Users/user/Library/Application Support/switchboard/switchboard-launch"
+                    .into(),
+            },
+            Agent {
+                label: "com.switchboard.ui".into(),
+                program: "/Users/user/Library/Application Support/switchboard/switchboard-launch"
+                    .into(),
+            },
+        ],
+        shadows: vec![],
+        harnesses: vec![Harness {
+            name: "Claude Code",
+            hooked: true,
+        }],
+        dashboard: Some(("127.0.0.1:8788".parse().unwrap(), true)),
+    }
+}
+
+fn level_of(facts: &Facts, check: &str) -> Vec<Level> {
+    evaluate(facts)
+        .into_iter()
+        .filter(|f| f.check == check)
+        .map(|f| f.level)
+        .collect()
+}
+
+#[test]
+fn should_pass_every_check_when_one_current_daemon_runs_with_hooks_and_access() {
+    let findings = evaluate(&healthy());
+    assert!(
+        findings.iter().all(|f| f.level == Level::Ok),
+        "{findings:?}"
+    );
+    assert!(!failed(&findings));
+}
+
+#[test]
+fn should_fail_when_no_daemon_is_running() {
+    let facts = Facts {
+        health: None,
+        daemon_pids: vec![],
+        ..healthy()
+    };
+    assert_eq!(level_of(&facts, "daemon"), [Level::Fail]);
+    assert!(failed(&evaluate(&facts)));
+}
+
+#[test]
+fn should_fail_when_two_daemons_are_running() {
+    let facts = Facts {
+        daemon_pids: vec![42, 1060],
+        ..healthy()
+    };
+    let findings = evaluate(&facts);
+    let daemon = findings.iter().find(|f| f.check == "daemon").unwrap();
+    assert_eq!(daemon.level, Level::Fail);
+    assert!(daemon.detail.contains("1060"), "{}", daemon.detail);
+}
+
+#[test]
+fn should_fail_when_a_daemon_runs_but_does_not_answer_health() {
+    let facts = Facts {
+        health: None,
+        daemon_pids: vec![1060],
+        ..healthy()
+    };
+    assert_eq!(level_of(&facts, "daemon"), [Level::Fail]);
+}
+
+#[test]
+fn should_fail_when_the_running_version_differs_from_the_installed_one() {
+    let facts = Facts {
+        installed: Some("0.1.0+def5678".into()),
+        ..healthy()
+    };
+    assert_eq!(level_of(&facts, "version"), [Level::Fail]);
+}
+
+#[test]
+fn should_warn_and_not_compare_versions_when_run_from_a_build_tree() {
+    let facts = Facts {
+        installed: None,
+        ..healthy()
+    };
+    assert_eq!(level_of(&facts, "version"), [Level::Warn]);
+    assert!(!failed(&evaluate(&facts)));
+}
+
+#[test]
+fn should_fail_when_another_launchd_agent_starts_switchboard() {
+    let mut facts = healthy();
+    facts.agents.push(Agent {
+        label: "org.example.switchboard".into(),
+        program: "/Users/user/.local/share/switchboard/current/switchboard".into(),
+    });
+    let findings = evaluate(&facts);
+    let stray: Vec<_> = findings.iter().filter(|f| f.check == "launchd").collect();
+    assert_eq!(stray.len(), 1);
+    assert_eq!(stray[0].level, Level::Fail);
+    assert!(stray[0].detail.contains("org.example.switchboard"));
+}
+
+#[test]
+fn should_warn_when_another_switchboard_is_on_path() {
+    let facts = Facts {
+        shadows: vec![PathBuf::from("/opt/homebrew/bin/switchboard")],
+        ..healthy()
+    };
+    assert_eq!(level_of(&facts, "path"), [Level::Warn]);
+    assert!(!failed(&evaluate(&facts)));
+}
+
+#[test]
+fn should_warn_only_for_the_harness_that_has_no_hooks() {
+    let facts = Facts {
+        harnesses: vec![
+            Harness {
+                name: "Claude Code",
+                hooked: true,
+            },
+            Harness {
+                name: "Codex",
+                hooked: false,
+            },
+        ],
+        ..healthy()
+    };
+    let findings = evaluate(&facts);
+    let hooks: Vec<_> = findings.iter().filter(|f| f.check == "hooks").collect();
+    assert_eq!(
+        hooks.iter().map(|f| f.level).collect::<Vec<_>>(),
+        [Level::Ok, Level::Warn]
+    );
+    assert!(hooks[1].detail.contains("Codex"));
+    assert!(!failed(&findings));
+}
+
+#[test]
+fn should_report_no_hooks_when_no_harness_is_installed() {
+    let facts = Facts {
+        harnesses: vec![],
+        ..healthy()
+    };
+    assert!(level_of(&facts, "hooks").is_empty());
+}
+
+#[test]
+fn should_warn_when_accessibility_is_not_granted() {
+    let facts = Facts {
+        health: Some(health(Some(false))),
+        ..healthy()
+    };
+    assert_eq!(level_of(&facts, "access"), [Level::Warn]);
+    assert!(!failed(&evaluate(&facts)));
+}
+
+#[test]
+fn should_skip_accessibility_when_the_platform_has_no_grant() {
+    let facts = Facts {
+        health: Some(health(None)),
+        ..healthy()
+    };
+    assert!(level_of(&facts, "access").is_empty());
+}
+
+#[test]
+fn should_fail_when_the_dashboard_does_not_answer() {
+    let facts = Facts {
+        dashboard: Some(("127.0.0.1:8788".parse().unwrap(), false)),
+        ..healthy()
+    };
+    assert_eq!(level_of(&facts, "dashboard"), [Level::Fail]);
+}
+
+#[test]
+fn should_skip_the_dashboard_when_none_is_configured() {
+    let facts = Facts {
+        dashboard: None,
+        ..healthy()
+    };
+    assert!(level_of(&facts, "dashboard").is_empty());
+}
+
+#[test]
+fn should_count_only_daemons_when_reading_ps() {
+    let ps = "\
+  1060 /Users/user/.local/share/switchboard/current/switchboard
+ 97849 /Users/user/Library/Application Support/switchboard/switchboard-launch /Users/user/.local/bin/switchboard
+ 97872 /Users/user/.local/bin/switchboard
+ 98039 /Users/user/.local/bin/switchboard ui
+ 93957 /Users/user/.local/bin/switchboard stream
+   501 switchboard
+   777 /usr/bin/vim /tmp/switchboard
+   778 /usr/bin/switchboard-hook
+";
+    assert_eq!(daemon_pids(ps), [1060, 97872, 501]);
+}
+
+#[test]
+fn should_read_the_label_and_program_of_a_plist_that_starts_switchboard() {
+    let text = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.example.switchboard</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/user/.local/share/switchboard/current/switchboard</string>
+	</array>
+</dict>
+</plist>"#;
+    let agent = plist_agent(text).unwrap();
+    assert_eq!(agent.label, "org.example.switchboard");
+    assert_eq!(
+        agent.program,
+        "/Users/user/.local/share/switchboard/current/switchboard"
+    );
+}
+
+#[test]
+fn should_read_the_installers_own_plist_as_starting_switchboard() {
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/switchboard.plist"),
+    )
+    .unwrap();
+    let agent = plist_agent(&text).expect("examples/switchboard.plist starts switchboard");
+    assert_eq!(agent.label, "com.switchboard.daemon");
+}
+
+#[test]
+fn should_ignore_a_plist_that_starts_something_else() {
+    let text = "<key>Label</key><string>com.example.other</string><key>ProgramArguments</key><array><string>/usr/bin/other</string></array>";
+    assert_eq!(plist_agent(text), None);
+}
+
+#[test]
+fn should_ignore_a_plist_without_program_arguments() {
+    let text = "<key>Label</key><string>com.example.other</string><key>Program</key><string>/x/switchboard</string>";
+    assert_eq!(plist_agent(text), None);
+}
+
+#[test]
+fn should_parse_the_daemons_health_reply() {
+    let reply = "{\"version\":\"0.1.0+abc1234\",\"pid\":42,\"accessibility\":false}\n";
+    assert_eq!(parse_health(reply), Some(health(Some(false))));
+    let linux = "{\"version\":\"0.1.0+abc1234\",\"pid\":42,\"accessibility\":null}\n";
+    assert_eq!(parse_health(linux), Some(health(None)));
+}
+
+#[test]
+fn should_reject_a_reply_that_is_not_health_when_an_older_daemon_answers() {
+    assert_eq!(
+        parse_health("error: target unavailable or unknown command\n"),
+        None
+    );
+    assert_eq!(parse_health("{\"pid\":42}"), None);
+}
+
+#[test]
+fn should_name_the_release_when_the_binary_runs_from_a_release_directory() {
+    let exe = Path::new("/home/user/.local/share/switchboard/releases/0.1.0+abc1234/switchboard");
+    let (root, version) = release_of(exe).unwrap();
+    assert_eq!(root, Path::new("/home/user/.local/share/switchboard"));
+    assert_eq!(version, VERSION);
+}
+
+#[test]
+fn should_name_no_release_when_the_binary_runs_from_a_build_tree() {
+    assert_eq!(
+        release_of(Path::new(
+            "/home/user/switchboard/target/release/switchboard"
+        )),
+        None
+    );
+}
