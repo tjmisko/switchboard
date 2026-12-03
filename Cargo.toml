@@ -1,6 +1,6 @@
 [package]
 name = "switchboard"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Discovery, keyboard navigation and a local timeline for coding-agent sessions"
 repository = "https://github.com/tjmisko/switchboard"

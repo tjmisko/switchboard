@@ -218,7 +218,6 @@ pub fn down_reason(host: &str, ending: &Ending, status: Option<i32>, stderr: &st
     if says("Connection refused") || says("timed out") {
         return format!("cannot reach {host}: {stderr}");
     }
-    // Hosts on older releases send it lowercase.
     if says("Switchboard daemon is not running") || says("switchboard daemon is not running") {
         return format!("the Switchboard daemon is not running on {host}");
     }
