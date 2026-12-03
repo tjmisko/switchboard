@@ -48,7 +48,9 @@ impl Route {
     }
 }
 
-/// Add a short comment explaining:
+/// `Marker` is the `[sbw:GUI:WINDOW]` tag at the end of a WezTerm window title.
+/// It names the GUI process and the mux window, so a pane can be matched to
+/// its window. `*` leaves a part unset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Marker {
     pub gui: Option<i64>,

@@ -1,5 +1,10 @@
 //! Manages all persistence for Switchboard, when `History` is
-//! turned on. `History` is the only handle the ingest loop holds.
+//! turned on.
+//!
+//! `History` is the only handle the ingest loop holds: the one value it calls
+//! to journal an event or store a row. When on, each call is sent to the
+//! writer thread, which owns the SQLite connection. When off, the call does
+//! nothing.
 
 mod edges;
 #[cfg(feature = "attention")]

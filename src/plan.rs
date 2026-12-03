@@ -31,6 +31,8 @@ pub fn claude_samples(body: &Value, at: i64) -> Vec<Sample> {
             .filter_map(|limit| claude_limit(limit, at))
             .collect();
     }
+    // Bodies without `limits[]` named each window by key. Anthropic now lists
+    // every limit it enforces in `limits[]`, and these keys are null or repeat it.
     [
         ("five_hour", "5-hour", None),
         ("seven_day", "Weekly", None),

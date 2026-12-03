@@ -1,4 +1,4 @@
-//! Parses commands accepted by the navigation command socket.
+//! Parses commands accepted by the command socket (`commands.sock`).
 
 use super::{PaneState, parse_pane_state};
 use crate::federation::{self, PaneId};

@@ -1,5 +1,5 @@
 //! Datagram protocol for sessions reported by other harnesses and tools over
-//! Switchboard's provider socket.
+//! Switchboard's providers socket (`providers.sock`).
 
 use crate::{
     Harness, Switchboard,

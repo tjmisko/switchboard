@@ -1,7 +1,8 @@
-//! Linux specific implementations:
-//! - Processes read through through `procfs`;
-//! - Exits through `pidfd`;
-//! - Per-user paths daemon needs.
+//! Linux implementation of the `sys` API:
+//!
+//! - Processes are read from `/proc` through `procfs`.
+//! - Exits are watched through a pidfd.
+//! - Directory changes are watched through inotify.
 
 use super::{ProcState, Stat};
 use rustix::process::{Pid, PidfdFlags, Signal};

@@ -1,19 +1,21 @@
 //! Switchboard: discovery, keyboard navigation, and history for
 //! coding-agent sessions.
 //!
-//! - **Shared Core**:
-//!     - Events in [`collector`], [`hook`], [`provider`];
-//!     - State and history in [`model`], [`history`];
-//!     - Live-published status in [`feed`];
-//!     - ... [`view`]
-//!     - `web`).
+//! # Shared core
 //!
-//! - **Platform and Environment Specific Code**:
-//!     - [`sys`] contains the OS boundary: processes, exits, runtime paths, and macOS desktop.
-//!     - [`wm`] models windows and [`terminal`] models panes.
-//!     - [`route`] joins windows and terminals
-//!     - [`nav`] dispatches focus.
-//!     - [`waybar`] and [`board`] are the bars. Both draw the rows in [`present`].
+//! - Events in: [`collector`], [`hook`], [`provider`].
+//! - State and history: [`model`], [`history`].
+//! - Live status out: [`feed`].
+//! - Timeline out: [`view`], served by `web`.
+//!
+//! # Platform and environment specific code
+//!
+//! - [`sys`] is the OS boundary: processes, exits, runtime paths, and the macOS desktop.
+//! - [`wm`] models windows and [`terminal`] models panes.
+//! - [`route`] joins panes to windows.
+//! - [`nav`] dispatches focus.
+//! - [`waybar`] and [`board`] are the bars. Both draw the rows in [`present`].
+//!
 //! `docs/design/` has the glossary and the design notes.
 
 pub mod announce;

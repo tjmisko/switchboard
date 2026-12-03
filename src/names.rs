@@ -1,4 +1,4 @@
-//! Project names: `projects.json`, and a README's frontmatter.
+//! Project names from `projects.json`, which maps a directory to a short and a full name.
 
 use serde_json::Value;
 use std::{

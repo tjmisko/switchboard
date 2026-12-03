@@ -1,4 +1,5 @@
-//! Rows for what has ended, on their way to history.
+//! The rows history stores. The board collects them in `Settled` as agents,
+//! runs and waits end.
 
 use crate::{model::agents::AgentKey, model::events::Focus};
 
