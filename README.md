@@ -25,10 +25,6 @@ ask on, it changes nothing and prints the commands. `sh -s -- --yes` or
 
 From source, in a checkout, on either platform: `scripts/install --restart`.
 
-`scripts/fleet` builds and installs one revision (default `origin/main`) on
-this machine and every host in the federation hosts file, over ssh. Each host
-needs a checkout at `~/Projects/switchboard`. `--status` shows what each runs.
-
 | Platform | Release | Desktop |
 |---|---|---|
 | Linux x86_64 and aarch64, glibc 2.17+ | yes | Hyprland, sway / i3, X11 |
@@ -228,10 +224,7 @@ scripts/install --features attention --restart
 ```
 
 `SWITCHBOARD_FEATURES` does the same. `scripts/install --status` prints the
-features of the running release. `scripts/fleet` reads a per-host map from
-`~/.config/switchboard/fleet-features` (`SWITCHBOARD_FLEET_FEATURES`), one
-`HOST FEATURES` line per host; `local` names this machine. A host not listed gets
-the default build.
+features of the running release.
 
 What it adds:
 
@@ -345,7 +338,7 @@ The hub refuses a stream that was not started by the forced command, and the
 host stays down. A fallback `IdentityFile` in `~/.ssh/config` would otherwise
 log in with a different key and get a full shell without any sign of it.
 
-`scripts/fleet` and `switchboard attach` keep using your normal ssh key.
+`switchboard attach` keeps using your normal ssh key.
 
 ## Paths and configuration
 
@@ -491,8 +484,6 @@ state directory, and HTTP port. The focus test uses the running desktop,
 temporarily changes focus, and restores the previous pane and window. It reports
 client-to-verification, receipt-to-dispatch, and receipt-to-verification
 percentiles separately.
-
-`VALIDATION.md` records the desktop measurements and the remaining latency gap.
 
 ## MVP limits
 

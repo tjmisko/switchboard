@@ -55,13 +55,6 @@ The waybar module is built only on Linux, when `waybar` is on PATH.
 
 Run from the main checkout, the script rebuilds `target/release`.
 
-## Fleet
-
-`scripts/fleet` runs `scripts/install --restart` for one revision (default
-`origin/main`) on this machine and every host in the federation hosts file, over
-ssh. Each host needs a checkout at `~/Projects/switchboard`; the build happens in a
-throwaway worktree. `scripts/fleet --status` shows what each host runs.
-
 ## Rollback
 
 `scripts/install --rollback --restart` flips to the most recently activated other
