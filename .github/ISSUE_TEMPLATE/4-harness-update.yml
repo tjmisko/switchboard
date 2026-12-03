@@ -1,0 +1,29 @@
+name: Harness update
+description: A new release of Claude Code, Codex or Pi changed what Switchboard reads.
+labels: [bug]
+body:
+  - type: input
+    id: harness
+    attributes:
+      label: Harness, and the versions before and after
+      placeholder: Codex 0.61 worked, 0.62 does not
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What stopped working
+    validations:
+      required: true
+  - type: textarea
+    id: changed
+    attributes:
+      label: What changed, if you know
+      description: A hook name or payload field, a transcript line, a file path, a pane title. A release note link helps.
+  - type: textarea
+    id: check
+    attributes:
+      label: switchboard --version and switchboard setup --check
+      render: text
+    validations:
+      required: true
