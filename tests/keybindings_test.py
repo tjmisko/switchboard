@@ -1,5 +1,6 @@
 import ctypes
 import ctypes.util
+import os
 from pathlib import Path
 import re
 import shutil
@@ -69,8 +70,15 @@ class KeybindingsTest(unittest.TestCase):
         path.write_text(text)
         return path
 
-    def check(self, *args):
-        return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    def check(self, *args, env=None):
+        return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, env=env)
+
+    def sway(self, config):
+        runtime = self.tmp / "runtime"
+        runtime.mkdir(mode=0o700, exist_ok=True)
+        env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
+                   WLR_LIBINPUT_NO_DEVICES="1", XDG_RUNTIME_DIR=str(runtime))
+        return self.check("sway", "-C", "-c", str(config), env=env)
 
     def test_should_show_each_example_verbatim_when_the_doc_cites_it(self):
         doc = DOC.read_text()
@@ -127,10 +135,10 @@ class KeybindingsTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("sway"), "sway not installed")
     def test_should_load_the_sway_example_when_sway_checks_it(self):
         good = self.write("sway.conf", "set $mod Mod4\n" + body("sway.conf"))
-        result = self.check("sway", "-C", "-c", str(good))
+        result = self.sway(good)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         bad = self.write("bad.conf", "set $mod Mod4\nnotakeyword\n")
-        self.assertNotEqual(self.check("sway", "-C", "-c", str(bad)).returncode, 0)
+        self.assertNotEqual(self.sway(bad).returncode, 0)
 
 
 if __name__ == "__main__":
