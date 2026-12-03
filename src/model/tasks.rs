@@ -616,9 +616,16 @@ impl Tasks {
         });
     }
 
-    /// True when the process is still running from the turn a prompt interrupted.
-    /// A shell moved to the background after that prompt is declared in the new
-    /// turn, so bind must accept it although it started before the new turn.
+    /// True when the process started in the previous turn, that turn was cut off by
+    /// a new prompt, and the process is still running.
+    ///
+    /// A turn runs from one user prompt to the agent's reply. Binding pairs a task
+    /// the agent declares (a shell it moved to the background) with the process we
+    /// observed for it, so the task ends when the process exits. Normally the process
+    /// must start in the turn that declares it. But if the user sends a prompt while
+    /// a shell runs and the agent then backgrounds it, the declaration lands in the
+    /// new turn and the process started in the old one. Without this, that task never
+    /// binds and the session shows as waiting until the task expires.
     fn carried(&self, key: ProcessKey) -> bool {
         let Some(turn) = self.turn_interrupted else {
             return false;
