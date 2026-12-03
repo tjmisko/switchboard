@@ -7,7 +7,7 @@ behind it.
 
 ### Providers (status evidence)
 
-| Integration | switchboard |
+| Integration | Status |
 |---|---|
 | Claude hooks | yes |
 | Claude artifact scan (children, usage) | yes |
@@ -30,7 +30,7 @@ both cases.
 
 ### Terminals (pane locate + activate)
 
-| Terminal | switchboard |
+| Terminal | Status |
 |---|---|
 | WezTerm | yes, own Lua module |
 | tmux (with outer-terminal bridge) | yes |
@@ -46,7 +46,7 @@ Linux only.
 
 ### Window managers (windows, focus, events)
 
-| WM | switchboard |
+| WM | Status |
 |---|---|
 | Hyprland (Lua and legacy dispatch) | yes |
 | sway / i3 (i3 IPC) | yes |
@@ -56,11 +56,11 @@ Linux only.
 
 ### Consumers and services
 
-| Integration | switchboard |
+| Integration | Status |
 |---|---|
 | Waybar circles + bottom chips | yes |
 | Polybar | `switchboard bar polybar` |
-| eww / i3blocks | recipes in `LIVE.md` |
+| eww / i3blocks | recipes in [live.md](../live.md) |
 | Terminal renderer | `switchboard watch`; stdout board when on a tty |
 | Picker (`pick` for fzf/rofi) | `switchboard pick`, `waybar-actions.py picker` |
 | macOS menu-bar board and global hotkeys | `switchboard ui`, `switchboard keys` |
