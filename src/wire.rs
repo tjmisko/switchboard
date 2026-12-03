@@ -48,7 +48,7 @@ pub fn send_record(
 }
 
 fn invalid() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, "invalid switchboard record")
+    io::Error::new(io::ErrorKind::InvalidData, "invalid Switchboard record")
 }
 
 fn key(out: &mut Vec<u8>, key: AgentKey) {

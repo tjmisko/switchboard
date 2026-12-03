@@ -363,7 +363,7 @@ pub fn whoami_response(
     match lookup(Some(pid)) {
         Ok(found) => (200, found),
         Err(crate::query_cli::EXIT_NOT_FOUND) => (404, query::error_as(query::V1, "not inside a known session")),
-        Err(_) => (503, query::error_as(query::V1, "switchboard live view unavailable")),
+        Err(_) => (503, query::error_as(query::V1, "Switchboard live view unavailable")),
     }
 }
 

@@ -518,18 +518,23 @@ fn should_name_the_cause_when_ssh_reports_it_on_stderr() {
         ),
         (
             Some(1),
+            "Switchboard daemon is not running",
+            "the Switchboard daemon is not running on alpha".into(),
+        ),
+        (
+            Some(1),
             "switchboard daemon is not running",
-            "the switchboard daemon is not running on alpha".into(),
+            "the Switchboard daemon is not running on alpha".into(),
         ),
         (
             Some(127),
             "bash: /home/u/.local/bin/switchboard: No such file or directory",
-            "switchboard is not installed on alpha".into(),
+            "Switchboard is not installed on alpha".into(),
         ),
         (
             Some(127),
             "sh: switchboard: command not found",
-            "switchboard is not installed on alpha".into(),
+            "Switchboard is not installed on alpha".into(),
         ),
         (Some(3), "boom", "ssh exited with status 3: boom".into()),
         (Some(3), "", "ssh exited with status 3".into()),

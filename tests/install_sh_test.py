@@ -431,9 +431,9 @@ class InstallShTest(unittest.TestCase):
         self.harnesses()
         code, out = self.run_on_tty(["y", "n", ""])
         self.assertEqual(code, 0, out)
-        self.assertIn(f"Install switchboard hooks for Claude Code? This edits {self.home}/.claude/settings.json. [y/N]", out)
-        self.assertIn(f"Install switchboard hooks for Codex? This edits {self.home}/.codex/hooks.json. [y/N]", out)
-        self.assertIn(f"Install switchboard hooks for Pi? This edits {self.home}/.pi/agent/extensions. [y/N]", out)
+        self.assertIn(f"Install Switchboard hooks for Claude Code? This edits {self.home}/.claude/settings.json. [y/N]", out)
+        self.assertIn(f"Install Switchboard hooks for Codex? This edits {self.home}/.codex/hooks.json. [y/N]", out)
+        self.assertIn(f"Install Switchboard hooks for Pi? This edits {self.home}/.pi/agent/extensions. [y/N]", out)
         self.assertIn(f"{self.local}/bin/switchboard-hook claude SessionStart", self.hook_commands(self.home / ".claude/settings.json"))
         self.assertFalse((self.home / ".codex/hooks.json").exists())
         self.assertFalse((self.home / ".pi/agent").exists())
@@ -600,8 +600,8 @@ class InstallShTest(unittest.TestCase):
         code, out = self.run_on_tty(["n"])
         self.assertEqual(code, 0, out)
         self.assertIn("Claude Code hooks: already installed", out)
-        self.assertIn("Install switchboard hooks for Codex?", out)
-        self.assertNotIn("Install switchboard hooks for Claude Code?", out)
+        self.assertIn("Install Switchboard hooks for Codex?", out)
+        self.assertNotIn("Install Switchboard hooks for Claude Code?", out)
 
 
 if __name__ == "__main__":

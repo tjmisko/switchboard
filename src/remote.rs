@@ -218,11 +218,12 @@ pub fn down_reason(host: &str, ending: &Ending, status: Option<i32>, stderr: &st
     if says("Connection refused") || says("timed out") {
         return format!("cannot reach {host}: {stderr}");
     }
-    if says("switchboard daemon is not running") {
-        return format!("the switchboard daemon is not running on {host}");
+    // Hosts on older releases send it lowercase.
+    if says("Switchboard daemon is not running") || says("switchboard daemon is not running") {
+        return format!("the Switchboard daemon is not running on {host}");
     }
     if says("command not found") || (says("No such file") && says("switchboard")) {
-        return format!("switchboard is not installed on {host}");
+        return format!("Switchboard is not installed on {host}");
     }
     if let Ending::Eof { accepted } = ending
         && *accepted > 0

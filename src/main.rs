@@ -202,7 +202,7 @@ fn claim(dir: &Path) -> io::Result<File> {
     let lock = File::create(dir.join("daemon.lock"))?;
     lock.try_lock().map_err(|_| {
         io::Error::other(format!(
-            "switchboard is already running: {} is locked",
+            "Switchboard is already running: {} is locked",
             dir.display()
         ))
     })?;

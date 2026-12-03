@@ -67,7 +67,7 @@ pub fn check_schema(conn: &Connection) -> Result<(), String> {
     let newest = super::sqlite::SCHEMA_VERSION;
     if version > newest {
         return Err(format!(
-            "history schema v{version} is newer than this binary understands (v{newest}); upgrade switchboard"
+            "history schema v{version} is newer than this binary understands (v{newest}); upgrade Switchboard"
         ));
     }
     if version < OLDEST_SCHEMA {

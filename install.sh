@@ -185,7 +185,7 @@ offer_hooks() {
             echo "$label hooks: already installed"
             continue
         fi
-        if ask "Install switchboard hooks for $label? This edits $path."; then
+        if ask "Install Switchboard hooks for $label? This edits $path."; then
             if hook "$harness" "$path"; then
                 fresh_hooks=1
                 continue

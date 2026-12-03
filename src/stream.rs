@@ -100,7 +100,7 @@ pub async fn stream<W: AsyncWrite + Unpin>(
 
 pub async fn run() -> io::Result<()> {
     if read_live_view().is_none() {
-        return Err(io::Error::other("switchboard daemon is not running"));
+        return Err(io::Error::other("Switchboard daemon is not running"));
     }
     let mut known: HashMap<(i64, u64), bool> = HashMap::new();
     let source = move || {

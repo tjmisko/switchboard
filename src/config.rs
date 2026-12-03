@@ -285,7 +285,7 @@ fn dashboard_record(_: SocketAddr) -> io::Result<Record> {
 
 pub fn missing_feature(feature: &str) -> io::Error {
     io::Error::other(format!(
-        "this build of switchboard lacks the {feature} feature; rebuild with --features {feature} or choose a smaller record value"
+        "this build of Switchboard lacks the {feature} feature; rebuild with --features {feature} or choose a smaller record value"
     ))
 }
 
