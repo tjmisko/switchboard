@@ -334,6 +334,27 @@ fn should_add_a_marker_once_when_the_menu_lists_it_twice() {
 }
 
 #[test]
+fn should_route_a_kitty_pane_on_macos_when_kitty_listen_on_is_set() {
+    use switchboard::sys::{ProcState, Stat};
+    use switchboard::terminal::{PaneHandle, Terminal, kitty_apps, kitty_sockets, parse_kitty_panes};
+    let stat = |pid, ppid, comm: &str| Stat { pid, ppid, tty: 0, starttime: 1, state: ProcState::Sleeping, comm: comm.into() };
+    let stats = [stat(500, 1, "kitty"), stat(501, 500, "zsh"), stat(100, 1, "wezterm-gui")];
+    let environ = |pid| (pid == 501).then(|| b"KITTY_WINDOW_ID=3\0KITTY_LISTEN_ON=unix:/tmp/kitty-500\0".to_vec());
+    let sockets = kitty_sockets(&stats, 500, environ, None);
+    assert_eq!(sockets, [PathBuf::from("/tmp/kitty-500")]);
+    let apps: Vec<_> = kitty_apps(&stats).collect();
+    let windows = terminal_windows(&apps, Some(500), |_| Vec::new());
+    assert!(Terminal::Kitty.asked(&windows, |_| false));
+    let ls = json!([{"tabs": [{"id": 1, "windows": [{"id": 3, "pid": 501, "is_focused": true}]}]}]);
+    let panes = parse_kitty_panes(&ls, 500, &sockets[0], &|pid| (pid == 501).then_some(7));
+    let routes = join(&panes, &windows);
+    let route = &routes[&panes[0].location()];
+    assert_eq!(route.window.address, "pid:500");
+    assert_eq!(route.pane().handle, PaneHandle::Kitty { socket: "/tmp/kitty-500".into(), window: 3 });
+    assert!(route.focused());
+}
+
+#[test]
 fn should_list_one_app_level_window_for_a_scripted_app_when_it_runs_beside_a_marked_app() {
     use switchboard::terminal::{AppWindows, TerminalApp};
     let apps = [

@@ -39,7 +39,6 @@ pub mod journal;
 pub mod keys;
 pub mod limit;
 pub mod model;
-#[cfg(target_os = "linux")]
 pub mod mux;
 pub mod names;
 pub mod nav;
@@ -75,8 +74,6 @@ pub mod web;
 pub mod window_context;
 pub mod wire;
 pub mod wm;
-#[cfg(target_os = "linux")]
-pub mod x11;
 
 pub use harness::Harness;
 pub use model::events::Event;

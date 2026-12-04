@@ -63,3 +63,14 @@ fn should_name_the_plan_file_when_the_config_has_a_plan_line() {
     assert_eq!(plan(None).unwrap(), None);
     assert!(plan(Some("plan /a\nplan /b\n")).unwrap_err().to_string().contains("plan is set twice"));
 }
+
+#[test]
+fn should_name_the_price_source_when_the_config_has_a_prices_line() {
+    let prices = switchboard::config::resolve_prices;
+    assert_eq!(prices(Some("prices /home/user/prices.json  # mine\n")).unwrap().as_deref(), Some("/home/user/prices.json"));
+    assert_eq!(prices(Some("prices off\n")).unwrap().as_deref(), Some("off"));
+    assert_eq!(prices(Some("record nothing\n")).unwrap(), None);
+    assert_eq!(prices(Some("prices\n")).unwrap(), None);
+    assert_eq!(prices(None).unwrap(), None);
+    assert!(prices(Some("prices /a\nprices /b\n")).unwrap_err().to_string().contains("prices is set twice"));
+}

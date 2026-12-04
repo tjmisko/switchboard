@@ -196,6 +196,20 @@ pub fn load_cached(path: &Path) -> Option<Catalog> {
     Catalog::parse(&body, at)
 }
 
+pub fn source() -> String {
+    std::env::var("SWITCHBOARD_PRICES_URL")
+        .ok()
+        .or_else(|| crate::config::prices().unwrap_or_default())
+        .unwrap_or_else(|| OPENROUTER_MODELS.into())
+}
+
+pub fn file(source: &str) -> Option<&Path> {
+    (!matches!(source, "" | "off") && !source.contains("://")).then(|| Path::new(source))
+}
+
 pub fn cache_path() -> std::path::PathBuf {
-    crate::config::state_dir().join("openrouter-models.json")
+    match file(&source()) {
+        Some(path) => path.to_owned(),
+        None => crate::config::state_dir().join("openrouter-models.json"),
+    }
 }

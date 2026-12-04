@@ -88,10 +88,26 @@ pub fn kitty_socket_candidate(template: Option<&str>, pid: i32) -> Option<std::p
     Some(std::path::PathBuf::from(template.replace("{pid}", &pid.to_string())))
 }
 
-fn kitty_sockets(pid: i32) -> Vec<std::path::PathBuf> {
-    let mut out = crate::sys::linux::listening_unix_paths(pid);
-    let template = std::env::var("SWITCHBOARD_KITTY_SOCKET").ok();
-    if let Some(path) = kitty_socket_candidate(template.as_deref(), pid)
+pub fn kitty_apps(stats: &[crate::sys::Stat]) -> impl Iterator<Item = super::TerminalApp> + '_ {
+    stats.iter().filter(|stat| stat.comm == "kitty").map(|stat| super::TerminalApp {
+        pid: stat.pid,
+        class: "kitty",
+        windows: super::AppWindows::Marked,
+    })
+}
+
+pub fn kitty_sockets(
+    stats: &[crate::sys::Stat],
+    pid: i32,
+    environ: impl Fn(i32) -> Option<Vec<u8>>,
+    template: Option<&str>,
+) -> Vec<std::path::PathBuf> {
+    // kitty gives each window's process `KITTY_LISTEN_ON=unix:PATH` when remote control is on.
+    let mut out: Vec<std::path::PathBuf> = crate::sys::child_var(stats, pid, "KITTY_LISTEN_ON", environ)
+        .and_then(|to| Some(to.strip_prefix("unix:")?.into()))
+        .into_iter()
+        .collect();
+    if let Some(path) = kitty_socket_candidate(template, pid)
         && !out.contains(&path)
         && path.exists()
     {
@@ -112,9 +128,13 @@ pub(super) async fn kitty_panes(windows: &[crate::wm::Window]) -> io::Result<Vec
             continue;
         }
         tasks.spawn(async move {
-            let sockets = tokio::task::spawn_blocking(move || kitty_sockets(pid))
-                .await
-                .map_err(io::Error::other)?;
+            let sockets = tokio::task::spawn_blocking(move || {
+                let stats = crate::sys::recent(crate::sys::RECENT);
+                let template = std::env::var("SWITCHBOARD_KITTY_SOCKET").ok();
+                kitty_sockets(&stats, pid, crate::sys::environ, template.as_deref())
+            })
+            .await
+            .map_err(io::Error::other)?;
             let mut last = None;
             for socket in sockets {
                 match kitty_ls(&socket).await {

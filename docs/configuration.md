@@ -9,6 +9,7 @@
 | `SWITCHBOARD_LISTEN` | `127.0.0.1:8788`; `off` disables HTTP |
 | `SWITCHBOARD_RECORD` | `dashboard`; `history` or `nothing` keep less |
 | `SWITCHBOARD_SUMMARIZE` | unset; the command that writes session summaries, `off` for none |
+| `SWITCHBOARD_PRICES_URL` | unset; a price file or URL, `off` for no fetch |
 | `SWITCHBOARD_CONFIG` | `$XDG_CONFIG_HOME/switchboard/config`, or `~/.config/switchboard/config` |
 | `SWITCHBOARD_WAYBAR_HIDDEN_FLAG` | unset; a file whose presence hides the bar |
 | `SWITCHBOARD_WAYBAR_COMBINED` | unset; `1` selects the combined Waybar profile |
@@ -91,6 +92,29 @@ when the file is unreadable or lists no windows.
 With no `plan` line the daemon polls instead: it asks Anthropic's usage endpoint
 every five minutes with the Claude Code login, and reads Codex limits from the
 newest rollout files. Restart the daemon after changing the line.
+
+## Prices
+
+Costs that a harness does not report are estimated from list prices. A `prices`
+line names where they come from, a file or a URL:
+
+```
+prices /home/user/.config/switchboard/prices.json
+```
+
+The path is used as written; `~` is not expanded. The file is JSON in the shape
+of OpenRouter's model list: `data[].{id, pricing}`, where `pricing` holds
+`prompt` and `completion` as dollars per token in strings, and optionally
+`input_cache_read` and `input_cache_write`. A file is read in place and nothing
+is fetched. `prices off` fetches nothing: a copy fetched earlier is still used,
+and without one the costs no harness reported are unknown.
+
+With no `prices` line, and only with `record dashboard`, the daemon fetches the
+public model list at `https://openrouter.ai/api/v1/models` with `curl`. It does
+so when the dashboard asks for usage and the copy in `STATE/openrouter-models.json`
+is over six hours old, and after a failure it waits ten minutes. The request
+carries no account, key or session data. `SWITCHBOARD_PRICES_URL` takes the same
+values and wins over the line. A changed line is picked up at the next refresh.
 
 ## Cargo features
 

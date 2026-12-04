@@ -33,9 +33,12 @@ pub async fn tmux_panes_for(socket: &std::path::Path) -> io::Result<Vec<Pane>> {
 }
 
 pub(crate) async fn tmux_panes() -> io::Result<Vec<Pane>> {
-    let sockets = tokio::task::spawn_blocking(tmux_sockets)
-        .await
-        .map_err(io::Error::other)?;
+    let sockets = tokio::task::spawn_blocking(|| {
+        let stats = crate::sys::recent(crate::sys::RECENT);
+        tmux_sockets(&stats, crate::sys::environ, tmux_socket_dir().as_deref())
+    })
+    .await
+    .map_err(io::Error::other)?;
     let mut tasks = tokio::task::JoinSet::new();
     for socket in sockets {
         tasks.spawn(async move { tmux_panes_for(&socket).await });
@@ -59,33 +62,44 @@ pub(crate) async fn tmux_panes() -> io::Result<Vec<Pane>> {
     }
 }
 
-pub use crate::sys::linux::parse_unix_listeners;
+fn tmux_socket_dir() -> Option<std::path::PathBuf> {
+    let uid = crate::sys::uid(std::process::id() as i32)?;
+    let base = std::env::var_os("TMUX_TMPDIR").filter(|dir| !dir.is_empty());
+    Some(std::path::PathBuf::from(base.unwrap_or_else(|| "/tmp".into())).join(format!("tmux-{uid}")))
+}
 
-fn tmux_sockets() -> Vec<std::path::PathBuf> {
-    let Some(root) = crate::sys::linux::proc_root() else {
-        return Vec::new();
-    };
-    let Ok(table) = std::fs::read_to_string(root.join("net/unix")) else {
-        return Vec::new();
-    };
-    let listeners = parse_unix_listeners(&table);
+pub fn tmux_sockets(
+    stats: &[crate::sys::Stat],
+    environ: impl Fn(i32) -> Option<Vec<u8>>,
+    default_dir: Option<&std::path::Path>,
+) -> Vec<std::path::PathBuf> {
+    use std::os::unix::fs::FileTypeExt;
     let mut out = Vec::new();
-    for stat in crate::sys::recent(crate::sys::RECENT).iter() {
-        if !stat.comm.starts_with("tmux") {
-            continue;
+    let mut running = false;
+    // A pane's process is a child of its server and carries `TMUX=socket,pid,session`.
+    for stat in stats.iter().filter(|stat| stat.comm.starts_with("tmux")) {
+        running = true;
+        let socket = crate::sys::child_var(stats, stat.pid, "TMUX", &environ)
+            .and_then(|tmux| Some(std::path::PathBuf::from(tmux.rsplitn(3, ',').nth(2)?)));
+        if let Some(socket) = socket
+            && !out.contains(&socket)
+        {
+            out.push(socket);
         }
-        let mut inodes: Vec<u64> = crate::sys::linux::socket_inodes(stat.pid).into_iter().collect();
-        inodes.sort_unstable();
-        for inode in inodes {
-            if let Some(path) = listeners.get(&inode)
-                && !out.contains(path)
-            {
-                out.push(path.clone());
-            }
-        }
-        if out.len() >= TMUX_MAX_SOCKETS {
-            break;
-        }
+    }
+    if let Some(dir) = default_dir
+        && running
+        && out.is_empty()
+    {
+        out.extend(
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_socket()))
+                .map(|entry| entry.path()),
+        );
+        out.sort();
     }
     out.truncate(TMUX_MAX_SOCKETS);
     out
