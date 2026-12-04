@@ -105,13 +105,6 @@ pub async fn stream<W: AsyncWrite + Unpin>(
     }
 }
 
-async fn exited(publisher: Option<&crate::sys::ExitWatch>) {
-    match publisher {
-        Some(publisher) => drop(publisher.readable().await),
-        None => std::future::pending().await,
-    }
-}
-
 pub async fn run() -> io::Result<()> {
     let mut feed = present::watch::FeedWatch::new(&config::feed_path())?;
     if read_live_view().is_none() {
@@ -138,7 +131,7 @@ pub async fn run() -> io::Result<()> {
         if std::mem::replace(&mut started, true) {
             tokio::select! {
                 changed = feed.changed() => changed?,
-                _ = exited(publisher.as_ref()) => {
+                _ = present::watch::exited(publisher.as_ref()) => {
                     publisher = None;
                     return Ok(None);
                 }

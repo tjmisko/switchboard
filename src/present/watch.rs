@@ -2,6 +2,13 @@
 
 use std::{io, path::Path};
 
+pub async fn exited(publisher: Option<&crate::sys::ExitWatch>) {
+    match publisher {
+        Some(publisher) => drop(publisher.readable().await),
+        None => std::future::pending().await,
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub struct FeedWatch(crate::sys::linux::DirWatch);
 

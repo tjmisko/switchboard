@@ -2,7 +2,10 @@
 
 use crate::{
     bar::format::summary,
-    present::{self, Feed, watch::FeedWatch},
+    present::{
+        self, Feed,
+        watch::{self, FeedWatch},
+    },
     process,
 };
 use std::{io, os::unix::fs::DirBuilderExt, path::Path};
@@ -41,17 +44,9 @@ pub async fn run(
                 }
             }
         }
-        let exited = async {
-            match &publisher {
-                Some(watch) => {
-                    let _ = watch.readable().await;
-                }
-                None => std::future::pending().await,
-            }
-        };
         tokio::select! {
             changed = changes.changed() => changed?,
-            _ = exited => {}
+            _ = watch::exited(publisher.as_ref()) => {}
         }
     }
 }
