@@ -154,10 +154,11 @@ async fn refresh(wm: Option<Wm>) -> io::Result<Map> {
         Some(wm) => wm.windows().await?,
         None => Vec::new(),
     };
+    let procs = crate::sys::recent(crate::sys::RECENT);
     let found = crate::terminal::gather(
         Terminal::ALL,
         &windows,
-        Terminal::installed,
+        |terminal| terminal.present(&procs),
         |terminal| terminal.scan(&windows),
         crate::terminal::last_good_found,
     )

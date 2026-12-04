@@ -5,6 +5,7 @@ use std::io;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "kitty",
+    process: "kitty",
     window_classes: &["kitty"],
     on_failure: OnFailure::Skip,
     raises_own_window: false,

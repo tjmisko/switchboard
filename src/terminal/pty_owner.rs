@@ -4,6 +4,7 @@ use std::time::Duration;
 
 pub(crate) const FOOT: Spec = Spec {
     name: "foot",
+    process: "foot",
     window_classes: &["foot", "footclient"],
     on_failure: OnFailure::FailRefresh,
     raises_own_window: false,
@@ -11,6 +12,7 @@ pub(crate) const FOOT: Spec = Spec {
 
 pub(crate) const ALACRITTY: Spec = Spec {
     name: "alacritty",
+    process: "alacritty",
     window_classes: &["alacritty"],
     on_failure: OnFailure::FailRefresh,
     raises_own_window: false,

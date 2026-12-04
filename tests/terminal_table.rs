@@ -7,14 +7,14 @@ use switchboard::{
 };
 use switchboard::{
     feed::terminal_names,
-    terminal::{Found, Installed, OnFailure, Pane, Terminal, gather},
+    counters::{SPAWNS_OTHER, SPAWNS_WEZTERM},
+    sys::{ProcState, Stat},
+    terminal::{Found, OnFailure, Pane, Terminal, gather},
     wm::Window,
 };
-use std::{
-    cell::Cell,
-    io,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, io, sync::atomic::Ordering};
+#[cfg(target_os = "linux")]
+use std::time::{Duration, Instant};
 
 fn window(pid: i32, class: &str) -> Window {
     Window {
@@ -223,20 +223,40 @@ fn should_match_a_window_class_by_the_terminals_own_rule_when_asked() {
     }
 }
 
+fn stat(comm: &str) -> Stat {
+    Stat { pid: 1, ppid: 0, tty: 0, starttime: 0, state: ProcState::Sleeping, comm: comm.into() }
+}
+
 #[test]
-fn should_probe_a_program_once_when_asked_again_within_the_interval() {
-    let probes = Cell::new(0);
-    let mut installed = Installed::new(Duration::from_secs(30));
-    let start = Instant::now();
-    let mut ask = |at: Instant, answer: bool| {
-        installed.check("tmux", at, || {
-            probes.set(probes.get() + 1);
-            answer
-        })
+fn should_not_spawn_a_probe_when_refreshing() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let asked = Cell::new(0);
+    let scan = |_| {
+        asked.set(asked.get() + 1);
+        found(Vec::new())
     };
-    assert!(ask(start, true));
-    assert!(ask(start + Duration::from_secs(29), false));
-    assert_eq!(probes.get(), 1);
-    assert!(!ask(start + Duration::from_secs(31), false));
-    assert_eq!(probes.get(), 2);
+    let spawns = || SPAWNS_WEZTERM.load(Ordering::Relaxed) + SPAWNS_OTHER.load(Ordering::Relaxed);
+    let before = spawns();
+    let procs = [stat("tmux: server"), stat("herdr")];
+    for terminal in Terminal::ALL.iter().copied() {
+        rt.block_on(run(&[terminal], &[], |t| t.present(&[]), scan)).unwrap();
+        assert_eq!(asked.get(), 0, "{}", terminal.name());
+        rt.block_on(run(&[terminal], &[], |t| t.present(&procs), scan)).unwrap();
+        assert_eq!(asked.replace(0), terminal.window_classes().is_empty() as i32, "{}", terminal.name());
+    }
+    assert_eq!(spawns(), before);
+}
+
+#[test]
+fn should_find_a_backend_by_its_process_name_when_the_table_lists_it() {
+    assert!(Terminal::WezTerm.present(&[stat("bash"), stat("wezterm-gui")]));
+    assert!(!Terminal::WezTerm.present(&[stat("wezterm")]));
+    assert!(!Terminal::WezTerm.present(&[]));
+    #[cfg(target_os = "linux")]
+    {
+        assert!(Terminal::Tmux.present(&[stat("tmux: server")]));
+        assert!(!Terminal::Tmux.present(&[stat("tmuxinator")]));
+        assert!(Terminal::Herdr.present(&[stat("herdr")]));
+        assert!(!Terminal::Herdr.present(&[stat("herdr-app"), stat("herdr-core")]));
+    }
 }
