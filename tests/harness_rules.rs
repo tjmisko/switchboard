@@ -131,6 +131,19 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 session_env: Some("PI_SESSION_ID"),
                 roots_by_cwd: true,
             },
+            Harness::Opencode => HarnessRules {
+                binds_on_closing_hook: true,
+                rescans_on_run_end: false,
+                wakes: false,
+                batch_verbs: &[
+                    "upgrade", "update", "uninstall", "acp", "api", "debug", "auth", "mcp", "plugin",
+                    "models", "stats", "run", "session", "service", "reload", "machine", "pair",
+                    "serve",
+                ],
+                tool_runner: None,
+                session_env: Some("OPENCODE_SESSION_ID"),
+                roots_by_cwd: true,
+            },
             Harness::External(_) => HarnessRules {
                 binds_on_closing_hook: true,
                 rescans_on_run_end: false,
@@ -154,6 +167,7 @@ fn should_list_the_session_variables_in_table_order_when_asked_for_them() {
             ("CLAUDE_CODE_SESSION_ID", Harness::Claude),
             ("CODEX_THREAD_ID", Harness::Codex),
             ("PI_SESSION_ID", Harness::Pi),
+            ("OPENCODE_SESSION_ID", Harness::Opencode),
         ]
     );
 }

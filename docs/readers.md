@@ -46,7 +46,7 @@ by that many bytes of UTF-8:
 |---|---|---|
 | page | 1024 bytes | Path of the page shown. |
 | title | 256 bytes | Title of the page. |
-| agent | 64 bytes | `claude`, `codex`, `pi` or a reported `source`. May be empty. |
+| agent | 64 bytes | `claude`, `codex`, `pi`, `opencode` or a reported `source`. May be empty. |
 | session | 256 bytes | The session the page belongs to, as that agent names it. Empty for none. |
 
 A longer string is cut at a character boundary. Every other kind has no body.

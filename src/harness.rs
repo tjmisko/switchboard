@@ -69,11 +69,12 @@ pub enum Harness {
     Claude,
     Codex,
     Pi,
+    Opencode,
     External(Source),
 }
 
 impl Harness {
-    pub const ALL: [Harness; 3] = [Self::Claude, Self::Codex, Self::Pi];
+    pub const ALL: [Harness; 4] = [Self::Claude, Self::Codex, Self::Pi, Self::Opencode];
 
     pub fn rules(self) -> HarnessRules {
         match self {
@@ -104,6 +105,20 @@ impl Harness {
                 batch_verbs: &[],
                 tool_runner: Some(ToolRunner::Script),
                 session_env: Some("PI_SESSION_ID"),
+                roots_by_cwd: true,
+            },
+            Harness::Opencode => HarnessRules {
+                binds_on_closing_hook: true,
+                rescans_on_run_end: false,
+                wakes: false,
+                batch_verbs: &[
+                    "upgrade", "update", "uninstall", "acp", "api", "debug", "auth", "mcp", "plugin",
+                    "models", "stats", "run", "session", "service", "reload", "machine", "pair",
+                    "serve",
+                ],
+                // Tools run under the background server, not under the TUI process.
+                tool_runner: None,
+                session_env: Some("OPENCODE_SESSION_ID"),
                 roots_by_cwd: true,
             },
             Harness::External(_) => HarnessRules {
@@ -147,6 +162,7 @@ impl Harness {
             Harness::Claude => "claude",
             Harness::Codex => "codex",
             Harness::Pi => "pi",
+            Harness::Opencode => "opencode",
             Harness::External(_) => "external",
         }
     }
@@ -161,7 +177,9 @@ impl Harness {
     pub fn name(&self) -> &str {
         match self {
             Harness::External(source) => source.as_str(),
-            Harness::Claude | Harness::Codex | Harness::Pi => self.process_name(),
+            Harness::Claude | Harness::Codex | Harness::Pi | Harness::Opencode => {
+                self.process_name()
+            }
         }
     }
 

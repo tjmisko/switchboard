@@ -99,6 +99,7 @@ fn should_reject_source_when_uppercase_empty_too_long_or_holding_forbidden_chara
     let long = "a".repeat(33);
     for source in [
         "Aider", "", long.as_str(), "a:b", "a/b", "a b", "a\0b", "claude", "codex", "pi", "é", "a.b",
+        "opencode",
     ] {
         assert!(send(with("source", json!(source))).is_err(), "{source:?}");
     }

@@ -2,7 +2,6 @@
 
 use crate::{
     model::ingest::Query,
-    model::live::LiveView,
     pricing::Catalog,
     view::{self, Window},
 };
@@ -15,14 +14,10 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::{mpsc, oneshot, watch},
+    sync::{mpsc, oneshot},
 };
 
-pub async fn serve(
-    listener: TcpListener,
-    queries: mpsc::Sender<Query>,
-    views: watch::Receiver<Arc<LiveView>>,
-) -> io::Result<()> {
+pub async fn serve(listener: TcpListener, queries: mpsc::Sender<Query>) -> io::Result<()> {
     let limit = Arc::new(tokio::sync::Semaphore::new(16));
     let prices = Prices::default();
     loop {
@@ -33,15 +28,12 @@ pub async fn serve(
             .map_err(io::Error::other)?;
         let (stream, _) = listener.accept().await?;
         let queries = queries.clone();
-        let views = views.clone();
         let prices = prices.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            let _ = tokio::time::timeout(
-                Duration::from_secs(10),
-                connection(stream, queries, views, prices),
-            )
-            .await;
+            let _ =
+                tokio::time::timeout(Duration::from_secs(10), connection(stream, queries, prices))
+                    .await;
         });
     }
 }
@@ -49,7 +41,6 @@ pub async fn serve(
 async fn connection(
     mut stream: TcpStream,
     queries: mpsc::Sender<Query>,
-    views: watch::Receiver<Arc<LiveView>>,
     prices: Prices,
 ) -> io::Result<()> {
     let mut request = Vec::new();
@@ -105,8 +96,7 @@ async fn connection(
     let bytes = if let Some((kind, bytes)) = asset(path) {
         return respond(&mut stream, "200 OK", kind, bytes, "").await;
     } else if path == "/api/live" {
-        let view = views.borrow().clone();
-        view.json().to_string().into_bytes()
+        crate::feed::written().into_bytes()
     } else if path == "/api/settings" {
         let settings = tokio::task::spawn_blocking(crate::config::dashboard_settings)
             .await

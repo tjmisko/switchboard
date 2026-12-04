@@ -40,7 +40,7 @@ fn should_ignore_comments_blank_lines_tabs_and_crlf_when_the_file_mixes_them() {
 #[test]
 fn should_skip_a_line_when_the_name_is_bad() {
     let long = "a".repeat(33);
-    let names = ["Aider", long.as_str(), "a:b", "a/b", "a\u{1}b", "claude", "codex", "pi", "é"];
+    let names = ["Aider", long.as_str(), "a:b", "a/b", "a\u{1}b", "claude", "codex", "pi", "opencode", "é"];
     for name in names {
         let (customs, skipped) = parse(&format!("# first\n{name} comm\n"));
         assert!(customs.is_empty(), "{name:?}");
@@ -57,6 +57,7 @@ fn should_skip_a_line_when_the_comm_is_missing_too_long_built_in_or_has_a_contro
         "aider claude".to_string(),
         "aider codex".to_string(),
         "aider pi".to_string(),
+        "aider opencode".to_string(),
         "aider a\u{1}b".to_string(),
         "aider a\u{7f}b".to_string(),
     ] {
