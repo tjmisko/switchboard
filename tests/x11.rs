@@ -2,8 +2,7 @@
 use switchboard::{
     route::join,
     terminal::parse_wezterm_panes,
-    wm::Wm,
-    x11::{active_window_message, parse_window_id, parse_windows},
+    wm::{Wm, x11::{active_window_message, parse_window_id, parse_windows}},
 };
 use serde_json::{Value, json};
 use std::{path::Path, sync::Mutex};
