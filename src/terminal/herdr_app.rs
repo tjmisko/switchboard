@@ -18,6 +18,7 @@ use tokio::{
 
 pub(crate) const SPEC: Spec = Spec {
     name: "herdr-app",
+    process: "herdr-app",
     window_classes: &["herdr-app"],
     on_failure: OnFailure::KeepLastGood,
     raises_own_window: false,
