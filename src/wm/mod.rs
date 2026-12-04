@@ -3,13 +3,13 @@
 #[cfg(target_os = "linux")]
 use {crate::nav::focus::FocusStrategy, serde_json::Value, std::io};
 
+#[cfg(target_os = "macos")]
+mod accessibility;
 mod ax;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod hyprland;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod i3;
-#[cfg(target_os = "macos")]
-mod macos;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod session;
 #[cfg(target_os = "linux")]
@@ -21,7 +21,7 @@ pub use {hyprland::*, i3::*, session::*};
 #[cfg(not(target_os = "linux"))]
 pub use {hyprland::{Tiled, parse_hyprland_windows}, i3::parse_i3_windows};
 #[cfg(target_os = "macos")]
-pub use macos::*;
+pub use accessibility::*;
 
 /// Placeholder for the window-manager event source. For now it parks forever
 /// so the spawned task neither panics nor busy-loops while the real
@@ -129,6 +129,14 @@ impl Wm {
             return Some(Wm::X11);
         }
         None
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Wm::Hyprland => "hyprland",
+            Wm::X11 => "x11",
+            Wm::I3 => "i3",
+        }
     }
 
     pub fn focus_strategy(self) -> FocusStrategy {

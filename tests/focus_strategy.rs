@@ -80,7 +80,7 @@ async fn should_activate_the_pane_and_window_together_when_the_strategy_is_exact
 #[test]
 fn should_poll_the_route_when_the_strategy_is_app_level() {
     use switchboard::{nav::focus::Confirm, wm::Wm};
-    assert_eq!(Wm::MacOS.focus_strategy().confirm(), Confirm::PollRoute);
+    assert_eq!(Wm::Accessibility.focus_strategy().confirm(), Confirm::PollRoute);
 }
 
 #[cfg(target_os = "linux")]
@@ -95,6 +95,12 @@ mod linux {
     #[test]
     fn should_confirm_on_the_active_window_event_when_the_strategy_is_exact_window() {
         assert_eq!(Wm::Hyprland.focus_strategy().confirm(), Confirm::ActiveWindowEvent);
+    }
+
+    #[test]
+    fn should_keep_the_published_wm_names_when_a_backend_is_named() {
+        let names = [Wm::Hyprland, Wm::X11, Wm::I3].map(Wm::name);
+        assert_eq!(names, ["hyprland", "x11", "i3"]);
     }
 
     #[test]

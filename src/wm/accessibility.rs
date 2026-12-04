@@ -12,12 +12,17 @@ pub enum Wm {
     /// A window per marked Accessibility window of each terminal app, plus one app-level
     /// window per GUI (`pid:PID`) for what Accessibility cannot list or is not granted,
     /// and one app-level window for a terminal app that raises its own tabs.
-    MacOS,
+    Accessibility,
 }
 
 impl Wm {
     pub fn detect() -> Option<Wm> {
-        Some(Wm::MacOS)
+        Some(Wm::Accessibility)
+    }
+
+    // The published name stays "macos".
+    pub fn name(self) -> &'static str {
+        "macos"
     }
 
     pub fn focus_strategy(self) -> FocusStrategy {
