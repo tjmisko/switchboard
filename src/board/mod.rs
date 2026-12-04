@@ -7,16 +7,12 @@ use crate::{
     present::{self, Cell, Feed, Projects},
     model::status::{Status, Tone},
 };
-#[cfg(target_os = "macos")]
-use crate::{config, keys, sys};
-#[cfg(target_os = "macos")]
-use std::io;
-use std::{os::unix::fs::MetadataExt, path::PathBuf, time::SystemTime};
+use std::{io, net::SocketAddr, os::unix::fs::MetadataExt, path::PathBuf, sync::mpsc, time::SystemTime};
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-use macos::{show, text_width};
+pub use macos::run;
 
 /// Asked for a frame on every refresh tick; `None` keeps what the bar shows.
 pub type Poll = Box<dyn FnMut() -> Option<Frame>>;
@@ -516,34 +512,19 @@ impl Board {
     }
 }
 
-/// Run the hotkeys and the menu-bar board in this process, on the main thread.
-#[cfg(target_os = "macos")]
-pub fn run() -> io::Result<()> {
-    let bindings = keys::load().unwrap_or_else(|error| {
-        eprintln!("switchboard ui: hotkeys disabled: {error}");
-        Vec::new()
-    });
-    let commands = keys::spawn_dispatch("switchboard ui")?;
-    let attention = bindings
-        .iter()
-        .find(|b| b.command == "attention")
-        .map(keys::Binding::combo);
-    let dashboard = config::listen_address()?;
-    let mut board = Board::new(config::feed_path(), attention, dashboard.is_some(), Box::new(text_width));
-    let (press, act) = (commands.clone(), commands);
-    let hotkeys: Vec<(u32, u32)> = bindings.iter().map(|b| (b.modifiers, b.keycode)).collect();
-    let on_press = move |index: usize| {
-        if let Some(binding) = bindings.get(index) {
-            let _ = press.try_send(binding.command.clone());
-        }
-    };
+pub fn wire(
+    mut board: Board,
+    commands: mpsc::SyncSender<String>,
+    dashboard: Option<SocketAddr>,
+    open: impl Fn(&str) -> io::Result<()> + 'static,
+) -> (Poll, Act) {
     let poll = move || board.poll(current_mode());
     let act = move |action| match action {
         Action::Focus(selector) => {
-            let _ = act.try_send(format!("focus {selector}"));
+            let _ = commands.try_send(format!("focus {selector}"));
         }
         Action::Attention => {
-            let _ = act.try_send("attention".into());
+            let _ = commands.try_send("attention".into());
         }
         Action::ToggleMode => {
             if let Err(error) = present::set_mode("toggle") {
@@ -552,13 +533,13 @@ pub fn run() -> io::Result<()> {
         }
         Action::Dashboard => {
             if let Some(address) = dashboard
-                && let Err(error) = sys::macos::open_url(&format!("http://{address}"))
+                && let Err(error) = open(&format!("http://{address}"))
             {
                 eprintln!("switchboard ui: open dashboard: {error}");
             }
         }
     };
-    show(&hotkeys, on_press, Box::new(poll), Box::new(act))
+    (Box::new(poll), Box::new(act))
 }
 
 #[cfg(test)]
@@ -570,6 +551,7 @@ mod tests {
     use super::*;
     use crate::process;
     use serde_json::json;
+    use std::{cell::RefCell, rc::Rc};
 
     fn session(label: &str, status: &str, focused: bool) -> Session {
         Session {
@@ -889,5 +871,56 @@ mod tests {
         let frame = board.poll(Mode::Circles).unwrap();
         assert_eq!(titles(&frame.menu)[0], "proj  ·  idle");
         assert!(titles(&frame.menu).contains(&"Attention  (ctrl+alt+a)".into()));
+    }
+
+    fn wired(name: &str, dashboard: Option<&str>) -> (Poll, Act, mpsc::Receiver<String>, Rc<RefCell<Vec<String>>>) {
+        let path = scratch(name);
+        write_view(&path, 1, std::process::id() as i32);
+        let board = Board::new(path, None, dashboard.is_some(), Box::new(chars));
+        let (commands, sent) = mpsc::sync_channel(1);
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let log = opened.clone();
+        let (poll, act) = wire(board, commands, dashboard.map(|a| a.parse().unwrap()), move |url| {
+            log.borrow_mut().push(url.to_string());
+            Ok(())
+        });
+        (poll, act, sent, opened)
+    }
+
+    #[test]
+    fn should_poll_the_board_when_wired() {
+        let (mut poll, ..) = wired("wire-poll", None);
+        assert_eq!(poll().expect("first frame").segments.len(), 1);
+        assert!(poll().is_none());
+    }
+
+    #[test]
+    fn should_send_the_command_when_acting_on_focus_or_attention() {
+        let (_poll, act, sent, opened) = wired("wire-act", None);
+        act(Action::Focus("sel-a".into()));
+        assert_eq!(sent.try_recv().unwrap(), "focus sel-a");
+        act(Action::Attention);
+        assert_eq!(sent.try_recv().unwrap(), "attention");
+        assert!(opened.borrow().is_empty());
+    }
+
+    #[test]
+    fn should_drop_the_command_when_one_is_already_waiting() {
+        let (_poll, act, sent, _) = wired("wire-full", None);
+        act(Action::Attention);
+        act(Action::Focus("sel-a".into()));
+        assert_eq!(sent.try_recv().unwrap(), "attention");
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn should_open_the_dashboard_only_when_it_has_an_address() {
+        let (_poll, act, sent, opened) = wired("wire-open", Some("127.0.0.1:8787"));
+        act(Action::Dashboard);
+        assert_eq!(*opened.borrow(), ["http://127.0.0.1:8787"]);
+        assert!(sent.try_recv().is_err());
+        let (_poll, act, _sent, opened) = wired("wire-closed", None);
+        act(Action::Dashboard);
+        assert!(opened.borrow().is_empty());
     }
 }

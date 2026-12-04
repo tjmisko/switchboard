@@ -2,13 +2,15 @@
 //! CoreText for the chip labels, and an `NSMenu` built from the frame's entries.
 //! Objective-C dispatch and Core Foundation ownership come from `sys::macos`.
 
-use super::{Act, Action, CHIP_FONT, Entry, Frame, Image, Label, Poll, SCALE, dot, hit};
+use super::{Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Label, Poll, SCALE, dot, hit, wire};
+use crate::{config, keys};
 use crate::sys::macos::appkit::{
     self, Id, class, class_addMethod, ns_string, objc_allocateClassPair, objc_registerClassPair, release,
     sel_registerName, send, shared_application, with_pool,
 };
 use crate::sys::macos::cf::{self, CfRef};
 use crate::sys::macos::hotkeys::install_hotkeys;
+use crate::sys::macos::open_url;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::io;
@@ -423,6 +425,29 @@ pub fn show(hotkeys: &[(u32, u32)], on_press: impl Fn(usize) + 'static, poll: Po
         appkit::run_application(appkit::ACTIVATION_POLICY_ACCESSORY);
     }
     Ok(())
+}
+
+/// Run the hotkeys and the menu-bar board in this process, on the main thread.
+pub fn run() -> io::Result<()> {
+    let bindings = keys::load().unwrap_or_else(|error| {
+        eprintln!("switchboard ui: hotkeys disabled: {error}");
+        Vec::new()
+    });
+    let commands = keys::spawn_dispatch("switchboard ui")?;
+    let attention = bindings
+        .iter()
+        .find(|b| b.command == "attention")
+        .map(keys::Binding::combo);
+    let dashboard = config::listen_address()?;
+    let board = Board::new(config::feed_path(), attention, dashboard.is_some(), Box::new(text_width));
+    let (poll, act) = wire(board, commands.clone(), dashboard, open_url);
+    let hotkeys: Vec<(u32, u32)> = bindings.iter().map(|b| (b.modifiers, b.keycode)).collect();
+    let on_press = move |index: usize| {
+        if let Some(binding) = bindings.get(index) {
+            let _ = commands.try_send(binding.command.clone());
+        }
+    };
+    show(&hotkeys, on_press, poll, act)
 }
 
 #[cfg(test)]
