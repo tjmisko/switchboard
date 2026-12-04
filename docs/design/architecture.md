@@ -28,3 +28,4 @@ The other notes here:
   into the daemon.
 - [workflows.md](workflows.md): how a Claude workflow run is seen as live.
 - [dashboard.md](dashboard.md): the dashboard's metrics and rendering rules.
+- [federation.md](federation.md): why the federation stream is JSON snapshots.
