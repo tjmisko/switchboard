@@ -16,7 +16,7 @@ use std::{
 };
 
 fn temp(name: &str) -> PathBuf {
-    let dir = common::scratch(format!("switchboard-provider-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-report-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -33,7 +33,7 @@ fn env(root: &Path) -> Vec<(&'static str, PathBuf)> {
         ("SWITCHBOARD_CODEX_INDEX", root.join("codex.jsonl")),
         ("SWITCHBOARD_CODEX", "/bin/false".into()),
         ("SWITCHBOARD_HOSTS", root.join("hosts")),
-        ("SWITCHBOARD_PROVIDERS", root.join("providers")),
+        ("SWITCHBOARD_HARNESSES", root.join("harnesses")),
         ("HOME", root.into()),
         ("XDG_CONFIG_HOME", root.into()),
     ]
@@ -49,13 +49,13 @@ impl Daemon {
         Self::start_with(name, None)
     }
 
-    fn start_with(name: &str, providers: Option<&str>) -> Self {
+    fn start_with(name: &str, harnesses: Option<&str>) -> Self {
         let root = temp(name);
         for dir in ["run", "state", "projects", "sessions"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
-        if let Some(text) = providers {
-            std::fs::write(root.join("providers"), text).unwrap();
+        if let Some(text) = harnesses {
+            std::fs::write(root.join("harnesses"), text).unwrap();
         }
         let child = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
             .env_clear()
@@ -71,7 +71,7 @@ impl Daemon {
     }
 
     fn socket(&self) -> PathBuf {
-        self.root.join("run/providers.sock")
+        self.root.join("run/events.sock")
     }
 
     fn wait_for(&self, mut ready: impl FnMut() -> bool) {
@@ -155,7 +155,7 @@ fn run_start(id: &str) -> Value {
 }
 
 #[test]
-fn should_create_providers_sock_with_mode_0600_when_the_daemon_starts() {
+fn should_create_events_sock_with_mode_0600_when_the_daemon_starts() {
     let daemon = Daemon::start("mode");
     let mode = std::fs::metadata(daemon.socket()).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
@@ -163,7 +163,7 @@ fn should_create_providers_sock_with_mode_0600_when_the_daemon_starts() {
 }
 
 #[test]
-fn should_list_a_provider_row_as_not_navigable_when_a_run_start_arrives() {
+fn should_list_a_reported_row_as_not_navigable_when_a_run_start_arrives() {
     let daemon = Daemon::start("row");
     daemon.send_json(run_start("one"));
     daemon.wait_for(|| !daemon.targets().is_empty());
@@ -194,12 +194,12 @@ fn should_count_rejections_when_garbage_oversized_and_v2_datagrams_arrive() {
     let mut v2 = run_start("one");
     v2["v"] = json!(2);
     daemon.send_json(v2);
-    daemon.wait_for(|| daemon.metric("provider_received") == 3);
-    assert_eq!(daemon.metric("provider_rejected"), 3);
+    daemon.wait_for(|| daemon.metric("report_received") == 3);
+    assert_eq!(daemon.metric("report_rejected"), 3);
     assert!(daemon.targets().is_empty());
     daemon.send_json(run_start("still-up"));
     daemon.wait_for(|| daemon.targets().len() == 1);
-    assert_eq!(daemon.metric("provider_rejected"), 3);
+    assert_eq!(daemon.metric("report_rejected"), 3);
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn should_never_publish_a_process_event_when_a_datagram_is_crafted_as_a_wire_pro
     };
     let bytes = wire::encode(&detect).unwrap();
     daemon.send(&bytes);
-    daemon.wait_for(|| daemon.metric("provider_rejected") == 1);
+    daemon.wait_for(|| daemon.metric("report_rejected") == 1);
     UnixDatagram::unbound()
         .unwrap()
         .send_to(&bytes, daemon.root.join("run/hooks.sock"))
@@ -268,9 +268,9 @@ fn should_fall_back_to_a_keyless_row_when_the_claimed_pid_is_foreign() {
 }
 
 #[test]
-fn should_list_a_row_when_scripts_provider_send_sends_a_run_start() {
+fn should_list_a_row_when_scripts_report_send_sends_a_run_start() {
     let daemon = Daemon::start("script");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/provider-send");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/report-send");
     let send = |args: &[&str]| {
         let status = std::process::Command::new(&script)
             .args(args)
@@ -289,9 +289,9 @@ fn should_list_a_row_when_scripts_provider_send_sends_a_run_start() {
 }
 
 #[test]
-fn should_exit_nonzero_when_scripts_provider_send_has_no_socket_or_bad_arguments() {
+fn should_exit_nonzero_when_scripts_report_send_has_no_socket_or_bad_arguments() {
     let root = temp("script-nosock");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/provider-send");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/report-send");
     let run = |args: &[&str]| {
         std::process::Command::new(&script)
             .args(args)
@@ -308,16 +308,16 @@ fn should_exit_nonzero_when_scripts_provider_send_has_no_socket_or_bad_arguments
 
 const THREE: Duration = Duration::from_secs(3);
 
-fn providers_for(tool: &Tool) -> String {
+fn harnesses_for(tool: &Tool) -> String {
     format!("pbtool {}\n", tool.comm)
 }
 
 // Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
 #[cfg(target_os = "linux")]
 #[test]
-fn should_show_a_custom_provider_row_when_a_configured_comm_runs_on_a_pty() {
+fn should_show_a_custom_reported_row_when_a_configured_comm_runs_on_a_pty() {
     let tool = Tool::sleep();
-    let daemon = Daemon::start_with("custom-row", Some(&providers_for(&tool)));
+    let daemon = Daemon::start_with("custom-row", Some(&harnesses_for(&tool)));
     let pty = Pty::spawn(&tool, &["300"], &[]);
     within(THREE, || daemon.row(pty.pid).is_some());
     let row = daemon.row(pty.pid).unwrap();
@@ -331,7 +331,7 @@ fn should_show_a_custom_provider_row_when_a_configured_comm_runs_on_a_pty() {
 #[test]
 fn should_end_the_custom_row_when_the_custom_process_is_killed() {
     let tool = Tool::sleep();
-    let daemon = Daemon::start_with("custom-death", Some(&providers_for(&tool)));
+    let daemon = Daemon::start_with("custom-death", Some(&harnesses_for(&tool)));
     let mut pty = Pty::spawn(&tool, &["300"], &[]);
     within(THREE, || daemon.row(pty.pid).is_some());
     pty.finish();
@@ -343,7 +343,7 @@ fn should_end_the_custom_row_when_the_custom_process_is_killed() {
 #[test]
 fn should_mark_the_custom_row_suspended_when_stopped_and_clear_it_when_continued() {
     let tool = Tool::sleep();
-    let daemon = Daemon::start_with("custom-stop", Some(&providers_for(&tool)));
+    let daemon = Daemon::start_with("custom-stop", Some(&harnesses_for(&tool)));
     let pty = Pty::spawn(&tool, &["300"], &[]);
     within(THREE, || daemon.row(pty.pid).is_some());
     pty.signal(rustix::process::Signal::STOP);
@@ -355,22 +355,22 @@ fn should_mark_the_custom_row_suspended_when_stopped_and_clear_it_when_continued
 // Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
 #[cfg(target_os = "linux")]
 #[test]
-fn should_start_and_log_each_skipped_line_when_the_providers_file_has_bad_lines() {
+fn should_start_and_log_each_skipped_line_when_the_harnesses_file_has_bad_lines() {
     let tool = Tool::sleep();
-    let text = format!("BAD line here\n{}Claude x\n", providers_for(&tool));
+    let text = format!("BAD line here\n{}Claude x\n", harnesses_for(&tool));
     let daemon = Daemon::start_with("custom-bad", Some(&text));
     let log = daemon.stderr();
-    assert!(log.contains("providers line 1 skipped: bad name"), "{log}");
-    assert!(log.contains("providers line 3 skipped: bad name"), "{log}");
+    assert!(log.contains("harnesses line 1 skipped: bad name"), "{log}");
+    assert!(log.contains("harnesses line 3 skipped: bad name"), "{log}");
     assert!(!log.contains("line 2"), "{log}");
     let pty = Pty::spawn(&tool, &["300"], &[]);
     within(THREE, || daemon.row(pty.pid).is_some());
 }
 
 #[test]
-fn should_refuse_to_start_naming_the_file_when_the_providers_file_is_not_utf8() {
+fn should_refuse_to_start_naming_the_file_when_the_harnesses_file_is_not_utf8() {
     let root = temp("custom-utf8");
-    std::fs::write(root.join("providers"), [0xff, 0xfe, b'\n']).unwrap();
+    std::fs::write(root.join("harnesses"), [0xff, 0xfe, b'\n']).unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -379,8 +379,8 @@ fn should_refuse_to_start_naming_the_file_when_the_providers_file_is_not_utf8() 
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
-    assert!(stderr.contains("providers"), "{stderr}");
-    assert!(!root.join("run/providers.sock").exists());
+    assert!(stderr.contains("harnesses"), "{stderr}");
+    assert!(!root.join("run/events.sock").exists());
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -394,7 +394,7 @@ fn datagram(source: &str, id: &str, pid: i32) -> Value {
 #[test]
 fn should_join_the_discovered_row_when_a_datagram_names_the_configured_source_and_pid() {
     let tool = Tool::sleep();
-    let daemon = Daemon::start_with("custom-join", Some(&providers_for(&tool)));
+    let daemon = Daemon::start_with("custom-join", Some(&harnesses_for(&tool)));
     let pty = Pty::spawn(&tool, &["300"], &[]);
     daemon.send_json(datagram("pbtool", "abc", pty.pid));
     within(THREE, || daemon.row(pty.pid).is_some_and(|r| r["session"] == "pbtool:abc"));
@@ -411,7 +411,7 @@ fn should_join_the_discovered_row_when_a_datagram_names_the_configured_source_an
 #[test]
 fn should_not_let_another_source_claim_a_configured_process() {
     let tool = Tool::sleep();
-    let daemon = Daemon::start_with("custom-claim", Some(&providers_for(&tool)));
+    let daemon = Daemon::start_with("custom-claim", Some(&harnesses_for(&tool)));
     let pty = Pty::spawn(&tool, &["300"], &[]);
     within(THREE, || daemon.row(pty.pid).is_some());
     daemon.send_json(datagram("other", "abc", pty.pid));
