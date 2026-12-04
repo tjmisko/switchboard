@@ -51,7 +51,7 @@ herdr are Linux only.
 | Hyprland (Lua and legacy dispatch) | yes |
 | sway / i3 (i3 IPC) | yes |
 | X11 / EWMH | yes |
-| macOS (Accessibility, app activation) | yes |
+| Accessibility on macOS (with app activation) | yes |
 | none detected | sessions and status only; focus commands answer `no desktop session yet` |
 
 ### Consumers and services
@@ -130,7 +130,7 @@ pub enum Wm { Hyprland, X11, I3 }          // sway speaks the i3 protocol
 
 // macOS
 pub enum Terminal { WezTerm, AppleTerminal }
-pub enum Wm { MacOS }
+pub enum Wm { Accessibility }              // published as "macos"
 ```
 
 `Wm::detect()` returns `Option<Wm>`. `None` means no desktop was found; there
@@ -191,7 +191,7 @@ Terminals compose: tmux inside WezTerm, herdr inside foot. A refresh asks
 every terminal that owns a listed window, and tmux and herdr when installed.
 Only one WM is active. On Linux the order is `HYPRLAND_INSTANCE_SIGNATURE`,
 then `SWAYSOCK`/`I3SOCK`, then a Hyprland instance found on disk, then
-`DISPLAY`, then none. On macOS it is always `MacOS`. The desktop does not
+`DISPLAY`, then none. On macOS it is always `Accessibility`. The desktop does not
 change while the daemon runs. If another one appears, the daemon logs it and
 exits so that the service manager restarts it. The stack is published in
 `live.json` as `capabilities`.

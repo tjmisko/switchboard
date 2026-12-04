@@ -8,7 +8,7 @@ edges, and the layers depend downward only.
   Each OS answers the whole API, so no other module carries a `#[cfg]` for a
   process or desktop fact.
 - `wm/` models windows: Hyprland, i3 and Sway, and X11 on Linux; on macOS the
-  WezTerm GUIs and Terminal.app as `Wm::MacOS`. `terminal.rs` models panes, with
+  WezTerm GUIs and Terminal.app as `Wm::Accessibility`. `terminal.rs` models panes, with
   one adapter per terminal (`apple_terminal.rs`, `herdr.rs`). `nav/` joins
   windows and panes into routes and dispatches focus.
 - The bars are the platform front ends. `waybar.rs` holds the shared

@@ -15,7 +15,7 @@ pub fn terminal_names(available: impl Fn(crate::terminal::Terminal) -> bool) -> 
 
 pub fn capabilities() -> serde_json::Value {
     let terminals = terminal_names(crate::terminal::Terminal::available);
-    let wm = crate::wm::Wm::detect().map_or("none".into(), |wm| format!("{wm:?}").to_lowercase());
+    let wm = crate::wm::Wm::detect().map_or("none", crate::wm::Wm::name);
     serde_json::json!({"terminals": terminals, "wm": wm})
 }
 
