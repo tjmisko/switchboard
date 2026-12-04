@@ -1,0 +1,101 @@
+// Ten session slots as Waybar custom modules, drawn as circles by
+// examples/waybar.css. Merge into a bar in your Waybar config.
+// For chips, remove each "format" line; the slot text is the label.
+{
+  "modules-right": [
+    "custom/switchboard#slot0", "custom/switchboard#slot1", "custom/switchboard#slot2",
+    "custom/switchboard#slot3", "custom/switchboard#slot4", "custom/switchboard#slot5",
+    "custom/switchboard#slot6", "custom/switchboard#slot7", "custom/switchboard#slot8",
+    "custom/switchboard#slot9"
+  ],
+  "custom/switchboard#slot0": {
+    "exec": "switchboard bar --follow --format waybar --slot 0",
+    "return-type": "json",
+    "format": " ",
+    "hide-empty-text": true,
+    "on-click": "switchboard focus \"$(switchboard bar --format json --slot 0 | jq -r .selector)\"",
+    "on-scroll-up": "switchboard next",
+    "on-scroll-down": "switchboard prev"
+  },
+  "custom/switchboard#slot1": {
+    "exec": "switchboard bar --follow --format waybar --slot 1",
+    "return-type": "json",
+    "format": " ",
+    "hide-empty-text": true,
+    "on-click": "switchboard focus \"$(switchboard bar --format json --slot 1 | jq -r .selector)\"",
+    "on-scroll-up": "switchboard next",
+    "on-scroll-down": "switchboard prev"
+  },
+  "custom/switchboard#slot2": {
+    "exec": "switchboard bar --follow --format waybar --slot 2",
+    "return-type": "json",
+    "format": " ",
+    "hide-empty-text": true,
+    "on-click": "switchboard focus \"$(switchboard bar --format json --slot 2 | jq -r .selector)\"",
+    "on-scroll-up": "switchboard next",
+    "on-scroll-down": "switchboard prev"
+  },
+  "custom/switchboard#slot3": {
+    "exec": "switchboard bar --follow --format waybar --slot 3",
+    "return-type": "json",
+    "format": " ",
+    "hide-empty-text": true,
+    "on-click": "switchboard focus \"$(switchboard bar --format json --slot 3 | jq -r .selector)\"",
+    "on-scroll-up": "switchboard next",
+    "on-scroll-down": "switchboard prev"
+  },
+  "custom/switchboard#slot4": {
+    "exec": "switchboard bar --follow --format waybar --slot 4",
+    "return-type": "json",
+    "format": " ",
+    "hide-empty-text": true,
+    "on-click": "switchboard focus \"$(switchboard bar --format json --slot 4 | jq -r .selector)\"",
+    "on-scroll-up": "switchboard next",
+    "on-scroll-down": "switchboard prev"
+  },
+  "custom/switchboard#slot5": {
+    "exec": "switchboard bar --follow --format waybar --slot 5",
+    "return-type": "json",
+    "format": " ",
+    "hide-empty-text": true,
+    "on-click": "switchboard focus \"$(switchboard bar --format json --slot 5 | jq -r .selector)\"",
+    "on-scroll-up": "switchboard next",
+    "on-scroll-down": "switchboard prev"
+  },
+  "custom/switchboard#slot6": {
+    "exec": "switchboard bar --follow --format waybar --slot 6",
+    "return-type": "json",
+    "format": " ",
+    "hide-empty-text": true,
+    "on-click": "switchboard focus \"$(switchboard bar --format json --slot 6 | jq -r .selector)\"",
+    "on-scroll-up": "switchboard next",
+    "on-scroll-down": "switchboard prev"
+  },
+  "custom/switchboard#slot7": {
+    "exec": "switchboard bar --follow --format waybar --slot 7",
+    "return-type": "json",
+    "format": " ",
+    "hide-empty-text": true,
+    "on-click": "switchboard focus \"$(switchboard bar --format json --slot 7 | jq -r .selector)\"",
+    "on-scroll-up": "switchboard next",
+    "on-scroll-down": "switchboard prev"
+  },
+  "custom/switchboard#slot8": {
+    "exec": "switchboard bar --follow --format waybar --slot 8",
+    "return-type": "json",
+    "format": " ",
+    "hide-empty-text": true,
+    "on-click": "switchboard focus \"$(switchboard bar --format json --slot 8 | jq -r .selector)\"",
+    "on-scroll-up": "switchboard next",
+    "on-scroll-down": "switchboard prev"
+  },
+  "custom/switchboard#slot9": {
+    "exec": "switchboard bar --follow --format waybar --slot 9",
+    "return-type": "json",
+    "format": " ",
+    "hide-empty-text": true,
+    "on-click": "switchboard focus \"$(switchboard bar --format json --slot 9 | jq -r .selector)\"",
+    "on-scroll-up": "switchboard next",
+    "on-scroll-down": "switchboard prev"
+  }
+}
