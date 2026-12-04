@@ -5,9 +5,16 @@
 //! switches to the window's Space. The first request asks the user for the
 //! Automation grant ("switchboard wants to control Terminal").
 
-use crate::{route::WindowHint, terminal::{Pane, PaneHandle, Terminal, tty_number}};
+use crate::{route::WindowHint, terminal::{OnFailure, Pane, PaneHandle, Spec, Terminal, tty_number}};
 use serde_json::Value;
 use std::{io, time::Duration};
+
+pub(crate) const SPEC: Spec = Spec {
+    name: "appleterminal",
+    window_classes: &["terminal"],
+    on_failure: OnFailure::KeepLastGood,
+    raises_own_window: true,
+};
 
 /// One bulk query costs about 330 ms (osascript start plus four Apple Events); a
 /// per-tab loop costs several times that.

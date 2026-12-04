@@ -4,7 +4,7 @@ use switchboard::model::status::Status;
 use switchboard::{
     model::events::{Action, EventKind},
     harness::Harness,
-    hook::{self, Ancestor},
+    hook::{self, emit::Ancestor},
     process::ProcessKey,
 };
 use serde_json::json;
@@ -19,7 +19,7 @@ fn parse(payload: &serde_json::Value, event: &str, key: Option<ProcessKey>, at: 
 
 fn parse_all(payload: &serde_json::Value, event: &str, key: Option<ProcessKey>, at: i64) -> Vec<switchboard::model::events::Event> {
     common::default_config();
-    hook::parse_all(payload, event, key, at)
+    switchboard::claude::tasks::parse_all(payload, event, key, at)
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn should_bind_to_the_inner_claude_when_an_outer_claudes_shell_spawned_it() {
         ancestor(20, "bash", 1, false),
         ancestor(10, "claude", 1, false),
     ];
-    let key = hook::pick_root(chain.into_iter(), Harness::Claude, &[]).unwrap();
+    let key = hook::emit::pick_root(chain.into_iter(), Harness::Claude, &[]).unwrap();
     assert_eq!(key.pid, 30);
 }
 
@@ -237,7 +237,7 @@ fn should_return_none_when_the_nearest_harness_is_another_kind() {
         ancestor(20, "bash", 1, false),
         ancestor(10, "claude", 1, false),
     ];
-    assert!(hook::pick_root(chain.into_iter(), Harness::Claude, &[]).is_none());
+    assert!(hook::emit::pick_root(chain.into_iter(), Harness::Claude, &[]).is_none());
 }
 
 #[test]
@@ -247,7 +247,7 @@ fn should_fall_back_to_cwd_when_a_codex_app_server_is_an_ancestor() {
         ancestor(20, "codex", 0, true),
         ancestor(10, "codex", 1, false),
     ];
-    assert!(hook::pick_root(chain.into_iter(), Harness::Codex, &[]).is_none());
+    assert!(hook::emit::pick_root(chain.into_iter(), Harness::Codex, &[]).is_none());
 }
 
 #[test]
@@ -258,7 +258,7 @@ fn should_still_find_a_root_through_sh_and_bash_wrappers() {
         ancestor(20, "sh", 1, false),
         ancestor(10, "claude", 1, false),
     ];
-    let key = hook::pick_root(chain.into_iter(), Harness::Claude, &[]).unwrap();
+    let key = hook::emit::pick_root(chain.into_iter(), Harness::Claude, &[]).unwrap();
     assert_eq!(key.pid, 10);
 }
 
@@ -270,7 +270,7 @@ fn should_not_bind_a_detached_inner_claudes_hook_to_the_outer_claude() {
         ancestor(20, "bash", 1, false),
         ancestor(10, "claude", 1, false),
     ];
-    let key = hook::pick_root(chain.into_iter(), Harness::Claude, &[]).unwrap();
+    let key = hook::emit::pick_root(chain.into_iter(), Harness::Claude, &[]).unwrap();
     assert_eq!(key.pid, 30);
 }
 
@@ -292,7 +292,7 @@ fn should_pick_a_custom_root_when_the_first_harness_ancestor_has_the_configured_
         ancestor(30, "pbcomm", 1, false),
         ancestor(10, "claude", 1, false),
     ];
-    let key = hook::pick_root(chain.into_iter(), custom_harness(&customs), &customs).unwrap();
+    let key = hook::emit::pick_root(chain.into_iter(), custom_harness(&customs), &customs).unwrap();
     assert_eq!(key.pid, 30);
 }
 
@@ -300,9 +300,9 @@ fn should_pick_a_custom_root_when_the_first_harness_ancestor_has_the_configured_
 fn should_return_no_root_when_the_first_harness_ancestor_is_a_different_harness() {
     let customs = pbtool("pbcomm");
     let chain = vec![ancestor(30, "pbcomm", 1, false), ancestor(10, "claude", 1, false)];
-    assert!(hook::pick_root(chain.into_iter(), Harness::Claude, &customs).is_none());
+    assert!(hook::emit::pick_root(chain.into_iter(), Harness::Claude, &customs).is_none());
     let chain = vec![ancestor(30, "claude", 1, false), ancestor(10, "pbcomm", 1, false)];
-    assert!(hook::pick_root(chain.into_iter(), custom_harness(&customs), &customs).is_none());
+    assert!(hook::emit::pick_root(chain.into_iter(), custom_harness(&customs), &customs).is_none());
 }
 
 #[test]
@@ -313,7 +313,7 @@ fn should_skip_non_harness_ancestors_before_a_custom_root() {
         ancestor(30, "sh", 1, false),
         ancestor(10, "pbcomm", 1, false),
     ];
-    let key = hook::pick_root(chain.into_iter(), custom_harness(&customs), &customs).unwrap();
+    let key = hook::emit::pick_root(chain.into_iter(), custom_harness(&customs), &customs).unwrap();
     assert_eq!(key.pid, 10);
 }
 
@@ -321,7 +321,7 @@ fn should_skip_non_harness_ancestors_before_a_custom_root() {
 fn should_not_match_a_custom_comm_when_the_customs_are_empty() {
     let customs = pbtool("pbcomm");
     let chain = vec![ancestor(10, "pbcomm", 1, false)];
-    assert!(hook::pick_root(chain.into_iter(), custom_harness(&customs), &[]).is_none());
+    assert!(hook::emit::pick_root(chain.into_iter(), custom_harness(&customs), &[]).is_none());
 }
 
 struct Rig {
@@ -795,10 +795,10 @@ fn should_report_bedrock_when_claude_code_use_bedrock_is_set() {
     let env = |set: &'static [(&'static str, &'static str)]| {
         move |name: &str| set.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
     };
-    assert_eq!(hook::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "1")])), "bedrock");
-    assert_eq!(hook::claude_provider(env(&[("CLAUDE_CODE_USE_VERTEX", "1")])), "vertex");
-    assert_eq!(hook::claude_provider(env(&[("CLAUDE_CODE_USE_FOUNDRY", "1")])), "foundry");
-    assert_eq!(hook::claude_provider(env(&[])), "anthropic");
-    assert_eq!(hook::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "0")])), "anthropic");
-    assert_eq!(hook::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "")])), "anthropic");
+    assert_eq!(switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "1")])), "bedrock");
+    assert_eq!(switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_VERTEX", "1")])), "vertex");
+    assert_eq!(switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_FOUNDRY", "1")])), "foundry");
+    assert_eq!(switchboard::claude::claude_provider(env(&[])), "anthropic");
+    assert_eq!(switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "0")])), "anthropic");
+    assert_eq!(switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "")])), "anthropic");
 }

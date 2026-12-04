@@ -27,7 +27,7 @@ fn status_after_stop(tasks: Value) -> Status {
     let mut spans = Spans::new(true);
     spans.classifier = Arc::new(Classifier { server: vec!["zola serve".into()], work: vec!["tail -f".into()] });
     spans.apply(&parsed(json!({"session_id":"s"}), "UserPromptSubmit"), 1000);
-    for event in hook::parse_all(&json!({"session_id":"s", "background_tasks": tasks}), "Stop", None, 2000) {
+    for event in switchboard::claude::tasks::parse_all(&json!({"session_id":"s", "background_tasks": tasks}), "Stop", None, 2000) {
         match event.kind {
             EventKind::Hook(h) => {
                 spans.apply(&h, 2000);

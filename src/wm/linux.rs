@@ -5,7 +5,14 @@ use crate::nav::focus::FocusStrategy;
 use serde_json::Value;
 use std::io;
 
-const SESSION_VARS: [&str; 4] = ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "I3SOCK", "DISPLAY"];
+const SESSION_VARS: [&str; 6] = [
+    "HYPRLAND_INSTANCE_SIGNATURE",
+    "SWAYSOCK",
+    "I3SOCK",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_SESSION_TYPE",
+];
 const SESSION_POLL: std::time::Duration = std::time::Duration::from_secs(5);
 
 static SESSION: std::sync::RwLock<Vec<(String, std::ffi::OsString)>> =
@@ -200,6 +207,10 @@ impl Wm {
         if hyprland_instance().is_some() {
             return Some(Wm::Hyprland);
         }
+        // Xwayland sets DISPLAY too, and X11 would see only its windows.
+        if wayland() {
+            return None;
+        }
         if session_var("DISPLAY").is_some() {
             return Some(Wm::X11);
         }
@@ -275,6 +286,19 @@ impl Wm {
             Wm::I3 => focus_i3(address).await,
         }
     }
+}
+
+fn wayland() -> bool {
+    session_var("WAYLAND_DISPLAY").is_some()
+        || session_var("XDG_SESSION_TYPE").is_some_and(|kind| kind == "wayland")
+}
+
+pub fn unsupported_desktop() -> Option<String> {
+    if Wm::detect().is_some() || !wayland() {
+        return None;
+    }
+    let name = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| "this desktop".into());
+    Some(format!("{name} on Wayland"))
 }
 
 static TILED: std::sync::LazyLock<std::sync::Mutex<Tiled>> =

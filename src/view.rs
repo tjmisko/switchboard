@@ -631,7 +631,7 @@ fn service_chips(spans: &Spans) -> Vec<Value> {
         .iter()
         .filter(|task| task.end.is_none())
         .filter_map(|task| task.service.as_ref())
-        .map(|service| json!({"name": service.name, "port": service.port, "state": service.state.name()}))
+        .map(|service| json!({"source": service.source, "name": service.name, "port": service.port, "state": service.state.name()}))
         .collect()
 }
 

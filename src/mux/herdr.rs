@@ -2,7 +2,7 @@
 
 use crate::{
     route::WindowHint,
-    terminal::{Pane, PaneHandle, Terminal, tty_number},
+    terminal::{OnFailure, Pane, PaneHandle, Spec, Terminal, tty_number},
 };
 use serde_json::{Value, json};
 use std::{
@@ -16,6 +16,13 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::UnixStream,
     task::JoinSet,
+};
+
+pub(crate) const SPEC: Spec = Spec {
+    name: "herdr",
+    window_classes: &[],
+    on_failure: OnFailure::KeepLastGood,
+    raises_own_window: false,
 };
 
 const CALL_TIMEOUT: Duration = Duration::from_millis(750);

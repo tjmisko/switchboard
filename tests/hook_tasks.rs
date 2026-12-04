@@ -14,7 +14,7 @@ fn key() -> ProcessKey {
 
 fn parse_all(payload: &Value, event: &str) -> Vec<Event> {
     common::default_config();
-    let events = hook::parse_all(payload, event, Some(key()), 1000);
+    let events = switchboard::claude::tasks::parse_all(payload, event, Some(key()), 1000);
     for event in &events {
         let bytes = switchboard::wire::encode(event).unwrap();
         assert_eq!(format!("{event:?}"), format!("{:?}", switchboard::wire::decode(&bytes).unwrap()));
