@@ -274,6 +274,7 @@ pub fn choose_any(
             federation::Merged::Local(_, t) => {
                 Some((RowId::Local(t.key), ring_status(t.status, t.suspended)))
             }
+            federation::Merged::Remote(r) if r.json["parent"].is_object() => None,
             federation::Merged::Remote(r) => Some((
                 RowId::Remote(r.key.clone()),
                 ring_status(Status::from_u8(r.status), r.suspended),
