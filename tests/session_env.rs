@@ -3,7 +3,9 @@
 mod common;
 
 
-use switchboard::wm::{Wm, clear_session_environment, parse_session_environment};
+use switchboard::wm::{
+    Wm, clear_session_environment, parse_session_environment, unsupported_desktop,
+};
 use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,
@@ -12,12 +14,16 @@ use std::{
 };
 
 static LOCK: Mutex<()> = Mutex::new(());
-const VARS: [&str; 5] = [
+const VARS: [&str; 9] = [
     "PATH",
     "XDG_RUNTIME_DIR",
     "HYPRLAND_INSTANCE_SIGNATURE",
     "SWAYSOCK",
     "I3SOCK",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_SESSION_TYPE",
+    "XDG_CURRENT_DESKTOP",
 ];
 
 struct Sandbox {
@@ -42,7 +48,6 @@ impl Sandbox {
             for var in VARS {
                 std::env::remove_var(var);
             }
-            std::env::remove_var("DISPLAY");
             std::env::set_var("PATH", &dir);
             std::env::set_var("XDG_RUNTIME_DIR", &dir);
         }
@@ -136,6 +141,54 @@ fn should_follow_the_manager_environment_when_the_session_appears_after_the_daem
         None
     );
     assert_eq!(detect_after("x11", "echo DISPLAY=:42", long), Some(Wm::X11));
+}
+
+fn detect_with(case: &str, vars: &[(&str, &str)]) -> (Option<Wm>, Option<String>) {
+    let _sandbox = Sandbox::new(case, "exit 1");
+    // Safe: the sandbox holds LOCK.
+    unsafe {
+        for (var, value) in vars {
+            std::env::set_var(var, value);
+        }
+    }
+    (Wm::detect(), unsupported_desktop())
+}
+
+#[test]
+fn should_report_unsupported_when_wayland_display_is_set_and_no_backend_matches() {
+    let gnome = [("DISPLAY", ":0"), ("WAYLAND_DISPLAY", "wayland-0"), ("XDG_CURRENT_DESKTOP", "GNOME")];
+    assert_eq!(detect_with("wayland", &gnome), (None, Some("GNOME on Wayland".into())));
+    assert_eq!(
+        detect_with("wayland-unnamed", &gnome[..2]),
+        (None, Some("this desktop on Wayland".into()))
+    );
+}
+
+#[test]
+fn should_report_unsupported_when_the_session_type_is_wayland() {
+    let vars = [("DISPLAY", ":0"), ("XDG_SESSION_TYPE", "wayland"), ("XDG_CURRENT_DESKTOP", "KDE")];
+    assert_eq!(detect_with("session-type", &vars), (None, Some("KDE on Wayland".into())));
+}
+
+#[test]
+fn should_choose_x11_when_only_display_is_set() {
+    assert_eq!(detect_with("display", &[("DISPLAY", ":0")]), (Some(Wm::X11), None));
+    let x11 = [("DISPLAY", ":0"), ("XDG_SESSION_TYPE", "x11"), ("XDG_CURRENT_DESKTOP", "GNOME")];
+    assert_eq!(detect_with("x11-session", &x11), (Some(Wm::X11), None));
+}
+
+#[test]
+fn should_keep_a_supported_wayland_desktop_when_wayland_display_is_set() {
+    let sway = [("SWAYSOCK", "/run/user/1000/sway.sock"), ("WAYLAND_DISPLAY", "wayland-1")];
+    assert_eq!(detect_with("sway", &sway), (Some(Wm::I3), None));
+}
+
+#[test]
+fn should_report_unsupported_when_the_manager_environment_names_a_wayland_session() {
+    let _sandbox = Sandbox::new("imported", "echo DISPLAY=:42; echo WAYLAND_DISPLAY=wayland-0");
+    let found = runtime().block_on(run_watcher_and_detect(Duration::from_secs(1)));
+    assert_eq!(switchboard::wm::session_var("DISPLAY"), Some(":42".into()));
+    assert_eq!(found, None);
 }
 
 #[test]

@@ -8,7 +8,7 @@ use switchboard::model::live::LiveView;
 use switchboard::model::status::Status;
 use switchboard::model::tasks::ProcessOrigin;
 use switchboard::model::tasks::{EndReason, Role, TASK_EXPIRE_MS, TaskId, TaskKind};
-use switchboard::{Harness, Process, Switchboard, hook, journal, process::ProcessKey, wire};
+use switchboard::{Harness, Process, Switchboard, journal, process::ProcessKey, wire};
 
 const AGENT: i32 = 42;
 
@@ -329,7 +329,7 @@ fn should_keep_waiting_when_the_user_prompts_again_and_the_task_still_runs() {
 fn should_show_waiting_when_a_monitor_is_declared() {
     let mut board = board();
     board.apply(run(Action::RunStart, 10));
-    let events = hook::parse_all(
+    let events = switchboard::claude::tasks::parse_all(
         &json!({"session_id":"s", "tool_name":"Monitor", "tool_use_id":"c", "tool_input":{"command":"until grep -q done log; do sleep 2; done"}, "tool_response":{"backgroundTaskId":"m1"}}),
         "PostToolUse",
         Some(key(AGENT)),

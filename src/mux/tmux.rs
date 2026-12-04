@@ -1,8 +1,15 @@
 use crate::{
     route::WindowHint,
-    terminal::{Pane, PaneHandle, Terminal, output, tty_number},
+    terminal::{OnFailure, Pane, PaneHandle, Spec, Terminal, output, tty_number},
 };
 use std::io;
+
+pub(crate) const SPEC: Spec = Spec {
+    name: "tmux",
+    window_classes: &[],
+    on_failure: OnFailure::KeepLastGood,
+    raises_own_window: false,
+};
 
 const TMUX_PANE_FORMAT: &str = "#{pane_id}\t#{pane_tty}\t#{session_id}\t#{window_index}\t#{pane_active}\t#{window_active}\t#{pane_left}\t#{pane_top}\t#{pane_title}";
 const TMUX_CLIENT_FORMAT: &str = "#{client_tty}\t#{session_id}\t#{client_flags}";
