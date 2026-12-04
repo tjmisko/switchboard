@@ -8,6 +8,8 @@ use crate::{
 use serde_json::Value;
 use std::{io, os::unix::fs::PermissionsExt, path::Path};
 
+pub mod watch;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Feed {
     pub version: u64,
