@@ -196,9 +196,7 @@ pub struct Identified<'a> {
     pub args: Option<Vec<String>>,
 }
 
-/// Harness for a process, by `comm` first (built-in or a configured custom), then by
-/// the basename of `argv[0]`, for built-ins whose comm is not their name. Returns the
-/// command line when it had to be read, so callers need not read it twice.
+/// Harness for a process by `comm`, then by the `argv[0]` basename; returns the command line if it was read.
 pub fn identify<'a>(pid: i32, comm: &str, customs: &'a [Custom]) -> Option<Identified<'a>> {
     if let Some((harness, custom)) = Harness::from_comm(comm, customs) {
         return Some(Identified {

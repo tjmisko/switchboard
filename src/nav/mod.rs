@@ -45,8 +45,7 @@ pub fn gui_windows(routes: &HashMap<Location, Route>, gui: i64) -> usize {
         .len()
 }
 
-/// Native app activation cannot tell a GUI's several mux windows apart; an
-/// Accessibility window address names the window, so only app-level routes need this.
+/// Whether an app-level route's GUI shows more than one mux window.
 pub fn multi_window(app_level: bool, routes: &HashMap<Location, Route>, route: &Route) -> bool {
     if !app_level || route.window.address.starts_with("ax:") {
         return false;
@@ -400,8 +399,7 @@ pub const VERIFY_FOR: Duration = Duration::from_millis(1500);
 /// before the window closes, and one scripted terminal request may take up to a second.
 pub const CHECK_SLACK: Duration = Duration::from_millis(1500);
 
-/// Whether the route's app is front-most and each pane of its chain has the keyboard
-/// within its terminal: the pane-level check that an app-level address cannot make.
+/// Whether the route's app is front-most and every pane of its chain is active.
 pub async fn route_landed(wm: Wm, route: &Route) -> bool {
     let front = tokio::task::spawn_blocking(move || wm.frontmost_pid())
         .await

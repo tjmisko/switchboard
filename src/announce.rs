@@ -74,10 +74,7 @@ pub fn user_var(value: &str) -> Option<Vec<u8>> {
     Some(format!("\x1b]1337;SetUserVar=SWITCHBOARD_SESSION={}\x07", base64(value.as_bytes())).into_bytes())
 }
 
-/// Secret the WezTerm Lua integration reads from `runtime_dir/focus-token` (mode 0600), so
-/// only a process that can read it, not any program printing to a pane, can request a raise.
-/// One token lives for the daemon; the file is rewritten, by rename so a reader never sees
-/// half of it, whenever it has gone missing.
+/// Secret in `runtime_dir/focus-token` (0600) that a raise request must carry.
 pub fn focus_token() -> std::io::Result<String> {
     use std::{io::Read, sync::Mutex};
     static TOKEN: Mutex<Option<String>> = Mutex::new(None);
@@ -103,8 +100,7 @@ pub fn focus_token() -> std::io::Result<String> {
     Ok(token.clone())
 }
 
-/// Asks the WezTerm Lua integration to raise the window holding this pane. The nonce makes
-/// each request a changed value.
+/// Asks the WezTerm integration to raise this pane's window; the nonce makes each request new.
 pub fn focus_var(token: &str, nonce: &str) -> Vec<u8> {
     format!("\x1b]1337;SetUserVar=SWITCHBOARD_FOCUS={}\x07", base64(format!("{token}:{nonce}").as_bytes())).into_bytes()
 }

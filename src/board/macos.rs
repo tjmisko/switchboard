@@ -376,10 +376,7 @@ unsafe fn make_target() -> io::Result<Id> {
     }
 }
 
-/// Put the board in the menu bar, register the hotkeys, and run AppKit's event
-/// loop on the calling thread, which must be the main thread. `poll` is asked for a
-/// frame four times a second; `act` receives clicks and menu choices. Hotkeys that
-/// do not register are logged; the board runs anyway.
+/// Run the menu-bar board and hotkeys on the main thread until AppKit exits.
 pub fn show(hotkeys: &[(u32, u32)], on_press: impl Fn(usize) + 'static, poll: Poll, act: Act) -> io::Result<()> {
     if !hotkeys.is_empty() {
         match install_hotkeys("switchboard ui", hotkeys, on_press) {

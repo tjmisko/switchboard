@@ -35,9 +35,7 @@ impl Wm {
         HOT.notify_one();
     }
 
-    /// Ask for the Accessibility grant that lets navigation raise the exact window, and
-    /// say which binary to grant when it is missing. macOS shows its dialog once per
-    /// binary path and build (a marker in the state dir); later starts only check.
+    /// Ask once per build for the Accessibility grant, and name the binary to grant.
     pub fn request_accessibility(self) {
         // Under `switchboard-launch` the grant belongs to the launcher, the responsible process.
         let exe = std::env::var_os("SWITCHBOARD_LAUNCHER")
@@ -119,10 +117,7 @@ fn hot() -> bool {
         .is_some_and(|until| std::time::Instant::now() < until)
 }
 
-/// macOS has no focus event stream a daemon without a run loop can hear, so the
-/// front-most application and, for a terminal, its focused window are sampled: every
-/// 100 ms while a focus change is expected, every 500 ms otherwise. A sample is one
-/// window-list read, plus two Accessibility requests when a terminal is in front.
+/// macOS has no focus events for a daemon without a run loop, so the front-most window is sampled.
 async fn watch_frontmost(
     changed: std::sync::Arc<tokio::sync::Notify>,
     active: tokio::sync::watch::Sender<Option<String>>,
@@ -210,10 +205,7 @@ pub fn scripted_app_window(pid: i32, frontmost: Option<i32>) -> Window {
     }
 }
 
-/// The windows of every running terminal app: one
-/// per marked window `ax` lists for it, plus an app-level window as the
-/// fallback for panes whose window Accessibility does not list (another Space, no
-/// grant, no marker); `nav::resolve` prefers an exact window to it.
+/// The windows of every running terminal app: one per marked window, plus an app-level fallback.
 pub fn terminal_windows(
     apps: &[TerminalApp],
     frontmost: Option<i32>,

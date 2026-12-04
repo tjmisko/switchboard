@@ -110,9 +110,7 @@ pub fn script_args<'a>(lines: &[&'a str], argv: &[&'a str]) -> Vec<&'a str> {
     lines.iter().flat_map(|line| ["-e", *line]).chain(argv.iter().copied()).collect()
 }
 
-/// The panes of Terminal.app `app`, from the bulk listing: one per tab. A tab is
-/// focused when it is its window's selected tab and that window is Terminal's front
-/// window; the route adds whether Terminal itself is the front-most app.
+/// The panes of Terminal.app `app`, one per tab, from the bulk listing.
 pub fn parse_panes(list: &Value, app: i32) -> Vec<Pane> {
     let column = |name: &str| list[name].as_array().cloned().unwrap_or_default();
     let (ids, indexes, ttys, selected) = (column("id"), column("index"), column("tty"), column("selected"));
