@@ -118,26 +118,24 @@ pub fn pty_owner_panes(
             continue;
         };
         let PtyScan { ptys, tag } = scan(window.pid);
-        let [index] = ptys.as_slice() else {
-            continue;
-        };
         let hint = match tag {
             Some(tag) if terminal == Terminal::Foot && only.tag.as_deref() == Some(&tag) => {
                 WindowHint::Tag(tag)
             }
             _ => WindowHint::Pid(window.pid),
         };
-        out.push(Pane {
+        // Several ptys are tabs of the one window; which tab is in front is unknown.
+        out.extend(ptys.iter().map(|index| Pane {
             tty: pts_number(*index),
             terminal,
             handle: PaneHandle::Window,
-            window: hint,
-            focused: true,
+            window: hint.clone(),
+            focused: ptys.len() == 1,
             tab: 0,
             col: 0,
             row: 0,
             title: only.title.clone(),
-        });
+        }));
     }
     out
 }
