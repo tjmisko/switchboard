@@ -24,6 +24,7 @@ impl Home {
         self.dir.join("run/live.json")
     }
 
+    #[cfg(feature = "history")]
     fn history_path(&self) -> PathBuf {
         self.dir.join("state/history.sqlite")
     }
