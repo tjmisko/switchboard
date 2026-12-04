@@ -32,9 +32,9 @@ What it adds:
 
 A reader is a window that shows an agent's response, such as [limpid](https://github.com/tjmisko/limpid). A reader
 sends binary lifecycle datagrams, described in [readers.md](readers.md), to
-`providers.sock`. In limpid, add that socket to the `[events] sockets` list.
+`events.sock`. In limpid, add that socket to the `[events] sockets` list.
 Datagrams that start with `SBRD` are reader messages, and JSON datagrams are
-provider sessions.
+reported sessions.
 
 Switchboard tracks each reader window: its page, title and the session the page
 names. A window counts as reading only while it is focused and its page

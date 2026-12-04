@@ -9,7 +9,7 @@ Update this file in the same change that adds or renames a type.
 | Harness | `Harness` | The program that runs an agent: Claude Code, Codex, Pi, or one the user configured. | Fixed for an agent's whole life. |
 | Session | `String` id | One conversation, named by the harness's own id. | Held by at most one live agent at a time. An agent holds at most one at a time and may hold several in sequence. |
 | Agent | `Agent` | One running instance of a harness. One row on the bar. | Its key never changes. Once ended it is never revived. |
-| Agent key | `AgentKey` | What makes an agent this agent and not another: a process lifetime, or a serial for an agent reported over the providers socket. | Unique among all agents the daemon has seen. Comparable; nothing else is assumed. |
+| Agent key | `AgentKey` | What makes an agent this agent and not another: a process lifetime, or a serial for an agent reported over the events socket. | Unique among all agents the daemon has seen. Comparable; nothing else is assumed. |
 | Host | `Host` | What an agent runs as, and so how it is known and how it ends: a process, or a report source. | Fixed for an agent's whole life. The agent's key comes from it. |
 | Process | `Process`, `ProcessKey` | An OS process read at one instant, and the identity of its lifetime (pid, start time, boot). | A `ProcessKey` is never reused, even when the pid is. |
 | Location | `Location` | Where an agent can be reached on screen. | Opaque to the core. Two agents never share one. |

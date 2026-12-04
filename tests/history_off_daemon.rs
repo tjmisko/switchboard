@@ -21,7 +21,7 @@ fn env(root: &Path) -> Vec<(&'static str, PathBuf)> {
         ("SWITCHBOARD_CODEX_INDEX", root.join("codex.jsonl")),
         ("SWITCHBOARD_CODEX", "/bin/false".into()),
         ("SWITCHBOARD_HOSTS", root.join("hosts")),
-        ("SWITCHBOARD_PROVIDERS", root.join("providers")),
+        ("SWITCHBOARD_HARNESSES", root.join("harnesses")),
         ("HOME", root.into()),
         ("XDG_CONFIG_HOME", root.into()),
     ]
@@ -74,7 +74,7 @@ impl Daemon {
     fn send_json(&self, value: Value) {
         let socket = UnixDatagram::unbound().unwrap();
         socket
-            .send_to(value.to_string().as_bytes(), self.root.join("run/providers.sock"))
+            .send_to(value.to_string().as_bytes(), self.root.join("run/events.sock"))
             .unwrap();
     }
 }
@@ -96,7 +96,7 @@ fn should_rediscover_a_running_session_with_unknown_status_when_restarted_with_h
         std::fs::create_dir_all(root.join(dir)).unwrap();
     }
     let tool = Tool::sleep();
-    std::fs::write(root.join("providers"), format!("pbtool {}\n", tool.comm)).unwrap();
+    std::fs::write(root.join("harnesses"), format!("pbtool {}\n", tool.comm)).unwrap();
     let pty = Pty::spawn(&tool, &["300"], &[]);
     let started = switchboard::process::key_for_pid(pty.pid).unwrap().starttime;
     {

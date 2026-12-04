@@ -1,5 +1,5 @@
 //! Datagram protocol for sessions reported by other harnesses and tools over
-//! Switchboard's providers socket (`providers.sock`).
+//! Switchboard's events socket (`events.sock`).
 
 use crate::{
     Harness, Switchboard,
@@ -22,11 +22,11 @@ pub static REJECTED: AtomicU64 = AtomicU64::new(0);
 
 static LOGGED: AtomicBool = AtomicBool::new(false);
 
-pub const PROVIDER_SILENT_MS: i64 = 30_000;
-pub const PROVIDER_SESSIONS: usize = 64;
+pub const REPORT_SILENT_MS: i64 = 30_000;
+pub const REPORT_SESSIONS: usize = 64;
 
-pub const PROVIDER_MAX: usize = 2048;
-pub const PROVIDER_SKEW_MS: i64 = 60_000;
+pub const REPORT_MAX: usize = 2048;
+pub const REPORT_SKEW_MS: i64 = 60_000;
 
 const CWD_MAX: usize = 1024;
 const LABEL_MAX: usize = 128;
@@ -35,14 +35,14 @@ const SESSION_MAX: usize = 200;
 const PREFIXED_MAX: usize = 256;
 
 pub enum Datagram {
-    Provider(Box<Event>),
+    Session(Box<Event>),
     #[cfg(feature = "attention")]
     Reader(crate::reader_wire::Message),
     Ignored,
 }
 
 fn decode(bytes: &[u8]) -> Result<serde_json::Map<String, Value>, &'static str> {
-    if bytes.len() > PROVIDER_MAX {
+    if bytes.len() > REPORT_MAX {
         return Err("datagram too large");
     }
     let text = std::str::from_utf8(bytes).map_err(|_| "not utf-8")?;
@@ -58,7 +58,7 @@ fn decode(bytes: &[u8]) -> Result<serde_json::Map<String, Value>, &'static str> 
 
 pub fn dispatch(bytes: &[u8], now: i64) -> Result<Datagram, &'static str> {
     if bytes.starts_with(crate::reader_wire::MAGIC) {
-        if bytes.len() > PROVIDER_MAX {
+        if bytes.len() > REPORT_MAX {
             return Err("datagram too large");
         }
         #[cfg(feature = "attention")]
@@ -67,10 +67,9 @@ pub fn dispatch(bytes: &[u8], now: i64) -> Result<Datagram, &'static str> {
         return Ok(Datagram::Ignored);
     }
     let object = decode(bytes)?;
-    match object.get("kind") {
-        None => provided(&object, now).map(|event| Datagram::Provider(Box::new(event))),
-        Some(Value::String(kind)) if kind == "provider" => {
-            provided(&object, now).map(|event| Datagram::Provider(Box::new(event)))
+    match object.get("kind").map(Value::as_str) {
+        None | Some(Some("session" | "provider")) => {
+            provided(&object, now).map(|event| Datagram::Session(Box::new(event)))
         }
         Some(_) => Err("bad kind"),
     }
@@ -143,7 +142,7 @@ fn provided(object: &serde_json::Map<String, Value>, now: i64) -> Result<Event, 
     let at = object
         .get("at")
         .and_then(Value::as_i64)
-        .filter(|at| at.abs_diff(now) <= PROVIDER_SKEW_MS as u64)
+        .filter(|at| at.abs_diff(now) <= REPORT_SKEW_MS as u64)
         .unwrap_or(now);
     Ok(Event {
         at,
@@ -276,8 +275,8 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
                         && matches!(a.harness, Harness::External(_))
                 })
                 .count();
-            if rows >= PROVIDER_SESSIONS {
-                reject("too many provider sessions");
+            if rows >= REPORT_SESSIONS {
+                reject("too many reported sessions");
                 return Vec::new();
             }
             let process = process.filter(|p| !board.contains(AgentKey::Process(p.process_key())));
@@ -330,7 +329,7 @@ pub fn stale(board: &Switchboard, heard: &mut Heard, now: i64) -> Vec<Event> {
     let mut out = Vec::new();
     for key in keys {
         let last = *heard.entry(key).or_insert(now);
-        if now - last <= PROVIDER_SILENT_MS {
+        if now - last <= REPORT_SILENT_MS {
             continue;
         }
         heard.remove(&key);
@@ -349,7 +348,7 @@ fn reject(reason: &str) {
     REJECTED.fetch_add(1, Ordering::Relaxed);
     if !LOGGED.swap(true, Ordering::Relaxed) {
         eprintln!(
-            "switchboard: provider datagram rejected: {reason} (later ones are only counted)"
+            "switchboard: report datagram rejected:{reason} (later ones are only counted)"
         );
     }
 }
@@ -397,13 +396,13 @@ pub async fn listen(
     if let Err(error) = rustix::net::sockopt::set_socket_passcred(&socket, true) {
         eprintln!("switchboard: reader credentials unavailable: {error}");
     }
-    let mut bytes = vec![0; PROVIDER_MAX + 1];
+    let mut bytes = vec![0; REPORT_MAX + 1];
     loop {
         let (n, sender) = receive(&socket, &mut bytes).await?;
         RECEIVED.fetch_add(1, Ordering::Relaxed);
         let now = chrono::Utc::now().timestamp_millis();
         let mut event = match dispatch(&bytes[..n], now) {
-            Ok(Datagram::Provider(event)) => *event,
+            Ok(Datagram::Session(event)) => *event,
             #[cfg(feature = "attention")]
             Ok(Datagram::Reader(message)) => {
                 let Some(pid) = crate::readers::resolve_pid(sender, message.pid) else {
