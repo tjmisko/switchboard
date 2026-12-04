@@ -41,8 +41,8 @@ both cases.
 | Ghostty | no |
 | Terminal.app (macOS, over AppleScript) | yes |
 
-On macOS only WezTerm and Terminal.app are built. The other terminals are
-Linux only.
+On macOS WezTerm, Terminal.app, kitty and tmux are built. foot, Alacritty and
+herdr are Linux only.
 
 ### Window managers (windows, focus, events)
 
@@ -95,9 +95,9 @@ pub struct Pane {
 
 pub enum PaneHandle {
     WezTerm { socket: Option<PathBuf>, gui: Option<i64>, window: u64, pane: u64 },
-    Kitty { socket: PathBuf, window: u64 },                  // Linux
+    Kitty { socket: PathBuf, window: u64 },
     Window,                                                  // pty owner: the window is the pane
-    Tmux { socket: PathBuf, pane: String, client: String },  // Linux; pane is "%3"
+    Tmux { socket: PathBuf, pane: String, client: String },  // pane is "%3"
     Herdr { socket: PathBuf, pane: String },                 // Linux
     AppleTerminal { window: u64, tty: String },              // macOS
 }
