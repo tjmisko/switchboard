@@ -3,7 +3,7 @@ use common::imports::{imports, rust_files};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const EDGES: [&str; 8] = ["wm", "terminal", "nav", "history", "present", "bar", "codex", "claude"];
+const EDGES: [&str; 9] = ["wm", "terminal", "nav", "history", "present", "bar", "codex", "claude", "pi"];
 const MODEL_FILES: [&str; 9] =
     ["agents", "events", "ingest", "live", "location", "spans", "status", "switchboard", "tasks"];
 
