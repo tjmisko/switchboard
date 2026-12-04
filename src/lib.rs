@@ -38,7 +38,6 @@ pub mod hook;
 pub mod journal;
 pub mod keys;
 pub mod limit;
-pub mod limpid;
 pub mod model;
 pub mod mux;
 pub mod names;
@@ -49,9 +48,9 @@ pub mod pricing;
 pub mod process;
 pub mod provider;
 pub mod query_cli;
+pub mod reader_wire;
 #[cfg(feature = "attention")]
 pub mod readers;
-pub mod readme;
 pub mod reattach;
 pub mod remote;
 pub mod route;
