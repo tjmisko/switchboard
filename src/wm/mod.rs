@@ -1,7 +1,8 @@
 //! Window managers. One `match` arm per backend.
 
+use {crate::nav::focus::FocusStrategy, std::io};
 #[cfg(target_os = "linux")]
-use {crate::nav::focus::FocusStrategy, serde_json::Value, std::io};
+use serde_json::Value;
 
 #[cfg(target_os = "macos")]
 mod accessibility;
@@ -61,6 +62,32 @@ pub struct Window {
     pub workspace: i64,
     pub at: (i64, i64),
     pub focused: bool,
+}
+
+// What navigation asks of a desktop, so tests can stand in a fake.
+pub trait Desktop: Copy {
+    fn strategy(self) -> FocusStrategy;
+    fn windows(self) -> impl Future<Output = io::Result<Vec<Window>>> + Send;
+    fn active(self) -> impl Future<Output = io::Result<Option<String>>> + Send;
+    fn focus(self, address: &str) -> impl Future<Output = io::Result<()>> + Send;
+}
+
+impl Desktop for Wm {
+    fn strategy(self) -> FocusStrategy {
+        self.focus_strategy()
+    }
+
+    fn windows(self) -> impl Future<Output = io::Result<Vec<Window>>> + Send {
+        Wm::windows(self)
+    }
+
+    fn active(self) -> impl Future<Output = io::Result<Option<String>>> + Send {
+        self.active_address()
+    }
+
+    fn focus(self, address: &str) -> impl Future<Output = io::Result<()>> + Send {
+        Wm::focus(self, address)
+    }
 }
 
 #[cfg(target_os = "linux")]

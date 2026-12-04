@@ -9,7 +9,7 @@ use crate::{
     remote::{Link, Msg},
     route::{Route, join},
     terminal::{PaneHandle, Terminal},
-    wm::Wm,
+    wm::{Desktop, Wm},
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -148,7 +148,7 @@ pub fn route_for_command(
     ))
 }
 
-async fn refresh(wm: Option<Wm>) -> io::Result<Map> {
+async fn refresh(wm: Option<impl Desktop>) -> io::Result<Map> {
     let sampled = Instant::now();
     let windows = match wm {
         Some(wm) => wm.windows().await?,
@@ -387,6 +387,7 @@ async fn dispatch(
     received: Instant,
     raise: bool,
 ) -> io::Result<u128> {
+    wm.expect_focus_change();
     strategy.dispatch(wm, route, raise).await?;
     Ok(received.elapsed().as_micros())
 }
