@@ -23,10 +23,7 @@ const WINDOWS_ON_SCREEN_WITHOUT_DESKTOP: u32 = 1 | 16;
 const SET_FRONT_PROCESS_FRONT_WINDOW_ONLY: u32 = 1;
 const SET_FRONT_PROCESS_CAUSED_BY_USER: u32 = 1 << 1;
 
-/// Owner of the front-most normal window. An application with no window on screen
-/// is never reported as front-most, so a windowless Finder reads as the app below it.
-/// `NSWorkspace.frontmostApplication` goes stale in a process with no run loop; the
-/// window list is always current and needs no permission for owner pids.
+/// Owner of the front-most normal window, from the window list, which stays current without a run loop.
 pub fn frontmost_pid() -> Option<i32> {
     // SAFETY: Copy rule; `Owned` releases the list, and the keys are CF statics.
     let list = cf::Owned(unsafe { CGWindowListCopyWindowInfo(WINDOWS_ON_SCREEN_WITHOUT_DESKTOP, 0) });

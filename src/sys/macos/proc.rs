@@ -283,9 +283,7 @@ pub fn lower_thread_priority() {
     }
 }
 
-/// Directory for runtime files when `XDG_RUNTIME_DIR` is unset. `/var/folders` temp
-/// files are swept after about three days without access, and connecting to a
-/// socket does not refresh its access time; `~/Library/Caches` is not swept.
+/// Directory for runtime files when `XDG_RUNTIME_DIR` is unset; `/var/folders` gets swept, this does not.
 pub fn runtime_base() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Caches"))
 }
