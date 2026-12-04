@@ -146,7 +146,11 @@ fn held(held: &crate::model::tasks::Held) -> serde_json::Value {
 
 type Order = (bool, Option<(bool, crate::model::events::Place)>, i64, i32);
 
+pub fn hidden(place: &crate::model::events::Place) -> bool {
+    place.workspace < 0
+}
+
 fn order(t: &Target) -> Order {
-    let place = t.place.map(|p| (p.workspace < 0, p));
+    let place = t.place.map(|p| (hidden(&p), p));
     (place.is_none(), place, t.observed_at, t.key.parts().0)
 }

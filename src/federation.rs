@@ -1,6 +1,6 @@
 //! Hosts file and identity of board sessions from other hosts.
 
-use crate::{model::agents::AgentKey, model::events::Place, model::live::Target};
+use crate::{model::agents::AgentKey, model::events::Place, model::live::Target, model::live::hidden};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
@@ -586,7 +586,7 @@ type Order<'a> = (bool, Option<(bool, Place)>, u8, &'a str, i64, i64);
 fn order<'a>(row: &Merged<'a>) -> Order<'a> {
     match row {
         Merged::Local(_, t) => {
-            let place = t.place.map(|p| (p.workspace < 0, p));
+            let place = t.place.map(|p| (hidden(&p), p));
             (
                 place.is_none(),
                 place,
@@ -597,7 +597,7 @@ fn order<'a>(row: &Merged<'a>) -> Order<'a> {
             )
         }
         Merged::Remote(r) => {
-            let place = r.place.map(|p| (p.workspace < 0, p));
+            let place = r.place.map(|p| (hidden(&p), p));
             let tier = u8::from(place.is_none());
             (
                 place.is_none(),
