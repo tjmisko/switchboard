@@ -1,5 +1,6 @@
 //! Waybar slots, chips and circles.
 
+use crate::bar::palette;
 use crate::present::{Cell, fit};
 use crate::{process::ProcessKey, model::status::Status};
 use serde_json::json;
@@ -54,7 +55,8 @@ fn classes(cell: &Cell) -> Vec<&'static str> {
 }
 
 fn markup(cell: &Cell) -> String {
-    let colour = cell.status.colour();
+    let colour = palette::colour(cell.status);
+    let muted = palette::colour(Status::Unknown);
     let status = cell.status.name();
     let state = if also_suspended(cell) {
         format!("{status} · suspended")
@@ -62,7 +64,7 @@ fn markup(cell: &Cell) -> String {
         format!("{status} · {}m", cell.age)
     };
     format!(
-        "<span variant='small-caps'>{}</span>  <span foreground='#9399b2'>{}</span>\n<span foreground='{colour}'>● {state}</span>\n{}\n<span foreground='#9399b2'>up {}m · pid {} · {}</span>",
+        "<span variant='small-caps'>{}</span>  <span foreground='{muted}'>{}</span>\n<span foreground='{colour}'>● {state}</span>\n{}\n<span foreground='{muted}'>up {}m · pid {} · {}</span>",
         escape(&cell.full.to_lowercase()),
         escape(&cell.cwd),
         escape(&cell.task),

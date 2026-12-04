@@ -9,7 +9,6 @@ pub const EXIT_NOT_FOUND: i32 = 3;
 pub const EXIT_UNAVAILABLE: i32 = 4;
 const DB_BUSY: std::time::Duration = std::time::Duration::from_millis(50);
 const MAX_DEPTH: usize = 64;
-const SESSION_ENV: [&str; 3] = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PI_SESSION_ID"];
 
 #[derive(Debug, PartialEq)]
 pub enum Whoami {
@@ -89,7 +88,7 @@ pub fn whoami_live(feed: Option<&str>, start: i32, explicit: bool, host: &Host) 
     if explicit {
         return Whoami::NotFound;
     }
-    for name in SESSION_ENV {
+    for (name, _) in crate::Harness::session_envs() {
         let Some(session) = (host.env)(name).filter(|s| !s.is_empty()) else {
             continue;
         };

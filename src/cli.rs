@@ -39,6 +39,8 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             );
             Ok(())
         }
+        #[cfg(all(target_os = "linux", feature = "bar"))]
+        ["ui"] => crate::board::run(),
         ["activity", state] => activity(state),
         #[cfg(feature = "attention")]
         ["focus-reader", pid] => crate::readers::focus(crate::readers::parse_pid(pid)?).await,

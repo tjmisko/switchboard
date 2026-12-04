@@ -9,6 +9,14 @@ least built in.
 - **Waybar** (Linux): a native module with one circle or chip per session. The
   installer builds it when `waybar` is on `PATH`. See [waybar.md](waybar.md).
   A bar of Switchboard's own is planned to replace it; `switchboard bar` stays.
+- **Layer surface** (Linux, Wayland): `switchboard ui`, in a build with the `bar`
+  cargo feature, which is off by default. It draws the same circles and chips on
+  a surface of its own at the top of the screen, or the bottom with
+  `SWITCHBOARD_BOARD_ANCHOR=bottom`. A click focuses the session, a right click
+  switches between circles and chips, and the wheel moves to the next or previous
+  session. It needs a compositor with wlr-layer-shell, such as Hyprland or sway;
+  GNOME has none. Labels are drawn one glyph per character with no text shaping,
+  so ligatures, combining marks and right-to-left text come out wrong.
 - **Menu bar** (macOS): `switchboard ui`, which the installer runs. See
   [macos.md](macos.md).
 - **Terminal**: `switchboard watch` draws the board in any terminal, also over
