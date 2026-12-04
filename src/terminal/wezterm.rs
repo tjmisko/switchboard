@@ -5,6 +5,7 @@ use std::io;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "wezterm",
+    process: "wezterm-gui",
     window_classes: &["wezterm"],
     on_failure: OnFailure::FailRefresh,
     raises_own_window: false,

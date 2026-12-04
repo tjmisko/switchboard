@@ -332,7 +332,7 @@ pub fn locate(
     let codex = || {
         Some((
             Harness::Codex,
-            crate::scan::codex_rollout(&codex_sessions(), session)?,
+            crate::codex::rollout::codex_rollout(&codex_sessions(), session)?,
         ))
     };
     match harness {
