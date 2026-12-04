@@ -2,7 +2,7 @@
 
 const SKIPPED: [&str; 6] = ["cd", "echo", "export", "set", "source", "true"];
 const WRAPPERS: [&str; 5] = ["timeout", "nice", "env", "time", "nohup"];
-const SUBCOMMANDS: [&str; 9] = ["cargo", "npm", "npx", "pnpm", "git", "gh", "commodore", "uv", "go"];
+const SUBCOMMANDS: [&str; 8] = ["cargo", "npm", "npx", "pnpm", "git", "gh", "uv", "go"];
 
 const CATEGORY_CHARS: usize = 64;
 
@@ -38,8 +38,8 @@ const SERVERS: [&str; 28] = [
 ];
 const NOT_SERVERS: [&str; 1] = ["vite build"];
 
-pub fn category(command: &str) -> String {
-    let found = segments(command).into_iter().find_map(|words| classify(&words));
+pub fn category(command: &str, wrappers: &[String]) -> String {
+    let found = segments(command).into_iter().find_map(|words| classify(&words, wrappers));
     found.map_or_else(|| "?".into(), |name| name.chars().take(CATEGORY_CHARS).collect())
 }
 
@@ -191,18 +191,18 @@ fn skip_wrappers(words: &[String]) -> usize {
     at
 }
 
-fn classify(words: &[String]) -> Option<String> {
+fn classify(words: &[String], wrappers: &[String]) -> Option<String> {
     let at = skip_wrappers(words);
     let program = basename(words.get(at)?);
     if program.is_empty() || SKIPPED.contains(&program) {
         return None;
     }
     let rest = &words[at + 1..];
-    if program == "commodore" && rest.first().is_some_and(|word| word == "run") {
+    if let Some(wrapper) = wrappers.iter().find(|wrapper| matches(&words[at..], wrapper)) {
         let wrapped = rest.iter().position(|word| word == "--");
         return match wrapped {
-            Some(split) => classify(&rest[split + 1..]),
-            None => Some("commodore run".into()),
+            Some(split) => classify(&rest[split + 1..], wrappers),
+            None => Some(wrapper.clone()),
         };
     }
     if !SUBCOMMANDS.contains(&program) {
@@ -234,10 +234,6 @@ mod tests {
             ("nice -n 10 cargo build", "cargo build"),
             ("env FOO=1 BAR=2 npm run build", "npm run"),
             ("time nohup pnpm install", "pnpm install"),
-            ("commodore run -- cargo clippy --all-targets", "cargo clippy"),
-            ("commodore run --mem 4G --name x -- go test ./...", "go test"),
-            ("commodore run", "commodore run"),
-            ("commodore status", "commodore status"),
             ("until curl -s localhost:8080; do sleep 1; done", "until"),
             ("for f in *.rs; do wc -l $f; done", "for"),
             ("python3 <<'EOF'\nimport os\nprint(os.getcwd())\nEOF", "python3"),
@@ -264,22 +260,51 @@ mod tests {
             ("\"cargo\" build", "cargo build"),
         ];
         for (command, expected) in table {
-            assert_eq!(category(command), expected, "{command:?}");
+            assert_eq!(category(command, &[]), expected, "{command:?}");
         }
+    }
+
+    #[test]
+    fn should_unwrap_a_command_when_the_config_names_its_wrapper() {
+        let wrappers = vec!["queue run".to_owned(), "./scripts/remote".to_owned()];
+        let table = [
+            ("queue run -- cargo clippy --all-targets", "cargo clippy"),
+            ("queue run --mem 4G --name x -- go test ./...", "go test"),
+            ("cd /home/user/project && timeout 600 /usr/bin/queue run -- cargo test", "cargo test"),
+            ("queue run -- queue run -- make -j8", "make"),
+            ("scripts/remote --host server -- npm run build", "npm run"),
+            ("queue run", "queue run"),
+            ("queue run --mem 4G cargo test", "queue run"),
+            ("queue run --", "?"),
+            ("queue run -- echo hi; rg foo", "rg"),
+            ("queue status", "queue"),
+            ("queue runner -- cargo test", "queue"),
+            ("queue", "queue"),
+        ];
+        for (command, expected) in table {
+            assert_eq!(category(command, &wrappers), expected, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn should_not_unwrap_a_command_when_no_wrapper_is_configured() {
+        assert_eq!(category("queue run -- cargo clippy", &[]), "queue");
+        assert_eq!(category("queue run -- cargo clippy", &[String::new(), "  ".into()]), "queue");
+        assert_eq!(category("queue run -- cargo clippy", &["other run".to_owned()]), "queue");
     }
 
     #[test]
     fn should_clip_the_category_when_the_command_begins_with_a_very_long_word() {
         let long = "x".repeat(100_000);
         for command in [long.clone(), format!("git {long}"), format!("cargo {long}"), format!("é{long}")] {
-            assert!(category(&command).chars().count() <= 64, "{}", &command[..10]);
+            assert!(category(&command, &[]).chars().count() <= 64, "{}", &command[..10]);
         }
     }
 
     #[test]
     fn should_not_panic_when_given_odd_input() {
-        for command in ["'", "\"unterminated && x", "=", "A=", "timeout", "timeout 5", "commodore run --", "\u{1F600} && \u{0}"] {
-            let _ = category(command);
+        for command in ["'", "\"unterminated && x", "=", "A=", "timeout", "timeout 5", "queue run --", "\u{1F600} && \u{0}"] {
+            let _ = category(command, &["queue run".to_owned()]);
         }
     }
 

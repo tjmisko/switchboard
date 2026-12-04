@@ -29,6 +29,22 @@ fn should_reject_a_server_or_work_line_when_its_value_is_empty() {
 }
 
 #[test]
+fn should_collect_every_wrapper_line_when_the_key_repeats() {
+    let got = parsed("wrapper queue   run  # unwrap\nserver zola serve\nwrapper ./scripts/remote\n");
+    assert_eq!(got.wrapper, ["queue run", "./scripts/remote"]);
+    assert_eq!(got.server, ["zola serve"]);
+    assert!(got.work.is_empty());
+    assert!(resolve_server_patterns(None).unwrap().wrapper.is_empty());
+}
+
+#[test]
+fn should_reject_a_wrapper_line_when_its_value_is_empty() {
+    assert!(rejected("server a\nwrapper\n").contains("line 2: wrapper needs a command prefix"));
+    assert!(rejected("wrapper # only a comment\n").contains("wrapper needs"));
+    assert!(rejected("wrappers queue run\n").contains("unknown key wrappers"));
+}
+
+#[test]
 fn should_still_reject_other_keys_when_they_repeat_or_are_unknown() {
     assert!(rejected("server a\nlisten off\nlisten off\n").contains("line 3: listen is set twice"));
     assert!(rejected("summarize x\nsummarize y\n").contains("summarize is set twice"));

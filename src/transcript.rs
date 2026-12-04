@@ -74,7 +74,7 @@ fn marks(value: &Value) -> Vec<Value> {
                     kind,
                     clip(&redact(command), COMMAND_CHARS),
                     clip(description, DESCRIPTION_CHARS),
-                    crate::model::commands::category(command)
+                    crate::model::commands::category(command, &patterns().wrapper)
                 ]));
             }
             let stop = value["message"]["stop_reason"].as_str();
@@ -355,14 +355,18 @@ pub fn call_details(value: &Value) -> Vec<(String, CallDetail)> {
         .collect()
 }
 
-pub(crate) fn server(command: &str) -> bool {
+fn patterns() -> &'static crate::config::ServerPatterns {
     static PATTERNS: OnceLock<crate::config::ServerPatterns> = OnceLock::new();
-    let patterns = PATTERNS.get_or_init(|| {
+    PATTERNS.get_or_init(|| {
         crate::config::server_patterns().unwrap_or_else(|error| {
             eprintln!("switchboard: server commands use defaults, config unreadable: {error}");
             Default::default()
         })
-    });
+    })
+}
+
+pub(crate) fn server(command: &str) -> bool {
+    let patterns = patterns();
     crate::model::commands::server(command, &patterns.server, &patterns.work)
 }
 
