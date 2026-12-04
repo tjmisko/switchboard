@@ -1,4 +1,5 @@
 use switchboard::{
+    bar::palette,
     present::Feed,
     model::status::{Status, Tone},
 };
@@ -98,11 +99,10 @@ fn should_count_exactly_the_working_tone_as_working_when_converting() {
 
 #[test]
 fn should_take_the_colour_from_the_tone_when_presenting() {
-    for status in Status::ALL {
-        assert_eq!(status.colour(), status.tone().colour(), "{status:?}");
-    }
-    assert_eq!(Status::Waiting.colour(), Status::Working.colour());
-    assert_eq!(Status::Scheduled.colour(), Status::Idle.colour());
+    let colours: Vec<&str> = [Status::Working, Status::Idle, Status::Permission, Status::Unknown].into_iter().map(palette::colour).collect();
+    assert_eq!(colours, ["#a6e3a1", "#f9e2af", "#f38ba8", "#9399b2"]);
+    assert_eq!(palette::colour(Status::Waiting), palette::colour(Status::Working));
+    assert_eq!(palette::colour(Status::Scheduled), palette::colour(Status::Idle));
 }
 
 #[test]
