@@ -11,7 +11,10 @@ const BAR_USERS: [&str; 4] = ["bar", "board", "cli.rs", "waybar.rs"];
 fn violations(file: &Path, source: &str) -> Vec<String> {
     let top = file.iter().next().unwrap().to_str().unwrap();
     if top == "bar" {
-        return imports(&source.replace("model::status::Status", ""), "crate::")
+        let source = ["model::status::{Status, Tone}", "model::status::Status", "model::status::Tone"]
+            .iter()
+            .fold(source.to_owned(), |source, allowed| source.replace(allowed, ""));
+        return imports(&source, "crate::")
             .into_iter()
             .filter(|head| !head.is_empty() && !READER.contains(&head.as_str()))
             .collect();
@@ -67,12 +70,12 @@ fn should_not_match_a_longer_name_when_a_file_only_starts_like_a_bar_user() {
 
 #[test]
 fn should_allow_the_reader_and_the_row_status_when_scanning_a_bar() {
-    let source = "use crate::present::{Cell, fit};\nuse crate::{process::ProcessKey, model::status::Status};\nuse crate::config;\nuse crate::model::status::Status;";
+    let source = "use crate::present::{Cell, fit};\nuse crate::{process::ProcessKey, model::status::Status};\nuse crate::config;\nuse crate::model::status::Status;\nuse crate::model::status::Tone;\nuse crate::model::status::{Status, Tone};";
     assert!(violations(Path::new("bar/format/waybar.rs"), source).is_empty());
 }
 
 #[test]
 fn should_flag_every_other_module_when_a_bar_imports_one() {
-    let source = "use crate::{present::Cell, wm::Window, model::switchboard::Switchboard};\nuse crate::model::status::Tone;\nuse crate::feed;";
-    assert_eq!(violations(Path::new("bar/format/pick.rs"), source), vec!["wm", "model", "model", "feed"]);
+    let source = "use crate::{present::Cell, wm::Window, model::switchboard::Switchboard};\nuse crate::model::status::{Status, Tone, Other};\nuse crate::model::live::LiveView;\nuse crate::feed;";
+    assert_eq!(violations(Path::new("bar/format/pick.rs"), source), vec!["wm", "model", "model", "model", "feed"]);
 }

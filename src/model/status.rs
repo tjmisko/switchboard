@@ -32,15 +32,6 @@ impl Tone {
             Tone::Muted => "unknown",
         }
     }
-
-    pub fn colour(self) -> &'static str {
-        match self {
-            Tone::Working => "#a6e3a1",
-            Tone::Idle => "#f9e2af",
-            Tone::Attention => "#f38ba8",
-            Tone::Muted => "#9399b2",
-        }
-    }
 }
 
 impl Status {
@@ -105,10 +96,6 @@ impl Status {
             Status::Permission => Tone::Attention,
             Status::Unknown | Status::Suspended => Tone::Muted,
         }
-    }
-
-    pub fn colour(self) -> &'static str {
-        self.tone().colour()
     }
 
     pub fn is_working(self) -> bool {

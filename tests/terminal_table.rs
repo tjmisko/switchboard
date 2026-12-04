@@ -1,13 +1,10 @@
 #[cfg(target_os = "linux")]
-use switchboard::{
-    model::location::Location,
-    route::{WindowHint, join},
-    model::status::Status,
-    terminal::{LastGood, PaneHandle},
-};
+use switchboard::model::status::Status;
 use switchboard::{
     feed::terminal_names,
-    terminal::{Found, Installed, OnFailure, Pane, Terminal, gather},
+    model::location::Location,
+    route::{WindowHint, join},
+    terminal::{Found, Installed, LastGood, OnFailure, Pane, PaneHandle, Terminal, gather},
     wm::Window,
 };
 use std::{
@@ -29,7 +26,6 @@ fn window(pid: i32, class: &str) -> Window {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn pane(terminal: Terminal, tty: i32, window: WindowHint, title: &str) -> Pane {
     Pane {
         tty,
@@ -104,7 +100,6 @@ fn should_fail_the_refresh_when_foot_fails_after_wezterm_answers() {
     assert!(rt.block_on(run(Terminal::ALL, &windows, |_| true, scan)).is_err());
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn should_skip_a_skip_terminal_when_it_fails() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -116,7 +111,6 @@ fn should_skip_a_skip_terminal_when_it_fails() {
     assert_eq!(all.panes.len(), 1);
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn should_keep_the_last_good_panes_when_a_keep_last_good_terminal_fails() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -142,7 +136,6 @@ fn should_keep_the_last_good_panes_when_a_keep_last_good_terminal_fails() {
     assert_eq!(again.panes[0].tty, 7);
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn should_list_no_panes_when_a_keep_last_good_terminal_fails_with_nothing_held() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -165,7 +158,6 @@ fn should_not_run_a_terminals_program_when_none_of_its_windows_is_listed() {
     assert_eq!(asked.get(), 1);
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn should_build_routes_for_other_terminals_when_wezterm_is_not_installed() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -212,14 +204,14 @@ fn should_carry_herdr_status_when_herdr_answers() {
 fn should_match_a_window_class_by_the_terminals_own_rule_when_asked() {
     assert!(Terminal::WezTerm.owns_window("org.wezfurlong.wezterm"));
     assert!(!Terminal::WezTerm.owns_window("firefox"));
+    assert!(Terminal::Kitty.owns_window("kitty"));
+    assert!(!Terminal::Tmux.owns_window("tmux"));
     #[cfg(target_os = "linux")]
     {
-        assert!(Terminal::Kitty.owns_window("kitty"));
         assert!(Terminal::Foot.owns_window("footclient"));
         assert!(Terminal::Foot.owns_window("Foot"));
         assert!(!Terminal::Foot.owns_window("foot-extra"));
         assert!(Terminal::Alacritty.owns_window("Alacritty"));
-        assert!(!Terminal::Tmux.owns_window("tmux"));
     }
 }
 

@@ -61,8 +61,8 @@ fn codex_event(value: &Value, key: AgentKey, session: &str, at: i64) -> Option<E
     let action = match payload["type"].as_str()? {
         "task_started" => Action::RunStart,
         "task_complete"
-            if crate::limit::codex(&payload["error"]["codexErrorInfo"])
-                || crate::limit::codex(&payload["error"]["codex_error_info"]) =>
+            if crate::codex::limit(&payload["error"]["codexErrorInfo"])
+                || crate::codex::limit(&payload["error"]["codex_error_info"]) =>
         {
             Action::RunLimited
         }
