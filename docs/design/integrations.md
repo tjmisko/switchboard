@@ -100,6 +100,7 @@ pub enum PaneHandle {
     Window,                                                  // pty owner: the window is the pane
     Tmux { socket: PathBuf, pane: String, client: String },  // pane is "%3"
     Herdr { socket: PathBuf, pane: String },                 // Linux
+    HerdrApp { socket: PathBuf, terminal: String, pane: String },  // herdr desktop app
     AppleTerminal { window: u64, tty: String },              // macOS
 }
 
@@ -126,11 +127,11 @@ pub struct Window {
 
 ```rust
 // Linux
-pub enum Terminal { WezTerm, Kitty, Foot, Alacritty, Tmux, Herdr }
+pub enum Terminal { WezTerm, Kitty, Foot, Alacritty, Tmux, Herdr, HerdrApp }
 pub enum Wm { Hyprland, X11, I3 }          // sway speaks the i3 protocol
 
 // macOS
-pub enum Terminal { WezTerm, AppleTerminal }
+pub enum Terminal { WezTerm, Kitty, Tmux, HerdrApp, AppleTerminal }
 pub enum Wm { Accessibility }              // published as "macos"
 ```
 
