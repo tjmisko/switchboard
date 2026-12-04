@@ -11,8 +11,7 @@
 | `SWITCHBOARD_SUMMARIZE` | unset; the command that writes session summaries, `off` for none |
 | `SWITCHBOARD_PRICES_URL` | unset; a price file or URL, `off` for no fetch |
 | `SWITCHBOARD_CONFIG` | `$XDG_CONFIG_HOME/switchboard/config`, or `~/.config/switchboard/config` |
-| `SWITCHBOARD_WAYBAR_HIDDEN_FLAG` | unset; a file whose presence hides the bar |
-| `SWITCHBOARD_WAYBAR_COMBINED` | unset; `1` selects the combined Waybar profile |
+| `SWITCHBOARD_BAR_WIDTH` | `1400`; pixels the Waybar slot labels share |
 | `SWITCHBOARD_KITTY_SOCKET` | unset; a kitty socket path with `{pid}` |
 | `SWITCHBOARD_CLAUDE_PROJECTS` | `~/.claude/projects` |
 | `SWITCHBOARD_PROJECTS` | `$XDG_CONFIG_HOME/switchboard/projects.json`, or `~/.config/switchboard/projects.json` |

@@ -11,8 +11,8 @@ edges, and the layers depend downward only.
   WezTerm GUIs and Terminal.app as `Wm::Accessibility`. `terminal.rs` models panes, with
   one adapter per terminal (`apple_terminal.rs`, `herdr.rs`). `nav/` joins
   windows and panes into routes and dispatches focus.
-- The bars are the platform front ends. `waybar.rs` holds the shared
-  presentation and, on Linux, the publisher; `board/` renders the macOS menu-bar
+- The bars are the platform front ends. `bar/` holds the shared
+  presentation; `board/` renders the macOS menu-bar
   board from the same rows and `board/macos.rs` puts it on screen. `keys.rs`
   parses hotkey bindings and `sys` registers them.
 - Everything else is the shared core: events in (`collector.rs`, `hook.rs`,

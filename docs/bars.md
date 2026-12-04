@@ -6,8 +6,8 @@ least built in.
 
 ## Built in
 
-- **Waybar** (Linux): a native module with one circle or chip per session. The
-  installer builds it when `waybar` is on `PATH`. See [waybar.md](waybar.md).
+- **Waybar** (Linux): ten `custom` modules with one circle or chip per session,
+  in `examples/waybar.jsonc`. See [waybar.md](waybar.md).
   A bar of Switchboard's own is planned to replace it; `switchboard bar` stays.
 - **Layer surface** (Linux, Wayland): `switchboard ui`, in a build with the `bar`
   cargo feature, which is off by default. It draws the same circles and chips on
@@ -44,8 +44,7 @@ down it prints an empty board.
 
 `--slot N` prints session `N` alone, counting from 0, so each session can be its
 own module with its own click. With no session there it prints an empty line,
-`{}` for json, or an empty module for waybar. `--format waybar --slot N` prints
-the object `switchboard waybar serve` writes to `slot-N.json`.
+`{}` for json, or an empty module for waybar.
 
 ### json
 
