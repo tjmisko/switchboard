@@ -76,8 +76,6 @@ pub mod web;
 pub mod window_context;
 pub mod wire;
 pub mod wm;
-#[cfg(target_os = "linux")]
-pub mod x11;
 
 pub use harness::Harness;
 pub use model::events::Event;
