@@ -4,9 +4,9 @@ use crate::{config, names, nav, present, utils, waybar};
 use std::io;
 
 #[cfg(target_os = "linux")]
-pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [polybar] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | waybar refresh | waybar slot INDEX | waybar focus INDEX | waybar serve]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [polybar] | bar --follow | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | waybar refresh | waybar slot INDEX | waybar focus INDEX | waybar serve]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 #[cfg(target_os = "macos")]
-pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [polybar] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | waybar refresh | waybar slot INDEX | waybar focus INDEX | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [polybar] | bar --follow | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | waybar refresh | waybar slot INDEX | waybar focus INDEX | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 
 pub async fn run(args: &[String]) -> io::Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -24,6 +24,13 @@ pub async fn run(args: &[String]) -> io::Result<()> {
         }
         ["backfill", ..] => crate::backfill::run(&args[1..]),
         ["bar"] => bar(),
+        ["bar", "--follow"] => {
+            use io::Write;
+            crate::bar::follow::run(&config::feed_path(), present::read, |line| {
+                writeln!(io::stdout(), "{line}")
+            })
+            .await
+        }
         ["bar", "polybar"] => {
             let feed = read_feed()?;
             println!(
