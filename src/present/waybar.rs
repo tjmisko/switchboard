@@ -1,3 +1,5 @@
+//! Waybar slots, chips and circles.
+
 use super::{Cell, fit};
 use crate::{process::ProcessKey, model::status::Status};
 use serde_json::json;

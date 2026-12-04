@@ -1,3 +1,5 @@
+//! Shared bar presentation and, on Linux, the Waybar publisher.
+
 use crate::{config, process, sys};
 use serde_json::Value;
 use std::{

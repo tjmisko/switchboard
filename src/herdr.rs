@@ -1,4 +1,9 @@
-use crate::{route::WindowHint, terminal::{Pane, PaneHandle, Terminal, tty_number}};
+//! Herdr terminal multiplexer support.
+
+use crate::{
+    route::WindowHint,
+    terminal::{Pane, PaneHandle, Terminal, tty_number},
+};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -275,7 +280,9 @@ fn processes() -> Vec<HerdrProc> {
 }
 
 pub fn running() -> bool {
-    crate::sys::recent(crate::sys::RECENT).iter().any(|stat| stat.comm == "herdr")
+    crate::sys::recent(crate::sys::RECENT)
+        .iter()
+        .any(|stat| stat.comm == "herdr")
 }
 
 static TTYS: Mutex<Option<HashMap<(PathBuf, String), i32>>> = Mutex::new(None);
@@ -379,7 +386,9 @@ async fn sockets(procs: &[HerdrProc]) -> io::Result<Vec<UnixSocket>> {
     {
         return Ok(table.clone());
     }
-    let table = parse_ss(&String::from_utf8_lossy(&crate::terminal::command("ss", &["-xanH"]).await?));
+    let table = parse_ss(&String::from_utf8_lossy(
+        &crate::terminal::command("ss", &["-xanH"]).await?,
+    ));
     *SOCKETS.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, table.clone()));
     Ok(table)
 }

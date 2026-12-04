@@ -1,3 +1,5 @@
+//! Agent status.
+
 /// Status: what an agent is doing.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

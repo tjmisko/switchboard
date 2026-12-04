@@ -1,3 +1,5 @@
+//! Hosts file and identity of board sessions from other hosts.
+
 use crate::{model::agents::AgentKey, model::events::Place, model::live::Target};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -46,7 +48,10 @@ pub enum Read {
     Eof,
 }
 
-pub async fn read_line<R: AsyncBufRead + Unpin>(reader: &mut R, max: usize) -> std::io::Result<Read> {
+pub async fn read_line<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max: usize,
+) -> std::io::Result<Read> {
     let mut line = Vec::new();
     let mut overflow = false;
     loop {
@@ -65,7 +70,11 @@ pub async fn read_line<R: AsyncBufRead + Unpin>(reader: &mut R, max: usize) -> s
         let used = end.map_or(buffer.len(), |i| i + 1);
         reader.consume(used);
         if end.is_some() {
-            return Ok(if overflow { Read::TooLong } else { Read::Line(line) });
+            return Ok(if overflow {
+                Read::TooLong
+            } else {
+                Read::Line(line)
+            });
         }
     }
 }
@@ -80,7 +89,10 @@ pub struct RemoteKey {
 
 impl RemoteKey {
     pub fn tail(&self) -> String {
-        format!("boot:{}:pid:{}:start:{}", self.boot, self.pid, self.starttime)
+        format!(
+            "boot:{}:pid:{}:start:{}",
+            self.boot, self.pid, self.starttime
+        )
     }
 
     pub fn selector(&self) -> String {
@@ -175,7 +187,10 @@ fn parse_row(row: &Value) -> Option<Row> {
     if row.get("remote").is_some() || row.get("host").is_some() {
         return None;
     }
-    let boot = row["boot"].as_str().filter(|b| valid_boot(b))?.to_lowercase();
+    let boot = row["boot"]
+        .as_str()
+        .filter(|b| valid_boot(b))?
+        .to_lowercase();
     let status = row["status"].as_u64().filter(|s| *s <= 6).unwrap_or(0) as u8;
     let fields = json!({
         "title": text(&row["title"]), "project": text(&row["project"]),
@@ -208,7 +223,8 @@ pub fn parse_line(bytes: &[u8]) -> Result<Line, String> {
         .filter(|h| {
             !h.is_empty()
                 && h.len() <= 255
-                && h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                && h.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         })
         .map(str::to_owned);
     let forced = value["forced"] == true;
@@ -219,9 +235,14 @@ pub fn parse_line(bytes: &[u8]) -> Result<Line, String> {
     let publisher = (
         value["publisher_pid"].as_i64().ok_or_else(missing)?,
         value["publisher_started"].as_u64().ok_or_else(missing)?,
-        value["publisher_boot"].as_str().ok_or_else(missing)?.to_owned(),
+        value["publisher_boot"]
+            .as_str()
+            .ok_or_else(missing)?
+            .to_owned(),
     );
-    let rows = value["targets"].as_array().ok_or("snapshot lacks targets")?;
+    let rows = value["targets"]
+        .as_array()
+        .ok_or("snapshot lacks targets")?;
     Ok(Line::Snapshot {
         hostname,
         forced,
@@ -266,7 +287,10 @@ pub fn transition_log(before: &HostStatus, after: &HostStatus) -> Option<String>
     if before.reason.as_ref() == Some(reason) {
         return None;
     }
-    Some(format!("switchboard: federation host {} down: {reason}", after.name))
+    Some(format!(
+        "switchboard: federation host {} down: {reason}",
+        after.name
+    ))
 }
 
 #[derive(Default)]
@@ -277,7 +301,10 @@ pub struct Hosts {
 impl Hosts {
     pub fn new(names: &[String]) -> Self {
         Self {
-            hosts: names.iter().map(|n| (n.clone(), HostState::default())).collect(),
+            hosts: names
+                .iter()
+                .map(|n| (n.clone(), HostState::default()))
+                .collect(),
         }
     }
 
@@ -292,7 +319,9 @@ impl Hosts {
         state.reason = None;
         state.last_seen = now;
         let (name, snapshot) = match line {
-            Line::Snapshot { hostname, snapshot, .. } => (hostname, Some(snapshot)),
+            Line::Snapshot {
+                hostname, snapshot, ..
+            } => (hostname, Some(snapshot)),
             Line::Heartbeat { hostname, .. } => (hostname, None),
         };
         if name.is_some() {
@@ -360,7 +389,9 @@ impl Hosts {
     }
 
     pub fn alias(&self, name: &str) -> Option<&str> {
-        self.hosts.get_key_value(name).map(|(name, _)| name.as_str())
+        self.hosts
+            .get_key_value(name)
+            .map(|(name, _)| name.as_str())
     }
 
     pub fn rows(&self) -> impl Iterator<Item = (RemoteKey, &Row)> {
@@ -412,7 +443,13 @@ pub struct Bindings {
 }
 
 impl Bindings {
-    pub fn bind(&mut self, hosts: &Hosts, value: &str, pane: PaneId, now: i64) -> Result<RemoteKey, BindError> {
+    pub fn bind(
+        &mut self,
+        hosts: &Hosts,
+        value: &str,
+        pane: PaneId,
+        now: i64,
+    ) -> Result<RemoteKey, BindError> {
         let result = self.try_bind(hosts, value, pane);
         if result == Err(BindError::UnknownSession) && self.pending.len() < MAX_PENDING {
             self.pending.push((value.to_owned(), pane, now));
@@ -420,9 +457,17 @@ impl Bindings {
         result
     }
 
-    fn try_bind(&mut self, hosts: &Hosts, value: &str, pane: PaneId) -> Result<RemoteKey, BindError> {
+    fn try_bind(
+        &mut self,
+        hosts: &Hosts,
+        value: &str,
+        pane: PaneId,
+    ) -> Result<RemoteKey, BindError> {
         let (hostname, tail) = value.split_once(':').ok_or(BindError::Malformed)?;
-        let host = hosts.host_for(hostname).or_else(|| hosts.alias(hostname)).ok_or(BindError::UnknownHost)?;
+        let host = hosts
+            .host_for(hostname)
+            .or_else(|| hosts.alias(hostname))
+            .ok_or(BindError::UnknownHost)?;
         let key = RemoteKey::from_tail(host, tail).ok_or(BindError::Malformed)?;
         match hosts.lifetime(host, &key.boot, key.pid) {
             None => return Err(BindError::UnknownSession),
@@ -455,7 +500,11 @@ impl Bindings {
 pub fn parse_pane_bind(command: &str) -> Option<(String, PaneId)> {
     let mut words = command.strip_prefix("pane-bind ")?.split(' ');
     let value = words.next()?.to_owned();
-    let pane = (words.next()?.parse().ok()?, words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+    let pane = (
+        words.next()?.parse().ok()?,
+        words.next()?.parse().ok()?,
+        words.next()?.parse().ok()?,
+    );
     words.next().is_none().then_some((value, pane))
 }
 
@@ -499,7 +548,9 @@ pub fn render(
             json["boot"] = key.boot.clone().into();
             json["tty"] = 0.into();
             json["status"] = row.status.into();
-            json["status_name"] = crate::model::status::Status::from_u8(row.status).name().into();
+            json["status_name"] = crate::model::status::Status::from_u8(row.status)
+                .name()
+                .into();
             json["workspace"] = place.map(|p| p.workspace).into();
             json["focused"] = false.into();
             json["stale"] = stale.into();
@@ -530,12 +581,26 @@ fn order<'a>(row: &Merged<'a>) -> Order<'a> {
     match row {
         Merged::Local(_, t) => {
             let place = t.place.map(|p| (p.workspace < 0, p));
-            (place.is_none(), place, 0, "", t.observed_at, t.key.parts().0.into())
+            (
+                place.is_none(),
+                place,
+                0,
+                "",
+                t.observed_at,
+                t.key.parts().0.into(),
+            )
         }
         Merged::Remote(r) => {
             let place = r.place.map(|p| (p.workspace < 0, p));
             let tier = u8::from(place.is_none());
-            (place.is_none(), place, tier, &r.key.host, r.observed_at, r.key.pid)
+            (
+                place.is_none(),
+                place,
+                tier,
+                &r.key.host,
+                r.observed_at,
+                r.key.pid,
+            )
         }
     }
 }

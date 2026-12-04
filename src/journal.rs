@@ -1,10 +1,12 @@
-use crate::{
-    model::events::{Event, EventKind},
-    model::agents::AgentKey,
-    model::switchboard::Switchboard,
-};
+//! Persisted events and event replay
+
 #[cfg(feature = "history")]
 use crate::wire;
+use crate::{
+    model::agents::AgentKey,
+    model::events::{Event, EventKind},
+    model::switchboard::Switchboard,
+};
 #[cfg(feature = "history")]
 use rusqlite::{Connection, params};
 

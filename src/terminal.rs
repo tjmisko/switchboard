@@ -1,7 +1,9 @@
+//! Terminals and terminal panes. One `match` arm per backend.
+
 use crate::{
     model::location::Location,
-    route::{Marker, WindowHint},
     model::status::Status,
+    route::{Marker, WindowHint},
 };
 use serde_json::Value;
 use std::{io, time::Duration};
@@ -21,7 +23,14 @@ async fn output(mut cmd: tokio::process::Command) -> io::Result<Vec<u8>> {
     let wezterm = cmd.as_std().get_program() == "wezterm";
     // A killed `wezterm cli` leaves the GUI writing to a closed socket; let it finish.
     cmd.kill_on_drop(!wezterm);
-    crate::counters::add(if wezterm { &crate::counters::SPAWNS_WEZTERM } else { &crate::counters::SPAWNS_OTHER }, 1);
+    crate::counters::add(
+        if wezterm {
+            &crate::counters::SPAWNS_WEZTERM
+        } else {
+            &crate::counters::SPAWNS_OTHER
+        },
+        1,
+    );
     let start = std::time::Instant::now();
     let out = tokio::time::timeout(Duration::from_millis(750), cmd.output()).await;
     crate::counters::since(&crate::counters::SPAWN_US, start);
@@ -128,7 +137,8 @@ impl<T: Clone> LastGood<T> {
     }
 
     pub fn take(&mut self, key: &str, result: io::Result<T>, now: std::time::Instant) -> Option<T> {
-        self.held.retain(|_, (at, _)| now.duration_since(*at) < self.ttl);
+        self.held
+            .retain(|_, (at, _)| now.duration_since(*at) < self.ttl);
         match result {
             Ok(value) => {
                 self.held.insert(key.into(), (now, value.clone()));
@@ -144,10 +154,11 @@ static LAST_PANES: std::sync::LazyLock<std::sync::Mutex<LastGood<Vec<Pane>>>> =
 
 pub fn last_good_panes(key: &str, result: io::Result<Vec<Pane>>) -> Option<Vec<Pane>> {
     let fresh = result.is_ok();
-    let mut panes = LAST_PANES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take(key, result, std::time::Instant::now())?;
+    let mut panes = LAST_PANES.lock().unwrap_or_else(|e| e.into_inner()).take(
+        key,
+        result,
+        std::time::Instant::now(),
+    )?;
     if !fresh {
         for pane in &mut panes {
             pane.title.clear();
@@ -227,10 +238,11 @@ static LAST_FOUND: std::sync::LazyLock<std::sync::Mutex<LastGood<Found>>> =
 
 pub fn last_good_found(key: &str, result: io::Result<Found>) -> Option<Found> {
     let fresh = result.is_ok();
-    let mut found = LAST_FOUND
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take(key, result, std::time::Instant::now())?;
+    let mut found = LAST_FOUND.lock().unwrap_or_else(|e| e.into_inner()).take(
+        key,
+        result,
+        std::time::Instant::now(),
+    )?;
     if !fresh {
         for pane in &mut found.panes {
             pane.title.clear();
@@ -385,10 +397,11 @@ impl Terminal {
 
     pub fn installed(self) -> bool {
         self.lookup(|program| {
-            INSTALLED
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .check(program, std::time::Instant::now(), || on_path(program))
+            INSTALLED.lock().unwrap_or_else(|e| e.into_inner()).check(
+                program,
+                std::time::Instant::now(),
+                || on_path(program),
+            )
         })
     }
 
@@ -470,7 +483,11 @@ impl Terminal {
             }
             #[cfg(target_os = "linux")]
             (Terminal::Kitty, PaneHandle::Kitty { socket, window }) => {
-                kitty(socket, &["focus-window", "--match", &format!("id:{window}")]).await?;
+                kitty(
+                    socket,
+                    &["focus-window", "--match", &format!("id:{window}")],
+                )
+                .await?;
                 Ok(())
             }
             (_, PaneHandle::Window) => Ok(()),
@@ -508,9 +525,14 @@ impl Terminal {
             (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
                 crate::herdr::focus(socket, pane).await
             }
-            (Terminal::HerdrApp, PaneHandle::HerdrApp { socket, terminal, pane }) => {
-                crate::herdr_app::focus(socket, terminal, pane).await
-            }
+            (
+                Terminal::HerdrApp,
+                PaneHandle::HerdrApp {
+                    socket,
+                    terminal,
+                    pane,
+                },
+            ) => crate::herdr_app::focus(socket, terminal, pane).await,
             #[cfg(target_os = "macos")]
             (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tty, .. }) => {
                 crate::apple_terminal::focus(*window, tty).await
@@ -649,12 +671,15 @@ pub fn parse_wezterm_panes(
 
 /// The pane that has the keyboard in GUI `gui`, as its client reports it. Unlike a
 /// pane's `is_active`, which each mux window has one of, this names one pane per GUI.
-pub async fn gui_focused_pane(socket: Option<&std::path::Path>, gui: i64) -> io::Result<Option<u64>> {
+pub async fn gui_focused_pane(
+    socket: Option<&std::path::Path>,
+    gui: i64,
+) -> io::Result<Option<u64>> {
     let clients = wezterm(socket, &["list-clients", "--format", "json"]).await?;
     let clients: Value = serde_json::from_slice(&clients).map_err(io::Error::other)?;
-    Ok(clients
-        .as_array()
-        .and_then(|cs| cs.iter().find(|c| c["pid"].as_i64() == Some(gui))?["focused_pane_id"].as_u64()))
+    Ok(clients.as_array().and_then(|cs| {
+        cs.iter().find(|c| c["pid"].as_i64() == Some(gui))?["focused_pane_id"].as_u64()
+    }))
 }
 
 pub fn wezterm_socket_dir() -> Option<std::path::PathBuf> {
@@ -672,7 +697,11 @@ fn published_panes(gui: i64) -> Option<(Value, Option<u64>)> {
     let focused = doc["focused"].as_u64();
     let panes = doc.get_mut("panes")?.take();
     // An empty table encodes as `{}`.
-    let panes = if panes.is_object() { Value::Array(Vec::new()) } else { panes };
+    let panes = if panes.is_object() {
+        Value::Array(Vec::new())
+    } else {
+        panes
+    };
     panes.is_array().then_some((panes, focused))
 }
 
@@ -697,11 +726,13 @@ async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
                 let panes = parse_wezterm_panes(&list, Some(pid), socket.as_deref(), focused_pane);
                 return last_good_panes(&format!("wezterm:{pid}"), Ok(panes));
             }
-            let (list, focused_pane) =
-                tokio::join!(panes_for(socket.as_deref()), gui_focused_pane(socket.as_deref(), pid));
+            let (list, focused_pane) = tokio::join!(
+                panes_for(socket.as_deref()),
+                gui_focused_pane(socket.as_deref(), pid)
+            );
             let focused_pane = focused_pane.ok().flatten();
-            let panes =
-                list.map(|list| parse_wezterm_panes(&list, Some(pid), socket.as_deref(), focused_pane));
+            let panes = list
+                .map(|list| parse_wezterm_panes(&list, Some(pid), socket.as_deref(), focused_pane));
             last_good_panes(&format!("wezterm:{pid}"), panes)
         });
     }
@@ -740,8 +771,9 @@ const AX_TERMINALS: &[&str] = &["wezterm-gui"];
 
 #[cfg(target_os = "macos")]
 pub fn marks_windows(pid: i32) -> bool {
-    crate::sys::stat(pid)
-        .is_ok_and(|stat| stat.is_some_and(|stat| AX_TERMINALS.iter().any(|name| stat.comm.starts_with(name))))
+    crate::sys::stat(pid).is_ok_and(|stat| {
+        stat.is_some_and(|stat| AX_TERMINALS.iter().any(|name| stat.comm.starts_with(name)))
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -750,12 +782,23 @@ pub fn marked_apps(dir: &std::path::Path, alive: impl Fn(i32) -> bool) -> Vec<Te
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|entry| entry.file_name().to_str()?.strip_prefix("gui-sock-")?.parse().ok())
+        .filter_map(|entry| {
+            entry
+                .file_name()
+                .to_str()?
+                .strip_prefix("gui-sock-")?
+                .parse()
+                .ok()
+        })
         .filter(|pid| *pid > 0 && alive(*pid))
         .collect();
     pids.sort_unstable();
     pids.into_iter()
-        .map(|pid| TerminalApp { pid, class: "wezterm", windows: AppWindows::Marked })
+        .map(|pid| TerminalApp {
+            pid,
+            class: "wezterm",
+            windows: AppWindows::Marked,
+        })
         .collect()
 }
 

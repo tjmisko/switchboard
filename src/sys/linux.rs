@@ -1,3 +1,9 @@
+//! Linux implementation of the `sys` API:
+//!
+//! - Processes are read from `/proc` through `procfs`.
+//! - Exits are watched through a pidfd.
+//! - Directory changes are watched through inotify.
+
 use super::{ProcState, Stat};
 use rustix::process::{Pid, PidfdFlags, Signal};
 use std::collections::{HashMap, HashSet};
@@ -21,7 +27,8 @@ pub fn stat(pid: i32) -> io::Result<Option<Stat>> {
         Err(procfs::ProcError::NotFound(_)) => return Ok(None),
         Err(error) => return Err(io::Error::other(error)),
     };
-    let state = ProcState::from_char(stat.state).ok_or_else(|| io::Error::other("unknown process state"))?;
+    let state = ProcState::from_char(stat.state)
+        .ok_or_else(|| io::Error::other("unknown process state"))?;
     Ok(Some(Stat {
         pid: stat.pid,
         ppid: stat.ppid,
@@ -51,8 +58,12 @@ struct Table {
     full_at: Option<Instant>,
 }
 
-static TABLE: std::sync::LazyLock<std::sync::Mutex<Table>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(Table { seen: HashMap::new(), full_at: None }));
+static TABLE: std::sync::LazyLock<std::sync::Mutex<Table>> = std::sync::LazyLock::new(|| {
+    std::sync::Mutex::new(Table {
+        seen: HashMap::new(),
+        full_at: None,
+    })
+});
 
 const YOUNG: Duration = Duration::from_secs(2);
 const FULL: Duration = Duration::from_secs(30);
@@ -119,7 +130,9 @@ pub fn hostname() -> String {
 pub fn tty_path(tty_nr: i32) -> Option<PathBuf> {
     let major = (tty_nr >> 8) & 0xfff;
     let minor = (tty_nr & 0xff) | ((tty_nr >> 12) & 0xfff00);
-    (136..=143).contains(&major).then(|| PathBuf::from(format!("/dev/pts/{}", minor + (major - 136) * 256)))
+    (136..=143)
+        .contains(&major)
+        .then(|| PathBuf::from(format!("/dev/pts/{}", minor + (major - 136) * 256)))
 }
 
 pub fn lower_thread_priority() {
@@ -154,9 +167,14 @@ pub fn pidfd_send_signal(fd: &OwnedFd, signal: Signal) -> io::Result<()> {
 
 // Sends libc's SIGRTMIN + offset. rustix's Signal must not carry libc real-time signals.
 pub fn pidfd_send_rt_signal(fd: &OwnedFd, offset: i32) -> io::Result<()> {
-    let signal = libc::SIGRTMIN().checked_add(offset).filter(|signal| offset >= 0 && *signal <= libc::SIGRTMAX());
+    let signal = libc::SIGRTMIN()
+        .checked_add(offset)
+        .filter(|signal| offset >= 0 && *signal <= libc::SIGRTMAX());
     let Some(signal) = signal else {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "real-time signal offset out of range"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "real-time signal offset out of range",
+        ));
     };
     // SAFETY: pidfd_send_signal(2) takes a pidfd, a signal number, a siginfo pointer and flags. `fd`
     // is borrowed for the call, the signal is in libc's SIGRTMIN..=SIGRTMAX, and a null siginfo with
@@ -208,8 +226,11 @@ pub fn socket_inodes(pid: i32) -> HashSet<u64> {
 }
 
 pub fn listening(pids: &[i32]) -> HashSet<i32> {
-    let held: Vec<(i32, HashSet<u64>)> =
-        pids.iter().map(|pid| (*pid, socket_inodes(*pid))).filter(|(_, inodes)| !inodes.is_empty()).collect();
+    let held: Vec<(i32, HashSet<u64>)> = pids
+        .iter()
+        .map(|pid| (*pid, socket_inodes(*pid)))
+        .filter(|(_, inodes)| !inodes.is_empty())
+        .collect();
     let Some((first, _)) = held.first() else {
         return HashSet::new();
     };
@@ -292,7 +313,10 @@ pub fn watch_dirs(dirs: &[&Path], names: Vec<Vec<u8>>) -> io::Result<DirWatch> {
                 | inotify::WatchFlags::DELETE,
         )?;
     }
-    Ok(DirWatch { fd: AsyncFd::new(notify)?, names })
+    Ok(DirWatch {
+        fd: AsyncFd::new(notify)?,
+        names,
+    })
 }
 
 impl DirWatch {

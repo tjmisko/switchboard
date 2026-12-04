@@ -1,3 +1,5 @@
+//! Reader windows and reader sessions.
+
 use crate::{
     config,
     harness::Source,

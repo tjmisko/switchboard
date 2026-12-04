@@ -1,3 +1,5 @@
+//! `switchboard attach`: reattaches a remote tmux pane in a new local terminal.
+
 use crate::{announce, federation::RemoteKey, process::ProcessKey};
 use std::{
     io::{self, Write},

@@ -1,3 +1,5 @@
+//! Reads the service tasks Commodore lists for each session.
+
 use crate::model::events::{CommodoreTask, Event, EventKind};
 use crate::model::tasks::ServiceState;
 use serde_json::Value;

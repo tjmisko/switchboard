@@ -1,3 +1,5 @@
+//! Resolves focused window to an app and project.
+
 use crate::model::events::{Event, EventKind, WindowContext};
 use crate::model::live::LiveView;
 use std::{

@@ -1,3 +1,5 @@
+//! Herdr desktop app
+
 use crate::{
     route::WindowHint,
     terminal::{Pane, PaneHandle, Terminal},
@@ -52,7 +54,9 @@ pub fn parse_response(line: &[u8]) -> io::Result<Value> {
     if let Some(error) = response.get("error").filter(|e| !e.is_null()) {
         return Err(io::Error::other(format!(
             "herdr-app: {}",
-            error.as_str().map_or_else(|| error.to_string(), String::from)
+            error
+                .as_str()
+                .map_or_else(|| error.to_string(), String::from)
         )));
     }
     Ok(response)
@@ -79,7 +83,8 @@ pub fn parse_ls(ls: &Value) -> Vec<AppTerminal> {
         }
         for (index, tab) in space["tabs"].as_array().into_iter().flatten().enumerate() {
             for term in tab["terminals"].as_array().into_iter().flatten() {
-                let (Some(terminal), Some(pane)) = (term["terminal"].as_str(), term["pane"].as_str())
+                let (Some(terminal), Some(pane)) =
+                    (term["terminal"].as_str(), term["pane"].as_str())
                 else {
                     continue;
                 };
@@ -144,7 +149,10 @@ fn ttys() -> HashMap<String, i32> {
         .iter()
         .filter(|stat| stat.tty != 0 && cores.contains(&stat.ppid))
     {
-        if let Some(id) = crate::sys::environ(stat.pid).as_deref().and_then(terminal_id) {
+        if let Some(id) = crate::sys::environ(stat.pid)
+            .as_deref()
+            .and_then(terminal_id)
+        {
             out.insert(id, stat.tty);
         }
     }
@@ -198,7 +206,13 @@ pub async fn scan() -> io::Result<Scan> {
     let ttys = tokio::task::spawn_blocking(ttys)
         .await
         .map_err(io::Error::other)?;
-    Ok(build_scan(&socket, app, parse_ls(&ls), focused_pane(&status), &ttys))
+    Ok(build_scan(
+        &socket,
+        app,
+        parse_ls(&ls),
+        focused_pane(&status),
+        &ttys,
+    ))
 }
 
 pub async fn focus(socket: &Path, terminal: &str, pane: &str) -> io::Result<()> {

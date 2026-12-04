@@ -1,3 +1,5 @@
+//! HTTP server for the dashboard files and JSON API.
+
 use crate::{
     model::ingest::Query,
     model::live::LiveView,
@@ -91,7 +93,14 @@ async fn connection(
             .unwrap_or_default()
     };
     if !local_host(header("host")) {
-        return respond(&mut stream, "403 Forbidden", "text/plain", b"unknown host", "").await;
+        return respond(
+            &mut stream,
+            "403 Forbidden",
+            "text/plain",
+            b"unknown host",
+            "",
+        )
+        .await;
     }
     let bytes = if let Some((kind, bytes)) = asset(path) {
         return respond(&mut stream, "200 OK", kind, bytes, "").await;
@@ -145,7 +154,9 @@ async fn connection(
                 window.start,
                 window.end,
             );
-            crate::waits::summarize(&window, &inputs).to_string().into_bytes()
+            crate::waits::summarize(&window, &inputs)
+                .to_string()
+                .into_bytes()
         })
         .await
         .map_err(io::Error::other)?
@@ -304,7 +315,11 @@ fn list_query(query: &str) -> Result<crate::history::query::ListQuery, String> {
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         let value = percent_decode(value, true).map_err(|e| format!("{key}: {e}"))?;
-        let number = |name: &str| value.parse::<i64>().map_err(|_| format!("{name} must be an integer"));
+        let number = |name: &str| {
+            value
+                .parse::<i64>()
+                .map_err(|_| format!("{name} must be an integer"))
+        };
         match key {
             "v" => {}
             "project" => list.project = Some(value),
@@ -359,11 +374,19 @@ pub fn whoami_response(
             None => return bad("pid must be a positive integer"),
         }
     }
-    let Some(pid) = pid else { return bad("pid is required") };
+    let Some(pid) = pid else {
+        return bad("pid is required");
+    };
     match lookup(Some(pid)) {
         Ok(found) => (200, found),
-        Err(crate::query_cli::EXIT_NOT_FOUND) => (404, query::error_as(query::V1, "not inside a known session")),
-        Err(_) => (503, query::error_as(query::V1, "Switchboard live view unavailable")),
+        Err(crate::query_cli::EXIT_NOT_FOUND) => (
+            404,
+            query::error_as(query::V1, "not inside a known session"),
+        ),
+        Err(_) => (
+            503,
+            query::error_as(query::V1, "Switchboard live view unavailable"),
+        ),
     }
 }
 
@@ -433,7 +456,10 @@ struct Prices(Arc<std::sync::Mutex<PriceState>>);
 impl Prices {
     fn current(&self) -> Option<Arc<Catalog>> {
         let now = chrono::Utc::now().timestamp_millis();
-        let mut state = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let stale = state
             .catalog
             .as_ref()
@@ -447,7 +473,10 @@ impl Prices {
     }
 
     fn publish(&self, catalog: Option<Catalog>, done: bool) {
-        let mut state = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(catalog) = catalog {
             state.catalog = Some(Arc::new(catalog));
         }
@@ -478,14 +507,25 @@ impl Prices {
             return self.publish(None, true);
         }
         let output = tokio::process::Command::new("curl")
-            .args(["-sSfL", "--compressed", "--max-time", "30", "--max-filesize", "33554432", &url])
+            .args([
+                "-sSfL",
+                "--compressed",
+                "--max-time",
+                "30",
+                "--max-filesize",
+                "33554432",
+                &url,
+            ])
             .kill_on_drop(true)
             .output()
             .await;
         let body = match output {
             Ok(output) if output.status.success() => output.stdout,
             Ok(output) => {
-                eprintln!("switchboard: price fetch failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+                eprintln!(
+                    "switchboard: price fetch failed: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                );
                 return self.publish(None, true);
             }
             Err(error) => {
@@ -516,7 +556,9 @@ pub fn local_host(host: &str) -> bool {
     let port = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
     let name = match host.strip_prefix('[') {
         Some(rest) => match rest.split_once(']') {
-            Some((name, tail)) if tail.is_empty() || tail.strip_prefix(':').is_some_and(port) => name,
+            Some((name, tail)) if tail.is_empty() || tail.strip_prefix(':').is_some_and(port) => {
+                name
+            }
             _ => "",
         },
         None => match host.rsplit_once(':') {
@@ -524,7 +566,10 @@ pub fn local_host(host: &str) -> bool {
             _ => host,
         },
     };
-    name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    name.eq_ignore_ascii_case("localhost")
+        || name
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {

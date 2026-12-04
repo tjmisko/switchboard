@@ -1,3 +1,5 @@
+//! Model list prices and the cost estimate made from them.
+
 use serde_json::Value;
 use crate::{Harness, model::events::Usage};
 use std::{collections::HashMap, path::Path};

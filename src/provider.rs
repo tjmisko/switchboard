@@ -1,8 +1,11 @@
+//! Datagram protocol for sessions reported by other harnesses and tools over
+//! Switchboard's providers socket (`providers.sock`).
+
 use crate::{
     Harness, Switchboard,
+    harness::{Custom, Source},
     model::agents::AgentKey,
     model::events::{Action, Event, EventKind, Hook, Provided},
-    harness::{Custom, Source},
 };
 use serde_json::Value;
 use std::{
@@ -66,7 +69,9 @@ pub fn dispatch(bytes: &[u8], now: i64) -> Result<Datagram, &'static str> {
     let object = decode(bytes)?;
     match object.get("kind") {
         None => provided(&object, now).map(|event| Datagram::Provider(Box::new(event))),
-        Some(Value::String(kind)) if kind == "provider" => provided(&object, now).map(|event| Datagram::Provider(Box::new(event))),
+        Some(Value::String(kind)) if kind == "provider" => {
+            provided(&object, now).map(|event| Datagram::Provider(Box::new(event)))
+        }
         Some(_) => Err("bad kind"),
     }
 }
@@ -91,7 +96,11 @@ fn provided(object: &serde_json::Map<String, Value>, now: i64) -> Result<Event, 
     if session.len() > PREFIXED_MAX {
         return Err("bad session_id");
     }
-    let action = match object.get("event").and_then(Value::as_str).ok_or("bad event")? {
+    let action = match object
+        .get("event")
+        .and_then(Value::as_str)
+        .ok_or("bad event")?
+    {
         "SessionStart" => Some(Action::SessionStart),
         "RunStart" => Some(Action::RunStart),
         "RunEnd" => Some(Action::RunEnd),
@@ -154,11 +163,17 @@ fn provided(object: &serde_json::Map<String, Value>, now: i64) -> Result<Event, 
     })
 }
 
-fn identity_field(object: &serde_json::Map<String, Value>, name: &str) -> Result<Option<String>, &'static str> {
+fn identity_field(
+    object: &serde_json::Map<String, Value>,
+    name: &str,
+) -> Result<Option<String>, &'static str> {
     match object.get(name) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok(Some(
-            text.chars().filter(|c| !c.is_control()).take(IDENTITY_MAX).collect::<String>(),
+            text.chars()
+                .filter(|c| !c.is_control())
+                .take(IDENTITY_MAX)
+                .collect::<String>(),
         )
         .filter(|text| !text.is_empty())),
         Some(_) => Err("bad identity field"),
@@ -230,9 +245,7 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
         };
         let ends = action == Action::SessionEnd;
         let mut out = vec![hook(held, &session, action, label, (provider, model), at)];
-        if ends
-            && let AgentKey::Reported { serial } = held
-        {
+        if ends && let AgentKey::Reported { serial } = held {
             heard.remove(&held);
             out.push(Event {
                 at,
@@ -281,7 +294,11 @@ pub fn expand(board: &Switchboard, heard: &mut Heard, provided: Provided, at: i6
                     let serial = next_serial(board, at);
                     out.push(Event {
                         at,
-                        kind: EventKind::ReportedDetect { source, serial, cwd },
+                        kind: EventKind::ReportedDetect {
+                            source,
+                            serial,
+                            cwd,
+                        },
                     });
                     AgentKey::Reported { serial }
                 }
@@ -331,7 +348,9 @@ pub fn stale(board: &Switchboard, heard: &mut Heard, now: i64) -> Vec<Event> {
 fn reject(reason: &str) {
     REJECTED.fetch_add(1, Ordering::Relaxed);
     if !LOGGED.swap(true, Ordering::Relaxed) {
-        eprintln!("switchboard: provider datagram rejected: {reason} (later ones are only counted)");
+        eprintln!(
+            "switchboard: provider datagram rejected: {reason} (later ones are only counted)"
+        );
     }
 }
 
@@ -346,9 +365,12 @@ async fn receive(socket: &UnixDatagram, bytes: &mut [u8]) -> io::Result<(usize, 
             let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmCredentials(1))];
             let mut ancillary = RecvAncillaryBuffer::new(&mut space);
             let mut iov = [IoSliceMut::new(&mut *bytes)];
-            let received = recvmsg(socket, &mut iov, &mut ancillary, RecvFlags::empty()).map_err(io::Error::from)?;
+            let received = recvmsg(socket, &mut iov, &mut ancillary, RecvFlags::empty())
+                .map_err(io::Error::from)?;
             let pid = ancillary.drain().find_map(|message| match message {
-                RecvAncillaryMessage::ScmCredentials(credentials) => Some(credentials.pid.as_raw_nonzero().get()),
+                RecvAncillaryMessage::ScmCredentials(credentials) => {
+                    Some(credentials.pid.as_raw_nonzero().get())
+                }
                 _ => None,
             });
             Ok((received.bytes, pid))
@@ -388,7 +410,12 @@ pub async fn listen(
                     reject("reader pid does not match the sender");
                     continue;
                 };
-                let report = crate::readers::Report { pid, at: message.at, window: message.window, kind: message.kind };
+                let report = crate::readers::Report {
+                    pid,
+                    at: message.at,
+                    window: message.window,
+                    kind: message.kind,
+                };
                 if readers.try_send(report).is_err() {
                     reject("reader queue full");
                 }
@@ -405,13 +432,12 @@ pub async fn listen(
             && let Some((pid, starttime)) = provided.claim.take()
         {
             let (source, cwd) = (provided.source, provided.cwd.clone());
-            provided.process =
-                tokio::task::spawn_blocking(move || {
-                    crate::process::bind(source, pid, starttime, cwd, customs)
-                })
-                    .await
-                    .ok()
-                    .flatten();
+            provided.process = tokio::task::spawn_blocking(move || {
+                crate::process::bind(source, pid, starttime, cwd, customs)
+            })
+            .await
+            .ok()
+            .flatten();
         }
         if tx.try_send(event).is_err() {
             reject("event queue full");

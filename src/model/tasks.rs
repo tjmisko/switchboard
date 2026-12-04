@@ -1,3 +1,11 @@
+//! Background tasks (shells, servers, declared services) started by an agent
+//!
+//! Useful and reliable agent status requires discriminating between useful work
+//! (agent has run the compiler, and is waiting for it, so status "working" more
+//! approriate than "idle" because no operator intervention is required) and
+//! background tasks (agent has started a development server, which may still
+//! be running even after the agent has ceased working).
+
 use crate::model::commands;
 use crate::model::events::{CommodoreTask, TaskDeclared, TreeDiff};
 use crate::process::ProcessKey;
@@ -275,7 +283,8 @@ impl Tasks {
             self.bind();
             return;
         }
-        let timer = declared.kind == TaskKind::Process && declared.command.as_deref().is_some_and(commands::timer);
+        let timer = declared.kind == TaskKind::Process
+            && declared.command.as_deref().is_some_and(commands::timer);
         let turn = if self.first_turn.is_some() && declared.start >= self.turn_start {
             self.turn_start
         } else {
@@ -283,7 +292,11 @@ impl Tasks {
         };
         self.tasks.push(Task {
             id: declared.id.clone(),
-            kind: if timer { TaskKind::Timer } else { declared.kind },
+            kind: if timer {
+                TaskKind::Timer
+            } else {
+                declared.kind
+            },
             command: declared.command.clone(),
             origin: Origin::Declared,
             pid: None,
@@ -301,7 +314,11 @@ impl Tasks {
     }
 
     pub fn ended(&mut self, id: &TaskId, reason: EndReason, at: i64) {
-        let Some(task) = self.tasks.iter_mut().find(|task| &task.id == id && task.end.is_none()) else {
+        let Some(task) = self
+            .tasks
+            .iter_mut()
+            .find(|task| &task.id == id && task.end.is_none())
+        else {
             return;
         };
         task.end = Some((at.max(task.start), reason));
@@ -309,8 +326,13 @@ impl Tasks {
     }
 
     pub fn snapshot(&mut self, listed: &[TaskDeclared], at: i64) {
-        let declared = |task: &Task| matches!(task.id, TaskId::Harness(_)) && task.service.is_none();
-        for task in self.tasks.iter_mut().filter(|task| task.end.is_none() && declared(task)) {
+        let declared =
+            |task: &Task| matches!(task.id, TaskId::Harness(_)) && task.service.is_none();
+        for task in self
+            .tasks
+            .iter_mut()
+            .filter(|task| task.end.is_none() && declared(task))
+        {
             if listed.iter().any(|declared| declared.id == task.id) {
                 continue;
             }
@@ -327,7 +349,11 @@ impl Tasks {
 
     pub fn commodore(&mut self, listed: &[CommodoreTask], at: i64) {
         let id = |entry: &CommodoreTask| TaskId::Harness(format!("commodore:{}", entry.id));
-        for task in self.tasks.iter_mut().filter(|task| task.end.is_none() && task.service.is_some()) {
+        for task in self
+            .tasks
+            .iter_mut()
+            .filter(|task| task.end.is_none() && task.service.is_some())
+        {
             let Some(entry) = listed.iter().find(|entry| id(entry) == task.id) else {
                 task.end = Some((at.max(task.start), EndReason::Withdrawn));
                 continue;
@@ -336,10 +362,18 @@ impl Tasks {
                 task.end = Some((at.max(task.start), EndReason::Exited));
                 continue;
             }
-            task.service = Some(Service { name: entry.name.clone(), port: entry.port, state: entry.state });
+            task.service = Some(Service {
+                name: entry.name.clone(),
+                port: entry.port,
+                state: entry.state,
+            });
         }
         for entry in listed.iter().filter(|entry| !entry.state.over()) {
-            if self.tasks.iter().any(|task| task.end.is_none() && task.id == id(entry)) {
+            if self
+                .tasks
+                .iter()
+                .any(|task| task.end.is_none() && task.id == id(entry))
+            {
                 continue;
             }
             self.tasks.push(Task {
@@ -355,7 +389,11 @@ impl Tasks {
                 listed: false,
                 evident: true,
                 listened: false,
-                service: Some(Service { name: entry.name.clone(), port: entry.port, state: entry.state }),
+                service: Some(Service {
+                    name: entry.name.clone(),
+                    port: entry.port,
+                    state: entry.state,
+                }),
             });
         }
         self.trim();
@@ -369,7 +407,12 @@ impl Tasks {
             self.full_seen.extend(diff.started.iter().map(|d| d.key));
             if !diff.more {
                 let seen = std::mem::take(&mut self.full_seen);
-                ended.extend(self.observed.keys().filter(|key| !seen.contains(key)).copied());
+                ended.extend(
+                    self.observed
+                        .keys()
+                        .filter(|key| !seen.contains(key))
+                        .copied(),
+                );
             }
         }
         for descendant in &diff.started {
@@ -407,11 +450,18 @@ impl Tasks {
     }
 
     pub fn expire(&mut self, at: i64) {
-        for task in self.tasks.iter_mut().filter(|task| task.end.is_none() && task.pid.is_none() && task.service.is_none()) {
+        for task in self
+            .tasks
+            .iter_mut()
+            .filter(|task| task.end.is_none() && task.pid.is_none() && task.service.is_none())
+        {
             if at.saturating_sub(task.start) < TASK_EXPIRE_MS {
                 continue;
             }
-            task.end = Some((task.start.saturating_add(TASK_EXPIRE_MS), EndReason::Expired));
+            task.end = Some((
+                task.start.saturating_add(TASK_EXPIRE_MS),
+                EndReason::Expired,
+            ));
         }
         self.trim();
     }
@@ -456,13 +506,22 @@ impl Tasks {
         if task.listened || task.pid.is_some_and(|pid| self.subtree_listens(pid)) {
             return (Role::Service, Signal::Listening);
         }
-        if task.command.as_deref().is_some_and(|command| commands::server(command, &[], &[])) {
+        if task
+            .command
+            .as_deref()
+            .is_some_and(|command| commands::server(command, &[], &[]))
+        {
             return (Role::Service, Signal::Classifier);
         }
         (Role::Work, Signal::Default)
     }
 
-    pub fn status_candidate(&self, asking: bool, wakes: bool, classifier: &Classifier) -> (Candidate, Decided) {
+    pub fn status_candidate(
+        &self,
+        asking: bool,
+        wakes: bool,
+        classifier: &Classifier,
+    ) -> (Candidate, Decided) {
         if asking {
             return (Candidate::Attention, Decided::Asking);
         }
@@ -472,22 +531,42 @@ impl Tasks {
         self.between_turns(None, wakes, classifier)
     }
 
-    pub fn between_turns(&self, at: Option<i64>, wakes: bool, classifier: &Classifier) -> (Candidate, Decided) {
-        let mut open = self.tasks.iter().filter(|task| Self::open_at(task, at)).peekable();
+    pub fn between_turns(
+        &self,
+        at: Option<i64>,
+        wakes: bool,
+        classifier: &Classifier,
+    ) -> (Candidate, Decided) {
+        let mut open = self
+            .tasks
+            .iter()
+            .filter(|task| Self::open_at(task, at))
+            .peekable();
         if open.peek().is_none() {
             return (Candidate::Idle, Decided::NoTasks);
         }
-        if let Some(task) = open.clone().find(|task| task.kind == TaskKind::Agent && task.evident) {
+        if let Some(task) = open
+            .clone()
+            .find(|task| task.kind == TaskKind::Agent && task.evident)
+        {
             return (Candidate::Delegating, Decided::Agent(task.id.clone()));
         }
-        let work = open.clone().filter(|task| task.kind == TaskKind::Process).find_map(|task| match self.role(task, classifier) {
-            (Role::Work, signal) => Some(Decided::Work(task.id.clone(), signal)),
-            (Role::Service, _) => None,
+        let work = open
+            .clone()
+            .filter(|task| task.kind == TaskKind::Process)
+            .find_map(|task| match self.role(task, classifier) {
+                (Role::Work, signal) => Some(Decided::Work(task.id.clone(), signal)),
+                (Role::Service, _) => None,
+            });
+        let waiting = work.or_else(|| {
+            open.find(|task| task.kind == TaskKind::Timer)
+                .map(|task| Decided::Timer(task.id.clone()))
         });
-        let waiting = work.or_else(|| open.find(|task| task.kind == TaskKind::Timer).map(|task| Decided::Timer(task.id.clone())));
         match waiting {
             None => (Candidate::Idle, Decided::NoWork),
-            Some(Decided::Work(id, _) | Decided::Timer(id)) if !wakes => (Candidate::Idle, Decided::NoWake(id)),
+            Some(Decided::Work(id, _) | Decided::Timer(id)) if !wakes => {
+                (Candidate::Idle, Decided::NoWake(id))
+            }
             Some(decided @ Decided::Timer(_)) => (Candidate::Scheduled, decided),
             Some(decided) => (Candidate::Waiting, decided),
         }
@@ -507,7 +586,11 @@ impl Tasks {
         held.sort_by_key(|task| task.start);
         held.into_iter()
             .map(|task| Held {
-                kind: if task.kind == TaskKind::Timer { "timer" } else { "process" },
+                kind: if task.kind == TaskKind::Timer {
+                    "timer"
+                } else {
+                    "process"
+                },
                 command: task.command.clone(),
                 since: task.start,
                 service: task.service.clone(),
@@ -568,7 +651,11 @@ impl Tasks {
             .filter_map(|task| task.pid)
             .filter(|pid| self.subtree_listens(*pid))
             .collect();
-        for task in self.tasks.iter_mut().filter(|task| task.pid.is_some_and(|pid| found.contains(&pid))) {
+        for task in self
+            .tasks
+            .iter_mut()
+            .filter(|task| task.pid.is_some_and(|pid| found.contains(&pid)))
+        {
             task.listened = true;
         }
     }
@@ -577,7 +664,11 @@ impl Tasks {
         let mut merged: Vec<ProcessKey> = Vec::new();
         for i in 0..self.tasks.len() {
             let task = &self.tasks[i];
-            if task.end.is_some() || task.pid.is_some() || task.origin != Origin::Declared || task.service.is_some() {
+            if task.end.is_some()
+                || task.pid.is_some()
+                || task.origin != Origin::Declared
+                || task.service.is_some()
+            {
                 continue;
             }
             let Some(command) = task.command.as_deref() else {
@@ -585,21 +676,20 @@ impl Tasks {
             };
             let low = task.turn.saturating_sub(BIND_BEFORE_MS);
             let high = task.start.saturating_add(BIND_AFTER_MS);
-            let found = self
-                .observed
-                .iter()
-                .filter(|(key, process)| {
-                    self.owned(process)
-                        && process.command.as_deref() == Some(command)
-                        && ((low..=high).contains(&process.start) || self.carried(**key))
-                        && self.root(process)
-                        && !self
-                            .tasks
-                            .iter()
-                            .any(|task| task.origin != Origin::Observed && task.pid == Some(**key))
-                })
-                .max_by_key(|(key, process)| (process.start, key.pid))
-                .map(|(key, _)| *key);
+            let found =
+                self.observed
+                    .iter()
+                    .filter(|(key, process)| {
+                        self.owned(process)
+                            && process.command.as_deref() == Some(command)
+                            && ((low..=high).contains(&process.start) || self.carried(**key))
+                            && self.root(process)
+                            && !self.tasks.iter().any(|task| {
+                                task.origin != Origin::Observed && task.pid == Some(**key)
+                            })
+                    })
+                    .max_by_key(|(key, process)| (process.start, key.pid))
+                    .map(|(key, _)| *key);
             let Some(key) = found else {
                 continue;
             };
@@ -612,12 +702,14 @@ impl Tasks {
             return;
         }
         self.tasks.retain(|task| {
-            !(task.origin == Origin::Observed && task.end.is_none() && task.pid.is_some_and(|pid| merged.contains(&pid)))
+            !(task.origin == Origin::Observed
+                && task.end.is_none()
+                && task.pid.is_some_and(|pid| merged.contains(&pid)))
         });
     }
 
-    /// True when the process started in the previous turn, that turn was cut off by
-    /// a new prompt, and the process is still running.
+    /// `carried` returns `true` when the process started in the previous turn,
+    /// that turn was cut off by a new prompt, and the process is still running.
     ///
     /// A turn runs from one user prompt to the agent's reply. Binding pairs a task
     /// the agent declares (a shell it moved to the background) with the process we
@@ -625,18 +717,26 @@ impl Tasks {
     /// must start in the turn that declares it. But if the user sends a prompt while
     /// a shell runs and the agent then backgrounds it, the declaration lands in the
     /// new turn and the process started in the old one. Without this, that task never
-    /// binds and the session shows as waiting until the task expires.
+    /// binds and the session shows as waiting until the task expires. @tjm
     fn carried(&self, key: ProcessKey) -> bool {
         let Some(turn) = self.turn_interrupted else {
             return false;
         };
-        self.tasks
-            .iter()
-            .any(|task| task.origin == Origin::Observed && task.end.is_none() && task.pid == Some(key) && task.turn == turn)
+        self.tasks.iter().any(|task| {
+            task.origin == Origin::Observed
+                && task.end.is_none()
+                && task.pid == Some(key)
+                && task.turn == turn
+        })
     }
 
     fn trim(&mut self) {
-        let mut excess = self.tasks.iter().filter(|task| task.end.is_some()).count().saturating_sub(ENDED_KEPT);
+        let mut excess = self
+            .tasks
+            .iter()
+            .filter(|task| task.end.is_some())
+            .count()
+            .saturating_sub(ENDED_KEPT);
         if excess == 0 {
             return;
         }

@@ -1,7 +1,9 @@
+//! Codex app-server observer
+
 use crate::{
-    model::events::{Action, Event, EventKind, Hook, Usage},
     harness::Harness,
     limit,
+    model::events::{Action, Event, EventKind, Hook, Usage},
     model::live::{LiveView, Target},
 };
 use futures_util::{SinkExt, StreamExt};

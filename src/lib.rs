@@ -1,16 +1,36 @@
+//! Switchboard: discovery, keyboard navigation, and history for
+//! coding-agent sessions.
+//!
+//! # Shared core
+//!
+//! - Events in: [`collector`], [`hook`], [`provider`].
+//! - State and history: [`model`], [`history`].
+//! - Live status out: [`feed`].
+//! - Timeline out: [`view`], served by `web`.
+//!
+//! # Platform and environment specific code
+//!
+//! - [`sys`] is the OS boundary: processes, exits, runtime paths, and the macOS desktop.
+//! - [`wm`] models windows and [`terminal`] models panes.
+//! - [`route`] joins panes to windows.
+//! - [`nav`] dispatches focus.
+//! - [`waybar`] and [`board`] are the bars. Both draw the rows in [`present`].
+//!
+//! `docs/design/` has the glossary and the design notes.
+
+pub mod announce;
 #[cfg(target_os = "macos")]
 pub mod apple_terminal;
 pub mod backfill;
 pub mod board;
-pub mod announce;
 pub mod children;
 pub mod claude;
 pub mod cli;
 pub mod codex;
 pub mod collector;
 pub mod commodore;
-pub mod counters;
 pub mod config;
+pub mod counters;
 pub mod explain;
 pub mod federation;
 pub mod feed;
@@ -30,13 +50,13 @@ pub mod nav;
 pub mod plan;
 pub mod present;
 pub mod pricing;
-pub mod readme;
 pub mod process;
 pub mod provider;
 pub mod query_cli;
-pub mod reattach;
 #[cfg(feature = "attention")]
 pub mod readers;
+pub mod readme;
+pub mod reattach;
 pub mod remote;
 pub mod route;
 pub mod scan;
@@ -60,9 +80,9 @@ pub mod workflows;
 #[cfg(target_os = "linux")]
 pub mod x11;
 
-pub use model::events::Event;
 pub use harness::Harness;
-pub use process::Process;
+pub use model::events::Event;
 pub use model::switchboard::Switchboard;
+pub use process::Process;
 
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("BUILD_REVISION"));

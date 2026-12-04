@@ -1,3 +1,5 @@
+//! Shared Switchboard core: agents, events, status, and store.
+
 pub mod agents;
 pub mod bursts;
 pub mod commands;

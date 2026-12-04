@@ -1,3 +1,6 @@
+//! Reads old transcripts in a subprocess, so the daemon only ever reads what is new. Holds the
+//! subprocess and the supervisor that runs it.
+
 use crate::{
     config,
     model::bursts::Segments,

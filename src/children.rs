@@ -1,3 +1,5 @@
+//! Closed child agent's span.
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Closed {
     pub session: String,
@@ -7,4 +9,3 @@ pub struct Closed {
     pub end: i64,
     pub suspect: bool,
 }
-

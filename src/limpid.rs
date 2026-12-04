@@ -1,3 +1,5 @@
+//! Decodes limpid's lifecycle datagrams, which describe reader windows.
+
 pub const MAGIC: &[u8; 4] = b"LMPD";
 pub const VERSION: u8 = 1;
 pub const HEADER: usize = 24;

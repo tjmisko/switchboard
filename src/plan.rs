@@ -1,3 +1,5 @@
+//! Plan usage limits: samples from each provider and plan usage share estimates by session.
+
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -19,37 +21,54 @@ impl Sample {
 }
 
 pub fn claude_samples(body: &Value, at: i64) -> Vec<Sample> {
-    let limits = body["limits"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let limits = body["limits"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     if !limits.is_empty() {
-        return limits.iter().filter_map(|limit| claude_limit(limit, at)).collect();
+        return limits
+            .iter()
+            .filter_map(|limit| claude_limit(limit, at))
+            .collect();
     }
-    [("five_hour", "5-hour", None), ("seven_day", "Weekly", None), ("seven_day_opus", "Weekly", Some("opus")), ("seven_day_sonnet", "Weekly", Some("sonnet"))]
-        .into_iter()
-        .filter_map(|(key, label, model)| {
-            let window = &body[key];
-            let label = match model {
-                Some(model) => format!("{label} · {}{}", model[..1].to_uppercase(), &model[1..]),
-                None => label.into(),
-            };
-            Some(Sample {
-                provider: "claude".into(),
-                limit: key.into(),
-                label,
-                model: model.map(String::from),
-                at,
-                percent: percent(&window["utilization"])?,
-                resets_at: timestamp(&window["resets_at"]),
-            })
+    // Bodies without `limits[]` named each window by key. Anthropic now lists
+    // every limit it enforces in `limits[]`, and these keys are null or repeat it.
+    [
+        ("five_hour", "5-hour", None),
+        ("seven_day", "Weekly", None),
+        ("seven_day_opus", "Weekly", Some("opus")),
+        ("seven_day_sonnet", "Weekly", Some("sonnet")),
+    ]
+    .into_iter()
+    .filter_map(|(key, label, model)| {
+        let window = &body[key];
+        let label = match model {
+            Some(model) => format!("{label} · {}{}", model[..1].to_uppercase(), &model[1..]),
+            None => label.into(),
+        };
+        Some(Sample {
+            provider: "claude".into(),
+            limit: key.into(),
+            label,
+            model: model.map(String::from),
+            at,
+            percent: percent(&window["utilization"])?,
+            resets_at: timestamp(&window["resets_at"]),
         })
-        .collect()
+    })
+    .collect()
 }
 
 fn claude_limit(limit: &Value, at: i64) -> Option<Sample> {
-    let kind = limit["kind"].as_str().filter(|kind| !kind.is_empty() && kind.len() <= 64)?;
+    let kind = limit["kind"]
+        .as_str()
+        .filter(|kind| !kind.is_empty() && kind.len() <= 64)?;
     let model = limit["scope"]["model"]["display_name"]
         .as_str()
         .filter(|name| !name.is_empty() && name.len() <= 64);
-    let surface = limit["scope"]["surface"].as_str().filter(|s| !s.is_empty() && s.len() <= 64);
+    let surface = limit["scope"]["surface"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 64);
     let mut key = kind.to_owned();
     let mut label = match limit["group"].as_str().unwrap_or(kind) {
         "weekly" => "Weekly".to_owned(),
@@ -75,7 +94,9 @@ fn claude_limit(limit: &Value, at: i64) -> Option<Sample> {
 
 pub fn codex_samples(line: &Value) -> Vec<Sample> {
     let limits = &line["payload"]["rate_limits"];
-    let Some(at) = timestamp(&line["timestamp"]) else { return Vec::new() };
+    let Some(at) = timestamp(&line["timestamp"]) else {
+        return Vec::new();
+    };
     ["primary", "secondary"]
         .into_iter()
         .filter_map(|name| {
@@ -127,12 +148,17 @@ fn feed_sample(provider: &str, limit: &str, window: &Value, at: i64) -> Option<S
     if limit.is_empty() || limit.len() > 200 {
         return None;
     }
-    let label = window["label"].as_str().filter(|label| !label.is_empty() && label.len() <= 200)?;
+    let label = window["label"]
+        .as_str()
+        .filter(|label| !label.is_empty() && label.len() <= 200)?;
     Some(Sample {
         provider: provider.into(),
         limit: limit.into(),
         label: label.into(),
-        model: window["model"].as_str().filter(|model| !model.is_empty() && model.len() <= 64).map(String::from),
+        model: window["model"]
+            .as_str()
+            .filter(|model| !model.is_empty() && model.len() <= 64)
+            .map(String::from),
         at,
         percent: percent(&window["percent"])?,
         resets_at: window["resets_at"].as_i64(),
@@ -145,7 +171,9 @@ fn percent(value: &Value) -> Option<f64> {
 
 fn timestamp(value: &Value) -> Option<i64> {
     let text = value.as_str()?;
-    chrono::DateTime::parse_from_rfc3339(text).ok().map(|t| t.timestamp_millis())
+    chrono::DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|t| t.timestamp_millis())
 }
 
 const RESET_JITTER_MS: i64 = 60 * 60 * 1000;
@@ -195,10 +223,9 @@ pub fn attribute(samples: &[Sample], spends: &[Spend], from: i64) -> Shares {
                     spend.at > before.at
                         && spend.at <= after.at
                         && spend.provider == after.provider
-                        && after
-                            .model
-                            .as_ref()
-                            .is_none_or(|model| spend.model.to_ascii_lowercase().contains(model.as_str()))
+                        && after.model.as_ref().is_none_or(|model| {
+                            spend.model.to_ascii_lowercase().contains(model.as_str())
+                        })
                 })
                 .collect();
             let total: u64 = matching.iter().map(|spend| spend.weight).sum();
@@ -263,13 +290,22 @@ mod poll {
 
     // `Some` when the status line says 429, holding Retry-After in seconds when sent.
     pub fn limited(stderr: &str) -> Option<Option<Duration>> {
-        let line = stderr.lines().find_map(|line| line.strip_prefix("status "))?;
+        let line = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("status "))?;
         let mut parts = line.split_whitespace();
-        (parts.next()? == "429").then(|| parts.next().and_then(|s| s.parse().ok()).map(Duration::from_secs))
+        (parts.next()? == "429").then(|| {
+            parts
+                .next()
+                .and_then(|s| s.parse().ok())
+                .map(Duration::from_secs)
+        })
     }
 
     pub async fn poll(history: PathBuf) {
-        if let Some(feed) = std::env::var_os("SWITCHBOARD_PLAN_FEED").filter(|path| !path.is_empty()) {
+        if let Some(feed) =
+            std::env::var_os("SWITCHBOARD_PLAN_FEED").filter(|path| !path.is_empty())
+        {
             return follow(PathBuf::from(feed), history).await;
         }
         let mut tick = tokio::time::interval(EVERY);
@@ -287,7 +323,10 @@ mod poll {
                     }
                     Fetched::Limited(retry_after) => {
                         wait = backoff(wait, retry_after);
-                        eprintln!("switchboard: plan usage rate limited; next try in {} min", wait.as_secs() / 60);
+                        eprintln!(
+                            "switchboard: plan usage rate limited; next try in {} min",
+                            wait.as_secs() / 60
+                        );
                     }
                     Fetched::Failed => {}
                 }
@@ -306,11 +345,17 @@ mod poll {
         loop {
             tick.tick().await;
             let path = feed.clone();
-            let bytes = tokio::task::spawn_blocking(move || std::fs::read(path)).await.ok().and_then(Result::ok);
+            let bytes = tokio::task::spawn_blocking(move || std::fs::read(path))
+                .await
+                .ok()
+                .and_then(Result::ok);
             let body = bytes.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
             let Some(body) = body else {
                 if !warned {
-                    eprintln!("switchboard: plan feed {} unreadable; waiting for it", feed.display());
+                    eprintln!(
+                        "switchboard: plan feed {} unreadable; waiting for it",
+                        feed.display()
+                    );
                     warned = true;
                 }
                 continue;
@@ -348,8 +393,19 @@ mod poll {
             "url = \"{url}\"\nheader = \"Authorization: Bearer {token}\"\nheader = \"anthropic-beta: oauth-2025-04-20\"\n"
         );
         let child = tokio::process::Command::new("curl")
-            .args(["-sSf", "--max-time", "15", "--max-filesize", "1048576", "--config", "-"])
-            .args(["--write-out", "%{stderr}status %{http_code} %header{retry-after}\n"])
+            .args([
+                "-sSf",
+                "--max-time",
+                "15",
+                "--max-filesize",
+                "1048576",
+                "--config",
+                "-",
+            ])
+            .args([
+                "--write-out",
+                "%{stderr}status %{http_code} %header{retry-after}\n",
+            ])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -365,7 +421,9 @@ mod poll {
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(config.as_bytes()).await;
         }
-        let Ok(output) = child.wait_with_output().await else { return Fetched::Failed };
+        let Ok(output) = child.wait_with_output().await else {
+            return Fetched::Failed;
+        };
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             if let Some(retry_after) = limited(&stderr) {
@@ -385,8 +443,14 @@ mod poll {
     fn token() -> Option<String> {
         let path = std::env::var_os("SWITCHBOARD_CLAUDE_CREDENTIALS")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(|dir| PathBuf::from(dir).join(".credentials.json")))
-            .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude/.credentials.json"));
+            .or_else(|| {
+                std::env::var_os("CLAUDE_CONFIG_DIR")
+                    .map(|dir| PathBuf::from(dir).join(".credentials.json"))
+            })
+            .unwrap_or_else(|| {
+                PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                    .join(".claude/.credentials.json")
+            });
         let text = std::fs::read(path).ok().or_else(keychain)?;
         let oauth = serde_json::from_slice::<Value>(&text).ok()?["claudeAiOauth"].take();
         let expired = oauth["expiresAt"]
@@ -395,14 +459,21 @@ mod poll {
         let token = oauth["accessToken"].as_str()?;
         let safe = !token.is_empty()
             && token.len() <= 4096
-            && token.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~+/=".contains(&b));
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.~+/=".contains(&b));
         (safe && !expired).then(|| token.to_owned())
     }
 
     #[cfg(target_os = "macos")]
     fn keychain() -> Option<Vec<u8>> {
         let output = std::process::Command::new("security")
-            .args(["find-generic-password", "-s", "Claude Code-credentials", "-w"])
+            .args([
+                "find-generic-password",
+                "-s",
+                "Claude Code-credentials",
+                "-w",
+            ])
             .output()
             .ok()?;
         output.status.success().then_some(output.stdout)
@@ -416,7 +487,9 @@ mod poll {
     fn codex() -> Vec<Sample> {
         let home = std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex"));
+            .unwrap_or_else(|| {
+                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex")
+            });
         newest_rollouts(&home.join("sessions"), 8)
             .iter()
             .find_map(|path| last_rate_limits(path))
@@ -456,7 +529,8 @@ mod poll {
     pub(super) fn last_rate_limits(path: &Path) -> Option<Vec<Sample>> {
         let mut file = std::fs::File::open(path).ok()?;
         let len = file.metadata().ok()?.len();
-        file.seek(SeekFrom::Start(len.saturating_sub(ROLLOUT_TAIL))).ok()?;
+        file.seek(SeekFrom::Start(len.saturating_sub(ROLLOUT_TAIL)))
+            .ok()?;
         let mut tail = Vec::new();
         file.take(ROLLOUT_TAIL).read_to_end(&mut tail).ok()?;
         tail.split(|b| *b == b'\n')

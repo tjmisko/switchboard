@@ -1,15 +1,17 @@
-use crate::{
-    model::agents::AgentKey,
-    model::events::{Event, EventKind},
-    history::{Edge, History},
-    model::live::LiveView,
-    process, provider,
-    model::switchboard::Switchboard,
-};
+//! The single owner and single writer of the board.
+
 #[cfg(feature = "attention")]
 use crate::model::{
     events::Action,
     operator::{Known, Operator, OperatorInput, OperatorRules, Who},
+};
+use crate::{
+    history::{Edge, History},
+    model::agents::AgentKey,
+    model::events::{Event, EventKind},
+    model::live::LiveView,
+    model::switchboard::Switchboard,
+    process, provider,
 };
 use std::{io, sync::Arc};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -171,17 +173,15 @@ pub async fn run(
             if batch.is_empty() {
                 break;
             }
-            let (reports, mut batch): (Vec<_>, Vec<_>) = batch
-                .into_iter()
-                .partition(|event| {
-                    matches!(
-                        event.kind,
-                        EventKind::Usage(_)
-                            | EventKind::ToolCallObserved(_)
-                            | EventKind::Activity { .. }
-                            | EventKind::Focus(_)
-                    ) || is_attention_edge(&event.kind)
-                });
+            let (reports, mut batch): (Vec<_>, Vec<_>) = batch.into_iter().partition(|event| {
+                matches!(
+                    event.kind,
+                    EventKind::Usage(_)
+                        | EventKind::ToolCallObserved(_)
+                        | EventKind::Activity { .. }
+                        | EventKind::Focus(_)
+                ) || is_attention_edge(&event.kind)
+            });
             #[cfg(feature = "attention")]
             let mut known = false;
             for event in reports {
@@ -189,23 +189,46 @@ pub async fn run(
                 operate(&mut board, &mut history, event.at, &event.kind, &mut known);
                 match event.kind {
                     EventKind::Usage(usage) => {
-                        batch.push(Event { at: event.at, kind: EventKind::Usage(usage.clone()) });
+                        batch.push(Event {
+                            at: event.at,
+                            kind: EventKind::Usage(usage.clone()),
+                        });
                         history.usage(event.at, usage);
                     }
                     EventKind::ToolCallObserved(call) => history.tool_call(call),
-                    EventKind::Activity { active } => history.edge(event.at, Edge::Activity(active)),
+                    EventKind::Activity { active } => {
+                        history.edge(event.at, Edge::Activity(active))
+                    }
                     EventKind::Focus(target) => history.edge(event.at, Edge::Focus(target)),
                     #[cfg(feature = "attention")]
                     EventKind::Window(window) => history.edge(event.at, Edge::Window(window)),
                     #[cfg(feature = "attention")]
                     EventKind::Input { active } => history.edge(event.at, Edge::Input(active)),
                     #[cfg(feature = "attention")]
-                    EventKind::ReaderAttach { pid, starttime, window, resource, title, agent, session } => history.edge(
+                    EventKind::ReaderAttach {
+                        pid,
+                        starttime,
+                        window,
+                        resource,
+                        title,
+                        agent,
+                        session,
+                    } => history.edge(
                         event.at,
-                        Edge::ReaderAttach { pid, starttime, window, resource, title, agent, session },
+                        Edge::ReaderAttach {
+                            pid,
+                            starttime,
+                            window,
+                            resource,
+                            title,
+                            agent,
+                            session,
+                        },
                     ),
                     #[cfg(feature = "attention")]
-                    EventKind::ReaderDetach { pid } => history.edge(event.at, Edge::ReaderDetach { pid }),
+                    EventKind::ReaderDetach { pid } => {
+                        history.edge(event.at, Edge::ReaderDetach { pid })
+                    }
                     _ => {}
                 }
             }
@@ -324,15 +347,23 @@ fn feed(board: &mut Switchboard, history: &mut History, at: i64, input: Operator
 }
 
 #[cfg(feature = "attention")]
-fn operate(board: &mut Switchboard, history: &mut History, at: i64, kind: &EventKind, known: &mut bool) {
+fn operate(
+    board: &mut Switchboard,
+    history: &mut History,
+    at: i64,
+    kind: &EventKind,
+    known: &mut bool,
+) {
     let input = match kind {
         EventKind::Focus(focus) => OperatorInput::AgentFocus(focus.clone()),
-        EventKind::Window(window) => {
-            OperatorInput::Window { pid: window.pid, project: window.project.clone() }
-        }
-        EventKind::ReaderAttach { pid, session, .. } => {
-            OperatorInput::ReaderAttach { pid: *pid, session: session.clone() }
-        }
+        EventKind::Window(window) => OperatorInput::Window {
+            pid: window.pid,
+            project: window.project.clone(),
+        },
+        EventKind::ReaderAttach { pid, session, .. } => OperatorInput::ReaderAttach {
+            pid: *pid,
+            session: session.clone(),
+        },
         EventKind::ReaderDetach { pid } => OperatorInput::ReaderDetach { pid: *pid },
         EventKind::Input { active } => OperatorInput::Input { active: *active },
         _ => return,
@@ -371,7 +402,10 @@ fn is_attention_edge(kind: &EventKind) -> bool {
     #[cfg(feature = "attention")]
     return matches!(
         kind,
-        EventKind::Window(_) | EventKind::Input { .. } | EventKind::ReaderAttach { .. } | EventKind::ReaderDetach { .. }
+        EventKind::Window(_)
+            | EventKind::Input { .. }
+            | EventKind::ReaderAttach { .. }
+            | EventKind::ReaderDetach { .. }
     );
     #[cfg(not(feature = "attention"))]
     {
@@ -416,8 +450,14 @@ mod tests {
         let ended = process(10);
         let key = ended.process_key();
         let batch = vec![
-            Event { at: START, kind: EventKind::ProcessDetect(ended) },
-            Event { at: START + 1, kind: EventKind::ProcessDeath(key) },
+            Event {
+                at: START,
+                kind: EventKind::ProcessDetect(ended),
+            },
+            Event {
+                at: START + 1,
+                kind: EventKind::ProcessDeath(key),
+            },
         ];
         run(board, batch, history, START + 1);
     }
@@ -435,7 +475,12 @@ mod tests {
         let mut board = Switchboard::new();
         start_and_end_one(&mut board, &mut history);
         assert_eq!(board.agents().count(), 1);
-        run(&mut board, Vec::new(), &mut history, START + 1 + ENDED_GRACE_MS + 1);
+        run(
+            &mut board,
+            Vec::new(),
+            &mut history,
+            START + 1 + ENDED_GRACE_MS + 1,
+        );
         assert_eq!(board.agents().count(), 0);
     }
 
@@ -446,7 +491,12 @@ mod tests {
         let mut board = Switchboard::new();
         start_and_end_one(&mut board, &mut history);
         assert_eq!(board.agents().count(), 1);
-        run(&mut board, Vec::new(), &mut history, START + 1 + ENDED_GRACE_MS + 1);
+        run(
+            &mut board,
+            Vec::new(),
+            &mut history,
+            START + 1 + ENDED_GRACE_MS + 1,
+        );
         assert_eq!(board.agents().count(), 0);
     }
 
@@ -457,7 +507,12 @@ mod tests {
         let mut history = History::detached(sender);
         let mut board = Switchboard::new();
         start_and_end_one(&mut board, &mut history);
-        run(&mut board, Vec::new(), &mut history, START + 1 + ENDED_GRACE_MS - 1);
+        run(
+            &mut board,
+            Vec::new(),
+            &mut history,
+            START + 1 + ENDED_GRACE_MS - 1,
+        );
         assert_eq!(board.agents().count(), 1);
     }
 
@@ -466,9 +521,17 @@ mod tests {
     fn should_keep_live_agents_when_the_history_receiver_is_dropped() {
         let mut history = history_with_dropped_writer();
         let mut board = Switchboard::new();
-        let live = Event { at: START, kind: EventKind::ProcessDetect(process(20)) };
+        let live = Event {
+            at: START,
+            kind: EventKind::ProcessDetect(process(20)),
+        };
         run(&mut board, vec![live], &mut history, START);
-        run(&mut board, Vec::new(), &mut history, START + 10 * ENDED_GRACE_MS);
+        run(
+            &mut board,
+            Vec::new(),
+            &mut history,
+            START + 10 * ENDED_GRACE_MS,
+        );
         assert_eq!(board.agents().count(), 1);
     }
 
@@ -479,7 +542,10 @@ mod tests {
         let mut board = Switchboard::new();
         start_and_end_one(&mut board, &mut history);
         assert!(!history.is_on());
-        let live = Event { at: START + 2, kind: EventKind::ProcessDetect(process(30)) };
+        let live = Event {
+            at: START + 2,
+            kind: EventKind::ProcessDetect(process(30)),
+        };
         run(&mut board, vec![live], &mut history, START + 2);
         assert_eq!(board.agents().count(), 2);
     }
@@ -525,7 +591,10 @@ mod tests {
         fn detected(board: &mut Switchboard, history: &mut History) -> AgentKey {
             let agent = process(10);
             let key = AgentKey::Process(agent.process_key());
-            let batch = vec![Event { at: START, kind: EventKind::ProcessDetect(agent) }];
+            let batch = vec![Event {
+                at: START,
+                kind: EventKind::ProcessDetect(agent),
+            }];
             run(board, batch, history, START);
             key
         }
@@ -535,12 +604,40 @@ mod tests {
             let mut board = Switchboard::new();
             let key = detected(&mut board, &mut History::Off);
             let mut known = false;
-            operate(&mut board, &mut History::Off, START + 10, &EventKind::Focus(Focus::Local(key)), &mut known);
-            assert_eq!(contexts(&board, START + 5_000), vec![Ctx::Session(Who::Local(key))]);
-            operate(&mut board, &mut History::Off, START + 6_000, &EventKind::Focus(Focus::None), &mut known);
-            let window = WindowContext { app: "foot".into(), pid: 4, project: Some("/tmp/project".into()) };
-            operate(&mut board, &mut History::Off, START + 6_001, &EventKind::Window(window), &mut known);
-            assert_eq!(contexts(&board, START + 9_000), vec![Ctx::Project("/tmp/project".into())]);
+            operate(
+                &mut board,
+                &mut History::Off,
+                START + 10,
+                &EventKind::Focus(Focus::Local(key)),
+                &mut known,
+            );
+            assert_eq!(
+                contexts(&board, START + 5_000),
+                vec![Ctx::Session(Who::Local(key))]
+            );
+            operate(
+                &mut board,
+                &mut History::Off,
+                START + 6_000,
+                &EventKind::Focus(Focus::None),
+                &mut known,
+            );
+            let window = WindowContext {
+                app: "foot".into(),
+                pid: 4,
+                project: Some("/tmp/project".into()),
+            };
+            operate(
+                &mut board,
+                &mut History::Off,
+                START + 6_001,
+                &EventKind::Window(window),
+                &mut known,
+            );
+            assert_eq!(
+                contexts(&board, START + 9_000),
+                vec![Ctx::Project("/tmp/project".into())]
+            );
         }
 
         #[test]
@@ -549,9 +646,23 @@ mod tests {
             let mut history = History::Off;
             let key = detected(&mut board, &mut history);
             let mut known = false;
-            operate(&mut board, &mut History::Off, START + 10, &EventKind::Focus(Focus::Local(key)), &mut known);
-            run(&mut board, vec![run_start(key, START + 500)], &mut history, START + 500);
-            assert_eq!(contexts(&board, START + 1_000), vec![Ctx::Session(Who::Local(key))]);
+            operate(
+                &mut board,
+                &mut History::Off,
+                START + 10,
+                &EventKind::Focus(Focus::Local(key)),
+                &mut known,
+            );
+            run(
+                &mut board,
+                vec![run_start(key, START + 500)],
+                &mut history,
+                START + 500,
+            );
+            assert_eq!(
+                contexts(&board, START + 1_000),
+                vec![Ctx::Session(Who::Local(key))]
+            );
         }
 
         #[test]
@@ -559,10 +670,26 @@ mod tests {
             let mut board = Switchboard::new();
             let mut history = History::Off;
             let key = detected(&mut board, &mut history);
-            run(&mut board, vec![run_start(key, START + 1)], &mut history, START + 1);
+            run(
+                &mut board,
+                vec![run_start(key, START + 1)],
+                &mut history,
+                START + 1,
+            );
             let mut known = false;
-            operate(&mut board, &mut History::Off, START + 10, &EventKind::Focus(Focus::Local(key)), &mut known);
-            run(&mut board, vec![run_start(key, START + 500)], &mut history, START + 500);
+            operate(
+                &mut board,
+                &mut History::Off,
+                START + 10,
+                &EventKind::Focus(Focus::Local(key)),
+                &mut known,
+            );
+            run(
+                &mut board,
+                vec![run_start(key, START + 500)],
+                &mut history,
+                START + 500,
+            );
             assert!(contexts(&board, START + 1_000).is_empty());
         }
 
@@ -570,8 +697,14 @@ mod tests {
         fn should_read_the_rule_values_from_the_dashboard_settings_when_building_the_operator() {
             let rules = operator_rules();
             let settings = crate::config::dashboard_settings().unwrap();
-            assert_eq!(rules.switch_engage_ms, settings["switch_engage_ms"].as_i64().unwrap());
-            assert_eq!(rules.away_after_ms, settings["away_after_ms"].as_i64().unwrap());
+            assert_eq!(
+                rules.switch_engage_ms,
+                settings["switch_engage_ms"].as_i64().unwrap()
+            );
+            assert_eq!(
+                rules.away_after_ms,
+                settings["away_after_ms"].as_i64().unwrap()
+            );
             assert_eq!(rules.utc_offset_ms % 60_000, 0);
         }
 
@@ -581,14 +714,44 @@ mod tests {
             let mut history = History::Off;
             let key = detected(&mut board, &mut history);
             let mut known = false;
-            operate(&mut board, &mut History::Off, START + 10, &EventKind::Focus(Focus::Local(key)), &mut known);
-            run(&mut board, vec![Event { at: START + 3_000, kind: EventKind::Tick }], &mut history, START + 3_000);
-            assert_eq!(contexts(&board, START + 3_000), vec![Ctx::Session(Who::Local(key))]);
+            operate(
+                &mut board,
+                &mut History::Off,
+                START + 10,
+                &EventKind::Focus(Focus::Local(key)),
+                &mut known,
+            );
+            run(
+                &mut board,
+                vec![Event {
+                    at: START + 3_000,
+                    kind: EventKind::Tick,
+                }],
+                &mut history,
+                START + 3_000,
+            );
+            assert_eq!(
+                contexts(&board, START + 3_000),
+                vec![Ctx::Session(Who::Local(key))]
+            );
         }
 
         fn hook(key: AgentKey, session: &str, action: Action, at: i64) -> Event {
-            let Event { kind: EventKind::Hook(hook), .. } = run_start(key, at) else { unreachable!() };
-            Event { at, kind: EventKind::Hook(Hook { session: session.into(), action, ..hook }) }
+            let Event {
+                kind: EventKind::Hook(hook),
+                ..
+            } = run_start(key, at)
+            else {
+                unreachable!()
+            };
+            Event {
+                at,
+                kind: EventKind::Hook(Hook {
+                    session: session.into(),
+                    action,
+                    ..hook
+                }),
+            }
         }
 
         fn drive(board: &mut Switchboard, history: &mut History, events: Vec<Event>) {
@@ -602,9 +765,23 @@ mod tests {
                     EventKind::Focus(target) => Edge::Focus(target),
                     EventKind::Window(window) => Edge::Window(window),
                     EventKind::Input { active } => Edge::Input(active),
-                    EventKind::ReaderAttach { pid, starttime, window, resource, title, agent, session } => {
-                        Edge::ReaderAttach { pid, starttime, window, resource, title, agent, session }
-                    }
+                    EventKind::ReaderAttach {
+                        pid,
+                        starttime,
+                        window,
+                        resource,
+                        title,
+                        agent,
+                        session,
+                    } => Edge::ReaderAttach {
+                        pid,
+                        starttime,
+                        window,
+                        resource,
+                        title,
+                        agent,
+                        session,
+                    },
                     EventKind::ReaderDetach { pid } => Edge::ReaderDetach { pid },
                     _ => continue,
                 };
@@ -628,23 +805,51 @@ mod tests {
             let mut history = History::detached(sender);
             let mut board = Switchboard::new();
             let (a, b) = (process(10), process(20));
-            let (ka, kb) = (AgentKey::Process(a.process_key()), AgentKey::Process(b.process_key()));
+            let (ka, kb) = (
+                AgentKey::Process(a.process_key()),
+                AgentKey::Process(b.process_key()),
+            );
             let at = |ms: i64| START + ms;
             let events = vec![
-                Event { at: at(0), kind: EventKind::ProcessDetect(a) },
-                Event { at: at(0), kind: EventKind::ProcessDetect(b) },
+                Event {
+                    at: at(0),
+                    kind: EventKind::ProcessDetect(a),
+                },
+                Event {
+                    at: at(0),
+                    kind: EventKind::ProcessDetect(b),
+                },
                 hook(ka, "sa", Action::RunStart, at(100)),
                 hook(ka, "sa", Action::RunEnd, at(400)),
-                Event { at: at(1_000), kind: EventKind::Focus(Focus::Local(ka)) },
-                Event { at: at(1_500), kind: EventKind::Input { active: true } },
-                Event { at: at(3_000), kind: EventKind::Focus(Focus::Local(kb)) },
-                Event { at: at(3_100), kind: EventKind::Input { active: true } },
+                Event {
+                    at: at(1_000),
+                    kind: EventKind::Focus(Focus::Local(ka)),
+                },
+                Event {
+                    at: at(1_500),
+                    kind: EventKind::Input { active: true },
+                },
+                Event {
+                    at: at(3_000),
+                    kind: EventKind::Focus(Focus::Local(kb)),
+                },
+                Event {
+                    at: at(3_100),
+                    kind: EventKind::Input { active: true },
+                },
                 hook(kb, "sb", Action::RunStart, at(4_000)),
                 hook(kb, "sb", Action::RunEnd, at(4_500)),
-                Event { at: at(6_000), kind: EventKind::Focus(Focus::None) },
+                Event {
+                    at: at(6_000),
+                    kind: EventKind::Focus(Focus::None),
+                },
                 Event {
                     at: at(6_001),
-                    kind: EventKind::Window(WindowContext { app: "foot".into(), pid: 77, project: Some("/p".into()) }),
+                    kind: EventKind::Window(WindowContext {
+                        app: "foot".into(),
+                        pid: 77,
+                        project: Some("/p".into()),
+                    }),
                 },
                 Event {
                     at: at(6_002),
@@ -658,9 +863,18 @@ mod tests {
                         session: Some("sa".into()),
                     },
                 },
-                Event { at: at(20_000), kind: EventKind::Input { active: false } },
-                Event { at: at(200_000), kind: EventKind::Input { active: true } },
-                Event { at: at(300_000), kind: EventKind::Tick },
+                Event {
+                    at: at(20_000),
+                    kind: EventKind::Input { active: false },
+                },
+                Event {
+                    at: at(200_000),
+                    kind: EventKind::Input { active: true },
+                },
+                Event {
+                    at: at(300_000),
+                    kind: EventKind::Tick,
+                },
             ];
             drive(&mut board, &mut history, events);
             let mut conn = crate::history::open(std::path::Path::new(":memory:")).unwrap();
@@ -672,20 +886,40 @@ mod tests {
                 }
             }
             let reader: (i64, String, String) = conn
-                .query_row("SELECT \"window\", resource, title FROM reader_edges", [], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })
+                .query_row(
+                    "SELECT \"window\", resource, title FROM reader_edges",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
                 .unwrap();
             assert_eq!(reader, (2, "/r/sa.md".into(), "Plan".into()));
-            let count = |wanted: fn(&OperatorRow) -> bool| live.iter().filter(|row| wanted(row)).count();
-            assert_eq!(count(|row| matches!(row, OperatorRow::Switch { .. })), 2, "{live:?}");
-            assert_eq!(count(|row| matches!(row, OperatorRow::Recovery { .. })), 2, "{live:?}");
-            assert_eq!(count(|row| matches!(row, OperatorRow::Away { .. })), 1, "{live:?}");
-            assert_eq!(count(|row| matches!(row, OperatorRow::Context { .. })), 2, "{live:?}");
+            let count =
+                |wanted: fn(&OperatorRow) -> bool| live.iter().filter(|row| wanted(row)).count();
+            assert_eq!(
+                count(|row| matches!(row, OperatorRow::Switch { .. })),
+                2,
+                "{live:?}"
+            );
+            assert_eq!(
+                count(|row| matches!(row, OperatorRow::Recovery { .. })),
+                2,
+                "{live:?}"
+            );
+            assert_eq!(
+                count(|row| matches!(row, OperatorRow::Away { .. })),
+                1,
+                "{live:?}"
+            );
+            assert_eq!(
+                count(|row| matches!(row, OperatorRow::Context { .. })),
+                2,
+                "{live:?}"
+            );
             let day = START - START % 86_400_000;
             let rules = crate::model::operator::OperatorRules::default();
             crate::history::operator::rebuild(&mut conn, day, at(400_000), rules).unwrap();
-            let mut replayed = crate::history::operator::read(&conn, day, day + 86_400_000).unwrap();
+            let mut replayed =
+                crate::history::operator::read(&conn, day, day + 86_400_000).unwrap();
             replayed.sort_by_key(order);
             live.sort_by_key(order);
             assert_eq!(replayed, live);

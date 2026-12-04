@@ -1,3 +1,5 @@
+//! Serves history for the timeline.
+
 use crate::{
     children::Closed,
     model::events::Focus,

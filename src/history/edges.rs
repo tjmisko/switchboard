@@ -1,3 +1,5 @@
+//! Log of status, activity, focus, window, input and reader edges.
+
 use crate::model::events::Focus;
 use std::collections::VecDeque;
 
@@ -13,9 +15,19 @@ pub enum Edge {
     #[cfg(feature = "attention")]
     Input(bool),
     #[cfg(feature = "attention")]
-    ReaderAttach { pid: i32, starttime: u64, window: u32, resource: String, title: String, agent: Option<String>, session: Option<String> },
+    ReaderAttach {
+        pid: i32,
+        starttime: u64,
+        window: u32,
+        resource: String,
+        title: String,
+        agent: Option<String>,
+        session: Option<String>,
+    },
     #[cfg(feature = "attention")]
-    ReaderDetach { pid: i32 },
+    ReaderDetach {
+        pid: i32,
+    },
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -74,10 +86,7 @@ impl EdgeLog {
         if self.focus.len() >= FOCUS_EDGES {
             self.focus.pop_front();
         }
-        let stamped = self
-            .focus
-            .back()
-            .map_or(at, |(last, _)| at.max(last + 1));
+        let stamped = self.focus.back().map_or(at, |(last, _)| at.max(last + 1));
         self.focus_seen = at;
         self.focus.push_back((stamped, target.clone()));
         self.focus_new.push((stamped, target));
