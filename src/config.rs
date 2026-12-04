@@ -66,13 +66,6 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
-pub fn commodore_tasks_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .or_else(crate::sys::runtime_base)?;
-    Some(base.join("commodore").join("tasks.json"))
-}
-
 pub fn feed_path() -> PathBuf {
     runtime_dir().join("live.json")
 }
@@ -168,6 +161,7 @@ struct Lines {
     server: Vec<String>,
     work: Vec<String>,
     wrapper: Vec<String>,
+    tasks: Vec<(String, PathBuf)>,
     #[cfg(feature = "attention")]
     readers: Vec<Reader>,
 }
@@ -209,6 +203,22 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
                 _ => &mut lines.wrapper,
             };
             list.push(value.split_whitespace().collect::<Vec<_>>().join(" "));
+            continue;
+        }
+        if key == "tasks" {
+            let (name, path) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
+            let path = Path::new(path.trim());
+            if crate::harness::Source::parse(name).is_none() || !path.is_absolute() {
+                return Err(io::Error::other(format!(
+                    "config line {number}: tasks needs a source name and an absolute path"
+                )));
+            }
+            if lines.tasks.iter().any(|(other, _)| other == name) {
+                return Err(io::Error::other(format!(
+                    "config line {number}: tasks {name} is set twice"
+                )));
+            }
+            lines.tasks.push((name.to_owned(), path.to_owned()));
             continue;
         }
         if key == "reader" {
@@ -399,6 +409,19 @@ pub fn server_patterns() -> io::Result<ServerPatterns> {
         Err(error) => return Err(error),
     };
     resolve_server_patterns(file.as_deref())
+}
+
+pub fn resolve_task_sources(file: Option<&str>) -> io::Result<Vec<(String, PathBuf)>> {
+    Ok(parse_lines(file.unwrap_or_default())?.tasks)
+}
+
+pub fn task_sources() -> io::Result<Vec<(String, PathBuf)>> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_task_sources(file.as_deref())
 }
 
 pub fn summarize() -> io::Result<Option<String>> {
