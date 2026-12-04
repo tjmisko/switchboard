@@ -152,9 +152,10 @@ async fn daemon() -> io::Result<()> {
 }
 
 fn still_live(harness: switchboard::Harness, key: process::ProcessKey) -> bool {
+    use switchboard::Harness;
     match harness {
-        switchboard::Harness::Codex => switchboard::codex::recovery::live(key),
-        other => other.still_live(key),
+        Harness::Codex => switchboard::codex::recovery::live(key),
+        Harness::Claude | Harness::Pi | Harness::External(_) => harness.still_live(key),
     }
 }
 

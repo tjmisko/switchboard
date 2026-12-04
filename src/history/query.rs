@@ -17,11 +17,6 @@ pub const V1: u32 = 1;
 pub const OLDEST_SCHEMA: i64 = 11;
 pub const DEFAULT_LIMIT: usize = 50;
 pub const MAX_LIMIT: usize = 1000;
-pub const SESSION_ENV: [(&str, &str); 3] = [
-    ("CLAUDE_CODE_SESSION_ID", "claude"),
-    ("CODEX_THREAD_ID", "codex"),
-    ("PI_SESSION_ID", "pi"),
-];
 
 pub fn error(message: impl Into<String>) -> Value {
     error_as(VERSION, message)
@@ -805,11 +800,11 @@ const LIST_SQL_V2: &str = "WITH l AS (
             ORDER BY last_seen DESC, session DESC LIMIT ?8";
 
 pub fn whoami_from_env(conn: &Connection, get: impl Fn(&str) -> Option<String>) -> Option<Value> {
-    for (name, harness) in SESSION_ENV {
+    for (name, harness) in Harness::session_envs() {
         let Some(session) = get(name).filter(|s| !s.is_empty()) else {
             continue;
         };
-        if let Some(found) = whoami_by_session(conn, &session, harness) {
+        if let Some(found) = whoami_by_session(conn, &session, harness.process_name()) {
             return Some(found);
         }
     }

@@ -32,7 +32,7 @@ Personal setup comes from the environment of `switchboard waybar serve` and the 
 
 - `SWITCHBOARD_WAYBAR_HIDDEN_FLAG`: a file path. While the file exists the bar counts as hidden. Unset means always visible.
 - `SWITCHBOARD_WAYBAR_COMBINED=1`: the combined Waybar profile instead of the standalone bottom bar.
-- `SWITCHBOARD_KITTY_SOCKET`: a kitty socket path with `{pid}` for the kitty process, tried besides the sockets it is seen listening on. Unset means only those.
+- `SWITCHBOARD_KITTY_SOCKET`: a kitty socket path with `{pid}` for the kitty process, tried besides the socket in its `KITTY_LISTEN_ON`. Unset means only that one.
 
 ```sh
 target/release/switchboard display status
