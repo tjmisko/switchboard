@@ -230,6 +230,11 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
 }
 
 pub fn emit(request: &BackfillRequest, send: &mut impl FnMut(Event)) {
+    // A pi session is one file, not a directory.
+    if request.dir.extension().is_some_and(|ext| ext == "jsonl") {
+        crate::pi::backfill(request, send);
+        return;
+    }
     if let Some(run) = &request.run {
         agents(request, run, send);
         return;

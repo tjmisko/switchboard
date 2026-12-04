@@ -42,6 +42,7 @@ pub mod model;
 pub mod mux;
 pub mod names;
 pub mod nav;
+pub mod pi;
 pub mod plan;
 pub mod present;
 pub mod pricing;

@@ -255,6 +255,8 @@ async fn should_store_a_record_once_and_skip_the_command_while_the_record_is_new
     assert!(summary::summarize(command, &job, &store, true).await.unwrap().is_some());
     let missing = Ended { session: "nope".into(), ..job.clone() };
     assert_eq!(summary::summarize(command, &missing, &store, false).await.unwrap(), None);
+    // SAFETY: as above.
+    unsafe { env.set("SWITCHBOARD_PI_SESSIONS", root.join("pi-sessions")) };
     let pi = Ended { harness: Harness::Pi, ..job };
     assert_eq!(summary::summarize(command, &pi, &store, false).await.unwrap(), None);
 }

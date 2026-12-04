@@ -32,6 +32,7 @@ pub struct Scanner {
     pub(crate) dead: HashMap<(AgentKey, String), (Option<SystemTime>, Option<SystemTime>)>,
     pub(crate) links: HashMap<AgentKey, (String, i64)>,
     pub(crate) codex: Rollouts,
+    pub(crate) pi: crate::pi::scan::Transcripts,
     pub(crate) segmented: HashMap<(AgentKey, PathBuf), Segmented>,
     pub(crate) task_calls: HashMap<AgentKey, HashMap<String, String>>,
 }
@@ -46,6 +47,7 @@ pub async fn run(
     let sessions = crate::claude::paths::sessions();
     let codex = crate::codex::paths::index();
     let rollouts = crate::codex::paths::sessions();
+    let pi = crate::pi::paths::sessions();
     let mut scanner = Scanner::default().with_markers(backfill::marker_dir());
     let mut full = true;
     let mut quiet_ticks = 0;
@@ -64,6 +66,7 @@ pub async fn run(
         let sessions = sessions.clone();
         let codex = codex.clone();
         let rollouts = rollouts.clone();
+        let pi = pi.clone();
         let result = tokio::task::spawn_blocking(move || {
             let at = chrono::Utc::now().timestamp_millis();
             let mut events = scanner.workflows(&path, &roots, at);
@@ -72,6 +75,7 @@ pub async fn run(
                 events.extend(scanner.scan(&path, &roots, at));
                 events.extend(scanner.names(&sessions, &roots, at));
                 events.extend(scanner.rollouts(&codex, &rollouts, &roots, at));
+                events.extend(scanner.pi(&pi, &roots, at));
             }
             (scanner, events)
         })

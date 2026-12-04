@@ -25,6 +25,48 @@ pub(crate) struct Segmented {
 
 const SEGMENT_ENTRY_LIMIT: usize = 500_000;
 
+impl Segmented {
+    pub(crate) fn resegment(
+        &mut self,
+        fresh: Vec<crate::model::bursts::Entry>,
+        fresh_details: Vec<(String, crate::transcript::CallDetail)>,
+        writer: &Writer,
+        at: i64,
+    ) -> Vec<Event> {
+        let open = self.emitted.bursts.last().is_some_and(|burst| burst.end.is_none())
+            || self.emitted.waits.iter().any(|wait| wait.end.is_none())
+            || self.emitted.calls.iter().any(|call| call.end.is_none());
+        if fresh.is_empty() && !open {
+            return Vec::new();
+        }
+        self.entries.extend(fresh);
+        self.details.extend(fresh_details);
+        if self.entries.len() > SEGMENT_ENTRY_LIMIT {
+            let excess = self.entries.len() - SEGMENT_ENTRY_LIMIT;
+            self.entries.drain(..excess);
+        }
+        let (next, mut events) = segment_events(&self.entries, &self.emitted, writer, at);
+        let calls = call_events(&next, &self.details, &self.sent, writer, at);
+        self.sent.extend(next.calls.iter().filter(|call| call.end.is_some()).map(|call| call.id.clone()));
+        events.extend(calls);
+        self.emitted = next;
+        if let Some(watermark) = crate::model::bursts::keep_from(&self.entries, at) {
+            self.entries.retain(|entry| entry.at >= watermark);
+        }
+        let listed: HashSet<&str> = self
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.mark {
+                crate::model::bursts::Mark::ToolUse { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        self.details.retain(|id, _| listed.contains(id.as_str()));
+        self.sent.retain(|id| listed.contains(id.as_str()));
+        events
+    }
+}
+
 const RUN_STALL_MS: i64 = 30 * 60_000;
 const RUN_HEARTBEAT_MS: i64 = 60_000;
 
@@ -207,38 +249,7 @@ impl Scanner {
         at: i64,
     ) -> Vec<Event> {
         let id = (writer.key, path.to_path_buf());
-        let state = self.segmented.entry(id).or_default();
-        let open = state.emitted.bursts.last().is_some_and(|burst| burst.end.is_none())
-            || state.emitted.waits.iter().any(|wait| wait.end.is_none())
-            || state.emitted.calls.iter().any(|call| call.end.is_none());
-        if fresh.is_empty() && !open {
-            return Vec::new();
-        }
-        state.entries.extend(fresh);
-        state.details.extend(fresh_details);
-        if state.entries.len() > SEGMENT_ENTRY_LIMIT {
-            let excess = state.entries.len() - SEGMENT_ENTRY_LIMIT;
-            state.entries.drain(..excess);
-        }
-        let (next, mut events) = segment_events(&state.entries, &state.emitted, writer, at);
-        let calls = call_events(&next, &state.details, &state.sent, writer, at);
-        state.sent.extend(next.calls.iter().filter(|call| call.end.is_some()).map(|call| call.id.clone()));
-        events.extend(calls);
-        state.emitted = next;
-        if let Some(watermark) = crate::model::bursts::keep_from(&state.entries, at) {
-            state.entries.retain(|entry| entry.at >= watermark);
-        }
-        let listed: HashSet<&str> = state
-            .entries
-            .iter()
-            .filter_map(|entry| match &entry.mark {
-                crate::model::bursts::Mark::ToolUse { id, .. } => Some(id.as_str()),
-                _ => None,
-            })
-            .collect();
-        state.details.retain(|id, _| listed.contains(id.as_str()));
-        state.sent.retain(|id| listed.contains(id.as_str()));
-        events
+        self.segmented.entry(id).or_default().resegment(fresh, fresh_details, writer, at)
     }
 
     fn wants_full_backfill(&self, session: &str, transcript: &Path, session_dir: &Path) -> bool {
