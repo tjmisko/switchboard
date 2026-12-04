@@ -181,6 +181,7 @@ pub enum OnFailure {
 
 pub struct Spec {
     pub name: &'static str,
+    pub process: &'static str,
     pub window_classes: &'static [&'static str],
     pub on_failure: OnFailure,
     pub raises_own_window: bool,
@@ -191,39 +192,6 @@ pub struct Found {
     pub panes: Vec<Pane>,
     pub status: std::collections::HashMap<Location, Status>,
 }
-
-pub struct Installed {
-    held: std::collections::HashMap<String, (std::time::Instant, bool)>,
-    ttl: Duration,
-}
-
-impl Installed {
-    pub fn new(ttl: Duration) -> Self {
-        Self {
-            held: std::collections::HashMap::new(),
-            ttl,
-        }
-    }
-
-    pub fn check(
-        &mut self,
-        program: &str,
-        now: std::time::Instant,
-        probe: impl FnOnce() -> bool,
-    ) -> bool {
-        if let Some((at, found)) = self.held.get(program)
-            && now.duration_since(*at) < self.ttl
-        {
-            return *found;
-        }
-        let found = probe();
-        self.held.insert(program.into(), (now, found));
-        found
-    }
-}
-
-static INSTALLED: std::sync::LazyLock<std::sync::Mutex<Installed>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(Installed::new(Duration::from_secs(30))));
 
 static LAST_FOUND: std::sync::LazyLock<std::sync::Mutex<LastGood<Found>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(LastGood::new(Duration::from_secs(10))));
@@ -360,14 +328,9 @@ impl Terminal {
         self.lookup(on_path)
     }
 
-    pub fn installed(self) -> bool {
-        self.lookup(|program| {
-            INSTALLED.lock().unwrap_or_else(|e| e.into_inner()).check(
-                program,
-                std::time::Instant::now(),
-                || on_path(program),
-            )
-        })
+    pub fn present(self, procs: &[crate::sys::Stat]) -> bool {
+        let process = self.spec().process;
+        procs.iter().any(|stat| stat.comm.split(':').next() == Some(process))
     }
 
     pub async fn scan(self, windows: &[crate::wm::Window]) -> io::Result<Found> {

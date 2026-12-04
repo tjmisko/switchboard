@@ -11,7 +11,7 @@ use crate::{
     model::events::{Event, EventKind},
     model::live::LiveView,
     model::switchboard::Switchboard,
-    process, provider,
+    process, report,
 };
 use std::{io, sync::Arc};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -65,7 +65,7 @@ pub async fn run_with(
         board.operator = Operator::new(operator_rules());
     }
     let mut reconciliation = Vec::new();
-    let mut heard = provider::Heard::new();
+    let mut heard = report::Heard::new();
     let started = chrono::Utc::now().timestamp_millis();
     for agent in board.agents().filter(|a| a.ended_at.is_none()) {
         match agent.key() {
@@ -281,7 +281,7 @@ pub async fn run_with(
 fn apply(
     board: &mut Switchboard,
     batch: Vec<Event>,
-    heard: &mut provider::Heard,
+    heard: &mut report::Heard,
     history: &mut History,
     rescan: &tokio::sync::Notify,
     now: i64,
@@ -292,7 +292,7 @@ fn apply(
         at = at.max(event.at);
         let event = match event.kind {
             EventKind::Provided(provided) => {
-                for expanded in provider::expand(board, heard, provided, event.at) {
+                for expanded in report::expand(board, heard, provided, event.at) {
                     dirty |= history.apply(board, expanded);
                 }
                 continue;
@@ -323,7 +323,7 @@ fn apply(
         }
         dirty |= history.apply(board, event);
         if tick {
-            for ended in provider::stale(board, heard, tick_at) {
+            for ended in report::stale(board, heard, tick_at) {
                 dirty |= history.apply(board, ended);
             }
         }
@@ -454,7 +454,7 @@ mod tests {
         apply(
             board,
             batch,
-            &mut provider::Heard::new(),
+            &mut report::Heard::new(),
             history,
             &tokio::sync::Notify::new(),
             now,

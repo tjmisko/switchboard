@@ -227,6 +227,6 @@ fn should_never_panic_when_bytes_are_random_truncated_or_corrupted() {
             bytes.extend((0..rng.below(8)).map(|_| rng.next() as u8));
         }
         let _ = reader_wire::decode(&bytes, NOW);
-        let _ = switchboard::provider::dispatch(&bytes, NOW);
+        let _ = switchboard::report::dispatch(&bytes, NOW);
     }
 }

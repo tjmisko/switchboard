@@ -5,7 +5,7 @@ import socket
 import sys
 import time
 
-USAGE = "usage: provider-send SOURCE SESSION EVENT [LABEL]"
+USAGE = "usage: report-send SOURCE SESSION EVENT [LABEL]"
 
 
 def runtime_dir():
@@ -14,7 +14,7 @@ def runtime_dir():
         return explicit
     xdg = os.environ.get("XDG_RUNTIME_DIR")
     if not xdg:
-        sys.exit("provider-send: XDG_RUNTIME_DIR or SWITCHBOARD_RUNTIME_DIR must be set")
+        sys.exit("report-send: XDG_RUNTIME_DIR or SWITCHBOARD_RUNTIME_DIR must be set")
     return os.path.join(xdg, "switchboard")
 
 
@@ -32,12 +32,12 @@ def main(args):
     }
     if len(args) == 4:
         message["label"] = args[3]
-    path = os.path.join(runtime_dir(), "providers.sock")
+    path = os.path.join(runtime_dir(), "events.sock")
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
         try:
             sock.sendto(json.dumps(message).encode(), path)
         except OSError as error:
-            sys.exit(f"provider-send: {path}: {error}")
+            sys.exit(f"report-send: {path}: {error}")
 
 
 main(sys.argv[1:])

@@ -445,12 +445,13 @@ impl Switchboard {
             EventKind::SourceTasks { source, tasks: listed } => {
                 let mut changed = false;
                 for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
-                    let Some(session) = agent.session.as_deref() else {
-                        continue;
-                    };
+                    let pid = agent.process().map(|process| process.pid);
                     let mine: Vec<_> = listed
                         .iter()
-                        .filter(|task| task.session == session)
+                        .filter(|task| match &task.session {
+                            Some(session) => agent.session.as_ref() == Some(session),
+                            None => task.agent_pid.is_some() && task.agent_pid == pid,
+                        })
                         .cloned()
                         .collect();
                     let before = (agent.spans.status_underlying(), agent.spans.services());
@@ -672,7 +673,7 @@ impl Switchboard {
                 let external = self.index.get(&key).is_some_and(|i| {
                     matches!(self.agents[*i].harness, crate::harness::Harness::External(_))
                 });
-                if external { "provider_claim" } else { "session_file" }
+                if external { "report_claim" } else { "session_file" }
             }
         };
         let binds = match evidence {
