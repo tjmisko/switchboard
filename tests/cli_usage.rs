@@ -2,17 +2,20 @@ use switchboard::cli::USAGE;
 
 #[cfg(target_os = "linux")]
 #[test]
-fn should_offer_waybar_serve_when_built_for_linux() {
-    assert!(USAGE.contains("waybar serve"));
+fn should_not_offer_keys_or_ui_when_built_for_linux() {
     assert!(!USAGE.contains("keys"));
     assert!(!USAGE.contains(" ui"));
 }
 
 #[cfg(target_os = "macos")]
 #[test]
-fn should_not_offer_waybar_serve_when_built_for_macos() {
-    assert!(!USAGE.contains("waybar serve"));
+fn should_offer_keys_and_ui_when_built_for_macos() {
     assert!(USAGE.contains("keys | ui"));
+}
+
+#[test]
+fn should_offer_no_waybar_verb_when_help_is_printed() {
+    assert!(!USAGE.contains("| waybar "));
 }
 
 // The leading literal words of each match arm in `cli.rs`, such as "display mode".

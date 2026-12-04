@@ -59,7 +59,7 @@ herdr are Linux only.
 
 | Integration | Status |
 |---|---|
-| Waybar circles + bottom chips | yes |
+| Waybar circles and chips | `examples/waybar.jsonc` |
 | Polybar | `switchboard bar polybar` |
 | eww / i3blocks | recipes in [bars.md](../bars.md) |
 | Terminal renderer | `switchboard watch`; stdout board when on a tty |

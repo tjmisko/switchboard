@@ -91,7 +91,7 @@ done
             cmd += ["--prefix", str(self.prefix)]
         return run(*cmd, *args, cwd=self.repo, env=self.env(), check=check)
 
-    def source(self, ver, names=("switchboard", "switchboard-hook"), module=None, wrong=None):
+    def source(self, ver, names=("switchboard", "switchboard-hook"), wrong=None):
         src = self.base / f"src-{ver}"
         src.mkdir(exist_ok=True)
         for name in names:
@@ -99,8 +99,6 @@ done
             path = src / name
             path.write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo "{name} {shown}"\n')
             path.chmod(0o755)
-        if module:
-            shutil.copy(module, src / "libswitchboard-waybar.so")
         return src
 
     def full(self, rev):
@@ -137,53 +135,38 @@ done
             self.assertEqual(os.readlink(link), str(self.root / "current" / b))
             self.assertEqual(run(str(link), "--version").stdout.strip(), f"{b} 0.1.0+aaa")
 
-    def test_should_write_both_units_under_current_with_no_placeholders_when_installing(self):
+    def test_should_write_only_the_daemon_unit_under_current_with_no_placeholders_when_installing(self):
         self.put("aaa")
         units = self.prefix / "share/systemd/user"
         daemon = (units / "switchboard.service").read_text()
-        waybar = (units / "switchboard-waybar.service").read_text()
         self.assertIn(f"ExecStart={self.root}/current/switchboard\n", daemon)
-        self.assertIn(f"ExecStart={self.root}/current/switchboard waybar serve\n", waybar)
-        self.assertIn("Wants=switchboard.service", waybar)
-        self.assertNotIn("@", daemon + waybar)
+        self.assertNotIn("@", daemon)
+        self.assertEqual([p.name for p in units.iterdir()], ["switchboard.service"])
 
-    def test_should_install_module_and_report_revision_when_the_source_has_one(self):
-        if run("pkg-config", "--exists", "gio-2.0", check=False).returncode:
-            self.skipTest("gio-2.0 missing")
-        (self.repo / "scripts").mkdir(exist_ok=True)
-        shutil.copy(REPO / "scripts/build-waybar-circles.py", self.repo / "scripts/")
-        shutil.copytree(REPO / "waybar", self.repo / "waybar")
-        self.commit()
-        self.stub("waybar", "exit 0")
-        self.install()
-        ver = self.full(self.sha())
-        so = self.root / "releases" / ver / "libswitchboard-waybar.so"
-        self.assertTrue(so.exists())
-        link = self.prefix / "lib/switchboard/libswitchboard-waybar.so"
-        self.assertEqual(os.readlink(link), str(self.root / "current/libswitchboard-waybar.so"))
-        self.assertIn(ver.encode(), so.read_bytes())
-
-    def test_should_skip_module_and_link_when_no_module_or_source_lacks_it(self):
-        self.put("aaa")
-        self.assertFalse((self.prefix / "lib/switchboard/libswitchboard-waybar.so").is_symlink())
-        self.assertFalse((self.root / "releases/0.1.0+aaa/libswitchboard-waybar.so").exists())
-        fake = self.base / "fake.so"
-        fake.write_bytes(b"x")
-        src = self.source(self.full("bbb"), module=fake)
-        self.install("--from", str(src), "--revision", "bbb", "--no-module")
-        self.assertFalse((self.root / "releases/0.1.0+bbb/libswitchboard-waybar.so").exists())
+    def test_should_warn_and_keep_them_when_the_retired_waybar_unit_and_module_are_left_over(self):
+        self.assertNotIn("retired", self.put("aaa").stderr)
+        unit = self.prefix / "share/systemd/user/switchboard-waybar.service"
+        unit.write_text("[Service]\n")
+        module = self.prefix / "lib/switchboard/libswitchboard-waybar.so"
+        module.parent.mkdir(parents=True)
+        module.symlink_to(self.base / "gone.so")
+        result = self.put("bbb")
+        self.assertIn(f"{unit} is from the retired Waybar publisher", result.stderr)
+        self.assertIn(f"{module} is from the retired Waybar publisher", result.stderr)
+        self.assertTrue(unit.exists())
+        self.assertTrue(module.is_symlink())
 
     def test_should_not_invoke_cargo_when_from_is_given(self):
         self.put("aaa")
         self.assertNotIn("cargo", self.calls())
 
     def test_should_run_locked_release_build_with_revision_when_from_is_absent(self):
-        self.install("--revision", "abc", "--no-module")
+        self.install("--revision", "abc")
         self.assertIn("cargo build --release --locked BUILD_REVISION=abc", self.calls())
         self.assertEqual(self.current(), "releases/0.1.0+abc")
 
     def test_should_use_the_git_short_sha_when_revision_is_absent(self):
-        self.install("--no-module")
+        self.install()
         self.assertEqual(self.current(), f"releases/0.1.0+{self.sha()}")
 
     def test_should_keep_the_old_release_and_repoint_current_when_a_second_version_installs(self):
@@ -329,18 +312,18 @@ done
 
     def test_should_refuse_when_a_tracked_file_is_modified_and_allow_dirty_is_absent(self):
         (self.repo / "Cargo.toml").write_text((self.repo / "Cargo.toml").read_text() + "\n# x\n")
-        result = self.install("--no-module", check=False)
+        result = self.install(check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("tracked changes", result.stderr)
 
     def test_should_name_the_release_dirty_with_a_stamp_when_allow_dirty_and_a_tracked_file_is_modified(self):
         (self.repo / "Cargo.toml").write_text((self.repo / "Cargo.toml").read_text() + "\n# x\n")
-        self.install("--no-module", "--allow-dirty")
+        self.install("--allow-dirty")
         self.assertRegex(self.current(), rf"^releases/0\.1\.0\+{self.sha()}-dirty-\d{{14}}$")
 
     def test_should_ignore_untracked_files_when_checking_dirtiness(self):
         (self.repo / "notes.md").write_text("x")
-        self.install("--no-module")
+        self.install()
         self.assertEqual(self.current(), f"releases/0.1.0+{self.sha()}")
 
     def test_should_exit_2_and_write_nothing_when_revision_is_malformed(self):
@@ -362,7 +345,7 @@ done
         self.assertTrue(os.path.isabs(os.readlink(self.base / "rel/bin/switchboard")))
 
     def test_should_exit_2_with_usage_when_given_bad_flags(self):
-        for args in (["--bogus"], ["--prefix"], ["--keep", "-1"], ["--keep", "x"]):
+        for args in (["--bogus"], ["--prefix"], ["--keep", "-1"], ["--keep", "x"], ["--no-module"]):
             result = self.install(*args, prefix=False, check=False)
             self.assertEqual(result.returncode, 2, args)
             self.assertIn("usage", result.stderr)
@@ -405,7 +388,7 @@ done
         result = self.put("aaa")
         self.assertNotIn("systemctl", self.calls())
         self.assertIn("systemctl --user daemon-reload", result.stdout)
-        self.assertIn("systemctl --user restart switchboard.service switchboard-waybar.service", result.stdout)
+        self.assertIn("systemctl --user restart switchboard.service\n", result.stdout)
 
     def test_should_warn_when_a_unit_in_config_overrides_the_installed_one(self):
         cfg = self.home / ".config/systemd/user"
@@ -431,15 +414,11 @@ done
         self.assertIn("another install is running", result.stderr)
         self.assertFalse((self.root / "current").exists())
 
-    def test_should_want_the_daemon_from_default_target_and_keep_waybar_graphical_when_installing(self):
+    def test_should_want_the_daemon_from_default_target_when_installing(self):
         self.put("aaa")
-        units = self.prefix / "share/systemd/user"
-        daemon = (units / "switchboard.service").read_text()
-        waybar = (units / "switchboard-waybar.service").read_text()
+        daemon = (self.prefix / "share/systemd/user/switchboard.service").read_text()
         self.assertIn("WantedBy=default.target", daemon)
         self.assertNotIn("graphical-session", daemon)
-        self.assertIn("PartOf=graphical-session.target", waybar)
-        self.assertIn("WantedBy=graphical-session.target", waybar)
 
     def test_should_report_current_and_not_running_when_status_and_mainpid_is_zero(self):
         self.put("aaa")
@@ -451,32 +430,32 @@ done
         return self.root / f"releases/0.1.0+{rev}/features"
 
     def test_should_pass_features_to_the_release_build_and_record_them_when_features_is_given(self):
-        self.install("--revision", "abc", "--no-module", "--features", "attention")
+        self.install("--revision", "abc", "--features", "attention")
         self.assertIn("cargo build --release --locked --features attention BUILD_REVISION=abc", self.calls())
         self.assertEqual(self.features_file("abc").read_text().strip(), "attention")
 
     def test_should_take_features_from_the_environment_when_the_flag_is_absent(self):
-        cmd = [str(self.repo / "scripts/install"), "--prefix", str(self.prefix), "--revision", "abc", "--no-module"]
+        cmd = [str(self.repo / "scripts/install"), "--prefix", str(self.prefix), "--revision", "abc"]
         run(*cmd, cwd=self.repo, env=dict(self.env(), SWITCHBOARD_FEATURES="attention"))
         self.assertIn("--features attention", self.calls())
 
     def test_should_prefer_the_flag_when_both_flag_and_environment_give_features(self):
-        cmd = [str(self.repo / "scripts/install"), "--prefix", str(self.prefix), "--revision", "abc", "--no-module", "--features", "history"]
+        cmd = [str(self.repo / "scripts/install"), "--prefix", str(self.prefix), "--revision", "abc", "--features", "history"]
         run(*cmd, cwd=self.repo, env=dict(self.env(), SWITCHBOARD_FEATURES="attention"))
         self.assertIn("--features history ", self.calls())
         self.assertNotIn("attention", self.calls())
 
     def test_should_build_with_default_features_when_the_list_is_empty(self):
-        self.install("--revision", "abc", "--no-module", "--features", "")
+        self.install("--revision", "abc", "--features", "")
         self.assertNotIn("--features", self.calls())
         self.assertEqual(self.features_file("abc").read_text().strip(), "")
 
     def test_should_normalize_commas_and_spaces_when_features_has_both(self):
-        self.install("--revision", "abc", "--no-module", "--features", " dashboard, attention  history,,")
+        self.install("--revision", "abc", "--features", " dashboard, attention  history,,")
         self.assertIn("--features dashboard,attention,history ", self.calls())
 
     def test_should_exit_2_and_build_nothing_when_a_feature_name_is_malformed(self):
-        result = self.install("--revision", "abc", "--no-module", "--features", "a;b", check=False)
+        result = self.install("--revision", "abc", "--features", "a;b", check=False)
         self.assertEqual(result.returncode, 2)
         self.assertEqual(snapshot(self.root), [])
         self.assertEqual(self.calls(), "")
@@ -484,31 +463,31 @@ done
     def test_should_fail_and_keep_current_when_cargo_rejects_an_unknown_feature(self):
         self.put("aaa")
         self.stub("cargo", 'echo "error: unknown feature nope" >&2\nexit 101')
-        result = self.install("--revision", "bbb", "--no-module", "--features", "nope", check=False)
+        result = self.install("--revision", "bbb", "--features", "nope", check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unknown feature nope", result.stderr)
         self.assertEqual(self.current(), "releases/0.1.0+aaa")
         self.assertFalse((self.root / "releases/0.1.0+bbb").exists())
 
     def test_should_refuse_when_a_reused_release_was_built_with_other_features(self):
-        self.install("--revision", "abc", "--no-module", "--features", "attention")
-        result = self.install("--revision", "abc", "--no-module", check=False)
+        self.install("--revision", "abc", "--features", "attention")
+        result = self.install("--revision", "abc", check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("features", result.stderr)
 
     def test_should_reuse_the_release_when_the_features_match(self):
-        self.install("--revision", "abc", "--no-module", "--features", "attention")
-        result = self.install("--revision", "abc", "--no-module", "--features", "attention")
+        self.install("--revision", "abc", "--features", "attention")
+        result = self.install("--revision", "abc", "--features", "attention")
         self.assertIn("already current", result.stdout)
 
     def test_should_show_the_build_features_when_dry_run(self):
-        result = self.install("--revision", "abc", "--no-module", "--dry-run", "--features", "attention")
+        result = self.install("--revision", "abc", "--dry-run", "--features", "attention")
         self.assertIn("--features attention", result.stdout)
         self.assertEqual(self.calls(), "")
 
     def test_should_print_the_running_releases_features_when_status(self):
         self.darwin(running=self.full("abc"))
-        self.install("--revision", "abc", "--no-module", "--features", "attention")
+        self.install("--revision", "abc", "--features", "attention")
         result = self.install("--status")
         self.assertIn("features: attention", result.stdout)
 
@@ -532,11 +511,9 @@ done
         root = self.prefix / "share/altboard"
         self.assertEqual(os.readlink(root / "current"), "releases/0.1.0+aaa")
         self.assertTrue((self.prefix / "bin/altboard-hook").is_symlink())
-        unit = (self.prefix / "share/systemd/user/altboard-waybar.service").read_text()
-        self.assertIn("Wants=altboard.service", unit)
         daemon = (self.prefix / "share/systemd/user/altboard.service").read_text()
         self.assertIn("WantedBy=default.target", daemon)
-        self.assertIn(f"ExecStart={root}/current/altboard waybar serve", unit)
+        self.assertIn(f"ExecStart={root}/current/altboard\n", daemon)
 
     def test_should_copy_itself_into_the_release_when_installing(self):
         self.put("aaa")

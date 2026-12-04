@@ -14,7 +14,7 @@
 //! - [`wm`] models windows and [`terminal`] models panes.
 //! - [`route`] joins panes to windows.
 //! - [`nav`] dispatches focus.
-//! - [`waybar`] and [`board`] are the bars. Both draw the rows in [`present`].
+//! - [`bar`] and [`board`] are the bars. Both draw the rows in [`present`].
 //!
 //! `docs/design/` has the glossary and the design notes.
 
@@ -68,7 +68,6 @@ pub mod transcript;
 pub mod utils;
 pub mod view;
 pub mod waits;
-pub mod waybar;
 #[cfg(feature = "dashboard")]
 pub mod web;
 #[cfg(all(target_os = "linux", feature = "attention"))]

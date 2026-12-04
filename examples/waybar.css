@@ -1,5 +1,5 @@
-/* Circles for the slot modules in examples/waybar.jsonc, after
-   waybar/circles/style.css. Each slot is a label holding one space.
+/* Circles for the slot modules in examples/waybar.jsonc.
+   Each slot is a label holding one space.
    The vertical margin is (bar height - 24px) / 2; 3px suits a 30px bar. */
 #custom-switchboard {
   min-width: 18px;

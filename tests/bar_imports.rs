@@ -4,8 +4,7 @@ use std::fs;
 use std::path::Path;
 
 const READER: [&str; 4] = ["bar", "present", "config", "process"];
-// waybar.rs is the old publisher, which is due to be deleted.
-const BAR_USERS: [&str; 4] = ["bar", "board", "cli.rs", "waybar.rs"];
+const BAR_USERS: [&str; 3] = ["bar", "board", "cli.rs"];
 
 // `file` is relative to src. A bar may also name the status a row carries.
 fn violations(file: &Path, source: &str) -> Vec<String> {

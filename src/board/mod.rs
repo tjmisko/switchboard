@@ -28,7 +28,7 @@ pub type Act = Box<dyn Fn(Action)>;
 pub const MAX_SEGMENTS: usize = 10;
 /// Pixel scale of the rasterized image; the menu bar is a Retina surface.
 pub const SCALE: f64 = 2.;
-/// Menu bar space for chip labels, as `SWITCHBOARD_WAYBAR_WIDTH` is for Waybar.
+/// Menu bar space for chip labels, as `SWITCHBOARD_BAR_WIDTH` is for Waybar.
 const BOARD_WIDTH: f64 = 720.;
 
 // Sizes are in points.

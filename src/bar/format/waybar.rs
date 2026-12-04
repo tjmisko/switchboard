@@ -2,7 +2,7 @@
 
 use crate::bar::palette;
 use crate::present::{Cell, fit};
-use crate::{process::ProcessKey, model::status::Status};
+use crate::model::status::Status;
 use serde_json::json;
 
 pub fn escape(text: &str) -> String {
@@ -13,16 +13,8 @@ pub fn escape(text: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn key_string(text: &str) -> String {
-    text.replace('\\', "\\\\")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
-        .replace(' ', "\\s")
-}
-
 pub fn slot_width() -> f64 {
-    std::env::var("SWITCHBOARD_WAYBAR_WIDTH")
+    std::env::var("SWITCHBOARD_BAR_WIDTH")
         .ok()
         .and_then(|s| s.parse::<f64>().ok())
         .filter(|n| n.is_finite() && *n > 0.)
@@ -95,53 +87,4 @@ pub fn slots(cells: &[Cell], width: f64) -> Vec<String> {
         .collect();
     slots.resize(10, json!({"text":"", "class":["empty"]}).to_string());
     slots
-}
-
-pub fn frame(
-    cells: &[Cell],
-    mode: &str,
-    connected: bool,
-    visible: bool,
-    owner: ProcessKey,
-) -> String {
-    let sessions: Vec<_> = cells
-        .iter()
-        .enumerate()
-        .map(|(index, cell)| {
-            json!({"key": cell.selector, "index": index, "pid": cell.pid, "label": cell.label, "status": cell.status.name(),
-                "classes": classes(cell), "suspended": cell.suspended, "focused": cell.focused, "navigable": cell.navigable,
-                "focus_selector": cell.selector, "tooltip": cell.tooltip, "tooltip_markup": markup(cell)})
-        })
-        .collect();
-    json!({"version":1, "mode":mode, "connected":connected, "visible":visible, "publisher_pid":owner.pid, "publisher_started":owner.starttime, "sessions":sessions})
-        .to_string()
-}
-
-pub fn circles(
-    cells: &[Cell],
-    mode: &str,
-    connected: bool,
-    visible: bool,
-    owner: ProcessKey,
-) -> String {
-    let mut ini = format!(
-        "[display]\nversion=1\nmode={mode}\nconnected={connected}\nvisible={visible}\npublisher_pid={}\npublisher_started={}\ncount={}\n",
-        owner.pid,
-        owner.starttime,
-        cells.len()
-    );
-    for (index, cell) in cells.iter().enumerate() {
-        ini.push_str(&format!(
-            "\n[session-{index}]\nkey={}\nselector={}\ntooltip={}\ntooltip_markup={}\nclasses={}\n",
-            key_string(&cell.selector),
-            key_string(&cell.selector),
-            key_string(&cell.tooltip),
-            key_string(&markup(cell)),
-            classes(cell)
-                .iter()
-                .map(|class| format!("{};", key_string(class).replace(';', "\\;")))
-                .collect::<String>()
-        ));
-    }
-    ini
 }

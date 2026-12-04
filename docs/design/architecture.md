@@ -12,8 +12,8 @@ edges, and the layers depend downward only.
   one adapter per terminal (`wezterm.rs`, `kitty.rs`, `apple_terminal.rs`,
   `herdr_app.rs`); `mux/` holds tmux and herdr. `nav/` joins
   windows and panes into routes and dispatches focus.
-- The bars are the platform front ends. `waybar.rs` holds the shared
-  presentation and, on Linux, the publisher; `board/` renders the macOS menu-bar
+- The bars are the platform front ends. `bar/` holds the shared
+  presentation; `board/` renders the macOS menu-bar
   board from the same rows and `board/macos.rs` puts it on screen. `keys.rs`
   parses hotkey bindings and `sys` registers them.
 - Everything else is the shared core: events in (`collector.rs`, `hook.rs`,
