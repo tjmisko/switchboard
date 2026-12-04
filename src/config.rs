@@ -166,6 +166,7 @@ struct Lines {
     terminal: Option<String>,
     server: Vec<String>,
     work: Vec<String>,
+    wrapper: Vec<String>,
     #[cfg(feature = "attention")]
     readers: Vec<Reader>,
 }
@@ -182,6 +183,7 @@ pub struct Reader {
 pub struct ServerPatterns {
     pub server: Vec<String>,
     pub work: Vec<String>,
+    pub wrapper: Vec<String>,
 }
 
 fn parse_lines(text: &str) -> io::Result<Lines> {
@@ -194,16 +196,16 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
         let number = index + 1;
         let (key, value) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let value = value.trim();
-        if key == "server" || key == "work" {
+        if matches!(key, "server" | "work" | "wrapper") {
             if value.is_empty() {
                 return Err(io::Error::other(format!(
                     "config line {number}: {key} needs a command prefix"
                 )));
             }
-            let list = if key == "server" {
-                &mut lines.server
-            } else {
-                &mut lines.work
+            let list = match key {
+                "server" => &mut lines.server,
+                "work" => &mut lines.work,
+                _ => &mut lines.wrapper,
             };
             list.push(value.split_whitespace().collect::<Vec<_>>().join(" "));
             continue;
@@ -355,6 +357,7 @@ pub fn resolve_server_patterns(file: Option<&str>) -> io::Result<ServerPatterns>
     Ok(ServerPatterns {
         server: lines.server,
         work: lines.work,
+        wrapper: lines.wrapper,
     })
 }
 

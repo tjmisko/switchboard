@@ -31,6 +31,14 @@ history and starts from an empty board; `history` keeps the SQLite history;
 value is `dashboard`. `SWITCHBOARD_RECORD` and `SWITCHBOARD_LISTEN` win over the file.
 `switchboard config record history` rewrites the line; restart the daemon after.
 
+A `wrapper` line names a command prefix that runs another command after `--`,
+such as a build queue. The command it wraps is then categorized, not the wrapper.
+The line may repeat:
+
+```
+wrapper queue run    # queue run -- cargo test counts as cargo test
+```
+
 ## Session summaries
 
 Off by default. A `summarize` line in the config file names a command, and the
