@@ -12,10 +12,11 @@ edges, and the layers depend downward only.
   one adapter per terminal (`wezterm.rs`, `kitty.rs`, `apple_terminal.rs`,
   `herdr_app.rs`); `mux/` holds tmux and herdr. `nav/` joins
   windows and panes into routes and dispatches focus.
-- The bars are the platform front ends. `bar/` holds the shared
-  presentation; `board/` renders the macOS menu-bar
-  board from the same rows and `board/macos.rs` puts it on screen. `keys.rs`
-  parses hotkey bindings and `sys` registers them.
+- The bars are the front ends. `present/` turns the live view into rows;
+  `bar/` prints them for any status bar (`switchboard bar --format`), and
+  `board/` draws them itself, in the macOS menu bar (`board/macos.rs`) or,
+  with the `bar` feature, on a Wayland layer surface (`board/wayland.rs`).
+  `keys.rs` parses hotkey bindings and `sys` registers them.
 - Everything else is the shared core: events in (`collector.rs`, `hook.rs`,
   `report.rs`), state and history (`model/`, `history/`), and the live view
   and timeline out (`view.rs`, `feed.rs`, `web.rs`).

@@ -14,7 +14,9 @@
 //! - [`wm`] models windows and [`terminal`] models panes.
 //! - [`route`] joins panes to windows.
 //! - [`nav`] dispatches focus.
-//! - [`bar`] and [`board`] are the bars. Both draw the rows in [`present`].
+//! - [`bar`] prints a session strip for any status bar; [`board`] draws it
+//!   natively, in the macOS menu bar or on a Wayland layer surface. Both
+//!   read the rows in [`present`].
 //!
 //! `docs/design/` has the glossary and the design notes.
 
