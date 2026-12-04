@@ -86,7 +86,7 @@ pub struct Report {
     pub kind: Kind,
 }
 
-// Built-in harnesses keep their own session ids; provider sessions are keyed `source:id`.
+// Built-in harnesses keep their own session ids; reported sessions are keyed `source:id`.
 pub fn session_for(agent: &str, id: &str) -> Option<Session> {
     if id.is_empty() || id.chars().any(char::is_control) {
         return None;

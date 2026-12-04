@@ -3,7 +3,7 @@
 //!
 //! # Shared core
 //!
-//! - Events in: [`collector`], [`hook`], [`provider`].
+//! - Events in: [`collector`], [`hook`], [`report`].
 //! - State and history: [`model`], [`history`].
 //! - Live status out: [`feed`].
 //! - Timeline out: [`view`], served by `web`.
@@ -47,13 +47,13 @@ pub mod plan;
 pub mod present;
 pub mod pricing;
 pub mod process;
-pub mod provider;
 pub mod query_cli;
 pub mod reader_wire;
 #[cfg(feature = "attention")]
 pub mod readers;
 pub mod reattach;
 pub mod remote;
+pub mod report;
 pub mod route;
 pub mod scan;
 pub mod settled;

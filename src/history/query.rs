@@ -1,4 +1,4 @@
-//! Read-only session status history provider for `switchboard query` and `/api/query/`.
+//! Read-only session status history reader for `switchboard query` and `/api/query/`.
 
 use crate::{
     Harness,

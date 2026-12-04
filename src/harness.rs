@@ -239,7 +239,7 @@ pub fn parse_customs(text: &str) -> (Vec<Custom>, Skipped) {
 }
 
 pub fn load_customs() -> std::io::Result<(Vec<Custom>, Skipped)> {
-    read_customs(&crate::config::providers_path())
+    read_customs(&crate::config::harnesses_path())
 }
 
 pub fn read_customs(path: &std::path::Path) -> std::io::Result<(Vec<Custom>, Skipped)> {

@@ -669,7 +669,7 @@ impl Switchboard {
             Evidence::Hook(_) => "hook",
             Evidence::Snapshot { .. } => "codex_recovery",
             Evidence::Link => match self.index.get(&key).map(|i| self.agents[*i].harness) {
-                Some(crate::harness::Harness::External(_)) => "provider_claim",
+                Some(crate::harness::Harness::External(_)) => "report_claim",
                 _ => "session_file",
             },
         };

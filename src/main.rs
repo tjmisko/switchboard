@@ -71,13 +71,13 @@ async fn daemon() -> io::Result<()> {
     let started = chrono::Utc::now().timestamp_millis();
     let (customs, skipped) = switchboard::harness::load_customs()?;
     for (line, reason) in skipped {
-        eprintln!("switchboard: providers line {line} skipped: {reason}");
+        eprintln!("switchboard: harnesses line {line} skipped: {reason}");
     }
     let customs: &'static [switchboard::harness::Custom] = Box::leak(customs.into_boxed_slice());
     let _runtime_lock = claim(&config::runtime_dir())?;
     let _state_lock = claim(&config::state_dir())?;
     let hooks = bind_datagram(&config::hooks_socket())?;
-    let providers = bind_datagram(&config::providers_socket())?;
+    let reports = bind_datagram(&config::events_socket())?;
     let commands = bind_listener(&config::commands_socket())?;
     let record = config::record()?;
     let (history, board) = recover(record).await?;
@@ -100,8 +100,8 @@ async fn daemon() -> io::Result<()> {
     let (reader_view, reader_snapshots) = watch::channel(Arc::new(switchboard::readers::Snapshot::default()));
     let mut sources = spawn_sources(hooks, &board, &events, &live, &rescan, customs);
     sources.push(
-        tokio::spawn(switchboard::provider::listen(
-            providers,
+        tokio::spawn(switchboard::report::listen(
+            reports,
             events.clone(),
             customs,
             #[cfg(feature = "attention")]
