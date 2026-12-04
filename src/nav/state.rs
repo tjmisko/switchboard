@@ -438,6 +438,17 @@ impl Nav {
             local: Some(key),
             remote: None,
         };
+        #[cfg(target_os = "macos")]
+        if routed.is_none() {
+            let pid = key.parts().0;
+            planned.work = Box::pin(async move {
+                let parent = |pid| crate::sys::stat(pid).ok().flatten().map(|stat| stat.ppid);
+                tokio::task::spawn_blocking(move || crate::wm::activate_owner(pid, parent, crate::sys::macos::activate_app))
+                    .await
+                    .map_err(io::Error::other)??;
+                Ok(received.elapsed().as_micros())
+            });
+        }
         if let Some((location, (route, stale))) = routed {
             self.stale_route += u64::from(stale);
             planned.address = Some(route.window.address.clone());

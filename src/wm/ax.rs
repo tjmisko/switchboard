@@ -75,6 +75,32 @@ pub fn raise_or_press(
     }
 }
 
+// Deeper than any shell, login and multiplexer chain under a terminal app.
+const OWNER_DEPTH: usize = 32;
+
+// Activate the nearest app among `pid` and its ancestors: the terminal a session runs
+// in when no pane or window route reaches it.
+pub fn activate_owner(
+    pid: i32,
+    parent: impl Fn(i32) -> Option<i32>,
+    activate: impl Fn(i32) -> io::Result<()>,
+) -> io::Result<i32> {
+    let mut at = pid;
+    for _ in 0..OWNER_DEPTH {
+        if at <= 1 {
+            break;
+        }
+        if activate(at).is_ok() {
+            return Ok(at);
+        }
+        let Some(next) = parent(at) else {
+            break;
+        };
+        at = next;
+    }
+    Err(io::Error::other("no app owns the session"))
+}
+
 /// Raise the window, then activate the app, so the app's previous main window does
 /// not flash in front. A raise that fails is logged, not fatal: the pane switch
 /// and the activation still happened, and focus confirmation reports what landed.
