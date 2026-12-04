@@ -3,6 +3,7 @@
 The daemon publishes the live view to `$XDG_RUNTIME_DIR/switchboard/live.json`
 (`SWITCHBOARD_RUNTIME_DIR` overrides the directory). The file is replaced
 atomically. Watch the directory and reopen the file after each replacement.
+`switchboard list` and `GET /api/live` on the dashboard return the same JSON.
 
 ## Contract (v2)
 

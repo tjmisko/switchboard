@@ -232,7 +232,7 @@ impl Nav {
                 let _ = reply.send("ok\n".into());
             }
             Command::List => {
-                let _ = reply.send(format!("{}\n", view.json()));
+                let _ = reply.send(format!("{}\n", crate::feed::written()));
             }
             Command::Navigate(verb) => self.navigate(&verb, reply, received, view),
         }
