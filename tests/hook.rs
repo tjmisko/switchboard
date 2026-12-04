@@ -330,10 +330,10 @@ struct Rig {
 }
 
 impl Rig {
-    fn new(name: &str, providers: &str) -> Rig {
+    fn new(name: &str, harnesses: &str) -> Rig {
         let root = temp(name);
         std::fs::create_dir_all(root.join("run")).unwrap();
-        std::fs::write(root.join("providers"), providers).unwrap();
+        std::fs::write(root.join("harnesses"), harnesses).unwrap();
         let socket = std::os::unix::net::UnixDatagram::bind(root.join("run/hooks.sock")).unwrap();
         socket.set_read_timeout(Some(std::time::Duration::from_millis(400))).unwrap();
         Rig { root, socket }
@@ -343,7 +343,7 @@ impl Rig {
         vec![
             ("SWITCHBOARD_RUNTIME_DIR", self.root.join("run")),
             ("XDG_RUNTIME_DIR", self.root.join("run")),
-            ("SWITCHBOARD_PROVIDERS", self.root.join("providers")),
+            ("SWITCHBOARD_HARNESSES", self.root.join("harnesses")),
             ("HOME", self.root.clone()),
             ("XDG_CONFIG_HOME", self.root.clone()),
         ]

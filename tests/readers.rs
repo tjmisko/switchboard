@@ -16,7 +16,7 @@ use switchboard::{
     config::Reader,
     reader_wire::{self, Kind, Page},
     model::events::EventKind,
-    provider::{self, Datagram},
+    report::{self, Datagram},
     readers::{self, Change, Found, Readers, Report, Row, Session, Snapshot},
     sys::{ProcState, Stat},
 };
@@ -269,7 +269,7 @@ fn should_detach_then_attach_when_a_pid_is_reused_by_a_new_process() {
 }
 
 #[test]
-fn should_prefix_the_session_with_the_source_when_the_agent_is_a_provider() {
+fn should_prefix_the_session_with_the_source_when_the_agent_is_reported() {
     assert_eq!(
         readers::session_for("aider", "one"),
         Some(Session {
@@ -283,7 +283,7 @@ fn should_prefix_the_session_with_the_source_when_the_agent_is_a_provider() {
 }
 
 #[test]
-fn should_send_limpid_datagrams_to_the_reader_path_and_json_to_the_provider_path() {
+fn should_send_limpid_datagrams_to_the_reader_path_and_json_to_the_session_path() {
     let message = reader_wire::Message {
         pid: 42,
         window: 1,
@@ -291,36 +291,36 @@ fn should_send_limpid_datagrams_to_the_reader_path_and_json_to_the_provider_path
         kind: Kind::Focus,
     };
     let bytes = reader_wire::encode(&message);
-    assert!(matches!(provider::dispatch(&bytes, NOW), Ok(Datagram::Reader(m)) if m == message));
+    assert!(matches!(report::dispatch(&bytes, NOW), Ok(Datagram::Reader(m)) if m == message));
     let plain = json!({"v": 1, "source": "aider", "session_id": "one", "event": "RunStart"});
     assert!(matches!(
-        provider::dispatch(plain.to_string().as_bytes(), NOW),
-        Ok(Datagram::Provider(_))
+        report::dispatch(plain.to_string().as_bytes(), NOW),
+        Ok(Datagram::Session(_))
     ));
     let mut tagged = plain;
-    tagged["kind"] = json!("provider");
+    tagged["kind"] = json!("session");
     assert!(matches!(
-        provider::dispatch(tagged.to_string().as_bytes(), NOW),
-        Ok(Datagram::Provider(_))
+        report::dispatch(tagged.to_string().as_bytes(), NOW),
+        Ok(Datagram::Session(_))
     ));
 }
 
 #[test]
 fn should_reject_a_json_reader_message_when_it_uses_the_old_format() {
     let old = json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "close"});
-    assert!(provider::dispatch(old.to_string().as_bytes(), NOW).is_err());
+    assert!(report::dispatch(old.to_string().as_bytes(), NOW).is_err());
 }
 
 #[test]
-fn should_reject_a_limpid_datagram_when_it_is_larger_than_a_provider_datagram() {
+fn should_reject_a_limpid_datagram_when_it_is_larger_than_a_report_datagram() {
     let mut bytes = reader_wire::encode(&reader_wire::Message {
         pid: 42,
         window: 1,
         at: NOW,
         kind: Kind::Focus,
     });
-    bytes.resize(provider::PROVIDER_MAX + 1, 0);
-    assert!(provider::dispatch(&bytes, NOW).is_err());
+    bytes.resize(report::REPORT_MAX + 1, 0);
+    assert!(report::dispatch(&bytes, NOW).is_err());
 }
 
 #[cfg(target_os = "linux")]
@@ -715,14 +715,14 @@ impl Daemon {
             ("SWITCHBOARD_CODEX_INDEX", root.join("codex.jsonl")),
             ("SWITCHBOARD_CODEX", "/bin/false".into()),
             ("SWITCHBOARD_HOSTS", root.join("hosts")),
-            ("SWITCHBOARD_PROVIDERS", root.join("providers")),
+            ("SWITCHBOARD_HARNESSES", root.join("harnesses")),
             ("HOME", root.into()),
             ("XDG_CONFIG_HOME", root.into()),
         ]
     }
 
     fn socket(&self) -> PathBuf {
-        self.root.join("run/providers.sock")
+        self.root.join("run/events.sock")
     }
 
     fn wait_for(&self, mut ready: impl FnMut() -> bool) {

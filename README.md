@@ -63,7 +63,7 @@ them a session is listed with unknown status.
 | [macOS](docs/macos.md) | Accessibility, Terminal.app, hotkeys |
 | [live.json](docs/live.md) | the published feed, for your own consumers |
 | [Query API](docs/query.md) | ask about a session from a script or an agent |
-| [Providers](docs/providers.md) | report sessions from another tool |
+| [Reported sessions](docs/reports.md) | report sessions from another tool |
 | [Federation](docs/federation.md) | show and navigate to sessions from other hosts over ssh |
 | [Operator attention](docs/attention.md) | optional record of which window you focus |
 | [Readers](docs/readers.md) | the datagrams a reader window sends |

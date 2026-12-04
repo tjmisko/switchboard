@@ -5,7 +5,7 @@ behind it.
 
 ## 1. Inventory
 
-### Providers (status evidence)
+### Harnesses (status evidence)
 
 | Integration | Status |
 |---|---|

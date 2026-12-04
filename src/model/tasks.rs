@@ -371,6 +371,7 @@ impl Tasks {
                 continue;
             }
             task.service = Some(service(entry));
+            task.role = Some(entry.role);
         }
         for entry in listed.iter().filter(|entry| !entry.state.over()) {
             if self
@@ -388,7 +389,7 @@ impl Tasks {
                 pid: None,
                 start: entry.start,
                 end: None,
-                role: Some(Role::Service),
+                role: Some(entry.role),
                 turn: entry.start,
                 listed: false,
                 evident: true,

@@ -7,14 +7,14 @@ use switchboard::model::status::Status;
 use switchboard::{
     Event,
     model::events::{Action, EventKind, Provided},
-    provider, wire,
+    report, wire,
 };
 use serde_json::{Value, json};
 
 const NOW: i64 = 1_730_900_000_000;
 
 fn send(value: Value) -> Result<Event, &'static str> {
-    provider::parse(value.to_string().as_bytes(), NOW)
+    report::parse(value.to_string().as_bytes(), NOW)
 }
 
 fn base() -> Value {
@@ -61,16 +61,16 @@ fn should_reject_datagram_when_v_is_2_missing_a_string_or_a_float() {
 
 #[test]
 fn should_reject_datagram_when_larger_than_the_cap_even_if_valid_json() {
-    let pad = "x".repeat(provider::PROVIDER_MAX);
+    let pad = "x".repeat(report::REPORT_MAX);
     let big = with("label", json!(pad));
     assert!(send(big).is_err());
     let mut exact = base().to_string();
     exact.truncate(exact.len() - 1);
-    exact.push_str(&format!(",\"pad\":\"{}\"}}", "x".repeat(provider::PROVIDER_MAX - exact.len() - 10)));
-    assert_eq!(exact.len(), provider::PROVIDER_MAX);
-    assert!(provider::parse(exact.as_bytes(), NOW).is_ok());
+    exact.push_str(&format!(",\"pad\":\"{}\"}}", "x".repeat(report::REPORT_MAX - exact.len() - 10)));
+    assert_eq!(exact.len(), report::REPORT_MAX);
+    assert!(report::parse(exact.as_bytes(), NOW).is_ok());
     exact.insert(1, ' ');
-    assert!(provider::parse(exact.as_bytes(), NOW).is_err());
+    assert!(report::parse(exact.as_bytes(), NOW).is_err());
 }
 
 #[test]
@@ -87,11 +87,11 @@ fn should_reject_datagram_when_not_utf8_not_json_an_array_or_a_bare_string() {
         b"{\"v\":1,}",
     ];
     for bytes in junk {
-        assert!(provider::parse(bytes, NOW).is_err(), "{bytes:?}");
+        assert!(report::parse(bytes, NOW).is_err(), "{bytes:?}");
     }
     let mut invalid = base().to_string().into_bytes();
     invalid.insert(10, 0xc3);
-    assert!(provider::parse(&invalid, NOW).is_err());
+    assert!(report::parse(&invalid, NOW).is_err());
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn should_reject_event_when_it_is_internal_unknown_or_miscased() {
 }
 
 #[test]
-fn should_accept_every_provider_event_name_when_spelled_exactly() {
+fn should_accept_every_report_event_name_when_spelled_exactly() {
     for event in [
         "SessionStart", "RunStart", "RunEnd", "RunFailed", "AttentionRaise", "AttentionClear",
         "SessionEnd", "Heartbeat",
@@ -236,13 +236,32 @@ fn should_refuse_to_encode_provided_when_journaling() {
 }
 
 #[test]
-fn should_reject_a_wire_record_when_it_arrives_as_a_provider_datagram() {
+fn should_reject_a_wire_record_when_it_arrives_as_a_report_datagram() {
     let record = wire::encode(&Event {
         at: 1,
         kind: EventKind::Tick,
     })
     .unwrap();
-    assert!(provider::parse(&record, NOW).is_err());
+    assert!(report::parse(&record, NOW).is_err());
+}
+
+#[test]
+fn should_accept_the_old_kind_when_a_datagram_says_provider() {
+    for kind in ["session", "provider"] {
+        let bytes = with("kind", json!(kind)).to_string();
+        assert!(
+            matches!(report::dispatch(bytes.as_bytes(), NOW), Ok(report::Datagram::Session(_))),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn should_reject_a_datagram_when_its_kind_is_unknown_or_not_a_string() {
+    for kind in [json!("reader"), json!("Provider"), json!(""), json!(1), Value::Null] {
+        let bytes = with("kind", kind).to_string();
+        assert!(report::dispatch(bytes.as_bytes(), NOW).is_err(), "{bytes}");
+    }
 }
 
 use switchboard::{
@@ -295,7 +314,7 @@ impl Rig {
     }
 
     async fn send_arriving(&self, value: Value, arrived: i64) {
-        let event = provider::parse(value.to_string().as_bytes(), arrived).unwrap();
+        let event = report::parse(value.to_string().as_bytes(), arrived).unwrap();
         self.events.send(event).await.unwrap();
     }
 
@@ -548,7 +567,7 @@ fn bound(pid: i32, source: &str) -> Process {
 #[tokio::test]
 async fn should_not_end_a_pid_bound_row_by_the_stale_cap_when_it_is_silent() {
     let mut rig = Rig::new(Switchboard::new());
-    let event = provider::parse(start(&rig, "aider", "a", "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
+    let event = report::parse(start(&rig, "aider", "a", "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
     let EventKind::Provided(mut p) = event.kind else { panic!() };
     p.process = Some(bound(555, "aider"));
     rig.events
@@ -566,7 +585,7 @@ async fn should_not_end_a_pid_bound_row_by_the_stale_cap_when_it_is_silent() {
 async fn should_only_close_the_session_when_a_pid_bound_session_end_arrives() {
     let mut rig = Rig::new(Switchboard::new());
     for (event, offset) in [("RunStart", 0), ("SessionEnd", 50)] {
-        let parsed = provider::parse(start(&rig, "aider", "a", event, offset).to_string().as_bytes(), rig.now).unwrap();
+        let parsed = report::parse(start(&rig, "aider", "a", event, offset).to_string().as_bytes(), rig.now).unwrap();
         let EventKind::Provided(mut p) = parsed.kind else { panic!() };
         p.process = Some(bound(555, "aider"));
         rig.events.send(Event { at: parsed.at, kind: EventKind::Provided(p) }).await.unwrap();
@@ -578,7 +597,7 @@ async fn should_only_close_the_session_when_a_pid_bound_session_end_arrives() {
 async fn should_share_one_row_when_two_sessions_name_the_same_bound_pid() {
     let mut rig = Rig::new(Switchboard::new());
     for id in ["a", "b"] {
-        let parsed = provider::parse(start(&rig, "aider", id, "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
+        let parsed = report::parse(start(&rig, "aider", id, "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
         let EventKind::Provided(mut p) = parsed.kind else { panic!() };
         p.process = Some(bound(555, "aider"));
         rig.events.send(Event { at: parsed.at, kind: EventKind::Provided(p) }).await.unwrap();
@@ -589,7 +608,7 @@ async fn should_share_one_row_when_two_sessions_name_the_same_bound_pid() {
 }
 
 #[tokio::test]
-async fn should_refuse_the_65th_live_provider_row_when_a_sender_floods_new_sessions() {
+async fn should_refuse_the_65th_live_reported_row_when_a_sender_floods_new_sessions() {
     let mut rig = Rig::new(Switchboard::new());
     for n in 0..70 {
         rig.send(start(&rig, "flood", &format!("s{n}"), "RunStart", 0)).await;
@@ -624,7 +643,7 @@ fn local_row() -> Switchboard {
 }
 
 #[tokio::test]
-async fn should_leave_the_local_row_untouched_when_a_provider_names_a_session_held_by_a_local_agent() {
+async fn should_leave_the_local_row_untouched_when_a_report_names_a_session_held_by_a_local_agent() {
     let mut rig = Rig::new(local_row());
     rig.send(start(&rig, "aider", "x", "RunStart", 0)).await;
     rig.send(start(&rig, "aider", "x", "SessionEnd", 10)).await;
@@ -763,7 +782,7 @@ fn should_not_bind_when_the_process_is_a_zombie() {
 #[cfg(target_os = "linux")]
 #[test]
 fn should_not_bind_when_the_comm_is_a_builtin_harness() {
-    let dir = common::scratch(format!("switchboard-provider-comm-{}", std::process::id()));
+    let dir = common::scratch(format!("switchboard-report-comm-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let fake = dir.join("claude");
     std::os::unix::fs::symlink("/bin/sleep", &fake).unwrap();
@@ -797,7 +816,7 @@ async fn should_end_a_bound_row_when_its_process_dies() {
     let pid = child.id() as i32;
     let bound = process::bind(aider(), pid, starttime(pid), None, &[]).unwrap();
     let mut rig = Rig::new(Switchboard::new());
-    let parsed = provider::parse(start(&rig, "aider", "a", "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
+    let parsed = report::parse(start(&rig, "aider", "a", "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
     let EventKind::Provided(mut p) = parsed.kind else { panic!() };
     p.process = Some(bound);
     rig.events.send(Event { at: parsed.at, kind: EventKind::Provided(p) }).await.unwrap();
@@ -836,7 +855,7 @@ async fn should_leave_a_discovered_custom_row_alive_when_stale_runs_ten_minutes_
 }
 
 fn provided_with(rig: &Rig, id: &str, process: Option<Process>) -> Event {
-    let parsed = provider::parse(start(rig, "aider", id, "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
+    let parsed = report::parse(start(rig, "aider", id, "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
     let EventKind::Provided(mut p) = parsed.kind else { panic!() };
     p.process = process;
     Event { at: parsed.at, kind: EventKind::Provided(p) }
@@ -896,27 +915,27 @@ async fn should_not_count_discovered_custom_rows_against_the_socket_row_cap() {
         .send(Event { at: rig.now, kind: EventKind::ProcessDetect(discovered(556, "aider")) })
         .await
         .unwrap();
-    for i in 0..provider::PROVIDER_SESSIONS {
+    for i in 0..report::REPORT_SESSIONS {
         rig.send(start(&rig, "aider", &format!("s{i}"), "RunStart", 0)).await;
     }
-    assert_eq!(rig.rows().await.len(), provider::PROVIDER_SESSIONS + 1);
+    assert_eq!(rig.rows().await.len(), report::REPORT_SESSIONS + 1);
     rig.send(start(&rig, "aider", "over", "RunStart", 0)).await;
-    assert_eq!(rig.rows().await.len(), provider::PROVIDER_SESSIONS + 1);
+    assert_eq!(rig.rows().await.len(), report::REPORT_SESSIONS + 1);
 }
 
 #[tokio::test]
 async fn should_not_count_tty_bound_rows_when_many_custom_processes_are_discovered() {
     let mut rig = Rig::new(Switchboard::new());
-    for pid in 0..(provider::PROVIDER_SESSIONS as i32 + 8) {
+    for pid in 0..(report::REPORT_SESSIONS as i32 + 8) {
         let event = Event { at: rig.now, kind: EventKind::ProcessDetect(discovered(600 + pid, "aider")) };
         rig.events.send(event).await.unwrap();
     }
     rig.send(start(&rig, "aider", "socket", "RunStart", 0)).await;
-    assert_eq!(rig.rows().await.len(), provider::PROVIDER_SESSIONS + 9);
+    assert_eq!(rig.rows().await.len(), report::REPORT_SESSIONS + 9);
 }
 
 #[test]
-fn should_accept_a_provider_datagram_with_provider_and_model() {
+fn should_accept_a_report_datagram_with_provider_and_model() {
     let mut value = base();
     value["provider"] = json!("openrouter");
     value["model"] = json!("deepseek/deepseek-v4.1-flash");
@@ -928,7 +947,7 @@ fn should_accept_a_provider_datagram_with_provider_and_model() {
 }
 
 #[test]
-fn should_keep_accepting_a_provider_datagram_without_them() {
+fn should_keep_accepting_a_report_datagram_without_them() {
     let p = provided(send(base()).unwrap());
     assert_eq!((p.provider, p.model, p.parent), (None, None, None));
 }
@@ -950,7 +969,7 @@ fn should_carry_provider_and_model_onto_the_hook_when_expanding_a_datagram() {
     value["provider"] = json!("openrouter");
     value["model"] = json!("m");
     let p = provided(send(value).unwrap());
-    let events = provider::expand(&board, &mut Default::default(), p, NOW);
+    let events = report::expand(&board, &mut Default::default(), p, NOW);
     let hooks: Vec<_> = events
         .into_iter()
         .filter_map(|e| match e.kind {

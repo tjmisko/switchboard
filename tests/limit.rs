@@ -1,7 +1,7 @@
 use switchboard::model::status::Status;
 use switchboard::{
     model::events::{Action, EventKind, Hook},
-    hook, limit,
+    claude, codex, hook, limit,
     model::spans::Spans,
     wire,
 };
@@ -33,43 +33,43 @@ fn action(payload: serde_json::Value, event: &str) -> Action {
 
 #[test]
 fn should_classify_claude_limit_when_rate_limit_names_a_subscription_limit() {
-    assert!(limit::claude(
+    assert!(claude::limit(
         "rate_limit",
         "You've hit your session limit \u{b7} resets 4pm (America/Los_Angeles)"
     ));
-    assert!(limit::claude("rate_limit", "You've hit your weekly limit"));
-    assert!(limit::claude("rate_limit", "You're out of usage credits."));
-    assert!(limit::claude("billing_error", ""));
+    assert!(claude::limit("rate_limit", "You've hit your weekly limit"));
+    assert!(claude::limit("rate_limit", "You're out of usage credits."));
+    assert!(claude::limit("billing_error", ""));
 }
 
 #[test]
 fn should_not_classify_claude_limit_when_failure_is_transient() {
-    assert!(!limit::claude("rate_limit", "Too many requests, retry shortly"));
-    assert!(!limit::claude("rate_limit", ""));
-    assert!(!limit::claude("server_error", "You've hit your session limit"));
-    assert!(!limit::claude("unknown", "API Error: Connection lost mid-response"));
+    assert!(!claude::limit("rate_limit", "Too many requests, retry shortly"));
+    assert!(!claude::limit("rate_limit", ""));
+    assert!(!claude::limit("server_error", "You've hit your session limit"));
+    assert!(!claude::limit("unknown", "API Error: Connection lost mid-response"));
 }
 
 #[test]
 fn should_classify_pi_limit_when_message_names_a_usage_limit() {
-    assert!(limit::pi(
+    assert!(limit::message(
         "You have hit your ChatGPT usage limit (plus plan). Try again in ~47 min."
     ));
-    assert!(limit::pi("429 insufficient_quota"));
-    assert!(limit::pi("Monthly usage limit reached"));
-    assert!(!limit::pi("Connection error."));
-    assert!(!limit::pi(""));
+    assert!(limit::message("429 insufficient_quota"));
+    assert!(limit::message("Monthly usage limit reached"));
+    assert!(!limit::message("Connection error."));
+    assert!(!limit::message(""));
 }
 
 #[test]
 fn should_classify_codex_limit_when_error_info_is_the_usage_tag() {
-    assert!(limit::codex(&json!("usageLimitExceeded")));
-    assert!(limit::codex(&json!("usage_limit_exceeded")));
-    assert!(limit::codex(&json!({"usageLimitExceeded": {"x": 1}})));
-    assert!(!limit::codex(&json!("httpConnectionFailed")));
-    assert!(!limit::codex(&json!({"a": 1, "b": 2})));
-    assert!(!limit::codex(&json!(null)));
-    assert!(!limit::codex(&json!(7)));
+    assert!(codex::limit(&json!("usageLimitExceeded")));
+    assert!(codex::limit(&json!("usage_limit_exceeded")));
+    assert!(codex::limit(&json!({"usageLimitExceeded": {"x": 1}})));
+    assert!(!codex::limit(&json!("httpConnectionFailed")));
+    assert!(!codex::limit(&json!({"a": 1, "b": 2})));
+    assert!(!codex::limit(&json!(null)));
+    assert!(!codex::limit(&json!(7)));
 }
 
 #[test]

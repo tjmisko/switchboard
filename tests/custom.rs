@@ -107,9 +107,9 @@ fn should_stop_at_32_lines_when_the_file_has_40_valid_lines() {
 }
 
 #[test]
-fn should_return_no_providers_when_the_file_is_missing() {
+fn should_return_no_harnesses_when_the_file_is_missing() {
     let dir = temp("missing");
-    let (customs, skipped) = read_customs(&dir.join("providers")).unwrap();
+    let (customs, skipped) = read_customs(&dir.join("harnesses")).unwrap();
     assert!(customs.is_empty() && skipped.is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -117,10 +117,10 @@ fn should_return_no_providers_when_the_file_is_missing() {
 #[test]
 fn should_error_naming_the_file_when_it_is_not_utf8_or_is_a_directory() {
     let dir = temp("invalid");
-    let path = dir.join("providers");
+    let path = dir.join("harnesses");
     std::fs::write(&path, [0xff, 0xfe, b'\n']).unwrap();
     let error = read_customs(&path).unwrap_err();
-    assert!(error.to_string().contains("providers"), "{error}");
+    assert!(error.to_string().contains("harnesses"), "{error}");
     assert!(read_customs(&dir).is_err());
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -307,9 +307,9 @@ fn should_bind_with_tty_zero_when_the_configured_process_has_no_controlling_tty(
 }
 
 #[test]
-fn should_return_no_providers_when_the_path_is_a_fifo() {
+fn should_return_no_harnesses_when_the_path_is_a_fifo() {
     let dir = temp("fifo");
-    let path = dir.join("providers");
+    let path = dir.join("harnesses");
     let status = std::process::Command::new("mkfifo")
         .arg(&path)
         .status()
@@ -332,7 +332,7 @@ fn should_return_no_providers_when_the_path_is_a_fifo() {
 #[test]
 fn should_refuse_the_file_when_it_is_over_the_size_cap() {
     let dir = temp("oversized");
-    let path = dir.join("providers");
+    let path = dir.join("harnesses");
     let mut text = String::from("aider aider\n");
     text.push_str(&"# pad\n".repeat(4000));
     std::fs::write(&path, text).unwrap();
@@ -350,7 +350,7 @@ fn should_refuse_the_path_when_it_is_a_directory() {
 }
 
 #[test]
-fn should_yield_no_providers_when_the_comm_is_a_shell() {
+fn should_yield_no_harnesses_when_the_comm_is_a_shell() {
     for shell in ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"] {
         let (customs, skipped) = parse(&format!("x {shell}\n"));
         assert!(customs.is_empty(), "{shell}");
