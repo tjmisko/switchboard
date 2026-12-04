@@ -41,6 +41,12 @@ fn should_find_no_edge_imports_when_scanning_the_model_directory() {
 }
 
 #[test]
+fn should_find_no_edge_imports_when_scanning_the_harness_file() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("harness.rs");
+    assert_eq!(edge_imports(&fs::read_to_string(file).unwrap()), Vec::<String>::new());
+}
+
+#[test]
 fn should_hold_exactly_the_core_files_when_listing_the_model_directory() {
     for name in MODEL_FILES {
         assert!(model_dir().join(format!("{name}.rs")).is_file(), "missing {name}.rs");

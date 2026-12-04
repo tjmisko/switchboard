@@ -162,7 +162,8 @@ fn tasks_section(spans: &Spans, wakes: bool, classifier: &Classifier, now: i64) 
             .map_or(String::new(), |c| format!("  \"{}\"", printable(c)));
         let source = task.service.as_ref().map_or(String::new(), |service| {
             format!(
-                " source commodore {} {}",
+                " source {} {} {}",
+                printable(&service.source),
                 printable(&service.name),
                 service.state.name()
             )

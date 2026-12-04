@@ -65,10 +65,18 @@ struct TaskCall {
     waited: bool,
 }
 
+fn waited(start: i64, to: i64) -> bool {
+    to - start >= TOOL_WAIT_MIN_MS
+}
+
+fn fresh(start: i64, to: i64, limit: i64) -> bool {
+    to - start < limit
+}
+
 impl State {
     fn busy(&self, to: i64) -> bool {
-        self.calls.values().any(|(start, _)| to - start < CALL_LIMIT_MS)
-            || self.tasks.values().any(|start| to - start < BACKGROUND_LIMIT_MS)
+        self.calls.values().any(|(start, _)| fresh(*start, to, CALL_LIMIT_MS))
+            || self.tasks.values().any(|start| fresh(*start, to, BACKGROUND_LIMIT_MS))
     }
 
     fn idle_between(&self, from: i64, to: i64) -> bool {
@@ -76,6 +84,76 @@ impl State {
             return false;
         }
         self.ended || to - from > QUIET_IDLE_MS
+    }
+
+    fn close_if_idle(&mut self, out: &mut Segments, to: i64) {
+        if self.idle_between(self.last, to) && let Some(start) = self.burst.take() {
+            out.bursts.push(Segment { start, end: Some(self.last) });
+        }
+    }
+
+    fn admit(&mut self, entry: &Entry) -> bool {
+        if self.burst.is_none() && entry.mark != Mark::Activity {
+            self.burst = Some(entry.at);
+            self.ended = false;
+            self.model_last = false;
+        }
+        self.burst.is_some()
+    }
+
+    fn note(&mut self, out: &mut Segments, entry: &Entry) {
+        apply(self, out, entry);
+        if entry.mark != Mark::Activity {
+            self.model_last = entry.mark == Mark::Model;
+        }
+        self.last = self.last.max(entry.at);
+        out.last = Some(self.last);
+    }
+
+    fn close_tail(&self, out: &mut Segments, now: i64) {
+        let Some(start) = self.burst else {
+            return;
+        };
+        out.bursts.push(Segment { start, end: None });
+        out.in_flight = self.model_last && self.calls.is_empty();
+        for (id, &(start, bash)) in &self.calls {
+            if bash && fresh(start, now, CALL_LIMIT_MS) && waited(start, now) {
+                out.waits.push(Segment { start, end: None });
+                out.calls.push(Call { id: id.clone(), start, end: None });
+            }
+        }
+        let open_tasks = self.tasks.iter().filter(|(_, start)| fresh(**start, now, BACKGROUND_LIMIT_MS));
+        for (task, &start) in open_tasks {
+            let waited = waited(start, now);
+            if waited {
+                out.waits.push(Segment { start, end: None });
+            }
+            if let Some(call) = self.task_calls.get(task) && (waited || call.waited) {
+                out.calls.push(Call { id: call.id.clone(), start: call.start, end: None });
+            }
+        }
+    }
+
+    fn tool_result(&mut self, out: &mut Segments, at: i64, id: &str, background: Option<&String>) {
+        if self.finishing.as_deref() == Some(id) {
+            self.finishing = None;
+            self.ended = true;
+        }
+        let Some((start, true)) = self.calls.remove(id) else {
+            return;
+        };
+        let waited = waited(start, at);
+        if waited {
+            out.waits.push(Segment { start, end: Some(at) });
+        }
+        let Some(task) = background else {
+            if waited {
+                out.calls.push(Call { id: id.to_owned(), start, end: Some(at) });
+            }
+            return;
+        };
+        self.tasks.insert(task.clone(), at);
+        self.task_calls.insert(task.clone(), TaskCall { id: id.to_owned(), start, waited });
     }
 }
 
@@ -93,9 +171,9 @@ pub fn keep_from(entries: &[Entry], now: i64) -> Option<i64> {
     let pending_calls = state
         .calls
         .values()
-        .filter(|(start, bash)| *bash && now - start < CALL_LIMIT_MS)
+        .filter(|(start, bash)| *bash && fresh(*start, now, CALL_LIMIT_MS))
         .map(|(start, _)| *start);
-    let pending_tasks = state.tasks.values().copied().filter(|start| now - start < BACKGROUND_LIMIT_MS);
+    let pending_tasks = state.tasks.values().copied().filter(|start| fresh(*start, now, BACKGROUND_LIMIT_MS));
     let oldest_pending = pending_calls.chain(pending_tasks).map(burst_start).min();
     Some(oldest_pending.map_or(newest, |start| start.min(newest)))
 }
@@ -106,70 +184,13 @@ fn run(entries: &[Entry], now: i64) -> (Segments, State) {
     let mut state = State::default();
     let mut out = Segments::default();
     for entry in sorted {
-        if let Some(start) = state.burst
-            && state.idle_between(state.last, entry.at)
-        {
-            out.bursts.push(Segment { start, end: Some(state.last) });
-            state.burst = None;
-        }
-        if state.burst.is_none() && entry.mark == Mark::Activity {
-            continue;
-        }
-        if state.burst.is_none() {
-            state.burst = Some(entry.at);
-            state.ended = false;
-            state.model_last = false;
-        }
-        apply(&mut state, &mut out, entry);
-        if entry.mark != Mark::Activity {
-            state.model_last = entry.mark == Mark::Model;
-        }
-        state.last = state.last.max(entry.at);
-        out.last = Some(state.last);
-    }
-    let Some(start) = state.burst else {
-        finish(&mut out);
-        return (out, state);
-    };
-    if state.idle_between(state.last, now) {
-        out.bursts.push(Segment { start, end: Some(state.last) });
-        finish(&mut out);
-        return (out, state);
-    }
-    out.bursts.push(Segment { start, end: None });
-    out.in_flight = state.model_last && state.calls.is_empty();
-    let open_calls = state
-        .calls
-        .iter()
-        .filter(|(_, (start, bash))| *bash && now - start < CALL_LIMIT_MS)
-        .map(|(id, (start, _))| (id.clone(), *start));
-    let open_tasks = state
-        .tasks
-        .iter()
-        .filter(|(_, start)| now - **start < BACKGROUND_LIMIT_MS)
-        .map(|(task, start)| (task, *start));
-    for (_, start) in open_calls.clone() {
-        if now - start >= TOOL_WAIT_MIN_MS {
-            out.waits.push(Segment { start, end: None });
+        state.close_if_idle(&mut out, entry.at);
+        if state.admit(entry) {
+            state.note(&mut out, entry);
         }
     }
-    for (id, start) in open_calls {
-        if now - start >= TOOL_WAIT_MIN_MS {
-            out.calls.push(Call { id, start, end: None });
-        }
-    }
-    for (task, start) in open_tasks {
-        let waited = now - start >= TOOL_WAIT_MIN_MS;
-        if waited {
-            out.waits.push(Segment { start, end: None });
-        }
-        let Some(call) = state.task_calls.get(task) else {
-            continue;
-        };
-        if waited || call.waited {
-            out.calls.push(Call { id: call.id.clone(), start: call.start, end: None });
-        }
-    }
+    state.close_if_idle(&mut out, now);
+    state.close_tail(&mut out, now);
     finish(&mut out);
     (out, state)
 }
@@ -190,37 +211,14 @@ fn apply(state: &mut State, out: &mut Segments, entry: &Entry) {
                 state.finishing = Some(id.clone());
             }
         }
-        Mark::ToolResult { id, background } => {
-            let call = state.calls.remove(id);
-            let bash = call.is_some_and(|(_, bash)| bash);
-            let waited = call.is_some_and(|(start, _)| bash && entry.at - start >= TOOL_WAIT_MIN_MS);
-            if let Some((start, _)) = call
-                && waited
-            {
-                out.waits.push(Segment { start, end: Some(entry.at) });
-            }
-            if state.finishing.as_ref() == Some(id) {
-                state.finishing = None;
-                state.ended = true;
-            }
-            if let Some(task) = background.as_ref().filter(|_| bash) {
-                state.tasks.insert(task.clone(), entry.at);
-                if let Some((start, _)) = call {
-                    state.task_calls.insert(task.clone(), TaskCall { id: id.clone(), start, waited });
-                }
-            } else if let Some((start, _)) = call
-                && waited
-            {
-                out.calls.push(Call { id: id.clone(), start, end: Some(entry.at) });
-            }
-        }
+        Mark::ToolResult { id, background } => state.tool_result(out, entry.at, id, background.as_ref()),
         Mark::Activity => {}
         Mark::TaskDone { task } => {
             state.ended = false;
             let Some(start) = state.tasks.remove(task) else {
                 return;
             };
-            let waited = entry.at - start >= TOOL_WAIT_MIN_MS;
+            let waited = waited(start, entry.at);
             if waited {
                 out.waits.push(Segment { start, end: Some(entry.at) });
             }

@@ -37,7 +37,7 @@ const PREFIXED_MAX: usize = 256;
 pub enum Datagram {
     Provider(Box<Event>),
     #[cfg(feature = "attention")]
-    Reader(crate::limpid::Message),
+    Reader(crate::reader_wire::Message),
     Ignored,
 }
 
@@ -57,12 +57,12 @@ fn decode(bytes: &[u8]) -> Result<serde_json::Map<String, Value>, &'static str> 
 }
 
 pub fn dispatch(bytes: &[u8], now: i64) -> Result<Datagram, &'static str> {
-    if bytes.starts_with(crate::limpid::MAGIC) {
+    if bytes.starts_with(crate::reader_wire::MAGIC) {
         if bytes.len() > PROVIDER_MAX {
             return Err("datagram too large");
         }
         #[cfg(feature = "attention")]
-        return crate::limpid::decode(bytes, now).map(Datagram::Reader);
+        return crate::reader_wire::decode(bytes, now).map(Datagram::Reader);
         #[cfg(not(feature = "attention"))]
         return Ok(Datagram::Ignored);
     }

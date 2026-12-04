@@ -13,6 +13,10 @@ use std::{io, net::SocketAddr, os::unix::fs::MetadataExt, path::PathBuf, sync::m
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::run;
+#[cfg(all(target_os = "linux", feature = "bar"))]
+mod wayland;
+#[cfg(all(target_os = "linux", feature = "bar"))]
+pub use wayland::run;
 
 /// Asked for a frame on every refresh tick; `None` keeps what the bar shows.
 pub type Poll = Box<dyn FnMut() -> Option<Frame>>;

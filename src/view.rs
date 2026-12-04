@@ -631,7 +631,7 @@ fn service_chips(spans: &Spans) -> Vec<Value> {
         .iter()
         .filter(|task| task.end.is_none())
         .filter_map(|task| task.service.as_ref())
-        .map(|service| json!({"name": service.name, "port": service.port, "state": service.state.name()}))
+        .map(|service| json!({"source": service.source, "name": service.name, "port": service.port, "state": service.state.name()}))
         .collect()
 }
 
@@ -881,7 +881,7 @@ fn build(
         let provider = match harness {
             Some(crate::Harness::Claude) => Some("claude"),
             Some(crate::Harness::Codex) => Some("codex"),
-            _ => None,
+            Some(crate::Harness::Pi | crate::Harness::External(_)) | None => None,
         };
         if let Some(provider) = provider.filter(|_| route == Route::Plan) {
             spends.push(crate::plan::Spend {

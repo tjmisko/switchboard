@@ -114,8 +114,8 @@ async fn daemon() -> io::Result<()> {
         tokio::spawn(switchboard::readers::run(reader_inbox, events.clone(), reader_view, config::readers()?)).abort_handle(),
     );
     sources.extend(spawn_observers(&live, &samples, &events));
-    if let Some(path) = config::commodore_tasks_path() {
-        sources.push(tokio::spawn(switchboard::commodore::run(path, events.clone(), switchboard::commodore::POLL)).abort_handle());
+    for (name, path) in config::task_sources()? {
+        sources.push(tokio::spawn(switchboard::task_source::run(name, path, events.clone(), switchboard::task_source::POLL)).abort_handle());
     }
     #[cfg(all(target_os = "linux", feature = "attention"))]
     switchboard::sys::idle::spawn(events.clone());
@@ -123,7 +123,7 @@ async fn daemon() -> io::Result<()> {
     if let Some(command) = config::summarize()? {
         sources.push(tokio::spawn(switchboard::summary::run(live.clone(), command)).abort_handle());
     }
-    let mut worker = tokio::spawn(ingest::run(
+    let mut worker = tokio::spawn(ingest::run_with(
         board,
         inbox,
         views,
@@ -131,6 +131,7 @@ async fn daemon() -> io::Result<()> {
         rescan,
         history,
         customs,
+        still_live,
     ));
     #[cfg(feature = "attention")]
     let reader_feed = Some(reader_snapshots);
@@ -148,6 +149,14 @@ async fn daemon() -> io::Result<()> {
     drain(worker, sources, events).await?;
     utils::restore_terminal();
     Ok(())
+}
+
+fn still_live(harness: switchboard::Harness, key: process::ProcessKey) -> bool {
+    use switchboard::Harness;
+    match harness {
+        Harness::Codex => switchboard::codex::recovery::live(key),
+        Harness::Claude | Harness::Pi | Harness::External(_) => harness.still_live(key),
+    }
 }
 
 async fn recover(record: config::Record) -> io::Result<(History, Switchboard)> {

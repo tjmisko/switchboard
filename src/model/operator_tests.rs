@@ -76,7 +76,7 @@ impl Rig {
             OperatorInput::Directory(vec![
                 known(s(), "sess-s", "/p/switchboard"),
                 known(s2(), "sess-s2", "/p/switchboard"),
-                known(c(), "sess-c", "/p/commodore"),
+                known(c(), "sess-c", "/p/queue"),
             ]),
         );
         rig

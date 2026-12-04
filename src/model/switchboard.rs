@@ -129,7 +129,7 @@ impl Switchboard {
             | EventKind::StatusClaims(_)
             | EventKind::Activity { .. }
             | EventKind::Focus(_)
-            | EventKind::CommodoreTasks(_)
+            | EventKind::SourceTasks { .. }
             | EventKind::Provided(_) => None,
             #[cfg(feature = "attention")]
             EventKind::Window(_)
@@ -442,7 +442,7 @@ impl Switchboard {
                 agent.spans.tasks.snapshot(&tasks, event.at);
                 before != agent.spans.status_underlying()
             }
-            EventKind::CommodoreTasks(listed) => {
+            EventKind::SourceTasks { source, tasks: listed } => {
                 let mut changed = false;
                 for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
                     let Some(session) = agent.session.as_deref() else {
@@ -454,7 +454,7 @@ impl Switchboard {
                         .cloned()
                         .collect();
                     let before = (agent.spans.status_underlying(), agent.spans.services());
-                    agent.spans.tasks.commodore(&mine, event.at);
+                    agent.spans.tasks.source(&source, &mine, event.at);
                     if before == (agent.spans.status_underlying(), agent.spans.services()) {
                         continue;
                     }
@@ -668,10 +668,12 @@ impl Switchboard {
         let source = match &evidence {
             Evidence::Hook(_) => "hook",
             Evidence::Snapshot { .. } => "codex_recovery",
-            Evidence::Link => match self.index.get(&key).map(|i| self.agents[*i].harness) {
-                Some(crate::harness::Harness::External(_)) => "provider_claim",
-                _ => "session_file",
-            },
+            Evidence::Link => {
+                let external = self.index.get(&key).is_some_and(|i| {
+                    matches!(self.agents[*i].harness, crate::harness::Harness::External(_))
+                });
+                if external { "provider_claim" } else { "session_file" }
+            }
         };
         let binds = match evidence {
             Evidence::Link => true,

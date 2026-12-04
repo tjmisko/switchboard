@@ -80,7 +80,10 @@ pub enum EventKind {
         tasks: Vec<TaskDeclared>,
     },
     ProcessTreeObserved(TreeDiff),
-    CommodoreTasks(Vec<CommodoreTask>),
+    SourceTasks {
+        source: String,
+        tasks: Vec<SourceTask>,
+    },
     #[cfg(feature = "attention")]
     Window(WindowContext),
     #[cfg(feature = "attention")]
@@ -123,7 +126,7 @@ pub struct TaskDeclared {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct CommodoreTask {
+pub struct SourceTask {
     pub id: String,
     pub name: String,
     pub session: String,
