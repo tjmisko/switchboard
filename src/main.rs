@@ -155,7 +155,9 @@ fn still_live(harness: switchboard::Harness, key: process::ProcessKey) -> bool {
     use switchboard::Harness;
     match harness {
         Harness::Codex => switchboard::codex::recovery::live(key),
-        Harness::Claude | Harness::Pi | Harness::External(_) => harness.still_live(key),
+        Harness::Claude | Harness::Pi | Harness::Opencode | Harness::External(_) => {
+            harness.still_live(key)
+        }
     }
 }
 
@@ -356,7 +358,7 @@ async fn spawn_readers(
     #[cfg(feature = "dashboard")]
     if let config::Record::Dashboard(address) = record {
         let http = TcpListener::bind(address).await?;
-        tokio::spawn(web::serve(http, queries, live.clone()));
+        tokio::spawn(web::serve(http, queries));
         let feed = config::plan().unwrap_or_default();
         tokio::spawn(switchboard::plan::poll(config::history_path(), feed));
     }

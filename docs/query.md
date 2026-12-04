@@ -25,8 +25,8 @@ Lookup order:
 
 1. Walk the ancestors of `--pid` (default: the caller's parent), up to 64 steps,
    and match a process by pid, starttime and boot id in `live.json`.
-2. Without `--pid`, match `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID` or
-   `PI_SESSION_ID` against the sessions in `live.json`.
+2. Without `--pid`, match `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`,
+   `PI_SESSION_ID` or `OPENCODE_SESSION_ID` against the sessions in `live.json`.
 3. Without `--pid`, look the same variables up in the history database.
 
 Ancestors come first because a nested harness inherits its parent's environment.

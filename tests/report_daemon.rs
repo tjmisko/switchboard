@@ -163,6 +163,18 @@ fn should_create_events_sock_with_mode_0600_when_the_daemon_starts() {
 }
 
 #[test]
+fn should_list_what_live_json_holds_when_the_feed_has_been_written() {
+    let daemon = Daemon::start("list-feed");
+    let mut list = None;
+    within(Duration::from_secs(3), || {
+        let file = std::fs::read(daemon.root.join("run/live.json")).ok();
+        list = daemon.command("list");
+        list.is_some() && list == file.and_then(|bytes| serde_json::from_slice(&bytes).ok())
+    });
+    assert!(list.unwrap()["publisher_pid"].is_u64());
+}
+
+#[test]
 fn should_list_a_reported_row_as_not_navigable_when_a_run_start_arrives() {
     let daemon = Daemon::start("row");
     daemon.send_json(run_start("one"));

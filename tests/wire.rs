@@ -264,8 +264,23 @@ fn should_reject_process_detect_when_harness_byte_is_unknown() {
     let mut bytes = wire::encode(&external_detect("aider")).unwrap();
     let at = 1 + 1 + 8 + 4 + 8 + 16 + 4 + 4;
     assert_eq!(bytes[at], 3);
-    bytes[at] = 4;
+    bytes[at] = 5;
     assert!(wire::decode(&bytes).is_err());
+}
+
+#[test]
+fn should_roundtrip_process_detect_when_harness_is_opencode() {
+    let mut event = external_detect("aider");
+    let EventKind::ProcessDetect(p) = &mut event.kind else {
+        panic!("not a detect");
+    };
+    p.harness = Harness::Opencode;
+    let bytes = wire::encode(&event).unwrap();
+    assert_eq!(bytes[1 + 1 + 8 + 4 + 8 + 16 + 4 + 4], 4);
+    let EventKind::ProcessDetect(p) = wire::decode(&bytes).unwrap().kind else {
+        panic!("not a detect");
+    };
+    assert_eq!(p.harness, Harness::Opencode);
 }
 
 #[test]

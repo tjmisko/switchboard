@@ -27,17 +27,15 @@ pub async fn command(program: &str, args: &[&str]) -> io::Result<Vec<u8>> {
 }
 
 pub(crate) async fn output(mut cmd: tokio::process::Command) -> io::Result<Vec<u8>> {
-    let wezterm = cmd.as_std().get_program() == "wezterm";
-    // A killed `wezterm cli` leaves the GUI writing to a closed socket; let it finish.
-    cmd.kill_on_drop(!wezterm);
-    crate::counters::add(
-        if wezterm {
-            &crate::counters::SPAWNS_WEZTERM
-        } else {
-            &crate::counters::SPAWNS_OTHER
-        },
-        1,
-    );
+    cmd.kill_on_drop(true);
+    spawn(cmd, &crate::counters::SPAWNS_OTHER).await
+}
+
+async fn spawn(
+    mut cmd: tokio::process::Command,
+    spawns: &std::sync::atomic::AtomicU64,
+) -> io::Result<Vec<u8>> {
+    crate::counters::add(spawns, 1);
     let start = std::time::Instant::now();
     let out = tokio::time::timeout(Duration::from_millis(750), cmd.output()).await;
     crate::counters::since(&crate::counters::SPAWN_US, start);
@@ -566,32 +564,6 @@ pub fn marks_windows(pid: i32) -> bool {
     crate::sys::stat(pid).is_ok_and(|stat| {
         stat.is_some_and(|stat| AX_TERMINALS.iter().any(|name| stat.comm.starts_with(name)))
     })
-}
-
-#[cfg(target_os = "macos")]
-pub fn marked_apps(dir: &std::path::Path, alive: impl Fn(i32) -> bool) -> Vec<TerminalApp> {
-    let mut pids: Vec<i32> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            entry
-                .file_name()
-                .to_str()?
-                .strip_prefix("gui-sock-")?
-                .parse()
-                .ok()
-        })
-        .filter(|pid| *pid > 0 && alive(*pid))
-        .collect();
-    pids.sort_unstable();
-    pids.into_iter()
-        .map(|pid| TerminalApp {
-            pid,
-            class: "wezterm",
-            windows: AppWindows::Marked,
-        })
-        .collect()
 }
 
 #[cfg(target_os = "macos")]

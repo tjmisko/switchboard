@@ -23,6 +23,7 @@ use tokio::{
 };
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
+pub mod paths;
 pub mod recovery;
 pub mod rollout;
 pub mod titles;
@@ -459,12 +460,7 @@ where
 }
 
 fn socket() -> PathBuf {
-    std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex")
-        })
-        .join("app-server-control/app-server-control.sock")
+    paths::home().join("app-server-control/app-server-control.sock")
 }
 
 async fn connect(
