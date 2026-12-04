@@ -1,0 +1,28 @@
+/* Circles for the slot modules in examples/waybar.jsonc, after
+   waybar/circles/style.css. Each slot is a label holding one space.
+   The vertical margin is (bar height - 24px) / 2; 3px suits a 30px bar. */
+#custom-switchboard {
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  margin: 3px 2px;
+  font-size: 1px;
+  border: 3px solid #3f3f4a;
+  border-radius: 999px;
+  background-color: #242428;
+  background-image: none;
+  box-shadow: none;
+  text-shadow: none;
+}
+#custom-switchboard.working { background-color: #243024; border-color: #3d5c42; }
+#custom-switchboard.idle { background-color: #4e361a; border-color: #7a5526; }
+#custom-switchboard.permission { background-color: #5a1e1e; border-color: #8a3a3a; }
+#custom-switchboard.unknown { background-color: #242428; border-color: #3f3f4a; }
+#custom-switchboard.focused.working { border-color: #6fae6f; }
+#custom-switchboard.focused.idle { border-color: #e0a35c; }
+#custom-switchboard.focused.permission { border-color: #ec8080; }
+#custom-switchboard.focused.unknown { border-color: #8b8ba8; }
+#custom-switchboard.remote { min-width: 12px; min-height: 12px; border-width: 6px; border-style: double; }
+#custom-switchboard.suspended { opacity: 0.4; }
+#custom-switchboard.stale { opacity: 0.4; }
+#custom-switchboard:hover { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.15); }

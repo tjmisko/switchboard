@@ -52,6 +52,21 @@ The active services are `switchboard.service` and `switchboard-waybar.service`.
 Harness coverage is that of the daemon. A session without status evidence
 is unknown; the display does not manufacture idle or working state.
 
+## Without the native module
+
+`examples/waybar.jsonc` and `examples/waybar.css` draw the circles with ten
+`custom` modules, one per slot. Each runs
+`switchboard bar --follow --format waybar --slot N`, so neither the C module nor
+`switchboard waybar serve` is needed. A click focuses the session in that slot
+and needs `jq`. Remove the `format` lines for chips.
+
+- Waybar has no vertical centring for a label, so the CSS margin sets the circle's
+  height: (bar height - 24px) / 2.
+- The config chooses circles or chips; `display mode` and
+  `SWITCHBOARD_WAYBAR_HIDDEN_FLAG` have no effect.
+- At most ten sessions show.
+- A tooltip's age updates only when `live.json` changes.
+
 ## Validation
 
 ```sh
