@@ -19,8 +19,6 @@
 //! `docs/design/` has the glossary and the design notes.
 
 pub mod announce;
-#[cfg(target_os = "macos")]
-pub mod apple_terminal;
 pub mod backfill;
 pub mod bar;
 pub mod board;
@@ -36,9 +34,6 @@ pub mod explain;
 pub mod federation;
 pub mod feed;
 pub mod harness;
-#[cfg(target_os = "linux")]
-pub mod herdr;
-pub mod herdr_app;
 pub mod history;
 pub mod hook;
 pub mod journal;
@@ -46,6 +41,8 @@ pub mod keys;
 pub mod limit;
 pub mod limpid;
 pub mod model;
+#[cfg(target_os = "linux")]
+pub mod mux;
 pub mod names;
 pub mod nav;
 pub mod plan;

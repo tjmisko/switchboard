@@ -1,9 +1,8 @@
 use serde_json::json;
 use std::{collections::HashMap, path::Path};
 use switchboard::{
-    herdr_app::{self, AppTerminal},
     route::WindowHint,
-    terminal::{PaneHandle, Terminal},
+    terminal::{PaneHandle, Terminal, herdr_app::{self, AppTerminal}},
 };
 
 fn ls() -> serde_json::Value {

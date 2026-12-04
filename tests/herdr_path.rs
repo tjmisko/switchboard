@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 mod common;
 
-use switchboard::{herdr, terminal::Terminal};
+use switchboard::{mux::herdr, terminal::Terminal};
 use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,

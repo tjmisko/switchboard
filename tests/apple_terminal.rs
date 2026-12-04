@@ -1,8 +1,7 @@
 #![cfg(target_os = "macos")]
 use switchboard::{
-    apple_terminal::{is_terminal_app, parse_panes, script_args},
     route::{WindowHint, join},
-    terminal::{PaneHandle, Terminal},
+    terminal::{PaneHandle, Terminal, apple_terminal::{is_terminal_app, parse_panes, script_args}},
     wm::scripted_app_window,
 };
 use serde_json::json;
