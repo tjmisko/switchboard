@@ -410,6 +410,25 @@ fn should_keep_the_session_unprefixed_when_the_name_is_built_in() {
 }
 
 #[test]
+fn should_send_an_unprefixed_session_when_the_name_is_opencode_and_no_harness_is_listed() {
+    let rig = Rig::new("hook-opencode", "");
+    assert!(rig.run("opencode", PAYLOAD).status.success());
+    assert_eq!(rig.receive().unwrap().session, "abc");
+}
+
+#[test]
+fn should_pick_the_opencode_tui_when_its_plugin_spawned_the_hook() {
+    let chain = vec![
+        ancestor(40, "switchboard-hook", 0, false),
+        ancestor(30, "opencode", 1, false),
+        ancestor(20, "bash", 1, false),
+        ancestor(10, "claude", 1, false),
+    ];
+    let key = hook::emit::pick_root(chain.into_iter(), Harness::Opencode, &[]).unwrap();
+    assert_eq!(key.pid, 30);
+}
+
+#[test]
 fn should_drop_the_event_when_the_prefixed_session_id_exceeds_256_bytes() {
     let rig = Rig::new("hook-long", "pbtool pbcomm\n");
     let fits = format!(r#"{{"session_id":"{}"}}"#, "a".repeat(249));

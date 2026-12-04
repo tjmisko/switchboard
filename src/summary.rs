@@ -122,7 +122,7 @@ pub fn digest(harness: Harness, transcript: &Path) -> Option<String> {
     let turn = match harness {
         Harness::Claude => claude_turn,
         Harness::Codex => codex_turn,
-        Harness::Pi | Harness::External(_) => return None,
+        Harness::Pi | Harness::Opencode | Harness::External(_) => return None,
     };
     let mut text = String::new();
     let mut prompts = 0;
@@ -276,44 +276,6 @@ fn fresh(dir: &Path, session: &str, transcript: &Path) -> bool {
     }
 }
 
-fn home(tail: &str) -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(tail)
-}
-
-fn claude_projects() -> PathBuf {
-    std::env::var_os("SWITCHBOARD_CLAUDE_PROJECTS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home(".claude/projects"))
-}
-
-fn codex_sessions() -> PathBuf {
-    std::env::var_os("SWITCHBOARD_CODEX_INDEX")
-        .map(PathBuf::from)
-        .and_then(|index| Some(index.parent()?.join("sessions")))
-        .unwrap_or_else(|| home(".codex/sessions"))
-}
-
-pub fn claude_transcript(base: &Path, session: &str, cwd: Option<&Path>) -> Option<PathBuf> {
-    let name = format!("{session}.jsonl");
-    if let Some(cwd) = cwd {
-        let encoded: String = cwd
-            .to_string_lossy()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect();
-        let path = base.join(encoded).join(&name);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    std::fs::read_dir(base)
-        .ok()?
-        .take(4096)
-        .filter_map(Result::ok)
-        .map(|project| project.path().join(&name))
-        .find(|path| path.is_file())
-}
-
 /// Finds the transcript of a session that has ended. None for a harness with no known transcript.
 pub fn locate(
     session: &str,
@@ -326,19 +288,19 @@ pub fn locate(
     let claude = || {
         Some((
             Harness::Claude,
-            claude_transcript(&claude_projects(), session, cwd)?,
+            crate::claude::paths::transcript(&crate::claude::paths::projects(), session, cwd)?,
         ))
     };
     let codex = || {
         Some((
             Harness::Codex,
-            crate::codex::rollout::codex_rollout(&codex_sessions(), session)?,
+            crate::codex::rollout::codex_rollout(&crate::codex::paths::sessions(), session)?,
         ))
     };
     match harness {
         Some(Harness::Claude) => claude(),
         Some(Harness::Codex) => codex(),
-        Some(Harness::Pi | Harness::External(_)) => None,
+        Some(Harness::Pi | Harness::Opencode | Harness::External(_)) => None,
         None => claude().or_else(codex),
     }
 }

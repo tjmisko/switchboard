@@ -290,11 +290,6 @@ pub fn runtime_base() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Caches"))
 }
 
-/// Where WezTerm keeps its `gui-sock-PID` sockets when `WEZTERM_UNIX_SOCKET` is unset.
-pub fn wezterm_socket_dir() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share/wezterm"))
-}
-
 const PROC_PIDFDSOCKETINFO: c_int = 3;
 /// `sizeof(struct socket_fdinfo)`; libc has no binding, so the record is read by offset.
 const SOCKET_FDINFO_SIZE: usize = 792;
