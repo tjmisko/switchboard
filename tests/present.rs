@@ -168,7 +168,6 @@ fn should_treat_the_bar_as_visible_when_no_hidden_flag_path_is_set() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn should_look_for_no_extra_kitty_socket_when_no_template_is_set() {
     use switchboard::terminal::kitty_socket_candidate;

@@ -1,4 +1,3 @@
-#![cfg(target_os = "linux")]
 mod common;
 
 use switchboard::terminal::{PaneHandle, Terminal};
