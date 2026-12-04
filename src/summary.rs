@@ -122,7 +122,7 @@ pub fn digest(harness: Harness, transcript: &Path) -> Option<String> {
     let turn = match harness {
         Harness::Claude => claude_turn,
         Harness::Codex => codex_turn,
-        Harness::Pi | Harness::External(_) => return None,
+        Harness::Pi | Harness::Opencode | Harness::External(_) => return None,
     };
     let mut text = String::new();
     let mut prompts = 0;
@@ -338,7 +338,7 @@ pub fn locate(
     match harness {
         Some(Harness::Claude) => claude(),
         Some(Harness::Codex) => codex(),
-        Some(Harness::Pi | Harness::External(_)) => None,
+        Some(Harness::Pi | Harness::Opencode | Harness::External(_)) => None,
         None => claude().or_else(codex),
     }
 }
