@@ -1,3 +1,4 @@
+pub mod follow;
 pub mod palette;
 
 pub mod format {
