@@ -1,3 +1,5 @@
+//! Builds a hook record and sends it to the daemon.
+
 use crate::{
     claude::{claude_provider, tasks::parse_all},
     harness::{Custom, Harness},

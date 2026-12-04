@@ -1,3 +1,5 @@
+//! Status colors for the bars and the board.
+
 use crate::model::status::{Status, Tone};
 
 pub const FOCUS: &str = "#fab387";

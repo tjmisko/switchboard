@@ -64,6 +64,7 @@ them a session is listed with unknown status.
 | [live.json](docs/live.md) | the published feed, for your own consumers |
 | [Query API](docs/query.md) | ask about a session from a script or an agent |
 | [Reported sessions](docs/reports.md) | report sessions from another tool |
+| [Task sources](docs/tasks.md) | list services that run for agent sessions |
 | [Federation](docs/federation.md) | show and navigate to sessions from other hosts over ssh |
 | [Operator attention](docs/attention.md) | optional record of which window you focus |
 | [Readers](docs/readers.md) | the datagrams a reader window sends |

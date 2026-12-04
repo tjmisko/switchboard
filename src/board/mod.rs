@@ -1,6 +1,6 @@
-//! The macOS menu-bar board: one circle or chip per session. Everything here is
-//! portable (model, layout, hit-testing, rasterizing, menu) and draws its rows from
-//! `present::cells`, so both bars agree on labels and statuses; `macos.rs`
+//! The board, in the macOS menu bar or on a Wayland layer surface: one circle or
+//! chip per session. Everything here is portable (model, layout, hit-testing,
+//! rasterizing, menu) and draws its rows from `present::cells`, so both bars agree on labels and statuses; `macos.rs`
 //! turns a `Frame` into a status item image and a menu.
 
 use crate::{

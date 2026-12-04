@@ -1,4 +1,4 @@
-//! Global hotkey bindings: parsing is portable, registration is `sys::run_hotkeys`.
+//! Global hotkey bindings: parsing is portable, registration is `sys::macos::run_hotkeys`.
 
 use crate::{config, nav};
 use std::{io, sync::mpsc};

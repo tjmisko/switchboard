@@ -1,3 +1,5 @@
+//! tmux panes and clients, over its socket.
+
 use crate::{
     route::WindowHint,
     terminal::{OnFailure, Pane, PaneHandle, Spec, Terminal, output, tty_number},
