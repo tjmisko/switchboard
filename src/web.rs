@@ -451,10 +451,10 @@ struct PriceState {
 }
 
 #[derive(Clone, Default)]
-struct Prices(Arc<std::sync::Mutex<PriceState>>);
+pub struct Prices(Arc<std::sync::Mutex<PriceState>>);
 
 impl Prices {
-    fn current(&self) -> Option<Arc<Catalog>> {
+    pub fn current(&self) -> Option<Arc<Catalog>> {
         let now = chrono::Utc::now().timestamp_millis();
         let mut state = self
             .0
@@ -487,7 +487,9 @@ impl Prices {
 
     async fn refresh(self, cold: bool) {
         let path = crate::pricing::cache_path();
-        if cold {
+        let url = crate::pricing::source();
+        let file = crate::pricing::file(&url).is_some();
+        if cold || file {
             let cached = path.clone();
             let catalog = tokio::task::spawn_blocking(move || crate::pricing::load_cached(&cached))
                 .await
@@ -496,14 +498,12 @@ impl Prices {
             let fresh = catalog.as_ref().is_some_and(|catalog| {
                 chrono::Utc::now().timestamp_millis() - catalog.fetched_at <= PRICES_STALE_MS
             });
-            self.publish(catalog, fresh);
-            if fresh {
+            self.publish(catalog, fresh || file);
+            if fresh || file {
                 return;
             }
         }
-        let url = std::env::var("SWITCHBOARD_PRICES_URL")
-            .unwrap_or_else(|_| crate::pricing::OPENROUTER_MODELS.into());
-        if url.is_empty() {
+        if matches!(url.as_str(), "" | "off") {
             return self.publish(None, true);
         }
         let output = tokio::process::Command::new("curl")

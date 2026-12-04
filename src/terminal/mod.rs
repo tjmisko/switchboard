@@ -10,14 +10,11 @@ use std::{io, time::Duration};
 #[cfg(target_os = "macos")]
 pub mod apple_terminal;
 pub mod herdr_app;
-#[cfg(target_os = "linux")]
 mod kitty;
 #[cfg(target_os = "linux")]
 mod pty_owner;
 mod wezterm;
-#[cfg(target_os = "linux")]
 pub use crate::mux::tmux::*;
-#[cfg(target_os = "linux")]
 pub use kitty::*;
 #[cfg(target_os = "linux")]
 pub use pty_owner::*;
@@ -61,13 +58,11 @@ pub fn tty_number(path: &str) -> Option<i32> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Terminal {
     WezTerm,
-    #[cfg(target_os = "linux")]
     Kitty,
     #[cfg(target_os = "linux")]
     Foot,
     #[cfg(target_os = "linux")]
     Alacritty,
-    #[cfg(target_os = "linux")]
     Tmux,
     #[cfg(target_os = "linux")]
     Herdr,
@@ -85,13 +80,11 @@ pub enum PaneHandle {
         window: u64,
         pane: u64,
     },
-    #[cfg(target_os = "linux")]
     Kitty {
         socket: std::path::PathBuf,
         window: u64,
     },
     Window,
-    #[cfg(target_os = "linux")]
     Tmux {
         socket: std::path::PathBuf,
         pane: String,
@@ -283,13 +276,11 @@ where
 impl Terminal {
     pub const ALL: &[Terminal] = &[
         Terminal::WezTerm,
-        #[cfg(target_os = "linux")]
         Terminal::Kitty,
         #[cfg(target_os = "linux")]
         Terminal::Foot,
         #[cfg(target_os = "linux")]
         Terminal::Alacritty,
-        #[cfg(target_os = "linux")]
         Terminal::Tmux,
         #[cfg(target_os = "linux")]
         Terminal::Herdr,
@@ -301,13 +292,11 @@ impl Terminal {
     fn spec(self) -> &'static Spec {
         match self {
             Terminal::WezTerm => &wezterm::SPEC,
-            #[cfg(target_os = "linux")]
             Terminal::Kitty => &kitty::SPEC,
             #[cfg(target_os = "linux")]
             Terminal::Foot => &pty_owner::FOOT,
             #[cfg(target_os = "linux")]
             Terminal::Alacritty => &pty_owner::ALACRITTY,
-            #[cfg(target_os = "linux")]
             Terminal::Tmux => &crate::mux::tmux::SPEC,
             #[cfg(target_os = "linux")]
             Terminal::Herdr => &crate::mux::herdr::SPEC,
@@ -330,7 +319,6 @@ impl Terminal {
         let classes = self.window_classes();
         match self {
             Terminal::WezTerm => classes.iter().any(|c| class.contains(c)),
-            #[cfg(target_os = "linux")]
             Terminal::Kitty => classes.iter().any(|c| class.contains(c)),
             _ => classes.contains(&class.as_str()),
         }
@@ -354,13 +342,11 @@ impl Terminal {
     fn lookup(self, found: impl Fn(&str) -> bool) -> bool {
         match self {
             Terminal::WezTerm => found("wezterm"),
-            #[cfg(target_os = "linux")]
             Terminal::Kitty => found("kitty"),
             #[cfg(target_os = "linux")]
             Terminal::Foot => found("foot"),
             #[cfg(target_os = "linux")]
             Terminal::Alacritty => found("alacritty"),
-            #[cfg(target_os = "linux")]
             Terminal::Tmux => found("tmux"),
             #[cfg(target_os = "linux")]
             Terminal::Herdr => found("herdr") && crate::mux::herdr::running(),
@@ -422,7 +408,6 @@ impl Terminal {
     pub async fn panes(self, windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
         match self {
             Terminal::WezTerm => wezterm_panes(windows).await,
-            #[cfg(target_os = "linux")]
             Terminal::Kitty => kitty_panes(windows).await,
             #[cfg(target_os = "linux")]
             Terminal::Foot | Terminal::Alacritty => {
@@ -431,7 +416,6 @@ impl Terminal {
                     .await
                     .map_err(io::Error::other)
             }
-            #[cfg(target_os = "linux")]
             Terminal::Tmux => tmux_panes().await,
             #[cfg(target_os = "linux")]
             Terminal::Herdr => Ok(crate::mux::herdr::scan().await?.panes),
@@ -456,7 +440,6 @@ impl Terminal {
                 .await?;
                 Ok(())
             }
-            #[cfg(target_os = "linux")]
             (Terminal::Kitty, PaneHandle::Kitty { socket, window }) => {
                 kitty(
                     socket,
@@ -466,7 +449,6 @@ impl Terminal {
                 Ok(())
             }
             (_, PaneHandle::Window) => Ok(()),
-            #[cfg(target_os = "linux")]
             (
                 Terminal::Tmux,
                 PaneHandle::Tmux {
@@ -543,13 +525,11 @@ impl Terminal {
                     })
                 }))
             }
-            #[cfg(target_os = "linux")]
             (Terminal::Kitty, PaneHandle::Kitty { socket, window }) => {
                 let ls = kitty_ls(socket).await?;
                 Ok(kitty_windows(&ls).any(|w| w["id"] == *window && w["is_focused"] == true))
             }
             (_, PaneHandle::Window) => Ok(true),
-            #[cfg(target_os = "linux")]
             (
                 Terminal::Tmux,
                 PaneHandle::Tmux {
@@ -656,6 +636,7 @@ pub fn running_apps() -> Vec<TerminalApp> {
     let mut apps = wezterm_socket_dir()
         .map(|dir| marked_apps(&dir, marks_windows))
         .unwrap_or_default();
+    apps.extend(kitty_apps(&crate::sys::recent(crate::sys::RECENT)));
     apps.extend(apple_terminal::running().map(|pid| TerminalApp {
         pid,
         class: "terminal",

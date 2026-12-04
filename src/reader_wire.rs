@@ -1,6 +1,6 @@
-//! Decodes limpid's lifecycle datagrams, which describe reader windows.
+//! Decodes a reader's lifecycle datagrams, which describe reader windows.
 
-pub const MAGIC: &[u8; 4] = b"LMPD";
+pub const MAGIC: &[u8; 4] = b"SBRD";
 pub const VERSION: u8 = 1;
 pub const HEADER: usize = 24;
 pub const SKEW_MS: i64 = 60_000;

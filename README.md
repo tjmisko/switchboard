@@ -66,6 +66,7 @@ them a session is listed with unknown status.
 | [Providers](docs/providers.md) | report sessions from another tool |
 | [Federation](docs/federation.md) | show and navigate to sessions from other hosts over ssh |
 | [Operator attention](docs/attention.md) | optional record of which window you focus |
+| [Readers](docs/readers.md) | the datagrams a reader window sends |
 | [Architecture](docs/design/architecture.md) | how the daemon is put together |
 
 ## License

@@ -156,7 +156,7 @@ pub fn bind(
         return None;
     }
     let tty = match Harness::from_comm(&stat.comm, customs) {
-        Some((Harness::External(found), _)) if found == source => stat.tty,
+        Some((found, _)) if found == Harness::External(source) => stat.tty,
         Some(_) => return None,
         None => 0,
     };
@@ -226,31 +226,12 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
         .skip(1)
         .find(|arg| !arg.starts_with('-'))
         .map(String::as_str);
-    match harness {
-        Harness::Claude => {
-            args.iter()
-                .any(|arg| matches!(arg.as_str(), "-p" | "--print"))
-                || !matches!(
-                    first,
-                    Some("mcp" | "doctor" | "update" | "install" | "daemon")
-                )
-        }
-        Harness::Codex => !matches!(
-            first,
-            Some(
-                "exec"
-                    | "review"
-                    | "login"
-                    | "logout"
-                    | "mcp"
-                    | "mcp-server"
-                    | "doctor"
-                    | "app-server"
-            )
-        ),
-        Harness::Pi => true,
-        Harness::External(_) => false,
+    if matches!(harness, Harness::External(_)) {
+        return false;
     }
+    let print = harness == Harness::Claude
+        && args.iter().any(|arg| matches!(arg.as_str(), "-p" | "--print"));
+    print || !first.is_some_and(|verb| harness.rules().batch_verbs.contains(&verb))
 }
 
 /// Return a vector of harness-like processes.
@@ -579,7 +560,7 @@ impl Tree {
             } else {
                 let args = cmdline(stat.pid);
                 let stale = parent.is_none()
-                    && harness.harness.has_tool_runner()
+                    && harness.harness.rules().tool_runner.is_some()
                     && args
                         .as_ref()
                         .and_then(|args| args.first())
@@ -651,7 +632,7 @@ fn origin_of(
     match parent {
         Some(ProcessOrigin::Runner | ProcessOrigin::Tool) => (ProcessOrigin::Tool, joined),
         Some(origin) => (origin, joined),
-        None if !harness.has_tool_runner() => (ProcessOrigin::Unknown, joined),
+        None if harness.rules().tool_runner.is_none() => (ProcessOrigin::Unknown, joined),
         None => match harness.tool_runner(comm, args) {
             Some(command) => (
                 ProcessOrigin::Runner,
