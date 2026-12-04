@@ -120,6 +120,7 @@ impl Target {
                 row["pid"] = key.pid.into();
                 row["starttime"] = key.starttime.into();
                 row["boot"] = format!("{:032x}", key.boot).into();
+                row["selector"] = format!("boot:{:032x}:pid:{}:start:{}", key.boot, key.pid, key.starttime).into();
             }
             AgentKey::Reported { serial } => {
                 row["serial"] = serial.into();
