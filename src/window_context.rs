@@ -3,6 +3,7 @@
 use crate::model::events::{Event, EventKind, WindowContext};
 use crate::model::live::LiveView;
 use crate::terminal::Terminal;
+use crate::wm::Wm;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -13,7 +14,6 @@ use tokio::sync::{mpsc, watch};
 
 const CLASSES_VAR: &str = "SWITCHBOARD_TERMINAL_CLASSES";
 const CACHE_TTL: Duration = Duration::from_secs(2);
-const RETRY: Duration = Duration::from_secs(2);
 const MAX_NODES: usize = 64;
 const MAX_DEPTH: usize = 3;
 
@@ -268,67 +268,64 @@ fn agent_ttys(live: &watch::Receiver<Arc<LiveView>>) -> HashSet<i32> {
         .collect()
 }
 
-fn parse_active(reply: &[u8]) -> Option<Active> {
-    let window: serde_json::Value = serde_json::from_slice(reply).ok()?;
-    Some(Active {
-        address: window["address"].as_str()?.into(),
-        class: window["class"].as_str()?.into(),
-        pid: i32::try_from(window["pid"].as_i64()?).ok()?,
-    })
-}
-
-pub async fn run(live: watch::Receiver<Arc<LiveView>>, events: mpsc::WeakSender<Event>) {
-    run_with("/proc", live, events).await
+pub async fn run(
+    live: watch::Receiver<Arc<LiveView>>,
+    events: mpsc::WeakSender<Event>,
+    active: watch::Receiver<Option<String>>,
+    desktop: watch::Receiver<Option<Wm>>,
+) {
+    run_with("/proc", live, events, active, desktop).await
 }
 
 pub async fn run_with(
     proc_root: impl Into<PathBuf>,
     live: watch::Receiver<Arc<LiveView>>,
     events: mpsc::WeakSender<Event>,
+    mut active: watch::Receiver<Option<String>>,
+    mut desktop: watch::Receiver<Option<Wm>>,
 ) {
-    use tokio::io::AsyncBufReadExt;
     let resolver = Arc::new(Mutex::new(Resolver::new(proc_root, terminal_classes())));
+    let Ok(Some(wm)) = desktop.wait_for(Option::is_some).await.map(|wm| *wm) else {
+        return;
+    };
+    // The event socket reports only changes, so read the window already focused.
     loop {
-        if let Some(dir) = crate::wm::hyprland_instance()
-            && let Ok(stream) = tokio::net::UnixStream::connect(dir.join(".socket2.sock")).await
-        {
-            // The event socket reports only changes, so read the window already focused.
-            if !resolve_active(&resolver, &live, &events).await {
+        if !resolve_active(wm, &resolver, &live, &events).await {
+            return;
+        }
+        loop {
+            if active.changed().await.is_err() {
                 return;
             }
-            let mut lines = tokio::io::BufReader::new(stream).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let Some(("activewindowv2", payload)) = line.split_once(">>") else {
-                    continue;
-                };
-                let wanted = crate::wm::event_address(payload).is_some_and(|address| {
-                    resolver
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .wants(&address)
-                });
-                if !wanted {
-                    continue;
-                }
-                if !resolve_active(&resolver, &live, &events).await {
-                    return;
-                }
+            let wanted = active.borrow_and_update().as_deref().is_some_and(|address| {
+                resolver
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .wants(address)
+            });
+            if wanted {
+                break;
             }
         }
-        tokio::time::sleep(RETRY).await;
     }
 }
 
 async fn resolve_active(
+    wm: Wm,
     resolver: &Arc<Mutex<Resolver>>,
     live: &watch::Receiver<Arc<LiveView>>,
     events: &mpsc::WeakSender<Event>,
 ) -> bool {
-    let Ok(reply) = crate::wm::hyprland_request("j/activewindow").await else {
+    let Ok(windows) = wm.windows().await else {
         return true;
     };
-    let Some(active) = parse_active(&reply) else {
+    let Some(window) = windows.into_iter().find(|w| w.focused) else {
         return true;
+    };
+    let active = Active {
+        address: window.address,
+        class: window.class,
+        pid: window.pid,
     };
     let agents = agent_ttys(live);
     let shared = resolver.clone();
