@@ -1,7 +1,7 @@
 //! Reads the service tasks a source lists for each session.
 
 use crate::model::events::{Event, EventKind, SourceTask};
-use crate::model::tasks::ServiceState;
+use crate::model::tasks::{Role, ServiceState};
 use serde_json::Value;
 use std::{io::Read, os::unix::fs::MetadataExt, path::PathBuf, time::Duration};
 use tokio::sync::mpsc;
@@ -50,15 +50,35 @@ fn state(name: &str) -> Option<ServiceState> {
     }
 }
 
+fn role(name: &str) -> Option<Role> {
+    match name {
+        "service" => Some(Role::Service),
+        "work" => Some(Role::Work),
+        _ => None,
+    }
+}
+
 fn entry(entry: &Value) -> Option<SourceTask> {
-    let session = text(entry, "session")?;
-    if !crate::transcript::safe_id(&session) {
+    let session = match entry.get("session") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(text(entry, "session").filter(|id| crate::transcript::safe_id(id))?),
+    };
+    let agent_pid = entry
+        .get("agent_pid")
+        .and_then(Value::as_i64)
+        .and_then(|pid| i32::try_from(pid).ok());
+    if session.is_none() && agent_pid.is_none() {
         return None;
     }
     Some(SourceTask {
         id: text(entry, "id")?,
         name: text(entry, "name")?,
         session,
+        agent_pid,
+        role: match entry.get("role") {
+            None => Role::Service,
+            Some(name) => role(name.as_str()?)?,
+        },
         command: entry
             .get("command")
             .and_then(Value::as_str)

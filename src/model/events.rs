@@ -129,7 +129,9 @@ pub struct TaskDeclared {
 pub struct SourceTask {
     pub id: String,
     pub name: String,
-    pub session: String,
+    pub session: Option<String>,
+    pub agent_pid: Option<i32>,
+    pub role: Role,
     pub command: Option<String>,
     pub start: i64,
     pub port: Option<u16>,
