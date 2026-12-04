@@ -1,3 +1,5 @@
+//! Codex rollout files: finding and scanning them.
+
 use crate::{
     model::events::{Action, Event, EventKind, Hook},
     harness::Harness,

@@ -1,3 +1,5 @@
+//! Background tasks from Claude hook payloads.
+
 use crate::{
     hook::parse,
     model::agents::AgentKey,

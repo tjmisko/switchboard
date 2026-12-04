@@ -1,3 +1,5 @@
+//! Where an agent can be reached on screen.
+
 /// Location: where an agent can be reached on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Location {

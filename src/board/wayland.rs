@@ -1,5 +1,5 @@
-// The board on Wayland: one wlr-layer-shell surface whose buffer is the rendered
-// frame, with fontdue for the chip labels.
+//! The board on Wayland: one wlr-layer-shell surface whose buffer is the rendered
+//! frame, with fontdue for the chip labels.
 
 use super::{Act, Action, Board, CHIP_FONT, Frame, Image, Label, Poll, hit, wire};
 use crate::{config, keys};

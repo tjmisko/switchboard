@@ -1,3 +1,5 @@
+//! WezTerm panes, from its CLI, matched to windows by title marker.
+
 use super::{OnFailure, Pane, PaneHandle, Spec, Terminal, last_good_panes, spawn, tty_number};
 use crate::route::{Route, WindowHint};
 use serde_json::Value;

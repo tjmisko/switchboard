@@ -1,3 +1,5 @@
+//! Status-bar output: the formats a bar module prints.
+
 pub mod follow;
 pub mod palette;
 

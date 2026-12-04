@@ -1,3 +1,5 @@
+//! The pi harness: its transcript entries as Claude-shaped lines.
+
 pub mod paths;
 pub mod scan;
 

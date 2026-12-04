@@ -1,3 +1,5 @@
+//! pi transcript scanning.
+
 use crate::{
     backfill::{self, BackfillRequest},
     claude::scan::Segmented,

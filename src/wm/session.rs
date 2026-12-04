@@ -1,3 +1,5 @@
+//! Desktop session variables, from the environment or systemd.
+
 use super::Wm;
 
 const SESSION_VARS: [&str; 6] = [
