@@ -9,7 +9,7 @@ use crate::{
     remote::{Link, Msg},
     route::{Route, join},
     terminal::{PaneHandle, Terminal},
-    wm::Wm,
+    wm::{Desktop, Wm},
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -148,7 +148,7 @@ pub fn route_for_command(
     ))
 }
 
-async fn refresh(wm: Option<Wm>) -> io::Result<Map> {
+async fn refresh(wm: Option<impl Desktop>) -> io::Result<Map> {
     let sampled = Instant::now();
     let windows = match wm {
         Some(wm) => wm.windows().await?,
@@ -387,6 +387,7 @@ async fn dispatch(
     received: Instant,
     raise: bool,
 ) -> io::Result<u128> {
+    wm.expect_focus_change();
     strategy.dispatch(wm, route, raise).await?;
     Ok(received.elapsed().as_micros())
 }
@@ -678,6 +679,13 @@ pub async fn serve(
         desktop_tx,
     ));
     spawn_desktop_setup(&desktop);
+    #[cfg(all(feature = "attention", target_os = "linux"))]
+    tokio::spawn(crate::window_context::run(
+        views.clone(),
+        events.clone(),
+        active_rx.clone(),
+        desktop.clone(),
+    ));
     tokio::spawn(watch_routes(
         maps_tx.clone(),
         desktop.clone(),
