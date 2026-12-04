@@ -28,7 +28,7 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             let feed = read_feed()?;
             println!(
                 "{}",
-                present::polybar::line(&present::cells(&feed, &present::Projects::load(), now()))
+                crate::bar::format::polybar::line(&present::cells(&feed, &present::Projects::load(), now()))
             );
             Ok(())
         }
@@ -63,7 +63,7 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             let feed = read_feed()?;
             print!(
                 "{}",
-                present::pick::lines(&present::cells(&feed, &present::Projects::load(), now()))
+                crate::bar::format::pick::lines(&present::cells(&feed, &present::Projects::load(), now()))
             );
             Ok(())
         }
@@ -117,7 +117,7 @@ fn now() -> i64 {
 }
 
 fn bar() -> io::Result<()> {
-    println!("{}", present::summary::bar(&read_feed()?));
+    println!("{}", crate::bar::format::summary::bar(&read_feed()?));
     Ok(())
 }
 

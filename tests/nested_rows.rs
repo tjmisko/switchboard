@@ -220,7 +220,7 @@ fn should_skip_a_nested_row_in_waybar_slots() {
     let cells = present::cells(&Feed::from_json(&json), &Projects::default(), 0);
     assert_eq!(cells.len(), 1);
     assert_eq!(cells[0].pid, Some(10));
-    let slots = present::slots(&cells, 100_000.);
+    let slots = switchboard::bar::format::waybar::slots(&cells, 100_000.);
     let shown = slots.iter().filter(|s| serde_json::from_str::<Value>(s).unwrap()["class"] != json!(["empty"])).count();
     assert_eq!(shown, 1);
 }

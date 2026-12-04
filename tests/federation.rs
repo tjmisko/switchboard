@@ -585,7 +585,7 @@ fn should_add_the_remote_class_when_a_waybar_row_is_remote() {
     let mut json = view.json();
     switchboard::feed::combine(&mut json, &view, &remote, &Focus::Remote(focused));
     let cells = switchboard::present::cells(&switchboard::present::Feed::from_json(&json), &Default::default(), 0);
-    let slot: Value = serde_json::from_str(&switchboard::present::slots(&cells, 1400.)[0]).unwrap();
+    let slot: Value = serde_json::from_str(&switchboard::bar::format::waybar::slots(&cells, 1400.)[0]).unwrap();
     assert_eq!(slot["class"], json!(["unknown", "focused", "remote"]));
 }
 

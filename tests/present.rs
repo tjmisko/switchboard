@@ -97,7 +97,7 @@ fn should_give_the_waybar_slot_and_the_menu_bar_chip_the_same_label_for_a_row() 
         "title":"fix <the> parser", "project":"demo & co", "agent":"claude", "cwd":"/nonexistent/demo",
         "status":1, "tty":1, "observed_at":0}]});
     let cells = cells_of(&view);
-    let slot: Value = serde_json::from_str(&present::slots(&cells, 100_000.)[0]).unwrap();
+    let slot: Value = serde_json::from_str(&switchboard::bar::format::waybar::slots(&cells, 100_000.)[0]).unwrap();
     let text = slot["text"].as_str().unwrap();
     let unmarked = text
         .replace("<span size='90%'><b>", "")

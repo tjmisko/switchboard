@@ -1,6 +1,6 @@
 //! Prints agent session lines for custom pickers over agent sessions (`switchboard pick`)
 
-use super::Cell;
+use crate::present::Cell;
 
 pub fn lines(cells: &[Cell]) -> String {
     let clean = |text: &str| text.replace(|c: char| c.is_control(), " ");

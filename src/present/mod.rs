@@ -8,13 +8,6 @@ use crate::{
 use serde_json::Value;
 use std::{io, os::unix::fs::PermissionsExt, path::Path};
 
-pub mod pick;
-pub mod polybar;
-pub mod summary;
-pub mod waybar;
-
-pub use waybar::{circles, frame, slot_width, slots};
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Feed {
     pub version: u64,

@@ -1,6 +1,6 @@
 //! Single Waybar module that `switchboard bar` prints.
 
-use super::Feed;
+use crate::present::Feed;
 use crate::model::status::Status;
 
 pub fn bar(feed: &Feed) -> String {

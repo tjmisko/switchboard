@@ -1,6 +1,6 @@
 //! Polybar status line.
 
-use super::Cell;
+use crate::present::Cell;
 use crate::model::status::Status;
 
 pub fn line(cells: &[Cell]) -> String {

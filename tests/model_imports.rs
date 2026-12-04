@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const EDGES: [&str; 7] = ["wm", "terminal", "nav", "history", "present", "codex", "claude"];
+const EDGES: [&str; 8] = ["wm", "terminal", "nav", "history", "present", "bar", "codex", "claude"];
 const MODEL_FILES: [&str; 9] =
     ["agents", "events", "ingest", "live", "location", "spans", "status", "switchboard", "tasks"];
 
