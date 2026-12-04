@@ -11,6 +11,12 @@ pub static RECEIVED: AtomicU64 = AtomicU64::new(0);
 pub static MALFORMED: AtomicU64 = AtomicU64::new(0);
 pub static DROPPED: AtomicU64 = AtomicU64::new(0);
 
+enum Route {
+    Reliable,
+    Lossy,
+    Reject,
+}
+
 pub async fn run(
     socket: UnixDatagram,
     tx: mpsc::Sender<Event>,
@@ -24,47 +30,38 @@ pub async fn run(
             MALFORMED.fetch_add(1, Ordering::Relaxed);
             continue;
         };
-        if !matches!(
-            event.kind,
-            EventKind::Hook(_)
-                | EventKind::Usage(_)
-                | EventKind::Activity { .. }
-                | EventKind::ChildObserved(_)
-                | EventKind::ToolWaitObserved(_)
-                | EventKind::ToolCallObserved(_)
-                | EventKind::WorkflowObserved { .. }
-                | EventKind::WorkerObserved { .. }
-                | EventKind::TaskStarted(_)
-                | EventKind::TaskEnded { .. }
-                | EventKind::TaskSnapshot { .. }
-        ) {
-            MALFORMED.fetch_add(1, Ordering::Relaxed);
-            continue;
-        }
-        if matches!(
-            event.kind,
+        let route = match event.kind {
+            EventKind::Hook(_) | EventKind::Activity { .. } => Route::Lossy,
             EventKind::Usage(_)
-                | EventKind::ChildObserved(_)
-                | EventKind::ToolWaitObserved(_)
-                | EventKind::ToolCallObserved(_)
-                | EventKind::WorkflowObserved { .. }
-                | EventKind::WorkerObserved { .. }
-                | EventKind::TaskStarted(_)
-                | EventKind::TaskEnded { .. }
-                | EventKind::TaskSnapshot { .. }
-        ) {
-            if tx.send(event).await.is_err() {
-                return Ok(());
+            | EventKind::ChildObserved(_)
+            | EventKind::ToolWaitObserved(_)
+            | EventKind::ToolCallObserved(_)
+            | EventKind::WorkflowObserved { .. }
+            | EventKind::WorkerObserved { .. }
+            | EventKind::TaskStarted(_)
+            | EventKind::TaskEnded { .. }
+            | EventKind::TaskSnapshot { .. } => Route::Reliable,
+            _ => Route::Reject,
+        };
+        match route {
+            Route::Reject => {
+                MALFORMED.fetch_add(1, Ordering::Relaxed);
             }
-            continue;
-        }
-        if let EventKind::Hook(hook) = &event.kind
-            && let Some(crate::model::agents::AgentKey::Process(key)) = hook.key
-        {
-            let _ = hints.try_send(key);
-        }
-        if tx.try_send(event).is_err() {
-            DROPPED.fetch_add(1, Ordering::Relaxed);
+            Route::Reliable => {
+                if tx.send(event).await.is_err() {
+                    return Ok(());
+                }
+            }
+            Route::Lossy => {
+                if let EventKind::Hook(hook) = &event.kind
+                    && let Some(crate::model::agents::AgentKey::Process(key)) = hook.key
+                {
+                    let _ = hints.try_send(key);
+                }
+                if tx.try_send(event).is_err() {
+                    DROPPED.fetch_add(1, Ordering::Relaxed);
+                }
+            }
         }
     }
 }
