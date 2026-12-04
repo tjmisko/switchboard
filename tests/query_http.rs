@@ -15,7 +15,11 @@ fn db(name: &str) -> (Connection, PathBuf) {
 }
 
 fn seed(conn: &Connection) {
-    for (pid, session, project, end) in [(10, "sess-a", "alpha", 200), (11, "sess-b", "beta", 300), (12, "sess-c", "alpha", 400)] {
+    for (pid, session, project, end) in [
+        (10, "sess-a", "alpha", 200),
+        (11, "sess-b", "beta", 300),
+        (12, "sess-c", "alpha", 400),
+    ] {
         conn.execute(
             "INSERT INTO harness_processes (pid, starttime, boot, harness, project, title, session, observed_at) VALUES (?1, 1, x'0a0b', 'claude', ?2, 't', ?3, 1000)",
             rusqlite::params![pid, project, session],
@@ -56,7 +60,11 @@ fn should_answer_200_with_found_false_when_the_session_is_unknown() {
 #[test]
 fn should_return_the_module_json_when_listing_with_filters() {
     let (conn, path) = seeded("http-list");
-    let (status, body) = query_response(&path, "/api/query/list?project=alpha&harness=claude&limit=1&since=0&until=1000&status=working").unwrap();
+    let (status, body) = query_response(
+        &path,
+        "/api/query/list?project=alpha&harness=claude&limit=1&since=0&until=1000&status=working",
+    )
+    .unwrap();
     let expected = query::list(
         &conn,
         &ListQuery {
@@ -80,9 +88,20 @@ fn should_page_the_list_by_cursor_without_repeats_when_following_next() {
     let (_conn, path) = seeded("http-page");
     let (_, first) = query_response(&path, "/api/query/list?limit=2").unwrap();
     let next = first["next"].as_str().unwrap().to_string();
-    let (status, second) = query_response(&path, &format!("/api/query/list?limit=2&after={}", next.replace(':', "%3A"))).unwrap();
+    let (status, second) = query_response(
+        &path,
+        &format!("/api/query/list?limit=2&after={}", next.replace(':', "%3A")),
+    )
+    .unwrap();
     assert_eq!(status, 200);
-    let names = |v: &Value| v["sessions"].as_array().unwrap().iter().map(|s| s["session"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let names = |v: &Value| {
+        v["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["session"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(names(&first), ["sess-c", "sess-b"]);
     assert_eq!(names(&second), ["sess-a"]);
 }
@@ -91,7 +110,8 @@ fn should_page_the_list_by_cursor_without_repeats_when_following_next() {
 fn should_answer_400_with_the_error_envelope_when_the_limit_is_bad() {
     let (_conn, path) = seeded("http-limit");
     for limit in ["abc", "0", "-1", "", "1.5", "99999999999999999999"] {
-        let (status, body) = query_response(&path, &format!("/api/query/list?limit={limit}")).unwrap();
+        let (status, body) =
+            query_response(&path, &format!("/api/query/list?limit={limit}")).unwrap();
         assert_eq!(status, 400, "{limit:?}");
         assert_eq!(body["v"], 2, "{limit:?}");
         assert!(body["error"].is_string(), "{limit:?}");
@@ -101,7 +121,15 @@ fn should_answer_400_with_the_error_envelope_when_the_limit_is_bad() {
 #[test]
 fn should_answer_400_when_since_until_status_cursor_or_parameter_is_bad() {
     let (_conn, path) = seeded("http-bad");
-    for q in ["since=yesterday", "until=", "status=bogus", "after=garbage", "colour=red", "limit=%FF", "project=%zz"] {
+    for q in [
+        "since=yesterday",
+        "until=",
+        "status=bogus",
+        "after=garbage",
+        "colour=red",
+        "limit=%FF",
+        "project=%zz",
+    ] {
         let (status, body) = query_response(&path, &format!("/api/query/list?{q}")).unwrap();
         assert_eq!(status, 400, "{q}");
         assert!(body["error"].is_string(), "{q}");
@@ -119,7 +147,13 @@ fn should_list_everything_when_the_query_string_is_absent() {
 #[test]
 fn should_treat_encoded_slashes_and_dot_dot_as_plain_ids_when_looking_up_a_session() {
     let (_conn, path) = seeded("http-encoded");
-    for id in ["a%2Fb", "%2e%2e", "..", "%2e%2e%2f%2e%2e%2fetc%2fpasswd", "sess-a%27%20OR%201%3D1"] {
+    for id in [
+        "a%2Fb",
+        "%2e%2e",
+        "..",
+        "%2e%2e%2f%2e%2e%2fetc%2fpasswd",
+        "sess-a%27%20OR%201%3D1",
+    ] {
         let (status, body) = query_response(&path, &format!("/api/query/session/{id}")).unwrap();
         assert_eq!(status, 200, "{id}");
         assert_eq!(body["found"], false, "{id}");
@@ -129,7 +163,12 @@ fn should_treat_encoded_slashes_and_dot_dot_as_plain_ids_when_looking_up_a_sessi
 #[test]
 fn should_not_route_when_the_session_path_has_a_raw_slash_or_no_id() {
     let (_conn, path) = seeded("http-raw-slash");
-    for p in ["/api/query/session/a/b", "/api/query/session/../list", "/api/query/session/", "/api/query/session"] {
+    for p in [
+        "/api/query/session/a/b",
+        "/api/query/session/../list",
+        "/api/query/session/",
+        "/api/query/session",
+    ] {
         let (status, body) = query_response(&path, p).unwrap();
         assert!(status == 400 || status == 404, "{p}: {status}");
         assert!(body["error"].is_string(), "{p}");
@@ -219,7 +258,11 @@ fn should_serve_v2_by_default_and_v1_when_asked() {
 #[test]
 fn should_answer_400_when_the_version_is_unknown() {
     let (_conn, path) = seeded("http-bad-version");
-    for p in ["/api/query/list?v=3", "/api/query/list?v=", "/api/query/session/sess-a?v=x"] {
+    for p in [
+        "/api/query/list?v=3",
+        "/api/query/list?v=",
+        "/api/query/session/sess-a?v=x",
+    ] {
         let (status, body) = query_response(&path, p).unwrap();
         assert_eq!(status, 400, "{p}");
         assert!(body["error"].is_string(), "{p}");
@@ -276,7 +319,17 @@ mod whoami {
 
     #[test]
     fn should_answer_400_without_calling_the_lookup_when_the_pid_is_missing_or_bad() {
-        for qs in ["", "pid=", "pid=abc", "pid=0", "pid=-5", "pid=99999999999", "pid=1.5", "other=1", "pid=1&x=2"] {
+        for qs in [
+            "",
+            "pid=",
+            "pid=abc",
+            "pid=0",
+            "pid=-5",
+            "pid=99999999999",
+            "pid=1.5",
+            "other=1",
+            "pid=1&x=2",
+        ] {
             let (status, body) = whoami_response(qs, &|_| panic!("looked up for {qs:?}"));
             assert_eq!(status, 400, "{qs:?}");
             assert_eq!(body["v"], 1, "{qs:?}");

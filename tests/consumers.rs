@@ -1,3 +1,4 @@
+use serde_json::{Value, json};
 use switchboard::model::status::Status;
 use switchboard::{
     feed,
@@ -5,7 +6,6 @@ use switchboard::{
     present::{self, Cell, Feed, Projects},
     utils,
 };
-use serde_json::{Value, json};
 
 fn fixture() -> Value {
     serde_json::from_str(include_str!("fixtures/live/live-v2.json")).unwrap()
@@ -28,7 +28,10 @@ fn watch_body(view: &Value) -> String {
 }
 
 fn summary_of(view: &Value) -> Value {
-    serde_json::from_str(&switchboard::bar::format::summary::bar(&Feed::from_json(view))).unwrap()
+    serde_json::from_str(&switchboard::bar::format::summary::bar(&Feed::from_json(
+        view,
+    )))
+    .unwrap()
 }
 
 #[test]
@@ -39,7 +42,16 @@ fn should_publish_version_two_with_status_names_when_view_is_serialized() {
     let named: Vec<_> = (0u8..=7).map(|n| Status::from_u8(n).name()).collect();
     assert_eq!(
         named,
-        ["unknown", "working", "idle", "permission", "delegating", "suspended", "limited", "waiting"]
+        [
+            "unknown",
+            "working",
+            "idle",
+            "permission",
+            "delegating",
+            "suspended",
+            "limited",
+            "waiting"
+        ]
     );
 }
 
@@ -52,7 +64,11 @@ fn should_report_wm_and_terminals_when_capabilities_are_probed() {
 
 #[test]
 fn should_list_the_fallback_when_capabilities_are_probed() {
-    let expected = if cfg!(target_os = "macos") { "app" } else { "window" };
+    let expected = if cfg!(target_os = "macos") {
+        "app"
+    } else {
+        "window"
+    };
     assert_eq!(feed::capabilities()["fallback"], expected);
 }
 
@@ -62,7 +78,9 @@ fn should_emit_one_clickable_cell_per_session_when_rendering_polybar() {
     assert_eq!(out.matches("%{A1:").count(), 2);
     assert!(out.contains("%{F#f38ba8}\u{25cf}%{F-} demo Fix The Parser"));
     assert!(out.contains("%{u#fab387}%{+u}"));
-    assert!(out.contains("switchboard focus boot\\:00000000000000000000000000000001\\:pid\\:42\\:start\\:100:}"));
+    assert!(out.contains(
+        "switchboard focus boot\\:00000000000000000000000000000001\\:pid\\:42\\:start\\:100:}"
+    ));
 }
 
 #[test]
@@ -89,7 +107,10 @@ fn should_print_four_tab_fields_per_session_when_picking() {
     let lines: Vec<Vec<&str>> = out.lines().map(|l| l.split('\t').collect()).collect();
     assert_eq!(lines.len(), 2);
     assert!(lines.iter().all(|f| f.len() == 4));
-    assert_eq!(lines[0][0], "boot:00000000000000000000000000000001:pid:42:start:100");
+    assert_eq!(
+        lines[0][0],
+        "boot:00000000000000000000000000000001:pid:42:start:100"
+    );
     assert_eq!(lines[0][1], "demo Fix The Parser");
     assert_eq!(lines[0][2], "2");
     assert_eq!(lines[0][3], "/home/user/demo");
@@ -116,9 +137,18 @@ fn should_strip_control_characters_when_watching_hostile_titles() {
 fn should_title_case_task_and_drop_project_prefix_when_naming_sessions() {
     use switchboard::present::task_title;
     assert_eq!(task_title("widgets-1f", &["Widgets"]), "1f");
-    assert_eq!(task_title("switchboard-fix-focus", &["switchboard"]), "Fix Focus");
-    assert_eq!(task_title("Digest downloads", &["Downloads"]), "Digest Downloads");
-    assert_eq!(task_title("one two three four five six", &[]), "One Two Three Four Five");
+    assert_eq!(
+        task_title("switchboard-fix-focus", &["switchboard"]),
+        "Fix Focus"
+    );
+    assert_eq!(
+        task_title("Digest downloads", &["Downloads"]),
+        "Digest Downloads"
+    );
+    assert_eq!(
+        task_title("one two three four five six", &[]),
+        "One Two Three Four Five"
+    );
     assert_eq!(task_title("my-app-thing", &["my", "my-app"]), "Thing");
     assert_eq!(task_title("switchboard", &["switchboard"]), "");
     assert_eq!(task_title("ÉCOLE été", &[]), "École Été");
@@ -179,7 +209,12 @@ fn should_show_suspended_instead_of_the_status_name_when_watching_a_suspended_ro
 fn should_publish_a_boolean_suspended_flag_on_every_target_when_the_view_is_serialized() {
     use switchboard::{Harness, model::live::Target, process::ProcessKey};
     let target = |pid, suspended| Target {
-        key: ProcessKey { pid, starttime: 1, boot: 1 }.into(),
+        key: ProcessKey {
+            pid,
+            starttime: 1,
+            boot: 1,
+        }
+        .into(),
         location: None,
         title: String::new(),
         project: String::new(),
@@ -200,7 +235,10 @@ fn should_publish_a_boolean_suspended_flag_on_every_target_when_the_view_is_seri
         services: Vec::new(),
         parent: None,
     };
-    let view = LiveView { targets: vec![target(1, false), target(2, true)], ..Default::default() };
+    let view = LiveView {
+        targets: vec![target(1, false), target(2, true)],
+        ..Default::default()
+    };
     let json = view.json();
     assert_eq!(json["targets"][0]["suspended"], false);
     assert_eq!(json["targets"][1]["suspended"], true);

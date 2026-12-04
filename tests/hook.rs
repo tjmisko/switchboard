@@ -1,23 +1,33 @@
 // Helpers for the Linux-only renamed-process tests are unused elsewhere.
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
+use serde_json::json;
 use switchboard::model::status::Status;
 use switchboard::{
-    model::events::{Action, EventKind},
     harness::Harness,
     hook::{self, emit::Ancestor},
+    model::events::{Action, EventKind},
     process::ProcessKey,
 };
-use serde_json::json;
 
 mod common;
 use common::{Pty, Tool, temp};
 
-fn parse(payload: &serde_json::Value, event: &str, key: Option<ProcessKey>, at: i64) -> Option<switchboard::model::events::Event> {
+fn parse(
+    payload: &serde_json::Value,
+    event: &str,
+    key: Option<ProcessKey>,
+    at: i64,
+) -> Option<switchboard::model::events::Event> {
     common::default_config();
     hook::parse(payload, event, key, at)
 }
 
-fn parse_all(payload: &serde_json::Value, event: &str, key: Option<ProcessKey>, at: i64) -> Vec<switchboard::model::events::Event> {
+fn parse_all(
+    payload: &serde_json::Value,
+    event: &str,
+    key: Option<ProcessKey>,
+    at: i64,
+) -> Vec<switchboard::model::events::Event> {
     common::default_config();
     switchboard::claude::tasks::parse_all(payload, event, key, at)
 }
@@ -53,8 +63,14 @@ fn emitter_drains_large_input_and_stays_silent_without_a_daemon() {
                 "SWITCHBOARD_RUNTIME_DIR",
                 format!("/tmp/switchboard-missing-{}", std::process::id()),
             )
-            .env("HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
-            .env("XDG_CONFIG_HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
+            .env(
+                "HOME",
+                common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())),
+            )
+            .env(
+                "XDG_CONFIG_HOME",
+                common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())),
+            )
             .env_remove("SWITCHBOARD_PROJECTS")
             .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
             .stdin(Stdio::piped())
@@ -141,7 +157,9 @@ fn should_bound_tool_name_when_provider_sends_a_huge_one() {
     assert_eq!(h.tool.unwrap().len(), 64);
 }
 
-fn hooks_of(events: Vec<switchboard::model::events::Event>) -> Vec<switchboard::model::events::Hook> {
+fn hooks_of(
+    events: Vec<switchboard::model::events::Event>,
+) -> Vec<switchboard::model::events::Hook> {
     events
         .into_iter()
         .map(|e| match e.kind {
@@ -299,9 +317,15 @@ fn should_pick_a_custom_root_when_the_first_harness_ancestor_has_the_configured_
 #[test]
 fn should_return_no_root_when_the_first_harness_ancestor_is_a_different_harness() {
     let customs = pbtool("pbcomm");
-    let chain = vec![ancestor(30, "pbcomm", 1, false), ancestor(10, "claude", 1, false)];
+    let chain = vec![
+        ancestor(30, "pbcomm", 1, false),
+        ancestor(10, "claude", 1, false),
+    ];
     assert!(hook::emit::pick_root(chain.into_iter(), Harness::Claude, &customs).is_none());
-    let chain = vec![ancestor(30, "claude", 1, false), ancestor(10, "pbcomm", 1, false)];
+    let chain = vec![
+        ancestor(30, "claude", 1, false),
+        ancestor(10, "pbcomm", 1, false),
+    ];
     assert!(hook::emit::pick_root(chain.into_iter(), custom_harness(&customs), &customs).is_none());
 }
 
@@ -335,7 +359,9 @@ impl Rig {
         std::fs::create_dir_all(root.join("run")).unwrap();
         std::fs::write(root.join("harnesses"), harnesses).unwrap();
         let socket = std::os::unix::net::UnixDatagram::bind(root.join("run/hooks.sock")).unwrap();
-        socket.set_read_timeout(Some(std::time::Duration::from_millis(400))).unwrap();
+        socket
+            .set_read_timeout(Some(std::time::Duration::from_millis(400)))
+            .unwrap();
         Rig { root, socket }
     }
 
@@ -360,7 +386,12 @@ impl Rig {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.as_bytes())
+            .unwrap();
         child.wait_with_output().unwrap()
     }
 
@@ -385,10 +416,21 @@ const PAYLOAD: &str = r#"{"session_id":"abc","cwd":"/nonexistent-switchboard-cwd
 #[test]
 fn should_exit_silently_without_sending_when_the_name_is_unconfigured_miscased_or_malformed() {
     let rig = Rig::new("hook-silent", "pbtool pbcomm\n");
-    for name in ["goose", "Pbtool", "PBTOOL", "pbtool:x", "", "pb tool", "../pbtool"] {
+    for name in [
+        "goose",
+        "Pbtool",
+        "PBTOOL",
+        "pbtool:x",
+        "",
+        "pb tool",
+        "../pbtool",
+    ] {
         let output = rig.run(name, PAYLOAD);
         assert!(output.status.success(), "{name:?}");
-        assert!(output.stdout.is_empty() && output.stderr.is_empty(), "{name:?}");
+        assert!(
+            output.stdout.is_empty() && output.stderr.is_empty(),
+            "{name:?}"
+        );
         assert!(rig.receive().is_none(), "{name:?}");
     }
 }
@@ -442,10 +484,21 @@ fn should_drop_the_event_when_the_prefixed_session_id_exceeds_256_bytes() {
 #[test]
 fn should_send_nothing_when_the_payload_is_hostile_for_a_custom_name() {
     let rig = Rig::new("hook-hostile", "pbtool pbcomm\n");
-    for payload in ["", "[]", "null", "{\"session_id\":5}", "{\"session_id\":\"\"}", "{", "\"x\""] {
+    for payload in [
+        "",
+        "[]",
+        "null",
+        "{\"session_id\":5}",
+        "{\"session_id\":\"\"}",
+        "{",
+        "\"x\"",
+    ] {
         let output = rig.run("pbtool", payload);
         assert!(output.status.success(), "{payload:?}");
-        assert!(output.stdout.is_empty() && output.stderr.is_empty(), "{payload:?}");
+        assert!(
+            output.stdout.is_empty() && output.stderr.is_empty(),
+            "{payload:?}"
+        );
         assert!(rig.receive().is_none(), "{payload:?}");
     }
 }
@@ -487,17 +540,35 @@ fn should_clear_the_child_call_when_auto_mode_denies_it() {
 #[test]
 fn should_clear_nothing_when_a_denial_has_no_call_id() {
     let mut spans = switchboard::model::spans::Spans::default();
-    let raise = parsed(json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash", "tool_use_id":"call"}), "PermissionRequest").unwrap();
+    let raise = parsed(
+        json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash", "tool_use_id":"call"}),
+        "PermissionRequest",
+    )
+    .unwrap();
     spans.apply(&raise, 10);
-    let denied = parsed(json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash"}), "PermissionDenied").unwrap();
+    let denied = parsed(
+        json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash"}),
+        "PermissionDenied",
+    )
+    .unwrap();
     spans.apply(&denied, 20);
     assert_eq!(spans.status(), Status::Permission);
 }
 
 fn stop_events(payload: serde_json::Value) -> Vec<switchboard::model::events::Event> {
-    let events = parse_all(&payload, "Stop", Some(ProcessKey { pid: 42, starttime: 7, boot: 1 }), 10);
+    let events = parse_all(
+        &payload,
+        "Stop",
+        Some(ProcessKey {
+            pid: 42,
+            starttime: 7,
+            boot: 1,
+        }),
+        10,
+    );
     for event in &events {
-        let decoded = switchboard::wire::decode(&switchboard::wire::encode(event).unwrap()).unwrap();
+        let decoded =
+            switchboard::wire::decode(&switchboard::wire::encode(event).unwrap()).unwrap();
         assert_eq!(format!("{event:?}"), format!("{decoded:?}"));
     }
     events
@@ -508,10 +579,12 @@ fn listed(tasks: serde_json::Value) -> Option<Vec<switchboard::model::events::Ta
     if !tasks.is_null() {
         payload["background_tasks"] = tasks;
     }
-    stop_events(payload).into_iter().find_map(|event| match event.kind {
-        EventKind::TaskSnapshot { tasks, .. } => Some(tasks),
-        _ => None,
-    })
+    stop_events(payload)
+        .into_iter()
+        .find_map(|event| match event.kind {
+            EventKind::TaskSnapshot { tasks, .. } => Some(tasks),
+            _ => None,
+        })
 }
 
 fn shell() -> serde_json::Value {
@@ -558,7 +631,12 @@ fn should_send_an_empty_snapshot_when_stop_has_empty_background_tasks_and_none_w
 
 #[test]
 fn should_treat_background_tasks_as_absent_when_it_is_malformed() {
-    for tasks in [json!("shell"), json!(3), json!(true), json!({"id":"b1", "type":"shell"})] {
+    for tasks in [
+        json!("shell"),
+        json!(3),
+        json!(true),
+        json!({"id":"b1", "type":"shell"}),
+    ] {
         assert_eq!(listed(tasks.clone()), None, "{tasks}");
     }
     assert_eq!(listed(json!(["b1", 2, null, []])), Some(Vec::new()));
@@ -578,13 +656,29 @@ fn should_show_waiting_until_the_wake_up_turn_when_stop_lists_a_running_shell() 
 
 #[test]
 fn should_list_a_task_when_it_is_pending_or_has_no_status() {
-    assert_eq!(listed(json!([{"id":"b1", "type":"shell", "status":"pending"}])).unwrap().len(), 1);
-    assert_eq!(listed(json!([{"id":"b1", "type":"shell"}])).unwrap().len(), 1);
+    assert_eq!(
+        listed(json!([{"id":"b1", "type":"shell", "status":"pending"}]))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        listed(json!([{"id":"b1", "type":"shell"}])).unwrap().len(),
+        1
+    );
 }
 
 #[test]
 fn should_not_list_a_task_when_it_has_finished_or_an_unknown_status() {
-    for status in [json!("completed"), json!("failed"), json!("killed"), json!("Running"), json!(""), json!(1), json!(null)] {
+    for status in [
+        json!("completed"),
+        json!("failed"),
+        json!("killed"),
+        json!("Running"),
+        json!(""),
+        json!(1),
+        json!(null),
+    ] {
         let tasks = json!([{"id":"b1", "type":"shell", "status": status}]);
         assert_eq!(listed(tasks.clone()), Some(Vec::new()), "{tasks}");
     }
@@ -609,8 +703,10 @@ fn should_list_an_agent_task_without_counting_it_when_only_stop_lists_a_subagent
 
 #[test]
 fn should_show_waiting_when_stop_lists_a_monitor() {
-    let shell = json!({"id":"b", "type":"monitor", "status":"running", "command":"gh run watch 42"});
-    let mcp = json!({"id":"m", "type":"monitor", "status":"running", "server":"ci", "tool":"watch_run"});
+    let shell =
+        json!({"id":"b", "type":"monitor", "status":"running", "command":"gh run watch 42"});
+    let mcp =
+        json!({"id":"m", "type":"monitor", "status":"running", "server":"ci", "tool":"watch_run"});
     for monitor in [shell, mcp] {
         let spans = stopped_with(json!([monitor]), true);
         assert_eq!(spans.status(), Status::Waiting, "{monitor}");
@@ -645,13 +741,22 @@ fn should_show_scheduled_when_the_only_shell_is_a_bare_sleep() {
     for command in ["sleep 1500", "sleep 30s", "  sleep 2m "] {
         let spans = stopped_with(json!([running_shell(command)]), true);
         assert_eq!(spans.status(), Status::Scheduled, "{command}");
-        assert_eq!(spans.tasks.tasks()[0].kind, switchboard::model::tasks::TaskKind::Timer, "{command}");
+        assert_eq!(
+            spans.tasks.tasks()[0].kind,
+            switchboard::model::tasks::TaskKind::Timer,
+            "{command}"
+        );
     }
 }
 
 #[test]
 fn should_show_waiting_when_the_shell_command_is_not_a_bare_sleep() {
-    for command in ["cargo test", "sleep 5 && cargo test", "sleep abc", "sed -i s/a/b/ f"] {
+    for command in [
+        "cargo test",
+        "sleep 5 && cargo test",
+        "sleep abc",
+        "sed -i s/a/b/ f",
+    ] {
         let spans = stopped_with(json!([running_shell(command)]), true);
         assert_eq!(spans.status(), Status::Waiting, "{command}");
     }
@@ -659,7 +764,11 @@ fn should_show_waiting_when_the_shell_command_is_not_a_bare_sleep() {
 
 #[test]
 fn should_show_waiting_when_the_shell_has_no_command_or_a_non_string_command() {
-    for task in [running("shell"), json!({"id":"b", "type":"shell", "status":"running", "command":5}), json!({"id":"b", "type":"shell", "status":"running", "command":null})] {
+    for task in [
+        running("shell"),
+        json!({"id":"b", "type":"shell", "status":"running", "command":5}),
+        json!({"id":"b", "type":"shell", "status":"running", "command":null}),
+    ] {
         let spans = stopped_with(json!([task.clone()]), true);
         assert_eq!(spans.status(), Status::Waiting, "{task}");
     }
@@ -681,7 +790,14 @@ fn should_show_idle_when_the_only_shell_is_a_server() {
 
 #[test]
 fn should_list_nothing_when_the_kind_is_ignored_unknown_or_missing() {
-    for kind in ["dream", "auto-mode scan", "memory import", "frobnicator", "Shell", ""] {
+    for kind in [
+        "dream",
+        "auto-mode scan",
+        "memory import",
+        "frobnicator",
+        "Shell",
+        "",
+    ] {
         assert_eq!(listed(json!([running(kind)])), Some(Vec::new()), "{kind}");
     }
     let missing = json!({"id":"b", "status":"running", "command":"cargo test"});
@@ -720,10 +836,12 @@ fn should_not_send_a_sleep_or_teammate_command_when_stop_lists_them() {
 #[test]
 fn should_list_a_cron_as_a_timer_when_stop_carries_session_crons() {
     let payload = json!({"session_id":"s", "session_crons":[{"id":"c1", "schedule":"*/5 * * * *", "recurring":true, "prompt":"check the build"}]});
-    let tasks = stop_events(payload).into_iter().find_map(|event| match event.kind {
-        EventKind::TaskSnapshot { tasks, .. } => Some(tasks),
-        _ => None,
-    });
+    let tasks = stop_events(payload)
+        .into_iter()
+        .find_map(|event| match event.kind {
+            EventKind::TaskSnapshot { tasks, .. } => Some(tasks),
+            _ => None,
+        });
     let tasks = tasks.unwrap();
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].kind, switchboard::model::tasks::TaskKind::Timer);
@@ -737,7 +855,10 @@ fn should_show_scheduled_when_a_cron_is_scheduled_and_idle_when_the_list_is_empt
     let start = parsed(json!({"session_id":"s"}), "UserPromptSubmit").unwrap();
     spans.apply(&start, 1000);
     for (crons, expect) in [
-        (json!([{"id":"c1", "schedule":"0 9 * * *", "recurring":false, "prompt":"wake"}]), Status::Scheduled),
+        (
+            json!([{"id":"c1", "schedule":"0 9 * * *", "recurring":false, "prompt":"wake"}]),
+            Status::Scheduled,
+        ),
         (json!([]), Status::Idle),
     ] {
         for event in stop_events(json!({"session_id":"s", "session_crons": crons})) {
@@ -756,22 +877,44 @@ fn should_show_scheduled_when_a_cron_is_scheduled_and_idle_when_the_list_is_empt
 #[test]
 fn should_not_send_a_cron_prompt_secret_when_it_looks_like_an_assignment() {
     let payload = json!({"session_id":"s", "session_crons":[{"id":"c1", "schedule":"0 9 * * *", "recurring":true, "prompt":"API_TOKEN=abc123 run"}]});
-    let found = stop_events(payload).into_iter().any(|event| match event.kind {
-        EventKind::TaskSnapshot { tasks, .. } => tasks.iter().any(|t| t.command.as_deref().is_some_and(|c| c.contains("abc123"))),
-        _ => false,
-    });
+    let found = stop_events(payload)
+        .into_iter()
+        .any(|event| match event.kind {
+            EventKind::TaskSnapshot { tasks, .. } => tasks
+                .iter()
+                .any(|t| t.command.as_deref().is_some_and(|c| c.contains("abc123"))),
+            _ => false,
+        });
     assert!(!found);
 }
 
 #[test]
 fn should_parse_a_reported_child() {
-    let key = ProcessKey { pid: 7, starttime: 1, boot: 1 };
+    let key = ProcessKey {
+        pid: 7,
+        starttime: 1,
+        boot: 1,
+    };
     let payload = json!({"session_id":"s", "agent_id":"call/1#0", "label":"scout", "start":10, "last_activity":20, "blocking":true});
     let record = parse(&payload, "ChildObserved", Some(key), 30).unwrap();
-    let EventKind::ChildObserved(c) = switchboard::wire::decode(&switchboard::wire::encode(&record).unwrap()).unwrap().kind else {
+    let EventKind::ChildObserved(c) =
+        switchboard::wire::decode(&switchboard::wire::encode(&record).unwrap())
+            .unwrap()
+            .kind
+    else {
         panic!()
     };
-    assert_eq!((c.id.as_str(), c.label.as_str(), c.start, c.last_activity, c.end, c.blocking), ("call/1#0", "scout", 10, 20, None, true));
+    assert_eq!(
+        (
+            c.id.as_str(),
+            c.label.as_str(),
+            c.start,
+            c.last_activity,
+            c.end,
+            c.blocking
+        ),
+        ("call/1#0", "scout", 10, 20, None, true)
+    );
     assert!(parse(&payload, "ChildObserved", None, 30).is_none());
 }
 
@@ -812,12 +955,31 @@ fn should_cap_and_clean_identity_text_when_the_payload_is_long_or_has_control_ch
 #[test]
 fn should_report_bedrock_when_claude_code_use_bedrock_is_set() {
     let env = |set: &'static [(&'static str, &'static str)]| {
-        move |name: &str| set.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
+        move |name: &str| {
+            set.iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.to_string())
+        }
     };
-    assert_eq!(switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "1")])), "bedrock");
-    assert_eq!(switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_VERTEX", "1")])), "vertex");
-    assert_eq!(switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_FOUNDRY", "1")])), "foundry");
+    assert_eq!(
+        switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "1")])),
+        "bedrock"
+    );
+    assert_eq!(
+        switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_VERTEX", "1")])),
+        "vertex"
+    );
+    assert_eq!(
+        switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_FOUNDRY", "1")])),
+        "foundry"
+    );
     assert_eq!(switchboard::claude::claude_provider(env(&[])), "anthropic");
-    assert_eq!(switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "0")])), "anthropic");
-    assert_eq!(switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "")])), "anthropic");
+    assert_eq!(
+        switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "0")])),
+        "anthropic"
+    );
+    assert_eq!(
+        switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "")])),
+        "anthropic"
+    );
 }

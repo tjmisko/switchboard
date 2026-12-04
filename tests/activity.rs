@@ -1,13 +1,13 @@
 #![cfg(feature = "history")]
 mod common;
 
+use serde_json::json;
 use switchboard::{
-    model::events::{Event, EventKind},
     history::EdgeLog,
+    model::events::{Event, EventKind},
     view::{Window, activity_spans},
     wire,
 };
-use serde_json::json;
 
 fn edge(at: i64, active: bool) -> Event {
     Event {
@@ -32,7 +32,11 @@ impl EdgeTest for EdgeLog {
 
     fn take_settled(&mut self) -> switchboard::settled::Settled {
         let new = self.take_new();
-        switchboard::settled::Settled { activity: new.activity, focus: new.focus, ..Default::default() }
+        switchboard::settled::Settled {
+            activity: new.activity,
+            focus: new.focus,
+            ..Default::default()
+        }
     }
 
     fn activity_around(&self, start: i64, end: i64) -> Vec<(i64, bool)> {
@@ -91,7 +95,14 @@ fn should_ignore_an_edge_when_it_is_older_than_the_last() {
 fn should_tile_from_the_first_edge_when_building_spans() {
     let edges = [(100, true), (200, false), (300, true)];
     let spans = activity_spans(&edges, &window(0, 1000), 1000);
-    assert_eq!(spans, vec![json!([100, 100, 1]), json!([200, 100, 0]), json!([300, null, 1])]);
+    assert_eq!(
+        spans,
+        vec![
+            json!([100, 100, 1]),
+            json!([200, 100, 0]),
+            json!([300, null, 1])
+        ]
+    );
 }
 
 #[test]
@@ -143,7 +154,9 @@ fn should_send_a_datagram_when_the_cli_reports_activity() {
     let dir = common::scratch(format!("switchboard-activity-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let socket = std::os::unix::net::UnixDatagram::bind(dir.join("hooks.sock")).unwrap();
-    socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+    socket
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .args(["activity", "idle"])
         .env("SWITCHBOARD_RUNTIME_DIR", &dir)
@@ -167,9 +180,18 @@ fn should_send_a_datagram_when_the_cli_reports_activity() {
 fn should_fail_when_the_cli_gets_an_unknown_state() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .args(["activity", "asleep"])
-        .env("SWITCHBOARD_RUNTIME_DIR", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
-        .env("HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
-        .env("XDG_CONFIG_HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
+        .env(
+            "SWITCHBOARD_RUNTIME_DIR",
+            common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())),
+        )
+        .env(
+            "HOME",
+            common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())),
+        )
+        .env(
+            "XDG_CONFIG_HOME",
+            common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())),
+        )
         .env_remove("SWITCHBOARD_PROJECTS")
         .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
         .output()
@@ -181,9 +203,18 @@ fn should_fail_when_the_cli_gets_an_unknown_state() {
 fn should_fail_quietly_when_no_daemon_listens() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .args(["activity", "active"])
-        .env("SWITCHBOARD_RUNTIME_DIR", format!("/tmp/switchboard-missing-{}", std::process::id()))
-        .env("HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
-        .env("XDG_CONFIG_HOME", common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())))
+        .env(
+            "SWITCHBOARD_RUNTIME_DIR",
+            format!("/tmp/switchboard-missing-{}", std::process::id()),
+        )
+        .env(
+            "HOME",
+            common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())),
+        )
+        .env(
+            "XDG_CONFIG_HOME",
+            common::scratch_dir(format!("switchboard-env-home-{}", std::process::id())),
+        )
         .env_remove("SWITCHBOARD_PROJECTS")
         .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
         .output()
@@ -192,7 +223,10 @@ fn should_fail_quietly_when_no_daemon_listens() {
 }
 
 fn temp_db(name: &str) -> std::path::PathBuf {
-    let dir = common::scratch(format!("switchboard-activity-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!(
+        "switchboard-activity-{}-{name}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir.join("history.sqlite")
@@ -269,7 +303,13 @@ fn should_advance_the_activity_watermark_only_after_the_flush_commits() {
     }
     assert_eq!(kept_activity_edges(&history), 1);
     let conn = switchboard::history::open(&path).unwrap();
-    assert_eq!(switchboard::history::read_stored(&conn, 0, 100).unwrap().activity.len(), 2);
+    assert_eq!(
+        switchboard::history::read_stored(&conn, 0, 100)
+            .unwrap()
+            .activity
+            .len(),
+        2
+    );
 }
 
 #[test]
@@ -311,7 +351,10 @@ fn should_copy_no_activity_edges_except_the_bracketing_ones_when_the_window_is_a
         board.apply(edge(i * 10, i % 2 == 0));
     }
     let ats = |around: Vec<(i64, bool)>| around.iter().map(|e| e.0).collect::<Vec<_>>();
-    assert_eq!(ats(board.activity_around(500, 520)), vec![490, 500, 510, 520]);
+    assert_eq!(
+        ats(board.activity_around(500, 520)),
+        vec![490, 500, 510, 520]
+    );
     assert_eq!(ats(board.activity_around(0, 5)), vec![10]);
     assert_eq!(ats(board.activity_around(2_000, 3_000)), vec![1_000]);
 }

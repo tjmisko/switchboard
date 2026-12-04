@@ -443,9 +443,11 @@ impl Nav {
             let pid = key.parts().0;
             planned.work = Box::pin(async move {
                 let parent = |pid| crate::sys::stat(pid).ok().flatten().map(|stat| stat.ppid);
-                tokio::task::spawn_blocking(move || crate::wm::activate_owner(pid, parent, crate::sys::macos::activate_app))
-                    .await
-                    .map_err(io::Error::other)??;
+                tokio::task::spawn_blocking(move || {
+                    crate::wm::activate_owner(pid, parent, crate::sys::macos::activate_app)
+                })
+                .await
+                .map_err(io::Error::other)??;
                 Ok(received.elapsed().as_micros())
             });
         }

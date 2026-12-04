@@ -5,7 +5,10 @@
 //! switches to the window's Space. The first request asks the user for the
 //! Automation grant ("switchboard wants to control Terminal").
 
-use crate::{route::WindowHint, terminal::{OnFailure, Pane, PaneHandle, Spec, Terminal, tty_number}};
+use crate::{
+    route::WindowHint,
+    terminal::{OnFailure, Pane, PaneHandle, Spec, Terminal, tty_number},
+};
 use serde_json::Value;
 use std::{io, time::Duration};
 
@@ -75,7 +78,10 @@ pub fn running() -> Option<i32> {
     crate::sys::recent(crate::sys::RECENT)
         .iter()
         .filter(|stat| stat.comm == "Terminal")
-        .find(|stat| crate::sys::cmdline(stat.pid).is_some_and(|argv| argv.first().is_some_and(|exe| is_terminal_app(exe))))
+        .find(|stat| {
+            crate::sys::cmdline(stat.pid)
+                .is_some_and(|argv| argv.first().is_some_and(|exe| is_terminal_app(exe)))
+        })
         .map(|stat| stat.pid)
 }
 
@@ -91,10 +97,17 @@ async fn osascript(args: &[&str], timeout: Duration) -> io::Result<Vec<u8>> {
     if !out.status.success() {
         let error = String::from_utf8_lossy(&out.stderr);
         if error.contains(NOT_AUTHORIZED) {
-            *DENIED_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now() + DENIED_BACKOFF);
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Automation of Terminal not granted"));
+            *DENIED_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(std::time::Instant::now() + DENIED_BACKOFF);
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Automation of Terminal not granted",
+            ));
         }
-        return Err(io::Error::other(format!("osascript failed: {}", error.trim())));
+        return Err(io::Error::other(format!(
+            "osascript failed: {}",
+            error.trim()
+        )));
     }
     Ok(out.stdout)
 }
@@ -107,13 +120,22 @@ fn denied() -> bool {
 }
 
 pub fn script_args<'a>(lines: &[&'a str], argv: &[&'a str]) -> Vec<&'a str> {
-    lines.iter().flat_map(|line| ["-e", *line]).chain(argv.iter().copied()).collect()
+    lines
+        .iter()
+        .flat_map(|line| ["-e", *line])
+        .chain(argv.iter().copied())
+        .collect()
 }
 
 /// The panes of Terminal.app `app`, one per tab, from the bulk listing.
 pub fn parse_panes(list: &Value, app: i32) -> Vec<Pane> {
     let column = |name: &str| list[name].as_array().cloned().unwrap_or_default();
-    let (ids, indexes, ttys, selected) = (column("id"), column("index"), column("tty"), column("selected"));
+    let (ids, indexes, ttys, selected) = (
+        column("id"),
+        column("index"),
+        column("tty"),
+        column("selected"),
+    );
     let processes = column("processes");
     let mut out = Vec::new();
     for (w, id) in ids.iter().enumerate() {
@@ -121,21 +143,39 @@ pub fn parse_panes(list: &Value, app: i32) -> Vec<Pane> {
             continue;
         };
         let front = indexes.get(w).and_then(Value::as_u64) == Some(1);
-        let tabs = ttys.get(w).and_then(Value::as_array).cloned().unwrap_or_default();
+        let tabs = ttys
+            .get(w)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         for (t, tty) in tabs.iter().enumerate() {
-            let Some((tty_path, tty)) = tty.as_str().and_then(|path| Some((path, tty_number(path)?))) else {
+            let Some((tty_path, tty)) = tty
+                .as_str()
+                .and_then(|path| Some((path, tty_number(path)?)))
+            else {
                 continue;
             };
             // A tab whose shell exited keeps its tty name after a new tab reuses the tty.
-            let dead = processes.get(w).and_then(|p| p.get(t)).and_then(Value::as_array).is_some_and(Vec::is_empty);
+            let dead = processes
+                .get(w)
+                .and_then(|p| p.get(t))
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty);
             if dead {
                 continue;
             }
-            let chosen = selected.get(w).and_then(|s| s.get(t)).and_then(Value::as_bool) == Some(true);
+            let chosen = selected
+                .get(w)
+                .and_then(|s| s.get(t))
+                .and_then(Value::as_bool)
+                == Some(true);
             out.push(Pane {
                 tty,
                 terminal: Terminal::AppleTerminal,
-                handle: PaneHandle::AppleTerminal { window, tty: tty_path.into() },
+                handle: PaneHandle::AppleTerminal {
+                    window,
+                    tty: tty_path.into(),
+                },
                 window: WindowHint::Pid(app),
                 focused: front && chosen,
                 tab: t as u64,
@@ -153,7 +193,10 @@ pub async fn panes() -> io::Result<Vec<Pane>> {
         return Ok(Vec::new());
     };
     if denied() {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Automation of Terminal not granted"));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Automation of Terminal not granted",
+        ));
     }
     let list = osascript(&["-l", "JavaScript", "-e", LIST_SCRIPT], LIST_TIMEOUT).await?;
     let list: Value = serde_json::from_slice(&list).map_err(io::Error::other)?;

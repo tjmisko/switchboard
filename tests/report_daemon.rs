@@ -1,10 +1,6 @@
 // Helpers for the Linux-only renamed-process tests are unused elsewhere.
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
-use switchboard::{
-    Event,
-    model::events::EventKind,
-    wire,
-};
+use switchboard::{Event, model::events::EventKind, wire};
 mod common;
 use common::{Pty, Tool, within};
 use serde_json::{Value, json};
@@ -77,7 +73,10 @@ impl Daemon {
     fn wait_for(&self, mut ready: impl FnMut() -> bool) {
         let started = Instant::now();
         while !ready() {
-            assert!(started.elapsed() < Duration::from_secs(5), "not ready in time");
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "not ready in time"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -157,9 +156,17 @@ fn run_start(id: &str) -> Value {
 #[test]
 fn should_create_events_sock_with_mode_0600_when_the_daemon_starts() {
     let daemon = Daemon::start("mode");
-    let mode = std::fs::metadata(daemon.socket()).unwrap().permissions().mode();
+    let mode = std::fs::metadata(daemon.socket())
+        .unwrap()
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o777, 0o600);
-    assert!(daemon.root.join("run").starts_with(common::scratch_parent()));
+    assert!(
+        daemon
+            .root
+            .join("run")
+            .starts_with(common::scratch_parent())
+    );
 }
 
 #[test]
@@ -250,7 +257,10 @@ fn should_never_publish_a_process_event_when_a_datagram_is_crafted_as_a_wire_pro
 #[test]
 fn should_bind_a_row_to_a_live_pid_and_end_it_when_the_process_dies() {
     let daemon = Daemon::start("bound");
-    let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
     let key = switchboard::process::key_for_pid(child.id() as i32).unwrap();
     let mut start = run_start("bound");
     start["pid"] = json!(key.pid);
@@ -272,7 +282,11 @@ fn should_fall_back_to_a_keyless_row_when_the_claimed_pid_is_foreign() {
     let mut start = run_start("foreign");
     let foreign = common::foreign_process();
     start["pid"] = json!(foreign.pid);
-    start["starttime"] = json!(switchboard::process::key_for_pid(foreign.pid).unwrap().starttime);
+    start["starttime"] = json!(
+        switchboard::process::key_for_pid(foreign.pid)
+            .unwrap()
+            .starttime
+    );
     daemon.send_json(start);
     daemon.wait_for(|| !daemon.targets().is_empty());
     assert!(daemon.targets()[0]["pid"].is_null());
@@ -359,9 +373,13 @@ fn should_mark_the_custom_row_suspended_when_stopped_and_clear_it_when_continued
     let pty = Pty::spawn(&tool, &["300"], &[]);
     within(THREE, || daemon.row(pty.pid).is_some());
     pty.signal(rustix::process::Signal::STOP);
-    within(THREE, || daemon.row(pty.pid).is_some_and(|r| r["suspended"] == true));
+    within(THREE, || {
+        daemon.row(pty.pid).is_some_and(|r| r["suspended"] == true)
+    });
     pty.signal(rustix::process::Signal::CONT);
-    within(THREE, || daemon.row(pty.pid).is_some_and(|r| r["suspended"] == false));
+    within(THREE, || {
+        daemon.row(pty.pid).is_some_and(|r| r["suspended"] == false)
+    });
 }
 
 // Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
@@ -409,12 +427,21 @@ fn should_join_the_discovered_row_when_a_datagram_names_the_configured_source_an
     let daemon = Daemon::start_with("custom-join", Some(&harnesses_for(&tool)));
     let pty = Pty::spawn(&tool, &["300"], &[]);
     daemon.send_json(datagram("pbtool", "abc", pty.pid));
-    within(THREE, || daemon.row(pty.pid).is_some_and(|r| r["session"] == "pbtool:abc"));
+    within(THREE, || {
+        daemon
+            .row(pty.pid)
+            .is_some_and(|r| r["session"] == "pbtool:abc")
+    });
     let row = daemon.row(pty.pid).unwrap();
     assert_eq!(row["navigable"], true);
     assert_ne!(row["tty"], 0);
     let list = daemon.command("list").unwrap();
-    let count = list["targets"].as_array().unwrap().iter().filter(|t| t["pid"] == pty.pid).count();
+    let count = list["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["pid"] == pty.pid)
+        .count();
     assert_eq!(count, 1);
 }
 

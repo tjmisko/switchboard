@@ -97,7 +97,11 @@ pub fn feed_samples(body: &Value) -> Vec<Sample> {
     let mut kinds = Vec::new();
     // A connection's `kind` is the provider. A second connection of a kind is skipped:
     // its readings would land in the first one's series.
-    for connection in body["connections"].as_object().into_iter().flat_map(|c| c.values()) {
+    for connection in body["connections"]
+        .as_object()
+        .into_iter()
+        .flat_map(|c| c.values())
+    {
         let (Some(kind), Some(at), Some(windows)) = (
             connection["kind"].as_str(),
             connection["fetched_at"].as_i64(),

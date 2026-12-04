@@ -44,7 +44,10 @@ fn should_print_switchboard_version_and_exit_0_when_switchboard_gets_version() {
         .output()
         .unwrap();
     assert!(out.status.success());
-    assert!(shape("switchboard", &String::from_utf8(out.stdout).unwrap()));
+    assert!(shape(
+        "switchboard",
+        &String::from_utf8(out.stdout).unwrap()
+    ));
     assert!(out.stderr.is_empty());
 }
 
@@ -56,7 +59,10 @@ fn should_print_hook_version_and_exit_0_when_switchboard_hook_gets_version() {
         .output()
         .unwrap();
     assert!(out.status.success());
-    assert!(shape("switchboard-hook", &String::from_utf8(out.stdout).unwrap()));
+    assert!(shape(
+        "switchboard-hook",
+        &String::from_utf8(out.stdout).unwrap()
+    ));
 }
 
 #[test]

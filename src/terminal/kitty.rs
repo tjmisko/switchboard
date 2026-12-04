@@ -54,10 +54,7 @@ pub fn parse_kitty_panes(
                         .flatten()
                         .filter_map(|p| p["pid"].as_i64()),
                 );
-                let Some(tty) = pids
-                    .filter_map(|p| i32::try_from(p).ok())
-                    .find_map(tty_of)
-                else {
+                let Some(tty) = pids.filter_map(|p| i32::try_from(p).ok()).find_map(tty_of) else {
                     continue;
                 };
                 out.push(Pane {
@@ -87,15 +84,20 @@ fn process_tty(pid: i32) -> Option<i32> {
 
 pub fn kitty_socket_candidate(template: Option<&str>, pid: i32) -> Option<std::path::PathBuf> {
     let template = template.filter(|template| !template.is_empty())?;
-    Some(std::path::PathBuf::from(template.replace("{pid}", &pid.to_string())))
+    Some(std::path::PathBuf::from(
+        template.replace("{pid}", &pid.to_string()),
+    ))
 }
 
 pub fn kitty_apps(stats: &[crate::sys::Stat]) -> impl Iterator<Item = super::TerminalApp> + '_ {
-    stats.iter().filter(|stat| stat.comm == "kitty").map(|stat| super::TerminalApp {
-        pid: stat.pid,
-        class: "kitty",
-        windows: super::AppWindows::Marked,
-    })
+    stats
+        .iter()
+        .filter(|stat| stat.comm == "kitty")
+        .map(|stat| super::TerminalApp {
+            pid: stat.pid,
+            class: "kitty",
+            windows: super::AppWindows::Marked,
+        })
 }
 
 pub fn kitty_sockets(
@@ -105,10 +107,11 @@ pub fn kitty_sockets(
     template: Option<&str>,
 ) -> Vec<std::path::PathBuf> {
     // kitty gives each window's process `KITTY_LISTEN_ON=unix:PATH` when remote control is on.
-    let mut out: Vec<std::path::PathBuf> = crate::sys::child_var(stats, pid, "KITTY_LISTEN_ON", environ)
-        .and_then(|to| Some(to.strip_prefix("unix:")?.into()))
-        .into_iter()
-        .collect();
+    let mut out: Vec<std::path::PathBuf> =
+        crate::sys::child_var(stats, pid, "KITTY_LISTEN_ON", environ)
+            .and_then(|to| Some(to.strip_prefix("unix:")?.into()))
+            .into_iter()
+            .collect();
     if let Some(path) = kitty_socket_candidate(template, pid)
         && !out.contains(&path)
         && path.exists()

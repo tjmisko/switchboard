@@ -1,18 +1,25 @@
 mod common;
 
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use switchboard::{
-    route::WindowHint,
     model::location::Location,
+    route::WindowHint,
     route::join,
     sys::{ProcState, Stat},
     terminal::{PaneHandle, parse_tmux_panes, parse_wezterm_panes, tmux_sockets},
     wm::parse_hyprland_windows,
 };
-use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
 
 fn stat(pid: i32, ppid: i32, comm: &str) -> Stat {
-    Stat { pid, ppid, tty: 0, starttime: 1, state: ProcState::Sleeping, comm: comm.into() }
+    Stat {
+        pid,
+        ppid,
+        tty: 0,
+        starttime: 1,
+        state: ProcState::Sleeping,
+        comm: comm.into(),
+    }
 }
 
 #[test]
@@ -34,7 +41,10 @@ fn should_find_each_tmux_socket_when_a_pane_process_carries_tmux() {
     };
     assert_eq!(
         tmux_sockets(&stats, environ, None),
-        [PathBuf::from("/tmp/tmux-1000/default"), PathBuf::from("/private/tmp/a,b/work")]
+        [
+            PathBuf::from("/tmp/tmux-1000/default"),
+            PathBuf::from("/private/tmp/a,b/work")
+        ]
     );
 }
 
@@ -44,7 +54,10 @@ fn should_find_a_tmux_socket_in_the_default_socket_directory_when_the_process_ta
     let _listener = std::os::unix::net::UnixListener::bind(dir.join("default")).unwrap();
     std::fs::write(dir.join("notes"), b"").unwrap();
     let stats = [stat(10, 1, "tmux"), stat(11, 10, "zsh")];
-    assert_eq!(tmux_sockets(&stats, |_| None, Some(&dir)), [dir.join("default")]);
+    assert_eq!(
+        tmux_sockets(&stats, |_| None, Some(&dir)),
+        [dir.join("default")]
+    );
     assert!(tmux_sockets(&stats, |_| None, None).is_empty());
 }
 
@@ -55,7 +68,10 @@ fn should_leave_the_default_socket_directory_alone_when_no_tmux_runs_or_a_pane_n
     assert!(tmux_sockets(&[stat(11, 1, "zsh")], |_| None, Some(&dir)).is_empty());
     let stats = [stat(10, 1, "tmux"), stat(11, 10, "zsh")];
     let environ = |_| Some(b"TMUX=/tmp/other,10,0\0".to_vec());
-    assert_eq!(tmux_sockets(&stats, environ, Some(&dir)), [PathBuf::from("/tmp/other")]);
+    assert_eq!(
+        tmux_sockets(&stats, environ, Some(&dir)),
+        [PathBuf::from("/tmp/other")]
+    );
 }
 
 fn fixture_text(path: &str) -> String {

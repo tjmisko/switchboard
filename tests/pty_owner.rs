@@ -1,16 +1,19 @@
 #![cfg(target_os = "linux")]
 mod common;
 
-use switchboard::{
-    route::WindowHint,
-    route::join,
-    terminal::{PaneHandle, PtyScan, Terminal, parse_toplevel_tag, parse_tty_index, pts_number, pty_owner_panes, scan_pty_owner, tty_number},
-    wm::Window,
-};
 use std::{
     os::unix::fs::symlink,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
+};
+use switchboard::{
+    route::WindowHint,
+    route::join,
+    terminal::{
+        PaneHandle, PtyScan, Terminal, parse_toplevel_tag, parse_tty_index, pts_number,
+        pty_owner_panes, scan_pty_owner, tty_number,
+    },
+    wm::Window,
 };
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -160,7 +163,12 @@ fn should_route_by_pid_when_foot_has_no_tag() {
     assert_eq!(panes[0].handle, PaneHandle::Window);
     assert_eq!(panes[0].window, WindowHint::Pid(100));
     let routes = join(&panes, &windows);
-    assert_eq!(routes[&switchboard::model::location::Location::Tty(pts_number(3))].window.pid, 100);
+    assert_eq!(
+        routes[&switchboard::model::location::Location::Tty(pts_number(3))]
+            .window
+            .pid,
+        100
+    );
     assert!(routes[&switchboard::model::location::Location::Tty(pts_number(3))].focused());
 }
 
@@ -220,7 +228,11 @@ fn should_route_to_the_window_when_one_window_holds_two_ptys() {
     let panes = pty_owner_panes(Terminal::Alacritty, &windows, |_| scan(&[3, 4], None));
     let ttys: Vec<i32> = panes.iter().map(|p| p.tty).collect();
     assert_eq!(ttys, [pts_number(3), pts_number(4)]);
-    assert!(panes.iter().all(|p| p.window == WindowHint::Pid(100) && !p.focused));
+    assert!(
+        panes
+            .iter()
+            .all(|p| p.window == WindowHint::Pid(100) && !p.focused)
+    );
     let routes = join(&panes, &windows);
     assert_eq!(routes.len(), 2);
     assert!(routes.values().all(|r| r.window.pid == 100 && !r.focused()));

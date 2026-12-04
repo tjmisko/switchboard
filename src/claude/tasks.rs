@@ -118,7 +118,13 @@ fn listed(task: &Value, key: Option<AgentKey>, session: &str, at: i64) -> Option
         "shell" => (TaskKind::Process, None),
         "subagent" | "workflow" | "teammate" | "cloud session" => (TaskKind::Agent, None),
         // A monitor with no command, server or tool is a websocket watch that only waits for the user.
-        "monitor" if ["command", "server", "tool"].iter().all(|name| task.get(name).is_none()) => return None,
+        "monitor"
+            if ["command", "server", "tool"]
+                .iter()
+                .all(|name| task.get(name).is_none()) =>
+        {
+            return None;
+        }
         "monitor" => (TaskKind::Process, None),
         "MCP task" => (TaskKind::External, None),
         _ => return None,

@@ -58,7 +58,11 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             let feed = read_feed()?;
             print!(
                 "{}",
-                crate::bar::format::pick::lines(&present::cells(&feed, &present::Projects::load(), now()))
+                crate::bar::format::pick::lines(&present::cells(
+                    &feed,
+                    &present::Projects::load(),
+                    now()
+                ))
             );
             Ok(())
         }
@@ -115,7 +119,12 @@ fn parse_bar(args: &[&str]) -> io::Result<(Bar, bool)> {
             "--follow" => follow = true,
             // The older spelling of `--format polybar`.
             "polybar" => bar.format = Format::Polybar,
-            "--format" => bar.format = args.next().and_then(Format::parse).ok_or_else(|| io::Error::other(BAR_USAGE))?,
+            "--format" => {
+                bar.format = args
+                    .next()
+                    .and_then(Format::parse)
+                    .ok_or_else(|| io::Error::other(BAR_USAGE))?
+            }
             "--slot" => {
                 let slot = args.next().and_then(|n| n.parse().ok()).filter(|n| *n < 10);
                 bar.slot = Some(slot.ok_or_else(|| io::Error::other(BAR_USAGE))?);
@@ -130,7 +139,10 @@ async fn bar(args: &[&str]) -> io::Result<()> {
     use io::Write;
     let (bar, follow) = parse_bar(args)?;
     if follow {
-        return crate::bar::follow::run(&config::feed_path(), bar, present::read, |line| writeln!(io::stdout(), "{line}")).await;
+        return crate::bar::follow::run(&config::feed_path(), bar, present::read, |line| {
+            writeln!(io::stdout(), "{line}")
+        })
+        .await;
     }
     let feed = read_feed()?;
     println!("{}", bar.show(&feed, present::live_owner(&feed).is_some()));

@@ -2,15 +2,17 @@
 //! CoreText for the chip labels, and an `NSMenu` built from the frame's entries.
 //! Objective-C dispatch and Core Foundation ownership come from `sys::macos`.
 
-use super::{Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Label, Poll, SCALE, dot, hit, wire};
-use crate::{config, keys};
+use super::{
+    Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Label, Poll, SCALE, dot, hit, wire,
+};
 use crate::sys::macos::appkit::{
-    self, Id, class, class_addMethod, ns_string, objc_allocateClassPair, objc_registerClassPair, release,
-    sel_registerName, send, shared_application, with_pool,
+    self, Id, class, class_addMethod, ns_string, objc_allocateClassPair, objc_registerClassPair,
+    release, sel_registerName, send, shared_application, with_pool,
 };
 use crate::sys::macos::cf::{self, CfRef};
 use crate::sys::macos::hotkeys::install_hotkeys;
 use crate::sys::macos::open_url;
+use crate::{config, keys};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::io;
@@ -34,7 +36,12 @@ struct Size {
 unsafe extern "C" {
     fn CTFontCreateUIFontForLanguage(kind: u32, size: f64, language: CfRef) -> CfRef;
     fn CTLineCreateWithAttributedString(text: CfRef) -> CfRef;
-    fn CTLineGetTypographicBounds(line: CfRef, ascent: *mut f64, descent: *mut f64, leading: *mut f64) -> f64;
+    fn CTLineGetTypographicBounds(
+        line: CfRef,
+        ascent: *mut f64,
+        descent: *mut f64,
+        leading: *mut f64,
+    ) -> f64;
     fn CTLineDraw(line: CfRef, context: CfRef);
     static kCTFontAttributeName: CfRef;
     static kCTForegroundColorFromContextAttributeName: CfRef;
@@ -97,13 +104,24 @@ unsafe fn text_line(text: &str) -> CfRef {
     // SAFETY: created objects are held in `Owned` or retained by the dictionary and attributed string; the
     // returned line follows the Create rule, so the caller must release it.
     unsafe {
-        let font = cf::Owned(CTFontCreateUIFontForLanguage(FONT_SYSTEM, CHIP_FONT, std::ptr::null()));
+        let font = cf::Owned(CTFontCreateUIFontForLanguage(
+            FONT_SYSTEM,
+            CHIP_FONT,
+            std::ptr::null(),
+        ));
         let attributes = cf::dictionary(
-            &[kCTFontAttributeName, kCTForegroundColorFromContextAttributeName],
+            &[
+                kCTFontAttributeName,
+                kCTForegroundColorFromContextAttributeName,
+            ],
             &[font.0, cf::kCFBooleanTrue],
         );
         let string = cf::string(text);
-        let attributed = cf::Owned(cf::CFAttributedStringCreate(std::ptr::null(), string.0, attributes.0));
+        let attributed = cf::Owned(cf::CFAttributedStringCreate(
+            std::ptr::null(),
+            string.0,
+            attributes.0,
+        ));
         CTLineCreateWithAttributedString(attributed.0)
     }
 }
@@ -113,7 +131,12 @@ pub fn text_width(text: &str) -> f64 {
     // SAFETY: the line is created and released here.
     unsafe {
         let line = text_line(text);
-        let width = CTLineGetTypographicBounds(line, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+        let width = CTLineGetTypographicBounds(
+            line,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
         cf::CFRelease(line);
         width
     }
@@ -164,7 +187,11 @@ unsafe fn ns_image(image: &Image, scale: f64) -> Id {
     // SAFETY: CFDataCreate copies `image.rgba`; each CG object is released once after the next one retains it,
     // and the returned NSImage is owned by the caller.
     unsafe {
-        let data = cf::Owned(cf::CFDataCreate(std::ptr::null(), image.rgba.as_ptr(), image.rgba.len() as isize));
+        let data = cf::Owned(cf::CFDataCreate(
+            std::ptr::null(),
+            image.rgba.as_ptr(),
+            image.rgba.len() as isize,
+        ));
         let provider = CGDataProviderCreateWithCFData(data.0);
         let space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         let picture = CGImageCreate(
@@ -294,9 +321,13 @@ extern "C" fn status_clicked(_this: Id, _selector: Id, button: Id) {
 extern "C" fn menu_chosen(_this: Id, _selector: Id, sender: Id) {
     // SAFETY: `sender` is the NSMenuItem that was chosen.
     let tag = unsafe { send!(isize; sender, "tag") };
-    let chosen = with_ui(|ui| usize::try_from(tag).ok().and_then(|tag| ui.menu.get(tag).cloned()))
-        .flatten()
-        .flatten();
+    let chosen = with_ui(|ui| {
+        usize::try_from(tag)
+            .ok()
+            .and_then(|tag| ui.menu.get(tag).cloned())
+    })
+    .flatten()
+    .flatten();
     if let Some(action) = chosen {
         act(action);
     }
@@ -305,7 +336,12 @@ extern "C" fn menu_chosen(_this: Id, _selector: Id, sender: Id) {
 /// Pop up the menu from the status item; returns when it closes.
 fn show_menu() {
     let Some((entries, item, button, target)) = with_ui(|ui| {
-        Some((ui.frame.as_ref()?.menu.clone(), ui.item, ui.button, ui.target))
+        Some((
+            ui.frame.as_ref()?.menu.clone(),
+            ui.item,
+            ui.button,
+            ui.target,
+        ))
     })
     .flatten() else {
         return;
@@ -368,8 +404,18 @@ unsafe fn make_target() -> io::Result<Id> {
             }
             let clicked: extern "C" fn(Id, Id, Id) = status_clicked;
             let chosen: extern "C" fn(Id, Id, Id) = menu_chosen;
-            class_addMethod(class, sel_registerName(c"statusClicked:".as_ptr()), clicked as *const c_void, c"v@:@".as_ptr());
-            class_addMethod(class, sel_registerName(c"menuChosen:".as_ptr()), chosen as *const c_void, c"v@:@".as_ptr());
+            class_addMethod(
+                class,
+                sel_registerName(c"statusClicked:".as_ptr()),
+                clicked as *const c_void,
+                c"v@:@".as_ptr(),
+            );
+            class_addMethod(
+                class,
+                sel_registerName(c"menuChosen:".as_ptr()),
+                chosen as *const c_void,
+                c"v@:@".as_ptr(),
+            );
             objc_registerClassPair(class);
         }
         Ok(send!(Id; send!(Id; class, "alloc"), "init"))
@@ -377,10 +423,17 @@ unsafe fn make_target() -> io::Result<Id> {
 }
 
 /// Run the menu-bar board and hotkeys on the main thread until AppKit exits.
-pub fn show(hotkeys: &[(u32, u32)], on_press: impl Fn(usize) + 'static, poll: Poll, act: Act) -> io::Result<()> {
+pub fn show(
+    hotkeys: &[(u32, u32)],
+    on_press: impl Fn(usize) + 'static,
+    poll: Poll,
+    act: Act,
+) -> io::Result<()> {
     if !hotkeys.is_empty() {
         match install_hotkeys("switchboard ui", hotkeys, on_press) {
-            Ok(0) => eprintln!("switchboard ui: no hotkey registered; another process may hold them"),
+            Ok(0) => {
+                eprintln!("switchboard ui: no hotkey registered; another process may hold them")
+            }
             Ok(_) => {}
             Err(error) => eprintln!("switchboard ui: hotkeys: {error}"),
         }
@@ -390,9 +443,15 @@ pub fn show(hotkeys: &[(u32, u32)], on_press: impl Fn(usize) + 'static, poll: Po
         let target = make_target()?;
         let bar = send!(Id; class(c"NSStatusBar"), "systemStatusBar");
         let item = send!(Id; bar, "statusItemWithLength:", VARIABLE_LENGTH => f64);
-        let button = if item.is_null() { item } else { send!(Id; item, "button") };
+        let button = if item.is_null() {
+            item
+        } else {
+            send!(Id; item, "button")
+        };
         if button.is_null() {
-            return Err(io::Error::other("no menu bar status item; is there a GUI session?"));
+            return Err(io::Error::other(
+                "no menu bar status item; is there a GUI session?",
+            ));
         }
         send!(Id; item, "retain");
         send!((); button, "setTarget:", target => Id);
@@ -436,7 +495,12 @@ pub fn run() -> io::Result<()> {
         .find(|b| b.command == "attention")
         .map(keys::Binding::combo);
     let dashboard = config::listen_address()?;
-    let board = Board::new(config::feed_path(), attention, dashboard.is_some(), Box::new(text_width));
+    let board = Board::new(
+        config::feed_path(),
+        attention,
+        dashboard.is_some(),
+        Box::new(text_width),
+    );
     let (poll, act) = wire(board, commands.clone(), dashboard, open_url);
     let hotkeys: Vec<(u32, u32)> = bindings.iter().map(|b| (b.modifiers, b.keycode)).collect();
     let on_press = move |index: usize| {
@@ -479,7 +543,11 @@ mod tests {
             &text_width,
         );
         let plain = model_frame.image.clone();
-        draw_labels(&mut model_frame.image, &model_frame.labels, model_frame.scale);
+        draw_labels(
+            &mut model_frame.image,
+            &model_frame.labels,
+            model_frame.scale,
+        );
         assert_ne!(model_frame.image, plain);
         // the corner stays transparent
         assert_eq!(model_frame.image.pixel(0, 0), [0, 0, 0, 0]);
@@ -492,7 +560,15 @@ mod tests {
         if std::env::var_os("SSH_CONNECTION").is_some() || session.is_null() {
             return;
         }
-        let frame = render(&Model { up: false, sessions: vec![] }, Mode::Circles, SCALE, &text_width);
+        let frame = render(
+            &Model {
+                up: false,
+                sessions: vec![],
+            },
+            Mode::Circles,
+            SCALE,
+            &text_width,
+        );
         // SAFETY: AppKit objects made and released here; the image is thread-safe to create.
         unsafe {
             let image = ns_image(&frame.image, frame.scale);

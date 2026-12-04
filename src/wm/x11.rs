@@ -92,7 +92,12 @@ fn atom(conn: &RustConnection, name: &str) -> io::Result<u32> {
 }
 
 fn connect() -> io::Result<(RustConnection, u32)> {
-    let (conn, screen) = RustConnection::connect(crate::wm::session_var("DISPLAY").and_then(|d| d.into_string().ok()).as_deref()).map_err(io::Error::other)?;
+    let (conn, screen) = RustConnection::connect(
+        crate::wm::session_var("DISPLAY")
+            .and_then(|d| d.into_string().ok())
+            .as_deref(),
+    )
+    .map_err(io::Error::other)?;
     let root = conn.setup().roots[screen].root;
     Ok((conn, root))
 }

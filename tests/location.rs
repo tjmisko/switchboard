@@ -3,9 +3,9 @@ use switchboard::{
     model::events::{Event, EventKind, Place},
     model::live::{LiveView, Target},
     model::location::Location,
+    model::status::Status,
     nav::{choose, holds_location},
     process::{ProcessKey, key_for_pid},
-    model::status::Status,
 };
 
 fn process(pid: i32, tty: i32) -> Process {
@@ -35,7 +35,12 @@ fn board_with(processes: &[Process]) -> Switchboard {
 
 fn target(pid: i32, location: Option<Location>) -> Target {
     Target {
-        key: ProcessKey { pid, starttime: 1, boot: 1 }.into(),
+        key: ProcessKey {
+            pid,
+            starttime: 1,
+            boot: 1,
+        }
+        .into(),
         location,
         title: String::new(),
         project: String::new(),
@@ -59,7 +64,12 @@ fn target(pid: i32, location: Option<Location>) -> Target {
 }
 
 fn view(targets: Vec<Target>) -> LiveView {
-    LiveView { version: 1, generated_at: 0, targets, omitted: 0 }
+    LiveView {
+        version: 1,
+        generated_at: 0,
+        targets,
+        omitted: 0,
+    }
 }
 
 #[test]
@@ -82,7 +92,8 @@ fn should_leave_a_session_out_of_next_prev_and_attention_when_it_has_no_location
         target(2, None),
         target(3, Some(Location::Tty(3))),
     ]);
-    let pid = |key: Option<switchboard::model::agents::AgentKey>| key.map(|k| k.process().unwrap().pid);
+    let pid =
+        |key: Option<switchboard::model::agents::AgentKey>| key.map(|k| k.process().unwrap().pid);
     for command in ["next", "prev", "attention"] {
         let mut visited = Vec::new();
         let mut selected = None;
@@ -97,13 +108,26 @@ fn should_leave_a_session_out_of_next_prev_and_attention_when_it_has_no_location
 #[test]
 fn should_give_a_session_its_place_when_a_placement_arrives_for_its_location() {
     let mut board = board_with(&[process(1, 7), process(2, 8)]);
-    let place = Place { workspace: 3, x: 0, y: 0, tab: 0, col: 0, row: 0 };
+    let place = Place {
+        workspace: 3,
+        x: 0,
+        y: 0,
+        tab: 0,
+        col: 0,
+        row: 0,
+    };
     board.apply(Event {
         at: 10,
         kind: EventKind::Placement([(Location::Tty(7), place)].into()),
     });
     let live = LiveView::new(&board, 1, 10);
-    let placed = |pid| live.targets.iter().find(|t| t.key.process().is_some_and(|k| k.pid == pid)).unwrap().place;
+    let placed = |pid| {
+        live.targets
+            .iter()
+            .find(|t| t.key.process().is_some_and(|k| k.pid == pid))
+            .unwrap()
+            .place
+    };
     assert_eq!(placed(1), Some(place));
     assert_eq!(placed(2), None);
 }
@@ -132,6 +156,9 @@ fn should_refuse_a_focus_when_the_process_no_longer_holds_the_tty_it_was_routed_
 fn should_refuse_a_focus_when_the_process_lifetime_differs() {
     let key = key_for_pid(std::process::id() as i32).unwrap();
     let held = switchboard::sys::stat(key.pid).unwrap().unwrap().tty;
-    let reused = ProcessKey { starttime: key.starttime + 1, ..key };
+    let reused = ProcessKey {
+        starttime: key.starttime + 1,
+        ..key
+    };
     assert!(!holds_location(reused.into(), Location::Tty(held)));
 }

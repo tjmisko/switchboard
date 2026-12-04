@@ -23,7 +23,8 @@ use smithay_client_toolkit::{
     shell::{
         WaylandSurface,
         wlr_layer::{
-            Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
+            Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
+            LayerSurfaceConfigure,
         },
     },
     shm::{Shm, ShmHandler, slot::SlotPool},
@@ -37,7 +38,10 @@ const BUTTON_RIGHT: u32 = 0x111;
 const NOTCH: i32 = 120;
 // Space between the surface and the screen edge, in surface units.
 const MARGIN: i32 = 4;
-const REFRESH: Timespec = Timespec { tv_sec: 0, tv_nsec: 250_000_000 };
+const REFRESH: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 250_000_000,
+};
 
 // The sans-serif font fontconfig picks, from one `fc-match` call.
 fn load_font() -> io::Result<Font> {
@@ -47,18 +51,22 @@ fn load_font() -> io::Result<Font> {
         .map_err(|error| io::Error::other(format!("fc-match: {error}")))?;
     let text = String::from_utf8_lossy(&output.stdout);
     let (file, index) = text.split_once('\n').unwrap_or((text.as_ref(), "0"));
-    let bytes = std::fs::read(file).map_err(|error| io::Error::other(format!("font {file:?}: {error}")))?;
+    let bytes =
+        std::fs::read(file).map_err(|error| io::Error::other(format!("font {file:?}: {error}")))?;
     // The high bits of a fontconfig index name a variable font instance.
     let settings = FontSettings {
         collection_index: index.trim().parse::<u32>().unwrap_or(0) & 0xffff,
         ..FontSettings::default()
     };
-    Font::from_bytes(bytes, settings).map_err(|error| io::Error::other(format!("font {file:?}: {error}")))
+    Font::from_bytes(bytes, settings)
+        .map_err(|error| io::Error::other(format!("font {file:?}: {error}")))
 }
 
 // Width in points of `text` in the chip font. No shaping: one glyph per character.
 fn text_width(font: &Font, text: &str) -> f64 {
-    text.chars().map(|c| f64::from(font.metrics(c, CHIP_FONT as f32).advance_width)).sum()
+    text.chars()
+        .map(|c| f64::from(font.metrics(c, CHIP_FONT as f32).advance_width))
+        .sum()
 }
 
 // Blend glyph `coverage`, `width` pixels a row, over the image in `color`.
@@ -121,7 +129,9 @@ fn argb(image: &Image, scale: usize) -> (usize, usize, Vec<u8>) {
 // What a button press at `x`, in surface units, does.
 fn press(frame: &Frame, x: f64, button: u32) -> Option<Action> {
     match button {
-        BUTTON_LEFT => Some(Action::Focus(frame.targets.get(hit(&frame.segments, x)?)?.clone())),
+        BUTTON_LEFT => Some(Action::Focus(
+            frame.targets.get(hit(&frame.segments, x)?)?.clone(),
+        )),
         BUTTON_RIGHT => Some(Action::ToggleMode),
         _ => None,
     }
@@ -197,7 +207,12 @@ impl Bar {
         if self.waiting {
             return;
         }
-        let made = self.pool.create_buffer(width as i32, height as i32, width as i32 * 4, wl_shm::Format::Argb8888);
+        let made = self.pool.create_buffer(
+            width as i32,
+            height as i32,
+            width as i32 * 4,
+            wl_shm::Format::Argb8888,
+        );
         let Ok((buffer, canvas)) = made else {
             eprintln!("switchboard ui: no buffer for a {width}x{height} frame");
             return;
@@ -218,18 +233,34 @@ impl LayerShellHandler for Bar {
         self.closed = true;
     }
 
-    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface, _: LayerSurfaceConfigure, _: u32) {
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &LayerSurface,
+        _: LayerSurfaceConfigure,
+        _: u32,
+    ) {
         self.waiting = false;
         self.present();
     }
 }
 
 impl PointerHandler for Bar {
-    fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
         for event in events {
             match event.kind {
                 PointerEventKind::Press { button, .. } => {
-                    let action = self.frame.as_ref().and_then(|frame| press(frame, event.position.0, button));
+                    let action = self
+                        .frame
+                        .as_ref()
+                        .and_then(|frame| press(frame, event.position.0, button));
                     if let Some(action) = action {
                         (self.act)(action);
                         self.refresh();
@@ -254,13 +285,25 @@ impl SeatHandler for Bar {
 
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
 
-    fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seats.get_pointer(qh, &seat).ok();
         }
     }
 
-    fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, capability: Capability) {
+    fn remove_capability(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
         if capability == Capability::Pointer
             && let Some(pointer) = self.pointer.take()
         {
@@ -272,15 +315,43 @@ impl SeatHandler for Bar {
 }
 
 impl CompositorHandler for Bar {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: i32,
+    ) {
+    }
 
-    fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: wl_output::Transform,
+    ) {
+    }
 
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
 
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
 
-    fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
 }
 
 impl OutputHandler for Bar {
@@ -362,7 +433,13 @@ pub fn run() -> io::Result<()> {
         bar.refresh();
         queue.flush().map_err(io::Error::other)?;
         if let Some(guard) = queue.prepare_read() {
-            let ready = match poll(&mut [PollFd::from_borrowed_fd(guard.connection_fd(), PollFlags::IN)], Some(&REFRESH)) {
+            let ready = match poll(
+                &mut [PollFd::from_borrowed_fd(
+                    guard.connection_fd(),
+                    PollFlags::IN,
+                )],
+                Some(&REFRESH),
+            ) {
                 Ok(ready) => ready,
                 Err(rustix::io::Errno::INTR) => 0,
                 Err(error) => return Err(error.into()),
@@ -395,11 +472,21 @@ mod tests {
                 tooltip: String::new(),
             })
             .collect();
-        render(&Model { up: true, sessions }, mode, 2., &|text| text.chars().count() as f64 * 6.)
+        render(&Model { up: true, sessions }, mode, 2., &|text| {
+            text.chars().count() as f64 * 6.
+        })
     }
 
     fn down() -> Frame {
-        render(&Model { up: false, sessions: vec![] }, Mode::Circles, 2., &|_| 0.)
+        render(
+            &Model {
+                up: false,
+                sessions: vec![],
+            },
+            Mode::Circles,
+            2.,
+            &|_| 0.,
+        )
     }
 
     #[test]
@@ -408,7 +495,10 @@ mod tests {
         image.rgba[4..8].copy_from_slice(&[1, 2, 3, 4]);
         let (width, height, bytes) = argb(&image, 2);
         assert_eq!((width, height), (2, 2));
-        assert_eq!(u32::from_ne_bytes(bytes[4..8].try_into().unwrap()), 0x0401_0203);
+        assert_eq!(
+            u32::from_ne_bytes(bytes[4..8].try_into().unwrap()),
+            0x0401_0203
+        );
         assert_eq!(bytes[..4], [0; 4]);
     }
 
@@ -431,16 +521,25 @@ mod tests {
         let (width, _, bytes) = argb(&frame.image, 2);
         let [r, g, b, a] = frame.image.pixel(15, 18);
         let at = (18 * width + 15) * 4;
-        assert_eq!(u32::from_ne_bytes(bytes[at..at + 4].try_into().unwrap()), u32::from_be_bytes([a, r, g, b]));
+        assert_eq!(
+            u32::from_ne_bytes(bytes[at..at + 4].try_into().unwrap()),
+            u32::from_be_bytes([a, r, g, b])
+        );
         assert_eq!((r, g, b, a), (0x60, 0x4a, 0x1c, 255));
     }
 
     #[test]
     fn should_focus_the_segment_under_the_pointer_when_left_clicked() {
         let frame = frame(Mode::Circles, &["a", "b"]);
-        assert_eq!(press(&frame, 1., BUTTON_LEFT), Some(Action::Focus("sel-a".into())));
+        assert_eq!(
+            press(&frame, 1., BUTTON_LEFT),
+            Some(Action::Focus("sel-a".into()))
+        );
         let second = frame.segments[1];
-        assert_eq!(press(&frame, second.x + 1., BUTTON_LEFT), Some(Action::Focus("sel-b".into())));
+        assert_eq!(
+            press(&frame, second.x + 1., BUTTON_LEFT),
+            Some(Action::Focus("sel-b".into()))
+        );
     }
 
     #[test]
@@ -524,7 +623,10 @@ mod tests {
         assert!(short > 0. && long > short * 3., "{short} {long}");
         assert_eq!(text_width(&font, ""), 0.);
         let mut frame = render(
-            &Model { up: false, sessions: vec![] },
+            &Model {
+                up: false,
+                sessions: vec![],
+            },
             Mode::Chips,
             2.,
             &|text| text_width(&font, text),

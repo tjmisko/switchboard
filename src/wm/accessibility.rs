@@ -1,9 +1,12 @@
 //! macOS as a window manager: WezTerm and Terminal.app windows.
 
-use crate::nav::focus::FocusStrategy;
 use super::{Window, app_address, ax_address, focus_with, focused_address, raise_or_press};
-use crate::{route::Marker, terminal::{AppWindows, TerminalApp}};
+use crate::nav::focus::FocusStrategy;
 use crate::sys::macos::{self as sys, AxWindow};
+use crate::{
+    route::Marker,
+    terminal::{AppWindows, TerminalApp},
+};
 use std::io;
 
 /// Desktop: the program that owns windows and keyboard focus.
@@ -31,7 +34,8 @@ impl Wm {
 
     /// Sample the front-most app quickly for a moment: a focus change is about to land.
     pub fn expect_focus_change(self) {
-        *HOT_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now() + HOT_FOR);
+        *HOT_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(std::time::Instant::now() + HOT_FOR);
         HOT.notify_one();
     }
 
@@ -43,11 +47,15 @@ impl Wm {
             .or_else(|| std::env::current_exe().ok());
         let stamp = exe.as_ref().map(|exe| {
             let modified = std::fs::metadata(exe).and_then(|m| m.modified()).ok();
-            let seconds = modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+            let seconds = modified
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs());
             format!("{} {seconds}", exe.display())
         });
         let marker = crate::config::state_dir().join("ax-prompted");
-        let prompt = stamp.as_ref().is_some_and(|stamp| std::fs::read_to_string(&marker).ok().as_ref() != Some(stamp));
+        let prompt = stamp
+            .as_ref()
+            .is_some_and(|stamp| std::fs::read_to_string(&marker).ok().as_ref() != Some(stamp));
         if prompt && let Some(stamp) = &stamp {
             let _ = std::fs::write(&marker, stamp);
         }
@@ -75,7 +83,11 @@ impl Wm {
         tokio::task::spawn_blocking(|| {
             let frontmost = sys::frontmost_pid();
             let ax = |pid| ax_windows_on_every_space(pid, frontmost == Some(pid));
-            Ok(terminal_windows(&crate::terminal::running_apps(), frontmost, ax))
+            Ok(terminal_windows(
+                &crate::terminal::running_apps(),
+                frontmost,
+                ax,
+            ))
         })
         .await
         .map_err(io::Error::other)?
@@ -148,11 +160,16 @@ async fn watch_frontmost(
 /// windows Accessibility cannot see because they are on another Space.
 pub fn other_space_windows(listed: &[AxWindow], menu: Vec<String>) -> Vec<AxWindow> {
     let marker = |title: &str| Marker::trailing(title);
-    let known: std::collections::HashSet<Marker> = listed.iter().filter_map(|w| marker(&w.title)).collect();
+    let known: std::collections::HashSet<Marker> =
+        listed.iter().filter_map(|w| marker(&w.title)).collect();
     let mut seen = std::collections::HashSet::new();
     menu.into_iter()
         .filter(|title| marker(title).is_some_and(|m| !known.contains(&m) && seen.insert(m)))
-        .map(|title| AxWindow { title, focused: false, main: false })
+        .map(|title| AxWindow {
+            title,
+            focused: false,
+            main: false,
+        })
         .collect()
 }
 
@@ -169,7 +186,10 @@ fn ax_windows_on_every_space(pid: i32, front: bool) -> Vec<AxWindow> {
 
 /// Marker of the window that has the keyboard: the focused one, else the main one.
 fn focused_marker(ax: &[AxWindow]) -> Option<Marker> {
-    let window = ax.iter().find(|w| w.focused).or_else(|| ax.iter().find(|w| w.main))?;
+    let window = ax
+        .iter()
+        .find(|w| w.focused)
+        .or_else(|| ax.iter().find(|w| w.main))?;
     Marker::trailing(&window.title)
 }
 
@@ -186,7 +206,13 @@ fn frontmost_address() -> Option<String> {
 
 fn focus_macos(address: &str) -> io::Result<()> {
     focus_with(address, sys::activate_app, |pid, marker| {
-        raise_or_press(pid, marker, sys::ax_raise, sys::activate_app, sys::ax_press_menu_window)
+        raise_or_press(
+            pid,
+            marker,
+            sys::ax_raise,
+            sys::activate_app,
+            sys::ax_press_menu_window,
+        )
     })
 }
 
@@ -231,12 +257,28 @@ pub fn terminal_windows(
             at: (0, 0),
             focused,
         };
-        for (marker, title) in ax.iter().filter_map(|w| Marker::trailing(&w.title).map(|m| (m, &w.title))) {
+        for (marker, title) in ax
+            .iter()
+            .filter_map(|w| Marker::trailing(&w.title).map(|m| (m, &w.title)))
+        {
             let tag = marker.to_string();
-            out.push(window(ax_address(pid, &tag), title, &tag, focused == Some(marker)));
+            out.push(window(
+                ax_address(pid, &tag),
+                title,
+                &tag,
+                focused == Some(marker),
+            ));
         }
-        let app_level = Marker { gui: Some(i64::from(pid)), window: None };
-        out.push(window(app_address(pid), "", &app_level.to_string(), front && focused.is_none()));
+        let app_level = Marker {
+            gui: Some(i64::from(pid)),
+            window: None,
+        };
+        out.push(window(
+            app_address(pid),
+            "",
+            &app_level.to_string(),
+            front && focused.is_none(),
+        ));
     }
     out
 }

@@ -1,10 +1,6 @@
 //! Terminals and terminal panes. One `match` arm per backend.
 
-use crate::{
-    model::location::Location,
-    model::status::Status,
-    route::WindowHint,
-};
+use crate::{model::location::Location, model::status::Status, route::WindowHint};
 use std::{io, time::Duration};
 
 #[cfg(target_os = "macos")]
@@ -328,7 +324,9 @@ impl Terminal {
 
     pub fn present(self, procs: &[crate::sys::Stat]) -> bool {
         let process = self.spec().process;
-        procs.iter().any(|stat| stat.comm.split(':').next() == Some(process))
+        procs
+            .iter()
+            .any(|stat| stat.comm.split(':').next() == Some(process))
     }
 
     pub async fn scan(self, windows: &[crate::wm::Window]) -> io::Result<Found> {

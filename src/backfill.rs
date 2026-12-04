@@ -6,7 +6,10 @@ use crate::{
     model::bursts::Segments,
     model::events::{ChildObservation, Event, EventKind},
     process::ProcessKey,
-    transcript::{Writer, agent_label, agent_transcripts, call_details, call_events, entries, epoch, lines, safe_id, segment_events, usage},
+    transcript::{
+        Writer, agent_label, agent_transcripts, call_details, call_events, entries, epoch, lines,
+        safe_id, segment_events, usage,
+    },
     wire,
 };
 use std::{
@@ -150,15 +153,27 @@ fn root(request: &BackfillRequest, send: &mut impl FnMut(Event)) {
         found.extend(entries(&value));
         details.extend(call_details(&value));
     });
-    let writer = Writer { key: request.key.into(), session: &request.session, id: "", label: None };
+    let writer = Writer {
+        key: request.key.into(),
+        session: &request.session,
+        id: "",
+        label: None,
+    };
     let (next, events) = segment_events(&found, &Segments::default(), &writer, at);
     events.into_iter().for_each(&mut *send);
-    call_events(&next, &details, &HashSet::new(), &writer, at).into_iter().for_each(send);
+    call_events(&next, &details, &HashSet::new(), &writer, at)
+        .into_iter()
+        .for_each(send);
 }
 
 fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
-    let run_id = dir.file_name().and_then(|n| n.to_str()).filter(|id| id.starts_with("wf_") && safe_id(id));
-    let journal = run_id.map(|_| crate::claude::workflows::journal(dir)).unwrap_or_default();
+    let run_id = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|id| id.starts_with("wf_") && safe_id(id));
+    let journal = run_id
+        .map(|_| crate::claude::workflows::journal(dir))
+        .unwrap_or_default();
     let snapshot = run_id.and_then(|id| crate::claude::workflows::snapshot(&request.dir, id));
     let terminal = snapshot.is_some();
     let mut bounds: Option<(i64, i64)> = None;
@@ -183,49 +198,115 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
         let Some((start, last_activity)) = span else {
             continue;
         };
-        bounds = Some(bounds.map_or((start, last_activity), |(a,b)| (a.min(start), b.max(last_activity))));
+        bounds = Some(bounds.map_or((start, last_activity), |(a, b)| {
+            (a.min(start), b.max(last_activity))
+        }));
         let child = ChildObservation {
-            key: request.key.into(), session: request.session.clone(), label: agent_label(dir, &id), id: id.clone(),
-            start, last_activity, end: Some(last_activity), blocking: false, in_flight: false,
+            key: request.key.into(),
+            session: request.session.clone(),
+            label: agent_label(dir, &id),
+            id: id.clone(),
+            start,
+            last_activity,
+            end: Some(last_activity),
+            blocking: false,
+            in_flight: false,
         };
         if let Some(run) = run_id {
             let mut worker = crate::claude::workflows::metadata(dir, &request.session, run, &id);
             let entry = journal.get(&id);
             if let Some(entry) = entry {
-                if worker.description.is_empty() { worker.description = entry.label.clone(); }
-                if worker.phase.is_empty() { worker.phase = entry.phase.clone(); }
+                if worker.description.is_empty() {
+                    worker.description = entry.label.clone();
+                }
+                if worker.phase.is_empty() {
+                    worker.phase = entry.phase.clone();
+                }
             }
-            let live = !terminal && !entry.is_some_and(|entry| entry.ended) && at - last_activity <= 30 * 60_000;
-            let child = ChildObservation { end: if live { None } else { Some(last_activity) }, ..child };
-            send(Event { at, kind: EventKind::WorkerObserved { child, worker } });
+            let live = !terminal
+                && !entry.is_some_and(|entry| entry.ended)
+                && at - last_activity <= 30 * 60_000;
+            let child = ChildObservation {
+                end: if live { None } else { Some(last_activity) },
+                ..child
+            };
+            send(Event {
+                at,
+                kind: EventKind::WorkerObserved { child, worker },
+            });
             continue;
         }
         let label = child.label.clone();
-        let writer = Writer { key: request.key.into(), session: &request.session, id: &id, label: Some(&label) };
+        let writer = Writer {
+            key: request.key.into(),
+            session: &request.session,
+            id: &id,
+            label: Some(&label),
+        };
         let (next, events) = segment_events(&found, &Segments::default(), &writer, at);
-        call_events(&next, &details, &HashSet::new(), &writer, at).into_iter().for_each(&mut *send);
+        call_events(&next, &details, &HashSet::new(), &writer, at)
+            .into_iter()
+            .for_each(&mut *send);
         for event in events {
             let EventKind::ChildObserved(burst) = event.kind else {
                 send(event);
                 continue;
             };
             let end = Some(burst.end.unwrap_or(burst.last_activity));
-            send(Event { at, kind: EventKind::ChildObserved(ChildObservation { end, ..burst }) });
+            send(Event {
+                at,
+                kind: EventKind::ChildObserved(ChildObservation { end, ..burst }),
+            });
         }
     }
     if let (Some(id), Some((start, last))) = (run_id, bounds) {
         let snapshot = crate::claude::workflows::snapshot(&request.dir, id);
         let terminal = snapshot.is_some();
-        let snapshot_time = std::fs::metadata(request.dir.join("workflows").join(format!("{id}.json")))
-            .ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
-        let start = snapshot.as_ref().and_then(|v| v["startTime"].as_i64()).unwrap_or(start).min(start);
-        let end = if terminal { snapshot_time.or(Some(last)) } else if now() - last > 30 * 60_000 { Some(last) } else { None };
-        let run = crate::model::workflows::Run { session: request.session.clone(), id: id.into(),
+        let snapshot_time =
+            std::fs::metadata(request.dir.join("workflows").join(format!("{id}.json")))
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64);
+        let start = snapshot
+            .as_ref()
+            .and_then(|v| v["startTime"].as_i64())
+            .unwrap_or(start)
+            .min(start);
+        let end = if terminal {
+            snapshot_time.or(Some(last))
+        } else if now() - last > 30 * 60_000 {
+            Some(last)
+        } else {
+            None
+        };
+        let run = crate::model::workflows::Run {
+            session: request.session.clone(),
+            id: id.into(),
             updated_at: now(),
-            label: snapshot.as_ref().and_then(|v| v["workflowName"].as_str()).unwrap_or("workflow").chars().take(128).collect(),
-            start, last_activity: end.unwrap_or(last).max(last), end,
-            status: snapshot.as_ref().and_then(|v| v["status"].as_str()).unwrap_or(if end.is_none() { "running" } else { "unknown" }).into() };
-        send(Event { at: now(), kind: EventKind::WorkflowObserved { key: request.key.into(), run } });
+            label: snapshot
+                .as_ref()
+                .and_then(|v| v["workflowName"].as_str())
+                .unwrap_or("workflow")
+                .chars()
+                .take(128)
+                .collect(),
+            start,
+            last_activity: end.unwrap_or(last).max(last),
+            end,
+            status: snapshot
+                .as_ref()
+                .and_then(|v| v["status"].as_str())
+                .unwrap_or(if end.is_none() { "running" } else { "unknown" })
+                .into(),
+        };
+        send(Event {
+            at: now(),
+            kind: EventKind::WorkflowObserved {
+                key: request.key.into(),
+                run,
+            },
+        });
     }
 }
 

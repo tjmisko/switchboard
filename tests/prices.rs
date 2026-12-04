@@ -30,15 +30,32 @@ async fn should_use_the_configured_price_file_without_fetching() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
-    let catalog = tokio::time::timeout(Duration::from_secs(10), loaded).await.expect("the file is read");
-    assert_eq!(catalog.cost_micros("claude-opus-5-5", [1_000_000, 0, 0, 0]), Some(4_000_000));
-    assert!(tokio::time::timeout(Duration::ZERO, upstream.accept()).await.is_err());
+    let catalog = tokio::time::timeout(Duration::from_secs(10), loaded)
+        .await
+        .expect("the file is read");
+    assert_eq!(
+        catalog.cost_micros("claude-opus-5-5", [1_000_000, 0, 0, 0]),
+        Some(4_000_000)
+    );
+    assert!(
+        tokio::time::timeout(Duration::ZERO, upstream.accept())
+            .await
+            .is_err()
+    );
     assert!(!root.join("state").exists());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), body);
     // With a URL on the line the listener is asked, so the check above can fail.
-    std::fs::write(&config, format!("prices http://{}/\n", upstream.local_addr().unwrap())).unwrap();
+    std::fs::write(
+        &config,
+        format!("prices http://{}/\n", upstream.local_addr().unwrap()),
+    )
+    .unwrap();
     assert!(Prices::default().current().is_none());
-    assert!(tokio::time::timeout(Duration::from_secs(10), upstream.accept()).await.is_ok());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(10), upstream.accept())
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]
@@ -55,10 +72,23 @@ async fn should_not_fetch_when_prices_are_off() {
         env.remove("SWITCHBOARD_PRICES_URL");
     }
     assert!(Prices::default().current().is_none());
-    assert!(tokio::time::timeout(Duration::from_millis(500), upstream.accept()).await.is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), upstream.accept())
+            .await
+            .is_err()
+    );
     // The environment wins over the line, and the same listener is asked.
     // SAFETY: as above.
-    unsafe { env.set("SWITCHBOARD_PRICES_URL", format!("http://{}/", upstream.local_addr().unwrap())) };
+    unsafe {
+        env.set(
+            "SWITCHBOARD_PRICES_URL",
+            format!("http://{}/", upstream.local_addr().unwrap()),
+        )
+    };
     assert!(Prices::default().current().is_none());
-    assert!(tokio::time::timeout(Duration::from_secs(10), upstream.accept()).await.is_ok());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(10), upstream.accept())
+            .await
+            .is_ok()
+    );
 }

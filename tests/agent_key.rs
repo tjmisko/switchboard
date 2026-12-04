@@ -1,8 +1,8 @@
 use switchboard::{
     Harness, Process, Switchboard,
+    harness::Source,
     model::agents::AgentKey,
     model::events::{Event, EventKind},
-    harness::Source,
     model::live::LiveView,
     process::{ProcessKey, watchable},
     report, wire,
@@ -62,18 +62,32 @@ fn should_decode_a_stored_key_with_the_sentinel_boot_value_as_a_reported_agent()
 fn should_decode_a_stored_key_with_a_real_boot_value_as_a_process_agent() {
     let bytes = old_key_bytes(42, 7, 9);
     let key = AgentKey::from_bytes(bytes.try_into().unwrap());
-    assert_eq!(key, AgentKey::Process(ProcessKey { pid: 42, starttime: 7, boot: 9 }));
+    assert_eq!(
+        key,
+        AgentKey::Process(ProcessKey {
+            pid: 42,
+            starttime: 7,
+            boot: 9
+        })
+    );
 }
 
 #[test]
 fn should_encode_a_reported_agent_s_key_to_the_bytes_the_previous_version_wrote() {
     let key = AgentKey::Reported { serial: 1_234 };
-    assert_eq!(key.to_bytes().to_vec(), old_key_bytes(PID_SENTINEL, 1_234, BOOT_SENTINEL));
+    assert_eq!(
+        key.to_bytes().to_vec(),
+        old_key_bytes(PID_SENTINEL, 1_234, BOOT_SENTINEL)
+    );
 }
 
 #[test]
 fn should_encode_a_process_agent_s_key_to_the_bytes_the_previous_version_wrote() {
-    let key = AgentKey::Process(ProcessKey { pid: 42, starttime: 7, boot: 9 });
+    let key = AgentKey::Process(ProcessKey {
+        pid: 42,
+        starttime: 7,
+        boot: 9,
+    });
     assert_eq!(key.to_bytes().to_vec(), old_key_bytes(42, 7, 9));
 }
 
@@ -81,7 +95,11 @@ fn should_encode_a_process_agent_s_key_to_the_bytes_the_previous_version_wrote()
 fn should_write_the_bytes_the_previous_version_wrote_when_a_reported_agent_is_detected() {
     let event = Event {
         at: 5,
-        kind: EventKind::ReportedDetect { source: aider(), serial: 77, cwd: Some("/tmp/p".into()) },
+        kind: EventKind::ReportedDetect {
+            source: aider(),
+            serial: 77,
+            cwd: Some("/tmp/p".into()),
+        },
     };
     let mut old = vec![1, 0];
     old.extend(5i64.to_le_bytes());
@@ -101,10 +119,19 @@ fn should_write_the_bytes_the_previous_version_wrote_when_a_reported_agent_is_de
 fn should_read_a_reported_agent_when_a_previous_version_journaled_its_synthetic_process() {
     let event = Event {
         at: 5,
-        kind: EventKind::ReportedDetect { source: aider(), serial: 77, cwd: None },
+        kind: EventKind::ReportedDetect {
+            source: aider(),
+            serial: 77,
+            cwd: None,
+        },
     };
     let decoded = wire::decode(&wire::encode(&event).unwrap()).unwrap();
-    let EventKind::ReportedDetect { source, serial, cwd } = decoded.kind else {
+    let EventKind::ReportedDetect {
+        source,
+        serial,
+        cwd,
+    } = decoded.kind
+    else {
         panic!("expected a reported detect");
     };
     assert_eq!((source, serial, cwd), (aider(), 77, None));
@@ -116,23 +143,37 @@ fn should_read_a_reported_end_when_a_previous_version_journaled_its_synthetic_de
     old.extend(9i64.to_le_bytes());
     old.extend(old_key_bytes(PID_SENTINEL, 77, BOOT_SENTINEL));
     let decoded = wire::decode(&old).unwrap();
-    assert!(matches!(decoded.kind, EventKind::ReportedEnd { serial: 77 }));
+    assert!(matches!(
+        decoded.kind,
+        EventKind::ReportedEnd { serial: 77 }
+    ));
     assert_eq!(wire::encode(&decoded).unwrap(), old);
 }
 
 #[test]
 fn should_give_an_agent_the_key_of_its_host_when_it_is_created() {
     let mut board = Switchboard::new();
-    board.apply(Event { at: 1, kind: EventKind::ProcessDetect(process(10)) });
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(process(10)),
+    });
     board.apply(Event {
         at: 2,
-        kind: EventKind::ReportedDetect { source: aider(), serial: 3, cwd: None },
+        kind: EventKind::ReportedDetect {
+            source: aider(),
+            serial: 3,
+            cwd: None,
+        },
     });
     let keys: Vec<_> = board.agents().map(|a| a.key()).collect();
     assert_eq!(
         keys,
         [
-            AgentKey::Process(ProcessKey { pid: 10, starttime: 1, boot: 1 }),
+            AgentKey::Process(ProcessKey {
+                pid: 10,
+                starttime: 1,
+                boot: 1
+            }),
             AgentKey::Reported { serial: 3 }
         ]
     );
@@ -145,8 +186,14 @@ fn should_end_a_process_agent_when_its_process_exits() {
     let mut board = Switchboard::new();
     let p = process(10);
     let key = p.process_key();
-    board.apply(Event { at: 1, kind: EventKind::ProcessDetect(p) });
-    board.apply(Event { at: 2, kind: EventKind::ProcessDeath(key) });
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(p),
+    });
+    board.apply(Event {
+        at: 2,
+        kind: EventKind::ProcessDeath(key),
+    });
     assert_eq!(board.agents().next().unwrap().ended_at, Some(2));
 }
 
@@ -183,24 +230,39 @@ fn should_end_a_reported_agent_when_a_session_end_arrives() {
 fn should_never_open_an_exit_watch_for_a_reported_agent() {
     let mut board = Switchboard::new();
     let mut heard = report::Heard::new();
-    board.apply(Event { at: 1, kind: EventKind::ProcessDetect(process(10)) });
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(process(10)),
+    });
     expand(&mut board, &mut heard, datagram("a", "RunStart"), 1_000);
     let view = LiveView::new(&board, 1, 1_000);
     assert_eq!(view.targets.len(), 2);
     let watched = watchable(&view.targets);
-    assert_eq!(watched, [ProcessKey { pid: 10, starttime: 1, boot: 1 }]);
+    assert_eq!(
+        watched,
+        [ProcessKey {
+            pid: 10,
+            starttime: 1,
+            boot: 1
+        }]
+    );
 }
 
 #[test]
 fn should_omit_pid_starttime_and_boot_from_live_json_when_an_agent_is_reported() {
     let mut board = Switchboard::new();
     let mut heard = report::Heard::new();
-    board.apply(Event { at: 1, kind: EventKind::ProcessDetect(process(10)) });
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(process(10)),
+    });
     expand(&mut board, &mut heard, datagram("a", "RunStart"), 1_000);
     let json = LiveView::new(&board, 1, 1_000).json();
     let rows = json["targets"].as_array().unwrap();
     let reported = rows.iter().find(|r| r["agent"] == "aider").unwrap();
-    assert!(reported["pid"].is_null() && reported["starttime"].is_null() && reported["boot"].is_null());
+    assert!(
+        reported["pid"].is_null() && reported["starttime"].is_null() && reported["boot"].is_null()
+    );
     assert!(reported["serial"].is_u64());
     let local = rows.iter().find(|r| r["agent"] == "claude").unwrap();
     assert_eq!(local["pid"], 10);

@@ -22,7 +22,9 @@ const JSON_CELL: &str = r#"{"dim":false,"focused":true,"label":"a&b<c%{d}e","sel
 #[test]
 fn should_print_the_documented_fields_when_the_format_is_json() {
     let second = r#"{"dim":true,"focused":false,"label":"proj Fix The Bug","selector":"boot:01:pid:43:start:200","status":"working","tone":"working","tooltip":"proj Fix The Bug\nworking"}"#;
-    let board = format!(r#"{{"attention":1,"count":2,"mode":"chips","sessions":[{JSON_CELL},{second}],"up":true}}"#);
+    let board = format!(
+        r#"{{"attention":1,"count":2,"mode":"chips","sessions":[{JSON_CELL},{second}],"up":true}}"#
+    );
     assert_eq!(draw(Format::Json, None), board);
     assert_eq!(draw(Format::Json, Some(0)), JSON_CELL);
     assert_eq!(draw(Format::Json, Some(2)), "{}");
@@ -42,7 +44,10 @@ fn should_escape_markup_in_a_slot_when_the_format_is_waybar() {
         draw(Format::Waybar, Some(0)),
         r#"{"alt":"permission","class":["permission","focused"],"selector":"boot:01:pid:42:start:100","text":"<span size='90%'><b>a&amp;b&lt;c%{d}e</b></span>","tooltip":"<span variant='small-caps'>a&amp;b&lt;c%{d}e</span>  <span foreground='#9399b2'></span>\n<span foreground='#f38ba8'>● permission · 0m</span>\n\n<span foreground='#9399b2'>up 0m · pid 42 · 0 children</span>"}"#
     );
-    assert_eq!(draw(Format::Waybar, Some(9)), r#"{"class":["empty"],"text":""}"#);
+    assert_eq!(
+        draw(Format::Waybar, Some(9)),
+        r#"{"class":["empty"],"text":""}"#
+    );
 }
 
 #[test]
@@ -56,7 +61,10 @@ fn should_double_the_percent_sign_when_the_format_is_polybar() {
 
 #[test]
 fn should_print_the_label_as_it_is_when_the_format_is_text() {
-    assert_eq!(draw(Format::Text, None), "a&b<c%{d}e (permission)  proj Fix The Bug (working)");
+    assert_eq!(
+        draw(Format::Text, None),
+        "a&b<c%{d}e (permission)  proj Fix The Bug (working)"
+    );
     assert_eq!(draw(Format::Text, Some(0)), "a&b<c%{d}e (permission)");
     assert_eq!(draw(Format::Text, Some(2)), "");
 }
@@ -93,8 +101,14 @@ fn write_feed(dir: &Path, sessions: usize) {
 fn should_print_the_fourth_session_when_the_format_is_waybar_with_slot_3() {
     let dir = common::scratch_dir(format!("switchboard-bar-slot-{}", std::process::id()));
     write_feed(&dir, 5);
-    let out = switchboard(&dir, &["bar", "--format", "waybar", "--slot", "3"]).output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = switchboard(&dir, &["bar", "--format", "waybar", "--slot", "3"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let slot: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(slot["selector"], "boot:01:pid:43:start:100");
     assert_eq!(slot["class"], serde_json::json!(["working", "focused"]));
@@ -114,7 +128,10 @@ fn should_refuse_when_the_slot_or_the_format_is_out_of_range() {
     ] {
         let out = switchboard(&dir, args).output().unwrap();
         assert!(!out.status.success(), "{args:?}");
-        assert!(String::from_utf8_lossy(&out.stderr).contains("--slot 0..9"), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("--slot 0..9"),
+            "{args:?}"
+        );
     }
 }
 
@@ -123,8 +140,14 @@ fn should_print_the_same_line_when_bar_polybar_is_spelled_the_old_way() {
     let dir = common::scratch_dir(format!("switchboard-bar-polybar-{}", std::process::id()));
     write_feed(&dir, 2);
     let old = switchboard(&dir, &["bar", "polybar"]).output().unwrap();
-    let new = switchboard(&dir, &["bar", "--format", "polybar"]).output().unwrap();
-    assert!(old.status.success(), "{}", String::from_utf8_lossy(&old.stderr));
+    let new = switchboard(&dir, &["bar", "--format", "polybar"])
+        .output()
+        .unwrap();
+    assert!(
+        old.status.success(),
+        "{}",
+        String::from_utf8_lossy(&old.stderr)
+    );
     assert!(String::from_utf8_lossy(&new.stdout).contains("%{A1:"));
     assert_eq!(old.stdout, new.stdout);
 }

@@ -50,7 +50,18 @@ fn should_print_and_parse_a_marker_to_the_same_value_when_each_part_is_set_or_an
 
 #[test]
 fn should_reject_a_marker_when_the_text_is_malformed() {
-    for bad in ["", "bash", "[sbw:1:2", "[sbw:1:]", "[sbw::2]", "[sbw:a:2]", "[sbw:1:2:3]", "[sbw:-1:2]", "[sbw:+1:2]", "x[sbw:1:2]"] {
+    for bad in [
+        "",
+        "bash",
+        "[sbw:1:2",
+        "[sbw:1:]",
+        "[sbw::2]",
+        "[sbw:a:2]",
+        "[sbw:1:2:3]",
+        "[sbw:-1:2]",
+        "[sbw:+1:2]",
+        "x[sbw:1:2]",
+    ] {
         assert_eq!(Marker::parse(bad), None, "{bad}");
     }
 }
@@ -91,14 +102,22 @@ fn should_join_a_pane_with_an_any_gui_marker_to_the_window_titled_with_the_match
 fn should_prefer_the_exact_window_over_the_app_level_window_when_both_match() {
     let windows = vec![
         window("pid:100", 100, "", Some("[sbw:100:*]")),
-        window("ax:100:[sbw:100:1]", 100, "x [sbw:100:1]", Some("[sbw:100:1]")),
+        window(
+            "ax:100:[sbw:100:1]",
+            100,
+            "x [sbw:100:1]",
+            Some("[sbw:100:1]"),
+        ),
     ];
     let panes = vec![
         pane(5, WindowHint::Marker(marker(Some(100), Some(1)))),
         pane(6, WindowHint::Marker(marker(Some(100), Some(9)))),
     ];
     let routes = join(&panes, &windows);
-    assert_eq!(routes[&Location::Tty(5)].window.address, "ax:100:[sbw:100:1]");
+    assert_eq!(
+        routes[&Location::Tty(5)].window.address,
+        "ax:100:[sbw:100:1]"
+    );
     assert_eq!(routes[&Location::Tty(6)].window.address, "pid:100");
 }
 
@@ -110,7 +129,10 @@ fn should_use_the_app_level_window_when_two_exact_windows_claim_the_pane() {
         window("b", 100, "b [sbw:100:1]", None),
     ];
     let panes = vec![pane(5, WindowHint::Marker(marker(Some(100), Some(1))))];
-    assert_eq!(join(&panes, &windows)[&Location::Tty(5)].window.address, "pid:100");
+    assert_eq!(
+        join(&panes, &windows)[&Location::Tty(5)].window.address,
+        "pid:100"
+    );
 }
 
 #[test]
@@ -130,7 +152,10 @@ fn should_join_a_tmux_pane_through_its_host_pane_to_the_hosts_window() {
     let routes = join(&panes, &windows);
     let route = &routes[&Location::Tty(11)];
     assert_eq!(route.window.address, "w");
-    assert_eq!(route.chain.iter().map(|p| p.tty).collect::<Vec<_>>(), [10, 11]);
+    assert_eq!(
+        route.chain.iter().map(|p| p.tty).collect::<Vec<_>>(),
+        [10, 11]
+    );
     assert_eq!(route.pane().tty, 11);
 }
 

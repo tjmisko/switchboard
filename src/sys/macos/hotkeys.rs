@@ -93,16 +93,29 @@ fn register_hotkey(index: usize, (modifiers, keycode): (u32, u32)) -> io::Result
     let mut hotkey = std::ptr::null_mut();
     // SAFETY: plain FFI call; `hotkey` receives the reference on success.
     let status = unsafe {
-        RegisterEventHotKey(keycode, modifiers, id, GetApplicationEventTarget(), 0, &mut hotkey)
+        RegisterEventHotKey(
+            keycode,
+            modifiers,
+            id,
+            GetApplicationEventTarget(),
+            0,
+            &mut hotkey,
+        )
     };
     match status {
         0 => Ok(hotkey),
-        status => Err(io::Error::other(format!("RegisterEventHotKey status {status}"))),
+        status => Err(io::Error::other(format!(
+            "RegisterEventHotKey status {status}"
+        ))),
     }
 }
 
 /// Register the pairs, calling `on_press(index)` on each press; returns how many registered.
-pub(crate) fn install_hotkeys(who: &str, keys: &[(u32, u32)], on_press: impl Fn(usize) + 'static) -> io::Result<usize> {
+pub(crate) fn install_hotkeys(
+    who: &str,
+    keys: &[(u32, u32)],
+    on_press: impl Fn(usize) + 'static,
+) -> io::Result<usize> {
     let context: *mut Box<dyn Fn(usize)> = Box::into_raw(Box::new(Box::new(on_press)));
     let spec = EventTypeSpec {
         class: KEYBOARD_CLASS,
@@ -120,7 +133,9 @@ pub(crate) fn install_hotkeys(who: &str, keys: &[(u32, u32)], on_press: impl Fn(
         )
     };
     if status != 0 {
-        return Err(io::Error::other(format!("InstallEventHandler status {status}")));
+        return Err(io::Error::other(format!(
+            "InstallEventHandler status {status}"
+        )));
     }
     let mut registered = 0;
     for (index, key) in keys.iter().enumerate() {

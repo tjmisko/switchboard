@@ -1,18 +1,18 @@
 #![cfg(feature = "history")]
 mod common;
 
-use switchboard::{
-    Harness, Process, Switchboard,
-    config::Record,
-    model::events::{Event, EventKind, Focus},
-    history::{self, Edge, History, Message},
-    journal,
-    settled::Settled,
-};
 use std::{
     path::PathBuf,
     sync::mpsc::{Receiver, channel},
     time::{Duration, Instant},
+};
+use switchboard::{
+    Harness, Process, Switchboard,
+    config::Record,
+    history::{self, Edge, History, Message},
+    journal,
+    model::events::{Event, EventKind, Focus},
+    settled::Settled,
 };
 
 fn temp(name: &str) -> PathBuf {
@@ -37,7 +37,10 @@ fn process(pid: i32) -> Process {
 }
 
 fn detect(pid: i32, at: i64) -> Event {
-    Event { at, kind: EventKind::ProcessDetect(process(pid)) }
+    Event {
+        at,
+        kind: EventKind::ProcessDetect(process(pid)),
+    }
 }
 
 fn observed() -> (History, Receiver<Message>) {
@@ -58,7 +61,10 @@ fn edges_sent(receiver: &Receiver<Message>) -> history::Edges {
 
 fn stored_events(path: &std::path::Path, events: &[Event]) {
     let mut conn = history::open(path).unwrap();
-    let entries: Vec<_> = events.iter().map(|e| (Some(process(1).process_key().into()), e.clone())).collect();
+    let entries: Vec<_> = events
+        .iter()
+        .map(|e| (Some(process(1).process_key().into()), e.clone()))
+        .collect();
     journal::write(&mut conn, &entries).unwrap();
 }
 
@@ -102,7 +108,10 @@ fn should_drop_a_repeated_activity_edge_when_the_state_has_not_changed() {
     history.edge(10, Edge::Activity(true));
     history.edge(20, Edge::Activity(true));
     history.edge(30, Edge::Activity(false));
-    assert_eq!(edges_sent(&receiver).activity, vec![(10, true), (30, false)]);
+    assert_eq!(
+        edges_sent(&receiver).activity,
+        vec![(10, true), (30, false)]
+    );
 }
 
 #[test]
@@ -130,8 +139,14 @@ fn should_hand_journal_entries_to_the_writer_when_a_batch_is_recorded() {
     history.apply(&mut board, detect(1, 1_000));
     history.record(board.take_settled(), board.take_closed());
     let sent: Vec<_> = receiver.try_iter().collect();
-    assert!(sent.iter().any(|m| matches!(m, Message::Journal(entries) if entries.len() == 1)));
-    assert!(sent.iter().any(|m| matches!(m, Message::Settled(s) if !s.agents.is_empty())));
+    assert!(
+        sent.iter()
+            .any(|m| matches!(m, Message::Journal(entries) if entries.len() == 1))
+    );
+    assert!(
+        sent.iter()
+            .any(|m| matches!(m, Message::Settled(s) if !s.agents.is_empty()))
+    );
 }
 
 #[test]

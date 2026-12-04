@@ -14,10 +14,10 @@ use std::{
 use switchboard::{
     Event,
     config::Reader,
-    reader_wire::{self, Kind, Page},
     model::events::EventKind,
-    report::{self, Datagram},
+    reader_wire::{self, Kind, Page},
     readers::{self, Change, Found, Readers, Report, Row, Session, Snapshot},
+    report::{self, Datagram},
     sys::{ProcState, Stat},
 };
 use tokio::sync::{mpsc, watch};

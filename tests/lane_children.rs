@@ -1,3 +1,4 @@
+use serde_json::Value;
 use switchboard::{
     children::Closed,
     process::ProcessKey,
@@ -5,12 +6,15 @@ use switchboard::{
     stored::Stored,
     view::{History, Window, envelope_stored},
 };
-use serde_json::Value;
 
 const T: i64 = 1_700_000_000_000;
 
 fn key(pid: i32) -> ProcessKey {
-    ProcessKey { pid, starttime: 1, boot: 1 }
+    ProcessKey {
+        pid,
+        starttime: 1,
+        boot: 1,
+    }
 }
 
 fn lane(stored: &mut Stored, pid: i32, session: &str, runs: &[(i64, i64)]) {
@@ -93,7 +97,8 @@ fn two_lanes() -> Stored {
 }
 
 #[test]
-fn should_draw_a_stored_subagent_on_only_the_lane_whose_run_covers_its_start_when_a_session_has_two_lanes() {
+fn should_draw_a_stored_subagent_on_only_the_lane_whose_run_covers_its_start_when_a_session_has_two_lanes()
+ {
     let mut stored = two_lanes();
     child(&mut stored, "s", "a", 500);
     child(&mut stored, "s", "b", 5_500);
@@ -131,12 +136,19 @@ fn should_attach_stored_child_attention_to_the_same_single_lane_when_a_session_h
     attention(&mut stored, "s", "b", 5_500);
     let data = draw(&stored);
     assert_eq!(kids(&data, 1), vec!["a"]);
-    assert_eq!(data["lanes"][0]["children"][0]["attention"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        data["lanes"][0]["children"][0]["attention"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(kids(&data, 2), vec!["b"]);
 }
 
 #[test]
-fn should_pick_the_latest_starting_covering_run_when_two_lanes_of_a_session_overlap_at_the_subagent_s_start() {
+fn should_pick_the_latest_starting_covering_run_when_two_lanes_of_a_session_overlap_at_the_subagent_s_start()
+ {
     let mut stored = Stored::default();
     lane(&mut stored, 1, "s", &[(0, 10_000)]);
     lane(&mut stored, 2, "s", &[(4_000, 10_000)]);

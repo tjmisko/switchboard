@@ -180,7 +180,11 @@ fn suspend_event(suspended: bool) -> Event {
     Event {
         at: 7,
         kind: EventKind::ProcessSuspend {
-            key: ProcessKey { pid: 42, starttime: 100, boot: 1 },
+            key: ProcessKey {
+                pid: 42,
+                starttime: 100,
+                boot: 1,
+            },
             suspended,
         },
     }
@@ -190,7 +194,11 @@ fn suspend_event(suspended: bool) -> Event {
 fn should_roundtrip_a_process_suspend_record_when_suspended_is_true_and_when_false() {
     for suspended in [true, false] {
         let bytes = wire::encode(&suspend_event(suspended)).unwrap();
-        let EventKind::ProcessSuspend { key, suspended: got } = wire::decode(&bytes).unwrap().kind else {
+        let EventKind::ProcessSuspend {
+            key,
+            suspended: got,
+        } = wire::decode(&bytes).unwrap().kind
+        else {
             panic!("not a suspend");
         };
         assert_eq!((key.pid, got), (42, suspended));
@@ -308,8 +316,16 @@ fn should_decode_old_rows_when_harness_is_a_builtin_without_a_source_tag() {
 
 #[test]
 fn should_replay_an_old_shells_gone_record_as_a_tick_when_decoding_kind_13() {
-    let key = ProcessKey { pid: 42, starttime: 7, boot: 1 };
-    let mut bytes = wire::encode(&Event { at: 5, kind: EventKind::ProcessDeath(key) }).unwrap();
+    let key = ProcessKey {
+        pid: 42,
+        starttime: 7,
+        boot: 1,
+    };
+    let mut bytes = wire::encode(&Event {
+        at: 5,
+        kind: EventKind::ProcessDeath(key),
+    })
+    .unwrap();
     bytes[1] = 13;
     let event = wire::decode(&bytes).unwrap();
     assert_eq!(event.at, 5);
@@ -320,7 +336,12 @@ fn tool_wait(writer: &str, end: Option<i64>) -> Event {
     Event {
         at: 5,
         kind: EventKind::ToolWaitObserved(switchboard::model::events::ToolWait {
-            key: ProcessKey { pid: 42, starttime: 100, boot: 1 }.into(),
+            key: ProcessKey {
+                pid: 42,
+                starttime: 100,
+                boot: 1,
+            }
+            .into(),
             session: "session".into(),
             writer: writer.into(),
             start: 1_000,
@@ -331,9 +352,15 @@ fn tool_wait(writer: &str, end: Option<i64>) -> Event {
 
 #[test]
 fn should_roundtrip_a_tool_wait_when_it_is_open_closed_or_on_the_root() {
-    for event in [tool_wait("kid", None), tool_wait("kid", Some(31_000)), tool_wait("", Some(31_000))] {
+    for event in [
+        tool_wait("kid", None),
+        tool_wait("kid", Some(31_000)),
+        tool_wait("", Some(31_000)),
+    ] {
         let decoded = wire::decode(&wire::encode(&event).unwrap()).unwrap();
-        let (EventKind::ToolWaitObserved(want), EventKind::ToolWaitObserved(got)) = (&event.kind, &decoded.kind) else {
+        let (EventKind::ToolWaitObserved(want), EventKind::ToolWaitObserved(got)) =
+            (&event.kind, &decoded.kind)
+        else {
             panic!("wrong kind");
         };
         assert_eq!(got, want);
@@ -364,9 +391,15 @@ fn tool_call(writer: &str, command: &str) -> Event {
 
 #[test]
 fn should_roundtrip_a_tool_call_when_it_is_on_the_root_or_a_subagent_or_has_no_text() {
-    for event in [tool_call("", "cargo test"), tool_call("kid", "é".repeat(300).as_str()), tool_call("", "")] {
+    for event in [
+        tool_call("", "cargo test"),
+        tool_call("kid", "é".repeat(300).as_str()),
+        tool_call("", ""),
+    ] {
         let decoded = wire::decode(&wire::encode(&event).unwrap()).unwrap();
-        let (EventKind::ToolCallObserved(want), EventKind::ToolCallObserved(got)) = (&event.kind, &decoded.kind) else {
+        let (EventKind::ToolCallObserved(want), EventKind::ToolCallObserved(got)) =
+            (&event.kind, &decoded.kind)
+        else {
             panic!("wrong kind");
         };
         assert_eq!(got, want);
@@ -374,7 +407,8 @@ fn should_roundtrip_a_tool_call_when_it_is_on_the_root_or_a_subagent_or_has_no_t
 }
 
 #[test]
-fn should_reject_a_tool_call_when_it_ends_before_it_starts_or_the_id_is_missing_or_it_is_truncated() {
+fn should_reject_a_tool_call_when_it_ends_before_it_starts_or_the_id_is_missing_or_it_is_truncated()
+{
     let mut early = tool_call("", "ls");
     if let EventKind::ToolCallObserved(call) = &mut early.kind {
         call.end = 999;
@@ -409,7 +443,9 @@ fn should_decode_an_old_hook_record_with_no_model_as_none() {
 #[test]
 fn should_round_trip_model_provider_and_agent_type_through_the_wire() {
     let mut event = hint_hook(false);
-    let EventKind::Hook(h) = &mut event.kind else { unreachable!() };
+    let EventKind::Hook(h) = &mut event.kind else {
+        unreachable!()
+    };
     h.model = Some("claude-opus-5-5".into());
     h.provider = Some("bedrock".into());
     h.agent_type = Some("Explore".into());
@@ -425,7 +461,9 @@ fn should_round_trip_model_provider_and_agent_type_through_the_wire() {
 #[test]
 fn should_reject_a_hook_record_when_an_identity_field_is_over_the_cap() {
     let mut event = hint_hook(false);
-    let EventKind::Hook(h) = &mut event.kind else { unreachable!() };
+    let EventKind::Hook(h) = &mut event.kind else {
+        unreachable!()
+    };
     h.model = Some("m".repeat(257));
     let bytes = wire::encode(&event).unwrap();
     assert!(wire::decode(&bytes).is_err());
@@ -437,7 +475,12 @@ fn should_round_trip_the_provider_on_a_usage_record_and_decode_old_ones_as_none(
         at: 5,
         kind: EventKind::Usage(switchboard::model::events::Usage {
             at: 5,
-            key: ProcessKey { pid: 1, starttime: 2, boot: 3 }.into(),
+            key: ProcessKey {
+                pid: 1,
+                starttime: 2,
+                boot: 3,
+            }
+            .into(),
             session: "s".into(),
             message: "m".into(),
             model: "x".into(),
@@ -452,6 +495,9 @@ fn should_round_trip_the_provider_on_a_usage_record_and_decode_old_ones_as_none(
         };
         u
     };
-    assert_eq!(decode(&usage(Some("openrouter"))).provider.as_deref(), Some("openrouter"));
+    assert_eq!(
+        decode(&usage(Some("openrouter"))).provider.as_deref(),
+        Some("openrouter")
+    );
     assert_eq!(decode(&usage(None)).provider, None);
 }

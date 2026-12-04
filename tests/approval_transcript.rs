@@ -1,3 +1,5 @@
+use serde_json::json;
+use std::io::Write;
 use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
@@ -5,8 +7,6 @@ use switchboard::{
     model::live::LiveView,
     scan::Scanner,
 };
-use serde_json::json;
-use std::io::Write;
 
 mod common;
 
@@ -119,7 +119,10 @@ fn transcript_results_clear_success_and_denial_for_each_writer_location() {
                     .is_none()
             );
             board.apply(hook("sibling", Action::AttentionClear, at + 4));
-            assert_eq!(board.agents().next().unwrap().spans.status(), Status::Working);
+            assert_eq!(
+                board.agents().next().unwrap().spans.status(),
+                Status::Working
+            );
             assert!(
                 !scanner
                     .scan(&dir, &view.targets, at + 5)

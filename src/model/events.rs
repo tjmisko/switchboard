@@ -279,7 +279,8 @@ pub struct BlockSighting {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusClaims {
     pub source: &'static str,
-    pub claims: std::collections::HashMap<crate::model::location::Location, crate::model::status::Status>,
+    pub claims:
+        std::collections::HashMap<crate::model::location::Location, crate::model::status::Status>,
 }
 
 /// Session snapshot: the harness's own server says an agent runs a session with a status.

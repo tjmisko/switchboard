@@ -44,7 +44,10 @@ impl Daemon {
         if let Some(record) = record {
             command.env("SWITCHBOARD_RECORD", record);
         }
-        let daemon = Self { child: command.spawn().unwrap(), root: root.into() };
+        let daemon = Self {
+            child: command.spawn().unwrap(),
+            root: root.into(),
+        };
         within(THREE, || daemon.command("metrics").is_some());
         daemon
     }
@@ -74,7 +77,10 @@ impl Daemon {
     fn send_json(&self, value: Value) {
         let socket = UnixDatagram::unbound().unwrap();
         socket
-            .send_to(value.to_string().as_bytes(), self.root.join("run/events.sock"))
+            .send_to(
+                value.to_string().as_bytes(),
+                self.root.join("run/events.sock"),
+            )
             .unwrap();
     }
 }
@@ -98,21 +104,33 @@ fn should_rediscover_a_running_session_with_unknown_status_when_restarted_with_h
     let tool = Tool::sleep();
     std::fs::write(root.join("harnesses"), format!("pbtool {}\n", tool.comm)).unwrap();
     let pty = Pty::spawn(&tool, &["300"], &[]);
-    let started = switchboard::process::key_for_pid(pty.pid).unwrap().starttime;
+    let started = switchboard::process::key_for_pid(pty.pid)
+        .unwrap()
+        .starttime;
     {
         let daemon = Daemon::start(&root, None);
         within(THREE, || daemon.row(pty.pid).is_some());
-        daemon.send_json(json!({"v": 1, "source": "pbtool", "session_id": "abc", "event": "RunStart",
-            "pid": pty.pid, "starttime": started}));
-        within(THREE, || daemon.row(pty.pid).is_some_and(|r| r["status_name"] == "working"));
+        daemon.send_json(
+            json!({"v": 1, "source": "pbtool", "session_id": "abc", "event": "RunStart",
+            "pid": pty.pid, "starttime": started}),
+        );
+        within(THREE, || {
+            daemon
+                .row(pty.pid)
+                .is_some_and(|r| r["status_name"] == "working")
+        });
     }
-    let before = std::fs::metadata(root.join("state/history.sqlite")).map(|m| m.len()).ok();
+    let before = std::fs::metadata(root.join("state/history.sqlite"))
+        .map(|m| m.len())
+        .ok();
     let daemon = Daemon::start(&root, Some("nothing"));
     within(THREE, || daemon.row(pty.pid).is_some());
     let row = daemon.row(pty.pid).unwrap();
     assert_eq!(row["status_name"], "unknown");
     assert_ne!(row["session"], "pbtool:abc");
-    let after = std::fs::metadata(root.join("state/history.sqlite")).map(|m| m.len()).ok();
+    let after = std::fs::metadata(root.join("state/history.sqlite"))
+        .map(|m| m.len())
+        .ok();
     assert_eq!(after, before);
     drop(daemon);
     let _ = std::fs::remove_dir_all(root);

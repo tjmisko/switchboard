@@ -881,9 +881,7 @@ fn build(
         let provider = match harness {
             Some(crate::Harness::Claude) => Some("claude"),
             Some(crate::Harness::Codex) => Some("codex"),
-            Some(
-                crate::Harness::Pi | crate::Harness::Opencode | crate::Harness::External(_),
-            )
+            Some(crate::Harness::Pi | crate::Harness::Opencode | crate::Harness::External(_))
             | None => None,
         };
         if let Some(provider) = provider.filter(|_| route == Route::Plan) {

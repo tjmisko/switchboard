@@ -20,7 +20,10 @@ fn board(at: i64) -> Switchboard {
         parent: None,
     };
     let mut board = Switchboard::new();
-    board.apply(Event { at, kind: EventKind::ProcessDetect(process.clone()) });
+    board.apply(Event {
+        at,
+        kind: EventKind::ProcessDetect(process.clone()),
+    });
     board.apply(Event {
         at: at + 1,
         kind: EventKind::Hook(Hook {
@@ -41,10 +44,21 @@ fn board(at: i64) -> Switchboard {
     board
 }
 
-fn usage(session: &str, message: &str, model: &str, output: u64, cost_micros: Option<u64>) -> Usage {
+fn usage(
+    session: &str,
+    message: &str,
+    model: &str,
+    output: u64,
+    cost_micros: Option<u64>,
+) -> Usage {
     Usage {
         at: 1_500_000,
-        key: ProcessKey { pid: if session.starts_with("gone") { 99 } else { 42 }, starttime: 1, boot: 1 }.into(),
+        key: ProcessKey {
+            pid: if session.starts_with("gone") { 99 } else { 42 },
+            starttime: 1,
+            boot: 1,
+        }
+        .into(),
         session: session.into(),
         message: message.into(),
         model: model.into(),
@@ -75,12 +89,21 @@ fn should_keep_the_dashboard_cost_figures_when_a_mixed_history_is_priced() {
         activity: Vec::new(),
         focus: Vec::new(),
     };
-    let data = switchboard::view::envelope_priced(history, &window, &Default::default(), Some(&prices), &[]);
+    let data = switchboard::view::envelope_priced(
+        history,
+        &window,
+        &Default::default(),
+        Some(&prices),
+        &[],
+    );
     assert_eq!(data["totals"]["plan_usd"], 3.00008);
     assert_eq!(data["totals"]["spend_usd"], 0.0005);
     assert!(data["totals"]["cost_usd"].is_null());
     assert_eq!(data["totals"]["prices_fetched_at"], 77);
-    assert_eq!(data["totals"]["unpriced_models"], serde_json::json!({"plan": ["mystery"], "metered": []}));
+    assert_eq!(
+        data["totals"]["unpriced_models"],
+        serde_json::json!({"plan": ["mystery"], "metered": []})
+    );
     let sessions = &data["detail"]["sessions"];
     let find = |session: &str, model: &str| {
         sessions[session]["usage"]

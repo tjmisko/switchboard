@@ -1,8 +1,8 @@
 //! Reads a Codex session's blocked state from its pane title.
 
 use crate::{
-    model::events::{BlockSighting, Event, EventKind},
     harness::Harness,
+    model::events::{BlockSighting, Event, EventKind},
     model::live::Target,
     nav::PaneSample,
 };

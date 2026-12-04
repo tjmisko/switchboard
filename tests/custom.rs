@@ -40,7 +40,18 @@ fn should_ignore_comments_blank_lines_tabs_and_crlf_when_the_file_mixes_them() {
 #[test]
 fn should_skip_a_line_when_the_name_is_bad() {
     let long = "a".repeat(33);
-    let names = ["Aider", long.as_str(), "a:b", "a/b", "a\u{1}b", "claude", "codex", "pi", "opencode", "é"];
+    let names = [
+        "Aider",
+        long.as_str(),
+        "a:b",
+        "a/b",
+        "a\u{1}b",
+        "claude",
+        "codex",
+        "pi",
+        "opencode",
+        "é",
+    ];
     for name in names {
         let (customs, skipped) = parse(&format!("# first\n{name} comm\n"));
         assert!(customs.is_empty(), "{name:?}");
@@ -157,8 +168,14 @@ fn should_resolve_a_configured_comm_to_its_name_and_leave_unknown_comms_unresolv
 #[test]
 fn should_accept_configured_and_built_in_names_and_reject_others() {
     let (customs, _) = parse_customs("aider aider\n");
-    assert_eq!(Harness::configured("aider", &customs).unwrap().name(), "aider");
-    assert_eq!(Harness::configured("claude", &customs), Some(Harness::Claude));
+    assert_eq!(
+        Harness::configured("aider", &customs).unwrap().name(),
+        "aider"
+    );
+    assert_eq!(
+        Harness::configured("claude", &customs),
+        Some(Harness::Claude)
+    );
     for name in ["goose", "Aider", "aider:x", "", "ai der"] {
         assert!(Harness::configured(name, &customs).is_none(), "{name:?}");
     }
@@ -203,7 +220,8 @@ fn should_not_adopt_a_custom_process_when_it_has_no_controlling_tty() {
     let mut child = tool.setsid(&["300"]);
     let pid = child.id() as i32;
     let adopted = found(&customs, pid);
-    let snap = switchboard::process::key_for_pid(pid).and_then(|k| switchboard::process::snapshot(k, &customs));
+    let snap = switchboard::process::key_for_pid(pid)
+        .and_then(|k| switchboard::process::snapshot(k, &customs));
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(adopted.is_none());
@@ -261,7 +279,8 @@ fn should_bind_with_the_real_tty_when_the_datagram_source_is_the_configured_name
     let customs = customs_for(&tool, "");
     let pty = Pty::spawn(&tool, &["300"], &[]);
     let key = switchboard::process::key_for_pid(pty.pid).unwrap();
-    let bound = switchboard::process::bind(pbtool(), pty.pid, key.starttime, None, &customs).unwrap();
+    let bound =
+        switchboard::process::bind(pbtool(), pty.pid, key.starttime, None, &customs).unwrap();
     assert_ne!(tty_nr(pty.pid), 0);
     assert_eq!(bound.tty, tty_nr(pty.pid));
     assert_eq!(bound.harness.name(), "pbtool");
@@ -287,7 +306,8 @@ fn should_bind_with_tty_zero_when_the_comm_is_not_configured() {
     let pty = Pty::spawn(&tool, &["300"], &[]);
     let key = switchboard::process::key_for_pid(pty.pid).unwrap();
     for customs in [Vec::new(), parse_customs("other somethingelse\n").0] {
-        let bound = switchboard::process::bind(pbtool(), pty.pid, key.starttime, None, &customs).unwrap();
+        let bound =
+            switchboard::process::bind(pbtool(), pty.pid, key.starttime, None, &customs).unwrap();
         assert_eq!(bound.tty, 0);
     }
 }

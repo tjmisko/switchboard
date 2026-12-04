@@ -1,21 +1,19 @@
 //! The daemon and CLI entry point.
 
-use switchboard::{
-    backfill, collector, config,
-    model::events::{Event, EventKind, Focus},
-    federation, feed,
-    history::History,
-    model::ingest,
-    model::live::LiveView,
-    nav, process, scan,
-    model::switchboard::Switchboard,
-    utils, wm,
-};
-#[cfg(feature = "dashboard")]
-use switchboard::web;
 use std::{
     fs::File, io, os::unix::fs::PermissionsExt, path::Path, process::ExitCode, sync::Arc,
     time::Duration,
+};
+#[cfg(feature = "dashboard")]
+use switchboard::web;
+use switchboard::{
+    backfill, collector, config, federation, feed,
+    history::History,
+    model::events::{Event, EventKind, Focus},
+    model::ingest,
+    model::live::LiveView,
+    model::switchboard::Switchboard,
+    nav, process, scan, utils, wm,
 };
 #[cfg(feature = "dashboard")]
 use tokio::net::TcpListener;
@@ -99,7 +97,8 @@ async fn daemon() -> io::Result<()> {
     #[cfg(feature = "attention")]
     let (reader_reports, reader_inbox) = mpsc::channel(READER_QUEUE);
     #[cfg(feature = "attention")]
-    let (reader_view, reader_snapshots) = watch::channel(Arc::new(switchboard::readers::Snapshot::default()));
+    let (reader_view, reader_snapshots) =
+        watch::channel(Arc::new(switchboard::readers::Snapshot::default()));
     let mut sources = spawn_sources(hooks, &board, &events, &live, &rescan, customs);
     sources.push(
         tokio::spawn(switchboard::report::listen(
@@ -113,11 +112,25 @@ async fn daemon() -> io::Result<()> {
     );
     #[cfg(feature = "attention")]
     sources.push(
-        tokio::spawn(switchboard::readers::run(reader_inbox, events.clone(), reader_view, config::readers()?)).abort_handle(),
+        tokio::spawn(switchboard::readers::run(
+            reader_inbox,
+            events.clone(),
+            reader_view,
+            config::readers()?,
+        ))
+        .abort_handle(),
     );
     sources.extend(spawn_observers(&live, &samples, &events));
     for (name, path) in config::task_sources()? {
-        sources.push(tokio::spawn(switchboard::task_source::run(name, path, events.clone(), switchboard::task_source::POLL)).abort_handle());
+        sources.push(
+            tokio::spawn(switchboard::task_source::run(
+                name,
+                path,
+                events.clone(),
+                switchboard::task_source::POLL,
+            ))
+            .abort_handle(),
+        );
     }
     #[cfg(all(target_os = "linux", feature = "attention"))]
     switchboard::sys::idle::spawn(events.clone());
@@ -139,7 +152,17 @@ async fn daemon() -> io::Result<()> {
     let reader_feed = Some(reader_snapshots);
     #[cfg(not(feature = "attention"))]
     let reader_feed = ();
-    spawn_readers(commands, &live, queries, &events, link, samples_tx, record, reader_feed).await?;
+    spawn_readers(
+        commands,
+        &live,
+        queries,
+        &events,
+        link,
+        samples_tx,
+        record,
+        reader_feed,
+    )
+    .await?;
 
     // Receive events or render
     tokio::select! {
@@ -169,7 +192,10 @@ async fn recover(record: config::Record) -> io::Result<(History, Switchboard)> {
         let (history, events) = History::open(&record);
         let count = events.len();
         let patterns = config::server_patterns().unwrap_or_default();
-        let classifier = switchboard::model::tasks::Classifier { server: patterns.server, work: patterns.work };
+        let classifier = switchboard::model::tasks::Classifier {
+            server: patterns.server,
+            work: patterns.work,
+        };
         let board = switchboard::journal::replay_with(events, classifier);
         eprintln!(
             "switchboard: replayed {count} journal events in {} ms",
@@ -226,7 +252,10 @@ fn bind_datagram(path: &Path) -> io::Result<UnixDatagram> {
     remove_stale(path)?;
     let socket = UnixDatagram::bind(path)?;
     // Best effort: the kernel may clamp it, and the default still works for hooks.
-    let _ = rustix::net::sockopt::set_socket_recv_buffer_size(&socket, switchboard::wire::RECEIVE_BUFFER);
+    let _ = rustix::net::sockopt::set_socket_recv_buffer_size(
+        &socket,
+        switchboard::wire::RECEIVE_BUFFER,
+    );
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     Ok(socket)
 }
@@ -280,7 +309,11 @@ fn spawn_sources(
         .abort_handle(),
         tokio::spawn(backfill::supervise(requests, backfill::marker_dir())).abort_handle(),
         tokio::spawn(switchboard::codex::run(live.clone(), events.clone())).abort_handle(),
-        tokio::spawn(switchboard::codex::recovery::run(live.clone(), events.clone())).abort_handle(),
+        tokio::spawn(switchboard::codex::recovery::run(
+            live.clone(),
+            events.clone(),
+        ))
+        .abort_handle(),
         tokio::spawn(clock(events.clone())).abort_handle(),
         tokio::spawn(switchboard::announce::run(live.clone())).abort_handle(),
     ]
@@ -334,7 +367,10 @@ async fn spawn_readers(
     let focus = focus_edge.subscribe();
     tokio::spawn(record_focus(edges, events.downgrade()));
     let patterns = config::server_patterns().unwrap_or_default();
-    let classifier = switchboard::model::tasks::Classifier { server: patterns.server, work: patterns.work };
+    let classifier = switchboard::model::tasks::Classifier {
+        server: patterns.server,
+        work: patterns.work,
+    };
     tokio::spawn(nav::serve(
         commands,
         live.clone(),

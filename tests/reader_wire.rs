@@ -65,7 +65,10 @@ fn should_keep_empty_strings_when_a_show_names_nothing() {
         agent: String::new(),
         session: String::new(),
     }));
-    assert_eq!(reader_wire::decode(&reader_wire::encode(&sent), NOW), Ok(sent));
+    assert_eq!(
+        reader_wire::decode(&reader_wire::encode(&sent), NOW),
+        Ok(sent)
+    );
 }
 
 #[test]

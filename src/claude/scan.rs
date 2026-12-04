@@ -3,12 +3,15 @@
 use crate::{
     backfill::{self, BackfillRequest},
     claude::paths::project_dir,
-    model::events::{ChildObservation, Event, EventKind},
     harness::Harness,
-    model::live::Target,
     model::agents::AgentKey,
+    model::events::{ChildObservation, Event, EventKind},
+    model::live::Target,
     scan::Scanner,
-    transcript::{Writer, agent_label, agent_transcripts, call_details, call_events, entries, epoch, lines, safe_id, segment_events, task_events, tool_results, usage},
+    transcript::{
+        Writer, agent_label, agent_transcripts, call_details, call_events, entries, epoch, lines,
+        safe_id, segment_events, task_events, tool_results, usage,
+    },
 };
 use serde_json::Value;
 use std::{
@@ -35,7 +38,11 @@ impl Segmented {
         writer: &Writer,
         at: i64,
     ) -> Vec<Event> {
-        let open = self.emitted.bursts.last().is_some_and(|burst| burst.end.is_none())
+        let open = self
+            .emitted
+            .bursts
+            .last()
+            .is_some_and(|burst| burst.end.is_none())
             || self.emitted.waits.iter().any(|wait| wait.end.is_none())
             || self.emitted.calls.iter().any(|call| call.end.is_none());
         if fresh.is_empty() && !open {
@@ -49,7 +56,12 @@ impl Segmented {
         }
         let (next, mut events) = segment_events(&self.entries, &self.emitted, writer, at);
         let calls = call_events(&next, &self.details, &self.sent, writer, at);
-        self.sent.extend(next.calls.iter().filter(|call| call.end.is_some()).map(|call| call.id.clone()));
+        self.sent.extend(
+            next.calls
+                .iter()
+                .filter(|call| call.end.is_some())
+                .map(|call| call.id.clone()),
+        );
         events.extend(calls);
         self.emitted = next;
         if let Some(watermark) = crate::model::bursts::keep_from(&self.entries, at) {
@@ -251,7 +263,10 @@ impl Scanner {
         at: i64,
     ) -> Vec<Event> {
         let id = (writer.key, path.to_path_buf());
-        self.segmented.entry(id).or_default().resegment(fresh, fresh_details, writer, at)
+        self.segmented
+            .entry(id)
+            .or_default()
+            .resegment(fresh, fresh_details, writer, at)
     }
 
     fn wants_full_backfill(&self, session: &str, transcript: &Path, session_dir: &Path) -> bool {
@@ -479,11 +494,22 @@ impl Scanner {
                     out.push(event);
                 }
                 out.extend(tool_results(&value, root.key, session, "", at));
-                out.extend(task_events(&value, root.key, session, at, self.task_calls.entry(root.key).or_default()));
+                out.extend(task_events(
+                    &value,
+                    root.key,
+                    session,
+                    at,
+                    self.task_calls.entry(root.key).or_default(),
+                ));
                 fresh.extend(entries(&value));
                 fresh_details.extend(call_details(&value));
             }
-            let writer = Writer { key: root.key, session, id: "", label: None };
+            let writer = Writer {
+                key: root.key,
+                session,
+                id: "",
+                label: None,
+            };
             out.extend(self.resegment(&transcript, fresh, fresh_details, &writer, at));
             let subagents = session_dir.join("subagents");
             for (id, data) in agent_transcripts(&subagents) {
@@ -491,7 +517,12 @@ impl Scanner {
                 let fresh: Vec<_> = values.iter().flat_map(entries).collect();
                 let fresh_details: Vec<_> = values.iter().flat_map(call_details).collect();
                 let label = agent_label(&subagents, &id);
-                let writer = Writer { key: root.key, session, id: &id, label: Some(&label) };
+                let writer = Writer {
+                    key: root.key,
+                    session,
+                    id: &id,
+                    label: Some(&label),
+                };
                 out.extend(self.resegment(&data, fresh, fresh_details, &writer, at));
                 for value in &values {
                     out.extend(tool_results(value, root.key, session, &id, at));
@@ -530,7 +561,8 @@ impl Scanner {
                         let current = (start, last, ended);
                         if previous != Some(current) {
                             self.workers.insert(worker_key, current);
-                            let mut worker = crate::claude::workflows::metadata(&dir, session, &run, &id);
+                            let mut worker =
+                                crate::claude::workflows::metadata(&dir, session, &run, &id);
                             if let Some(entry) = journal.get(&id) {
                                 if worker.description.is_empty() {
                                     worker.description = entry.label.clone();
@@ -550,7 +582,8 @@ impl Scanner {
                                         start,
                                         last_activity: last,
                                         end: ended.then_some(last),
-                                        blocking: false, in_flight: false,
+                                        blocking: false,
+                                        in_flight: false,
                                     },
                                     worker,
                                 },

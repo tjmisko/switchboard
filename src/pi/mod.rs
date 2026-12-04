@@ -45,8 +45,15 @@ pub fn claude_line(value: &Value) -> Option<Value> {
                 .flatten()
                 .filter_map(block)
                 .collect();
-            let stop = if message["stopReason"] == "toolUse" { "tool_use" } else { "end_turn" };
-            line("assistant", json!({"content": content, "stop_reason": stop}))
+            let stop = if message["stopReason"] == "toolUse" {
+                "tool_use"
+            } else {
+                "end_turn"
+            };
+            line(
+                "assistant",
+                json!({"content": content, "stop_reason": stop}),
+            )
         }
         _ => None,
     }
@@ -93,8 +100,15 @@ pub fn backfill(request: &BackfillRequest, send: &mut impl FnMut(Event)) {
         found.extend(entries(&line));
         details.extend(call_details(&line));
     });
-    let writer = Writer { key: request.key.into(), session: &request.session, id: "", label: None };
+    let writer = Writer {
+        key: request.key.into(),
+        session: &request.session,
+        id: "",
+        label: None,
+    };
     let (next, events) = segment_events(&found, &Segments::default(), &writer, at);
     events.into_iter().for_each(&mut *send);
-    call_events(&next, &details, &HashSet::new(), &writer, at).into_iter().for_each(send);
+    call_events(&next, &details, &HashSet::new(), &writer, at)
+        .into_iter()
+        .for_each(send);
 }

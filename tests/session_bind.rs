@@ -2,14 +2,17 @@ use switchboard::model::agents::AgentKey;
 use switchboard::model::location::Location;
 use switchboard::model::status::Status;
 use switchboard::{
-    Harness, Process, Switchboard,
+    Harness, Process, Switchboard, journal,
     model::events::{Action, Event, EventKind, Hook, Snapshot},
-    journal,
     process::ProcessKey,
 };
 
 fn key(pid: i32) -> ProcessKey {
-    ProcessKey { pid, starttime: 7, boot: 1 }
+    ProcessKey {
+        pid,
+        starttime: 7,
+        boot: 1,
+    }
 }
 
 fn detect(pid: i32, harness: Harness) -> Event {
@@ -54,7 +57,13 @@ fn hook(pid: i32, session: &str, action: Action, at: i64) -> Event {
 }
 
 fn link(pid: i32, session: &str, at: i64) -> Event {
-    Event { at, kind: EventKind::SessionStart { key: key(pid).into(), session: session.into() } }
+    Event {
+        at,
+        kind: EventKind::SessionStart {
+            key: key(pid).into(),
+            session: session.into(),
+        },
+    }
 }
 
 fn snapshot(pid: i32, session: &str, previous: Option<&str>, since: i64, at: i64) -> Event {
@@ -76,7 +85,10 @@ fn session(board: &Switchboard, pid: i32) -> Option<String> {
 }
 
 fn agent(board: &Switchboard, pid: i32) -> &switchboard::model::agents::Agent {
-    board.agents().find(|a| a.process().is_some_and(|p| p.pid == pid)).unwrap()
+    board
+        .agents()
+        .find(|a| a.process().is_some_and(|p| p.pid == pid))
+        .unwrap()
 }
 
 fn holder(board: &Switchboard, session: &str) -> Option<i32> {
@@ -112,7 +124,8 @@ fn should_keep_the_hook_session_when_a_snapshot_for_another_session_is_older_tha
 }
 
 #[test]
-fn should_keep_the_hook_session_when_a_hook_arrived_after_the_time_of_a_snapshot_for_another_session() {
+fn should_keep_the_hook_session_when_a_hook_arrived_after_the_time_of_a_snapshot_for_another_session()
+ {
     let mut board = board(&[(42, Harness::Codex)]);
     board.apply(hook(42, "s1", Action::RunStart, 10));
     board.apply(hook(42, "s1", Action::RunEnd, 30));
@@ -231,7 +244,10 @@ fn should_do_nothing_when_a_link_names_the_session_the_agent_already_holds() {
 #[test]
 fn should_ignore_a_link_when_its_agent_has_ended() {
     let mut board = board(&[(42, Harness::Claude)]);
-    board.apply(Event { at: 5, kind: EventKind::ProcessDeath(key(42)) });
+    board.apply(Event {
+        at: 5,
+        kind: EventKind::ProcessDeath(key(42)),
+    });
     assert!(!board.apply(link(42, "s1", 9)));
     assert_eq!(holder(&board, "s1"), None);
 }
@@ -253,7 +269,8 @@ fn should_not_rebind_when_a_run_start_hook_comes_from_a_subagent_writer() {
 }
 
 #[test]
-fn should_not_rebind_when_a_closing_hook_names_another_session_for_a_harness_that_binds_on_any_hook() {
+fn should_not_rebind_when_a_closing_hook_names_another_session_for_a_harness_that_binds_on_any_hook()
+ {
     let mut board = board(&[(42, Harness::Claude)]);
     board.apply(hook(42, "s1", Action::RunStart, 10));
     board.apply(hook(42, "s2", Action::RunEnd, 40));
@@ -273,7 +290,12 @@ fn should_route_a_hook_naming_only_a_session_to_the_agent_that_holds_it() {
     let mut board = board(&[(42, Harness::Codex), (43, Harness::Codex)]);
     board.apply(hook(42, "s1", Action::RunStart, 10));
     board.apply(hook_from(None, "", "s1", Action::AttentionRaise, 20));
-    let open = agent(&board, 42).spans.attention.iter().filter(|s| s.end.is_none()).count();
+    let open = agent(&board, 42)
+        .spans
+        .attention
+        .iter()
+        .filter(|s| s.end.is_none())
+        .count();
     assert_eq!(open, 1);
     assert_eq!(agent(&board, 43).spans.attention.len(), 0);
 }
@@ -323,7 +345,10 @@ fn should_keep_the_loser_spans_as_a_finished_episode_when_a_session_moves() {
     assert_eq!(loser.previous.len(), 1);
     let (name, spans) = &loser.previous[0];
     assert_eq!(name, "s");
-    assert_eq!(spans.activity.iter().map(|s| s.start).collect::<Vec<_>>(), vec![10]);
+    assert_eq!(
+        spans.activity.iter().map(|s| s.start).collect::<Vec<_>>(),
+        vec![10]
+    );
     assert!(spans.activity.iter().all(|s| s.end.is_some()));
     assert!(loser.spans.activity.is_empty());
     assert_eq!(loser.session_started_at, 20);
@@ -373,7 +398,11 @@ fn should_leave_the_session_with_its_holder_when_the_holder_had_a_hook_after_the
 fn should_file_a_takeover_under_the_losing_agent_when_a_snapshot_rebinds_its_session() {
     let mut board = board(&[(42, Harness::Codex), (43, Harness::Codex)]);
     let mut entries = Vec::new();
-    journal::apply(&mut board, hook(42, "s", Action::RunStart, 10), &mut entries);
+    journal::apply(
+        &mut board,
+        hook(42, "s", Action::RunStart, 10),
+        &mut entries,
+    );
     journal::apply(&mut board, snapshot(43, "s", None, 20, 25), &mut entries);
     let victim: AgentKey = key(42).into();
     let taker: AgentKey = key(43).into();
@@ -406,7 +435,12 @@ fn claims(tty: i32, status: Status, at: i64) -> Event {
 }
 
 fn claim_spans(board: &Switchboard, pid: i32) -> Vec<(i64, Option<i64>)> {
-    agent(board, pid).spans.claimed.iter().map(|s| (s.start, s.end)).collect()
+    agent(board, pid)
+        .spans
+        .claimed
+        .iter()
+        .map(|s| (s.start, s.end))
+        .collect()
 }
 
 #[test]

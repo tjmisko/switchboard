@@ -13,9 +13,18 @@ pub enum Mark {
     Inbound,
     Model,
     TurnEnd,
-    ToolUse { id: String, bash: bool, last: bool },
-    ToolResult { id: String, background: Option<String> },
-    TaskDone { task: String },
+    ToolUse {
+        id: String,
+        bash: bool,
+        last: bool,
+    },
+    ToolResult {
+        id: String,
+        background: Option<String>,
+    },
+    TaskDone {
+        task: String,
+    },
     Activity,
 }
 
@@ -75,8 +84,13 @@ fn fresh(start: i64, to: i64, limit: i64) -> bool {
 
 impl State {
     fn busy(&self, to: i64) -> bool {
-        self.calls.values().any(|(start, _)| fresh(*start, to, CALL_LIMIT_MS))
-            || self.tasks.values().any(|start| fresh(*start, to, BACKGROUND_LIMIT_MS))
+        self.calls
+            .values()
+            .any(|(start, _)| fresh(*start, to, CALL_LIMIT_MS))
+            || self
+                .tasks
+                .values()
+                .any(|start| fresh(*start, to, BACKGROUND_LIMIT_MS))
     }
 
     fn idle_between(&self, from: i64, to: i64) -> bool {
@@ -87,8 +101,13 @@ impl State {
     }
 
     fn close_if_idle(&mut self, out: &mut Segments, to: i64) {
-        if self.idle_between(self.last, to) && let Some(start) = self.burst.take() {
-            out.bursts.push(Segment { start, end: Some(self.last) });
+        if self.idle_between(self.last, to)
+            && let Some(start) = self.burst.take()
+        {
+            out.bursts.push(Segment {
+                start,
+                end: Some(self.last),
+            });
         }
     }
 
@@ -119,17 +138,30 @@ impl State {
         for (id, &(start, bash)) in &self.calls {
             if bash && fresh(start, now, CALL_LIMIT_MS) && waited(start, now) {
                 out.waits.push(Segment { start, end: None });
-                out.calls.push(Call { id: id.clone(), start, end: None });
+                out.calls.push(Call {
+                    id: id.clone(),
+                    start,
+                    end: None,
+                });
             }
         }
-        let open_tasks = self.tasks.iter().filter(|(_, start)| fresh(**start, now, BACKGROUND_LIMIT_MS));
+        let open_tasks = self
+            .tasks
+            .iter()
+            .filter(|(_, start)| fresh(**start, now, BACKGROUND_LIMIT_MS));
         for (task, &start) in open_tasks {
             let waited = waited(start, now);
             if waited {
                 out.waits.push(Segment { start, end: None });
             }
-            if let Some(call) = self.task_calls.get(task) && (waited || call.waited) {
-                out.calls.push(Call { id: call.id.clone(), start: call.start, end: None });
+            if let Some(call) = self.task_calls.get(task)
+                && (waited || call.waited)
+            {
+                out.calls.push(Call {
+                    id: call.id.clone(),
+                    start: call.start,
+                    end: None,
+                });
             }
         }
     }
@@ -144,16 +176,30 @@ impl State {
         };
         let waited = waited(start, at);
         if waited {
-            out.waits.push(Segment { start, end: Some(at) });
+            out.waits.push(Segment {
+                start,
+                end: Some(at),
+            });
         }
         let Some(task) = background else {
             if waited {
-                out.calls.push(Call { id: id.to_owned(), start, end: Some(at) });
+                out.calls.push(Call {
+                    id: id.to_owned(),
+                    start,
+                    end: Some(at),
+                });
             }
             return;
         };
         self.tasks.insert(task.clone(), at);
-        self.task_calls.insert(task.clone(), TaskCall { id: id.to_owned(), start, waited });
+        self.task_calls.insert(
+            task.clone(),
+            TaskCall {
+                id: id.to_owned(),
+                start,
+                waited,
+            },
+        );
     }
 }
 
@@ -173,7 +219,11 @@ pub fn keep_from(entries: &[Entry], now: i64) -> Option<i64> {
         .values()
         .filter(|(start, bash)| *bash && fresh(*start, now, CALL_LIMIT_MS))
         .map(|(start, _)| *start);
-    let pending_tasks = state.tasks.values().copied().filter(|start| fresh(*start, now, BACKGROUND_LIMIT_MS));
+    let pending_tasks = state
+        .tasks
+        .values()
+        .copied()
+        .filter(|start| fresh(*start, now, BACKGROUND_LIMIT_MS));
     let oldest_pending = pending_calls.chain(pending_tasks).map(burst_start).min();
     Some(oldest_pending.map_or(newest, |start| start.min(newest)))
 }
@@ -197,7 +247,8 @@ fn run(entries: &[Entry], now: i64) -> (Segments, State) {
 
 fn finish(out: &mut Segments) {
     out.waits = union(std::mem::take(&mut out.waits));
-    out.calls.sort_by(|a, b| (a.start, &a.id).cmp(&(b.start, &b.id)));
+    out.calls
+        .sort_by(|a, b| (a.start, &a.id).cmp(&(b.start, &b.id)));
 }
 
 fn apply(state: &mut State, out: &mut Segments, entry: &Entry) {
@@ -211,7 +262,9 @@ fn apply(state: &mut State, out: &mut Segments, entry: &Entry) {
                 state.finishing = Some(id.clone());
             }
         }
-        Mark::ToolResult { id, background } => state.tool_result(out, entry.at, id, background.as_ref()),
+        Mark::ToolResult { id, background } => {
+            state.tool_result(out, entry.at, id, background.as_ref())
+        }
         Mark::Activity => {}
         Mark::TaskDone { task } => {
             state.ended = false;
@@ -220,13 +273,20 @@ fn apply(state: &mut State, out: &mut Segments, entry: &Entry) {
             };
             let waited = waited(start, entry.at);
             if waited {
-                out.waits.push(Segment { start, end: Some(entry.at) });
+                out.waits.push(Segment {
+                    start,
+                    end: Some(entry.at),
+                });
             }
             let Some(call) = state.task_calls.remove(task) else {
                 return;
             };
             if waited || call.waited {
-                out.calls.push(Call { id: call.id, start: call.start, end: Some(entry.at) });
+                out.calls.push(Call {
+                    id: call.id,
+                    start: call.start,
+                    end: Some(entry.at),
+                });
             }
         }
     }

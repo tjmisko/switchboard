@@ -1,8 +1,8 @@
 //! Single Waybar module that `switchboard bar` prints.
 
 use crate::bar::format::waybar::escape;
-use crate::present::Feed;
 use crate::model::status::Status;
+use crate::present::Feed;
 
 pub fn bar(feed: &Feed) -> String {
     let live = || feed.rows.iter().filter(|row| !row.suspended);

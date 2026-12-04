@@ -1,12 +1,12 @@
 mod common;
 
+use std::path::{Path, PathBuf};
 use switchboard::{
     backfill::{BackfillRequest, emit, full_needed, pause_after},
     model::events::{ChildObservation, Event, EventKind, Usage},
-    process::ProcessKey,
     model::spans::Spans,
+    process::ProcessKey,
 };
-use std::path::{Path, PathBuf};
 
 const KEY: ProcessKey = ProcessKey {
     pid: 42,
@@ -32,8 +32,7 @@ struct Tree {
 
 impl Tree {
     fn new(tag: &str) -> Self {
-        let root =
-            common::scratch(format!("switchboard-backfill-{tag}-{}", std::process::id()));
+        let root = common::scratch(format!("switchboard-backfill-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let session = root.join("-tmp-project/session");
         write(
@@ -234,7 +233,11 @@ fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
 async fn should_accept_a_child_observed_datagram_and_reject_other_kinds_in_the_collector() {
     let (server, client) = tokio::net::UnixDatagram::pair().unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-    tokio::spawn(switchboard::collector::run(server, tx, tokio::sync::mpsc::channel(16).0));
+    tokio::spawn(switchboard::collector::run(
+        server,
+        tx,
+        tokio::sync::mpsc::channel(16).0,
+    ));
     let tick = Event::now(EventKind::Tick);
     let death = Event::now(EventKind::ProcessDeath(KEY));
     let child = Event::now(EventKind::ChildObserved(ChildObservation {
@@ -244,7 +247,9 @@ async fn should_accept_a_child_observed_datagram_and_reject_other_kinds_in_the_c
         label: "x".into(),
         start: 1,
         last_activity: 2,
-        end: Some(2), blocking: false, in_flight: false,
+        end: Some(2),
+        blocking: false,
+        in_flight: false,
     }));
     for event in [&tick, &death, &child] {
         client
@@ -281,7 +286,9 @@ fn observed(id: &str, start: i64, last: i64, end: Option<i64>) -> ChildObservati
         label: "x".into(),
         start,
         last_activity: last,
-        end, blocking: false, in_flight: false,
+        end,
+        blocking: false,
+        in_flight: false,
     }
 }
 
@@ -341,9 +348,17 @@ fn typed(kind: &str, time: &str, body: &str) -> String {
 fn should_emit_one_closed_child_per_burst_when_a_subagent_was_resumed_hours_later() {
     let tree = Tree::new("bursts");
     let body = typed("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")
-        + &typed("assistant", "2026-11-05T12:05:00Z", "{\"stop_reason\":\"end_turn\",\"content\":[]}")
+        + &typed(
+            "assistant",
+            "2026-11-05T12:05:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        )
         + &typed("user", "2026-11-05T15:00:00Z", "{\"content\":\"again\"}")
-        + &typed("assistant", "2026-11-05T15:04:00Z", "{\"stop_reason\":\"end_turn\",\"content\":[]}");
+        + &typed(
+            "assistant",
+            "2026-11-05T15:04:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        );
     write(&tree.session.join("subagents/agent-a.jsonl"), &body);
     let found: Vec<_> = children(&collect(&tree.request(None)))
         .into_iter()
@@ -357,9 +372,21 @@ fn should_emit_one_closed_child_per_burst_when_a_subagent_was_resumed_hours_late
 fn should_emit_a_root_tool_wait_when_backfilling_a_long_bash_call() {
     let tree = Tree::new("root-wait");
     let body = typed("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")
-        + &typed("assistant", "2026-11-05T12:01:00Z", "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_a\",\"name\":\"Bash\",\"input\":{}}]}")
-        + &typed("user", "2026-11-05T12:09:00Z", "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_a\",\"content\":\"ok\"}]}")
-        + &typed("assistant", "2026-11-05T12:10:00Z", "{\"stop_reason\":\"end_turn\",\"content\":[]}");
+        + &typed(
+            "assistant",
+            "2026-11-05T12:01:00Z",
+            "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_a\",\"name\":\"Bash\",\"input\":{}}]}",
+        )
+        + &typed(
+            "user",
+            "2026-11-05T12:09:00Z",
+            "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_a\",\"content\":\"ok\"}]}",
+        )
+        + &typed(
+            "assistant",
+            "2026-11-05T12:10:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        );
     write(&tree.root.join("-tmp-project/session.jsonl"), &body);
     let waits: Vec<_> = collect(&tree.request(None))
         .into_iter()
@@ -381,11 +408,21 @@ fn bash_rows(id: &str, command: &str) -> String {
 }
 
 #[test]
-fn should_emit_closed_tool_calls_for_root_and_flat_subagents_but_not_workflow_workers_when_backfilling() {
+fn should_emit_closed_tool_calls_for_root_and_flat_subagents_but_not_workflow_workers_when_backfilling()
+ {
     let tree = Tree::new("calls");
-    write(&tree.root.join("-tmp-project/session.jsonl"), &bash_rows("toolu_r", "cargo test"));
-    write(&tree.session.join("subagents/agent-a.jsonl"), &bash_rows("toolu_a", "npm run build"));
-    write(&tree.session.join("subagents/workflows/wf_1/agent-b.jsonl"), &bash_rows("toolu_b", "make"));
+    write(
+        &tree.root.join("-tmp-project/session.jsonl"),
+        &bash_rows("toolu_r", "cargo test"),
+    );
+    write(
+        &tree.session.join("subagents/agent-a.jsonl"),
+        &bash_rows("toolu_a", "npm run build"),
+    );
+    write(
+        &tree.session.join("subagents/workflows/wf_1/agent-b.jsonl"),
+        &bash_rows("toolu_b", "make"),
+    );
     let mut calls: Vec<_> = collect(&tree.request(None))
         .into_iter()
         .filter_map(|e| match e.kind {
@@ -394,8 +431,19 @@ fn should_emit_closed_tool_calls_for_root_and_flat_subagents_but_not_workflow_wo
         })
         .collect();
     calls.sort();
-    assert_eq!(calls, vec![
-        ("".to_string(), "toolu_r".to_string(), "cargo test".to_string()),
-        ("a".to_string(), "toolu_a".to_string(), "npm run".to_string()),
-    ]);
+    assert_eq!(
+        calls,
+        vec![
+            (
+                "".to_string(),
+                "toolu_r".to_string(),
+                "cargo test".to_string()
+            ),
+            (
+                "a".to_string(),
+                "toolu_a".to_string(),
+                "npm run".to_string()
+            ),
+        ]
+    );
 }

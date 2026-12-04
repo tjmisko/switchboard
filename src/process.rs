@@ -228,7 +228,9 @@ pub fn interactive(harness: Harness, args: &[String]) -> bool {
         return false;
     }
     let print = harness == Harness::Claude
-        && args.iter().any(|arg| matches!(arg.as_str(), "-p" | "--print"));
+        && args
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "-p" | "--print"));
     print || !first.is_some_and(|verb| harness.rules().batch_verbs.contains(&verb))
 }
 

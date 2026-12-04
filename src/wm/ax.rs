@@ -29,9 +29,10 @@ pub fn parse_ax_address(address: &str) -> Option<(i32, &str)> {
 /// Address of the focused window of a front-most terminal, from its title; app
 /// level when the window is unmarked or unknown.
 pub fn focused_address(pid: i32, title: Option<&str>) -> String {
-    title
-        .and_then(crate::route::Marker::trailing)
-        .map_or_else(|| app_address(pid), |marker| ax_address(pid, &marker.to_string()))
+    title.and_then(crate::route::Marker::trailing).map_or_else(
+        || app_address(pid),
+        |marker| ax_address(pid, &marker.to_string()),
+    )
 }
 
 /// Whether the front-most window `active` satisfies a focus aimed at `pending`. The
@@ -41,7 +42,9 @@ pub fn addresses_agree(pending: &str, active: &str) -> bool {
     if pending == active {
         return true;
     }
-    let app_of = |address: &str| parse_app_address(address).or_else(|| parse_ax_address(address).map(|(pid, _)| pid));
+    let app_of = |address: &str| {
+        parse_app_address(address).or_else(|| parse_ax_address(address).map(|(pid, _)| pid))
+    };
     let one_app_level = parse_app_address(pending).is_some() != parse_app_address(active).is_some();
     one_app_level && app_of(pending).is_some() && app_of(pending) == app_of(active)
 }
@@ -120,6 +123,7 @@ pub fn focus_with(
         }
         return Ok(());
     }
-    let pid = parse_app_address(address).ok_or_else(|| io::Error::other("invalid window address"))?;
+    let pid =
+        parse_app_address(address).ok_or_else(|| io::Error::other("invalid window address"))?;
     activate(pid)
 }

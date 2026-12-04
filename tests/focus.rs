@@ -1,17 +1,17 @@
 #![cfg(feature = "history")]
 mod common;
 
+use serde_json::json;
+use std::path::PathBuf;
 use switchboard::{
     Harness, Process, Switchboard,
-    model::events::{Action, Event, EventKind, Focus, Hook},
     federation::RemoteKey,
     history::{self, EdgeLog},
+    model::events::{Action, Event, EventKind, Focus, Hook},
     process::ProcessKey,
     view::{History, Window, envelope_stored, envelope_with},
     wire,
 };
-use serde_json::json;
-use std::path::PathBuf;
 
 const T: i64 = 1_700_000_000_000;
 
@@ -65,7 +65,11 @@ impl EdgeTest for EdgeLog {
 
     fn take_settled(&mut self) -> switchboard::settled::Settled {
         let new = self.take_new();
-        switchboard::settled::Settled { activity: new.activity, focus: new.focus, ..Default::default() }
+        switchboard::settled::Settled {
+            activity: new.activity,
+            focus: new.focus,
+            ..Default::default()
+        }
     }
 
     fn focus_around(&self, start: i64, end: i64) -> Vec<(i64, Focus)> {
@@ -123,7 +127,12 @@ fn board_of(events: Vec<Event>) -> Switchboard {
     board
 }
 
-fn envelope(board: &Switchboard, focus: Vec<(i64, Focus)>, window: &Window, now: i64) -> serde_json::Value {
+fn envelope(
+    board: &Switchboard,
+    focus: Vec<(i64, Focus)>,
+    window: &Window,
+    now: i64,
+) -> serde_json::Value {
     let history = History {
         version: 1,
         generated_at: now,
@@ -140,12 +149,18 @@ fn closed_lane() -> Switchboard {
         detect(42, 0),
         hook(42, "s1", Action::RunStart, 10_000),
         hook(42, "s1", Action::RunEnd, 30_000),
-        Event { at: T + 30_000, kind: EventKind::ProcessDeath(key(42)) },
+        Event {
+            at: T + 30_000,
+            kind: EventKind::ProcessDeath(key(42)),
+        },
     ])
 }
 
 fn live_lane() -> Switchboard {
-    board_of(vec![detect(42, 0), hook(42, "s1", Action::RunStart, 10_000)])
+    board_of(vec![
+        detect(42, 0),
+        hook(42, "s1", Action::RunStart, 10_000),
+    ])
 }
 
 #[test]
@@ -198,7 +213,10 @@ fn should_record_a_remote_edge_when_focus_moves_to_a_remote_session() {
 fn should_move_new_edges_into_settled_exactly_once_when_settled_twice() {
     let mut board = EdgeLog::new();
     board.apply(edge(10, Focus::Local(key(1).into())));
-    assert_eq!(board.take_settled().focus, vec![(10, Focus::Local(key(1).into()))]);
+    assert_eq!(
+        board.take_settled().focus,
+        vec![(10, Focus::Local(key(1).into()))]
+    );
     assert!(board.take_settled().focus.is_empty());
     assert_eq!(board.focus().len(), 1);
 }
@@ -239,7 +257,11 @@ fn should_include_the_last_edge_before_the_window_when_reading_a_window() {
     let stored = history::read_stored(&conn, 30, 70).unwrap();
     assert_eq!(
         stored.focus,
-        vec![(20, Focus::Local(key(2).into())), (60, Focus::None), (90, Focus::Local(key(3).into()))]
+        vec![
+            (20, Focus::Local(key(2).into())),
+            (60, Focus::None),
+            (90, Focus::Local(key(3).into()))
+        ]
     );
 }
 
@@ -287,7 +309,10 @@ fn should_close_a_focus_span_at_the_next_edge_when_focus_moves() {
         (T + 20_000, Focus::None),
     ];
     let data = envelope(&board, focus, &window(), T + 200_000);
-    assert_eq!(data["lanes"][0]["focus"], json!([[12_000, 3_000], [18_000, 2_000]]));
+    assert_eq!(
+        data["lanes"][0]["focus"],
+        json!([[12_000, 3_000], [18_000, 2_000]])
+    );
 }
 
 #[test]
@@ -295,9 +320,15 @@ fn should_clamp_a_focus_span_to_the_lane_bounds_when_focus_began_before_the_lane
     let board = board_of(vec![
         detect(42, 10_000),
         hook(42, "s1", Action::RunStart, 10_000),
-        Event { at: T + 30_000, kind: EventKind::ProcessDeath(key(42)) },
+        Event {
+            at: T + 30_000,
+            kind: EventKind::ProcessDeath(key(42)),
+        },
     ]);
-    let focus = vec![(T + 1_000, Focus::Local(key(42).into())), (T + 50_000, Focus::None)];
+    let focus = vec![
+        (T + 1_000, Focus::Local(key(42).into())),
+        (T + 50_000, Focus::None),
+    ];
     let data = envelope(&board, focus, &window(), T + 200_000);
     assert_eq!(data["lanes"][0]["focus"], json!([[10_000, 20_000]]));
 }
@@ -396,11 +427,18 @@ fn should_keep_same_millisecond_edges_distinct_when_focus_moves_twice_in_one_mil
             (12, Focus::Local(key(1).into()))
         ]
     );
-    assert_eq!(board.focus().back(), Some(&(12, Focus::Local(key(1).into()))));
+    assert_eq!(
+        board.focus().back(),
+        Some(&(12, Focus::Local(key(1).into())))
+    );
 }
 
 fn flip(i: i64) -> Focus {
-    if i % 2 == 0 { Focus::None } else { Focus::Local(key(1).into()) }
+    if i % 2 == 0 {
+        Focus::None
+    } else {
+        Focus::Local(key(1).into())
+    }
 }
 
 #[test]
@@ -497,8 +535,16 @@ fn should_build_the_same_timeline_when_part_of_the_focus_edges_is_flushed_and_tr
     }
     split.trim_flushed(i64::MIN, T + 40_000);
     assert_eq!(split.focus().len(), 2);
-    for (start, end) in [(T, T + 100_000), (T + 30_000, T + 70_000), (T + 90_000, T + 95_000)] {
-        let window = Window { day: "test".into(), start, end };
+    for (start, end) in [
+        (T, T + 100_000),
+        (T + 30_000, T + 70_000),
+        (T + 90_000, T + 95_000),
+    ] {
+        let window = Window {
+            day: "test".into(),
+            start,
+            end,
+        };
         let build = |log: &EdgeLog, stored| {
             let history = History {
                 version: 1,
@@ -510,7 +556,8 @@ fn should_build_the_same_timeline_when_part_of_the_focus_edges_is_flushed_and_tr
             };
             envelope_stored(history, &window, &stored)
         };
-        let empty = history::read_stored(&history::open(&temp("empty")).unwrap(), start, end).unwrap();
+        let empty =
+            history::read_stored(&history::open(&temp("empty")).unwrap(), start, end).unwrap();
         let stored = history::read_stored(&conn, start, end).unwrap();
         assert_eq!(build(&split, stored), build(&whole, empty));
     }
@@ -525,8 +572,22 @@ fn should_copy_no_focus_edges_except_the_bracketing_ones_when_the_window_is_a_pa
     let around = board.focus_around(500, 520);
     let ats: Vec<_> = around.iter().map(|e| e.0).collect();
     assert_eq!(ats, vec![490, 500, 510, 520]);
-    assert_eq!(board.focus_around(0, 5).iter().map(|e| e.0).collect::<Vec<_>>(), vec![10]);
-    assert_eq!(board.focus_around(2_000, 3_000).iter().map(|e| e.0).collect::<Vec<_>>(), vec![1_000]);
+    assert_eq!(
+        board
+            .focus_around(0, 5)
+            .iter()
+            .map(|e| e.0)
+            .collect::<Vec<_>>(),
+        vec![10]
+    );
+    assert_eq!(
+        board
+            .focus_around(2_000, 3_000)
+            .iter()
+            .map(|e| e.0)
+            .collect::<Vec<_>>(),
+        vec![1_000]
+    );
 }
 
 #[test]

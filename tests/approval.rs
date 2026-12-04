@@ -1,6 +1,6 @@
+use serde_json::json;
 use switchboard::model::status::Status;
 use switchboard::{model::events::EventKind, model::spans::Spans};
-use serde_json::json;
 
 fn feed(spans: &mut Spans, writer: &str, event: &str, call: Option<&str>, tool: &str, at: i64) {
     let payload = json!({"session_id":"session", "agent_id":writer,

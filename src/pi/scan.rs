@@ -31,7 +31,11 @@ fn wants_backfill(markers: Option<&Path>, session: &str, path: &Path) -> bool {
     let Some(markers) = markers else {
         return true;
     };
-    backfill::full_needed(backfill::read_marker(markers, session), modified(path), None)
+    backfill::full_needed(
+        backfill::read_marker(markers, session),
+        modified(path),
+        None,
+    )
 }
 
 impl Scanner {
@@ -86,12 +90,19 @@ impl Scanner {
                 details.extend(call_details(&line));
             });
             self.pi.cursors.insert(path.clone(), end);
-            let writer = Writer { key: root.key, session, id: "", label: None };
+            let writer = Writer {
+                key: root.key,
+                session,
+                id: "",
+                label: None,
+            };
             let state = self.pi.segmented.entry(path).or_default();
             out.extend(state.resegment(fresh, details, &writer, at));
         }
         self.pi.sessions.retain(|key, session| {
-            roots.iter().any(|r| r.key == *key && r.session.as_ref() == Some(session))
+            roots
+                .iter()
+                .any(|r| r.key == *key && r.session.as_ref() == Some(session))
         });
         self.pi.paths.retain(|_, path| tracked.contains(path));
         self.pi.cursors.retain(|path, _| tracked.contains(path));

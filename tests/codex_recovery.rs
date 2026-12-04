@@ -2,9 +2,10 @@
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
 mod common;
 
-use switchboard::model::status::Status;
+use serde_json::json;
 #[cfg(feature = "history")]
 use switchboard::journal;
+use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
     codex::recovery,
@@ -13,7 +14,6 @@ use switchboard::{
     process::ProcessKey,
     wire,
 };
-use serde_json::json;
 
 fn key(pid: i32) -> ProcessKey {
     ProcessKey {
@@ -89,8 +89,14 @@ fn board() -> Switchboard {
 }
 
 fn state(board: &Switchboard, pid: i32) -> (Option<&str>, u8) {
-    let agent = board.agents().find(|a| a.process().is_some_and(|p| p.pid == pid)).unwrap();
-    (agent.session.as_deref(), agent.spans.status_underlying() as u8)
+    let agent = board
+        .agents()
+        .find(|a| a.process().is_some_and(|p| p.pid == pid))
+        .unwrap();
+    (
+        agent.session.as_deref(),
+        agent.spans.status_underlying() as u8,
+    )
 }
 
 #[test]
@@ -102,7 +108,10 @@ fn recovers_the_proven_terminal_when_two_clients_share_a_directory() {
     assert!(b.apply(recovered(42, "a", None, 10, 20, 2)));
     assert_eq!(state(&b, 42), (Some("a"), 2));
     assert_eq!(state(&b, 43), (None, 0));
-    let a = b.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
+    let a = b
+        .agents()
+        .find(|a| a.process().is_some_and(|p| p.pid == 42))
+        .unwrap();
     assert!(a.spans.activity.is_empty());
     assert_eq!(a.session_started_at, 1);
 }
@@ -114,7 +123,10 @@ fn replays_buffered_hooks_only_inside_the_observed_interval_with_original_times(
     b.apply(hook(None, "a", Action::RunStart, 12));
     b.apply(hook(None, "a", Action::RunEnd, 18));
     b.apply(recovered(42, "a", None, 10, 20, 2));
-    let a = b.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
+    let a = b
+        .agents()
+        .find(|a| a.process().is_some_and(|p| p.pid == 42))
+        .unwrap();
     assert_eq!(a.spans.activity.len(), 1);
     assert_eq!(
         (a.spans.activity[0].start, a.spans.activity[0].end),
@@ -215,7 +227,10 @@ fn waiting_for_user_input_survives_the_wire_and_restart() {
         s.user_input = true;
     }
     b.apply(wire::decode(&wire::encode(&event).unwrap()).unwrap());
-    let a = b.agents().find(|a| a.process().is_some_and(|p| p.pid == 42)).unwrap();
+    let a = b
+        .agents()
+        .find(|a| a.process().is_some_and(|p| p.pid == 42))
+        .unwrap();
     assert_eq!(a.spans.status_underlying(), Status::Permission);
     assert!(
         a.spans
@@ -262,7 +277,9 @@ fn restart_replays_unowned_hooks_and_durable_recovery_without_rewriting_raw_even
 
 #[test]
 fn rejects_listener_aliases_and_only_accepts_loopback_connected_endpoints() {
-    assert!(recovery::unique(&[("a".into(), key(42).into()), ("b".into(), key(42).into())]).is_empty());
+    assert!(
+        recovery::unique(&[("a".into(), key(42).into()), ("b".into(), key(42).into())]).is_empty()
+    );
     assert_eq!(
         recovery::unique(&[("a".into(), key(42).into()), ("b".into(), key(43).into())]).len(),
         2
@@ -359,8 +376,7 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
     .into_iter()
     .enumerate()
     {
-        let dir =
-            common::scratch(format!("switchboard-rws-{}-{case}", std::process::id()));
+        let dir = common::scratch(format!("switchboard-rws-{}-{case}", std::process::id()));
         std::fs::create_dir_all(dir.join("app-server-control")).unwrap();
         let socket =
             tokio::net::UnixListener::bind(dir.join("app-server-control/app-server-control.sock"))
@@ -467,7 +483,11 @@ async fn websocket_transport_resolves_real_socket_owners_and_handles_switches_an
         );
         let mut reused = target.clone();
         let held = reused.key.process().unwrap();
-        reused.key = switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey { starttime: held.starttime + 1, ..held });
+        reused.key =
+            switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey {
+                starttime: held.starttime + 1,
+                ..held
+            });
         assert!(
             recovery::owner(format!("127.0.0.1:{port}").parse().unwrap(), &[reused])
                 .unwrap()

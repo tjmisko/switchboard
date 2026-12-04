@@ -2,13 +2,17 @@
 use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
-    model::events::{Action, BlockSighting, Event, EventKind, Hook, Snapshot},
     history::Message,
+    model::events::{Action, BlockSighting, Event, EventKind, Hook, Snapshot},
     process::ProcessKey,
 };
 
 fn key(pid: i32) -> ProcessKey {
-    ProcessKey { pid, starttime: 7, boot: 1 }
+    ProcessKey {
+        pid,
+        starttime: 7,
+        boot: 1,
+    }
 }
 
 fn detect(pid: i32, harness: Harness) -> Event {
@@ -28,7 +32,13 @@ fn detect(pid: i32, harness: Harness) -> Event {
     }
 }
 
-fn hook(pid: Option<i32>, session: &str, action: Action, correlation: Option<&str>, at: i64) -> Event {
+fn hook(
+    pid: Option<i32>,
+    session: &str,
+    action: Action,
+    correlation: Option<&str>,
+    at: i64,
+) -> Event {
     Event {
         at,
         kind: EventKind::Hook(Hook {
@@ -91,16 +101,35 @@ fn working_codex() -> Switchboard {
     let mut board = Switchboard::new();
     board.apply(detect(42, Harness::Codex));
     board.apply(hook(Some(42), "s", Action::RunStart, None, 10));
-    board.apply(hook(Some(42), "s", Action::AttentionRaise, Some("first"), 20));
+    board.apply(hook(
+        Some(42),
+        "s",
+        Action::AttentionRaise,
+        Some("first"),
+        20,
+    ));
     board
 }
 
 #[test]
-fn should_answer_only_the_requests_open_at_the_blocked_sighting_when_the_session_is_later_seen_unblocked() {
+fn should_answer_only_the_requests_open_at_the_blocked_sighting_when_the_session_is_later_seen_unblocked()
+ {
     let mut board = working_codex();
-    board.apply(hook(Some(42), "s", Action::AttentionRaise, Some("second"), 25));
+    board.apply(hook(
+        Some(42),
+        "s",
+        Action::AttentionRaise,
+        Some("second"),
+        25,
+    ));
     board.apply(sighting(Some(true), 30));
-    board.apply(hook(Some(42), "s", Action::AttentionRaise, Some("third"), 35));
+    board.apply(hook(
+        Some(42),
+        "s",
+        Action::AttentionRaise,
+        Some("third"),
+        35,
+    ));
     board.apply(sighting(Some(false), 40));
     assert_eq!(open_requests(&board), vec![Some("third".to_string())]);
 }
@@ -109,15 +138,34 @@ fn should_answer_only_the_requests_open_at_the_blocked_sighting_when_the_session
 fn should_not_answer_a_request_that_opened_after_the_blocked_sighting() {
     let mut board = working_codex();
     board.apply(sighting(Some(true), 30));
-    board.apply(hook(Some(42), "s", Action::AttentionClear, Some("first"), 32));
-    board.apply(hook(Some(42), "s", Action::AttentionRaise, Some("later"), 35));
+    board.apply(hook(
+        Some(42),
+        "s",
+        Action::AttentionClear,
+        Some("first"),
+        32,
+    ));
+    board.apply(hook(
+        Some(42),
+        "s",
+        Action::AttentionRaise,
+        Some("later"),
+        35,
+    ));
     board.apply(sighting(Some(false), 40));
     assert_eq!(open_requests(&board), vec![Some("later".to_string())]);
 }
 
 #[test]
-fn should_ignore_a_closing_hook_that_would_bind_a_session_when_the_harness_binds_only_on_opening_hooks() {
-    for action in [Action::RunEnd, Action::RunFailed, Action::RunLimited, Action::SessionEnd, Action::AttentionClear] {
+fn should_ignore_a_closing_hook_that_would_bind_a_session_when_the_harness_binds_only_on_opening_hooks()
+ {
+    for action in [
+        Action::RunEnd,
+        Action::RunFailed,
+        Action::RunLimited,
+        Action::SessionEnd,
+        Action::AttentionClear,
+    ] {
         let mut board = Switchboard::new();
         board.apply(detect(42, Harness::Codex));
         board.apply(hook(Some(42), "s", action.clone(), None, 10));
@@ -125,12 +173,17 @@ fn should_ignore_a_closing_hook_that_would_bind_a_session_when_the_harness_binds
         let mut board = Switchboard::new();
         board.apply(detect(42, Harness::Claude));
         board.apply(hook(Some(42), "s", action.clone(), None, 10));
-        assert_eq!(board.agents().next().unwrap().session.as_deref(), Some("s"), "{action:?}");
+        assert_eq!(
+            board.agents().next().unwrap().session.as_deref(),
+            Some("s"),
+            "{action:?}"
+        );
     }
 }
 
 #[test]
-fn should_bind_a_session_when_an_opening_hook_arrives_for_a_harness_that_binds_only_on_opening_hooks() {
+fn should_bind_a_session_when_an_opening_hook_arrives_for_a_harness_that_binds_only_on_opening_hooks()
+ {
     let mut board = Switchboard::new();
     board.apply(detect(42, Harness::Codex));
     board.apply(hook(Some(42), "s", Action::SessionStart, None, 10));
@@ -148,7 +201,12 @@ fn should_replay_unbound_hooks_from_the_snapshot_time_when_a_snapshot_binds_thei
     board.apply(snapshot("s", 10, 20, Status::Idle));
     let agent = board.agents().next().unwrap();
     assert_eq!(agent.session.as_deref(), Some("s"));
-    let activity: Vec<_> = agent.spans.activity.iter().map(|s| (s.start, s.end)).collect();
+    let activity: Vec<_> = agent
+        .spans
+        .activity
+        .iter()
+        .map(|s| (s.start, s.end))
+        .collect();
     assert_eq!(activity, vec![(12, Some(18))]);
 }
 
@@ -161,7 +219,11 @@ fn should_report_the_per_harness_rules_when_every_harness_is_asked() {
 
 #[test]
 fn should_report_a_harness_as_not_live_when_its_process_does_not_exist() {
-    let gone = ProcessKey { pid: i32::MAX, starttime: 1, boot: 1 };
+    let gone = ProcessKey {
+        pid: i32::MAX,
+        starttime: 1,
+        boot: 1,
+    };
     assert!(!Harness::Pi.still_live(gone));
     assert!(!Harness::Codex.still_live(gone));
 }
@@ -184,8 +246,14 @@ async fn should_drop_a_snapshot_before_journaling_when_its_process_is_no_longer_
         Default::default(),
     ));
     let now = chrono::Utc::now().timestamp_millis();
-    events.send(hook(Some(42), "s", Action::RunStart, None, now)).await.unwrap();
-    events.send(snapshot("s", now, now, Status::Idle)).await.unwrap();
+    events
+        .send(hook(Some(42), "s", Action::RunStart, None, now))
+        .await
+        .unwrap();
+    events
+        .send(snapshot("s", now, now, Status::Idle))
+        .await
+        .unwrap();
     drop(events);
     task.await.unwrap().unwrap();
     let kinds: Vec<u8> = written

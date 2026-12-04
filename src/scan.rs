@@ -4,10 +4,10 @@ use crate::{
     backfill::{self, BackfillRequest},
     claude::scan::{Run, Segmented},
     codex::rollout::Rollouts,
-    model::events::Event,
     harness::Harness,
-    model::live::LiveView,
     model::agents::AgentKey,
+    model::events::Event,
+    model::live::LiveView,
     model::status::Status,
 };
 use std::{

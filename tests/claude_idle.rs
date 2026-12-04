@@ -1,12 +1,17 @@
-use switchboard::{model::location::Location, claude::idle::{IdleHints, idle_hint}};
 use std::time::{Duration, Instant};
+use switchboard::{
+    claude::idle::{IdleHints, idle_hint},
+    model::location::Location,
+};
 
 const WORKING: switchboard::model::status::Status = switchboard::model::status::Status::Working;
 const SECS: Duration = Duration::from_secs(1);
 
 #[test]
 fn should_ignore_spinner_frames_and_empty_titles() {
-    for title in ["◐ task", "◓ task", "◑ task", "◒ task", "✢ x", "✶ x", "✻ x", "✽ x", "· x", "", "   "] {
+    for title in [
+        "◐ task", "◓ task", "◑ task", "◒ task", "✢ x", "✶ x", "✻ x", "✽ x", "· x", "", "   ",
+    ] {
         assert!(!idle_hint(title), "{title:?}");
     }
     assert!(idle_hint("✳ task"));
@@ -34,17 +39,52 @@ fn should_not_act_when_the_run_is_younger_than_15_s() {
     let mut hints = IdleHints::default();
     let t0 = Instant::now();
     hints.observe(Location::Tty(7), true, WORKING, 110_000, t0, 111_000);
-    assert!(!hints.observe(Location::Tty(7), true, WORKING, 110_000, t0 + 15 * SECS, 124_000));
-    assert!(hints.observe(Location::Tty(7), true, WORKING, 110_000, t0 + 16 * SECS, 125_000));
+    assert!(!hints.observe(
+        Location::Tty(7),
+        true,
+        WORKING,
+        110_000,
+        t0 + 15 * SECS,
+        124_000
+    ));
+    assert!(hints.observe(
+        Location::Tty(7),
+        true,
+        WORKING,
+        110_000,
+        t0 + 16 * SECS,
+        125_000
+    ));
 }
 
 #[test]
 fn should_not_act_while_a_permission_is_open() {
     let mut hints = IdleHints::default();
     let t0 = Instant::now();
-    hints.observe(Location::Tty(7), true, switchboard::model::status::Status::Permission, 0, t0, 100_000);
-    assert!(!hints.observe(Location::Tty(7), true, switchboard::model::status::Status::Permission, 0, t0 + 30 * SECS, 130_000));
-    assert!(!hints.observe(Location::Tty(7), true, switchboard::model::status::Status::Delegating, 0, t0 + 31 * SECS, 131_000));
+    hints.observe(
+        Location::Tty(7),
+        true,
+        switchboard::model::status::Status::Permission,
+        0,
+        t0,
+        100_000,
+    );
+    assert!(!hints.observe(
+        Location::Tty(7),
+        true,
+        switchboard::model::status::Status::Permission,
+        0,
+        t0 + 30 * SECS,
+        130_000
+    ));
+    assert!(!hints.observe(
+        Location::Tty(7),
+        true,
+        switchboard::model::status::Status::Delegating,
+        0,
+        t0 + 31 * SECS,
+        131_000
+    ));
 }
 
 #[test]
@@ -54,7 +94,14 @@ fn should_not_repeat_the_hint_for_the_same_status_since() {
     hints.observe(Location::Tty(7), true, WORKING, 0, t0, 100_000);
     assert!(hints.observe(Location::Tty(7), true, WORKING, 0, t0 + 15 * SECS, 115_000));
     assert!(!hints.observe(Location::Tty(7), true, WORKING, 0, t0 + 17 * SECS, 117_000));
-    assert!(hints.observe(Location::Tty(7), true, WORKING, 100_000, t0 + 40 * SECS, 140_000));
+    assert!(hints.observe(
+        Location::Tty(7),
+        true,
+        WORKING,
+        100_000,
+        t0 + 40 * SECS,
+        140_000
+    ));
 }
 
 #[test]
@@ -82,14 +129,19 @@ mod sample {
         claude::idle::hint_events,
         model::events::{Action, EventKind},
         model::live::{LiveView, Target},
+        model::status::Status,
         nav::{PaneSample, PaneTitle},
         process::ProcessKey,
-        model::status::Status,
     };
 
     fn claude(pid: i32) -> Target {
         Target {
-            key: ProcessKey { pid, starttime: 1, boot: 1 }.into(),
+            key: ProcessKey {
+                pid,
+                starttime: 1,
+                boot: 1,
+            }
+            .into(),
             location: Some(Location::Tty(pid)),
             title: String::new(),
             project: String::new(),
@@ -113,7 +165,12 @@ mod sample {
     }
 
     fn view(targets: Vec<Target>) -> LiveView {
-        LiveView { version: 1, generated_at: 0, targets, omitted: 0 }
+        LiveView {
+            version: 1,
+            generated_at: 0,
+            targets,
+            omitted: 0,
+        }
     }
 
     fn sample(ok: bool, title: &str) -> PaneSample {
@@ -122,7 +179,10 @@ mod sample {
         if ok {
             sample.titles.insert(
                 Location::Tty(7),
-                PaneTitle { pane: "pane".into(), title: title.into() },
+                PaneTitle {
+                    pane: "pane".into(),
+                    title: title.into(),
+                },
             );
         }
         sample
@@ -175,8 +235,14 @@ mod sample {
         let (view, idle) = (view(vec![claude(7)]), sample(true, "✳ task"));
         let t0 = Instant::now();
         hint_events(&mut hints, &view, &idle, t0, 100_000);
-        assert_eq!(hint_events(&mut hints, &view, &idle, t0 + 15 * SECS, 115_000).len(), 1);
+        assert_eq!(
+            hint_events(&mut hints, &view, &idle, t0 + 15 * SECS, 115_000).len(),
+            1
+        );
         hints.unsend(Location::Tty(7));
-        assert_eq!(hint_events(&mut hints, &view, &idle, t0 + 16 * SECS, 116_000).len(), 1);
+        assert_eq!(
+            hint_events(&mut hints, &view, &idle, t0 + 16 * SECS, 116_000).len(),
+            1
+        );
     }
 }
