@@ -37,6 +37,20 @@ impl Query {
 }
 
 pub async fn run(
+    board: Switchboard,
+    rx: mpsc::Receiver<Event>,
+    views: watch::Sender<Arc<LiveView>>,
+    queries: mpsc::Receiver<Query>,
+    rescan: Arc<tokio::sync::Notify>,
+    history: History,
+    customs: &'static [crate::harness::Custom],
+) -> io::Result<()> {
+    let still_live = crate::harness::Harness::still_live;
+    run_with(board, rx, views, queries, rescan, history, customs, still_live).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with(
     mut board: Switchboard,
     mut rx: mpsc::Receiver<Event>,
     views: watch::Sender<Arc<LiveView>>,
@@ -44,6 +58,7 @@ pub async fn run(
     rescan: Arc<tokio::sync::Notify>,
     mut history: History,
     customs: &'static [crate::harness::Custom],
+    still_live: fn(crate::harness::Harness, process::ProcessKey) -> bool,
 ) -> io::Result<()> {
     #[cfg(feature = "attention")]
     {
@@ -125,7 +140,7 @@ pub async fn run(
             let valid: std::collections::HashSet<_> = tokio::task::spawn_blocking(move || {
                 recovered
                     .into_iter()
-                    .filter(|(_, harness, key)| harness.still_live(*key))
+                    .filter(|(_, harness, key)| still_live(*harness, *key))
                     .map(|(agent, _, _)| agent)
                     .collect()
             })
@@ -460,6 +475,45 @@ mod tests {
             },
         ];
         run(board, batch, history, START + 1);
+    }
+
+    async fn session_after_a_snapshot(still_live: fn(Harness, process::ProcessKey) -> bool) -> Option<String> {
+        let agent = Process { harness: Harness::Codex, ..process(10) };
+        let key = AgentKey::Process(agent.process_key());
+        let (events, inbox) = mpsc::channel(8);
+        let (views, mut live) = watch::channel(Default::default());
+        let (_queries, query_inbox) = mpsc::channel(1);
+        let task = tokio::spawn(run_with(
+            Switchboard::new(),
+            inbox,
+            views,
+            query_inbox,
+            Default::default(),
+            History::Off,
+            &[],
+            still_live,
+        ));
+        let snapshot = crate::model::events::Snapshot {
+            key,
+            session: "s".into(),
+            previous: None,
+            since: START,
+            status: crate::model::status::Status::Idle,
+            user_input: false,
+        };
+        events.send(Event { at: START, kind: EventKind::ProcessDetect(agent) }).await.unwrap();
+        live.wait_for(|view: &Arc<LiveView>| !view.targets.is_empty()).await.unwrap();
+        events.send(Event { at: START + 1, kind: EventKind::SessionSnapshot(snapshot) }).await.unwrap();
+        drop(events);
+        task.await.unwrap().unwrap();
+        let view = live.borrow();
+        view.targets[0].session.clone()
+    }
+
+    #[tokio::test]
+    async fn should_keep_or_drop_a_snapshot_when_the_given_liveness_check_decides() {
+        assert_eq!(session_after_a_snapshot(|_, _| true).await.as_deref(), Some("s"));
+        assert_eq!(session_after_a_snapshot(|_, _| false).await, None);
     }
 
     #[cfg(feature = "history")]

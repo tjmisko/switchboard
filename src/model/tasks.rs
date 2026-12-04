@@ -7,7 +7,7 @@
 //! be running even after the agent has ceased working).
 
 use crate::model::commands;
-use crate::model::events::{CommodoreTask, TaskDeclared, TreeDiff};
+use crate::model::events::{SourceTask, TaskDeclared, TreeDiff};
 use crate::process::ProcessKey;
 use std::collections::{HashMap, HashSet};
 
@@ -119,6 +119,7 @@ impl ServiceState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Service {
+    pub source: String,
     pub name: String,
     pub port: Option<u16>,
     pub state: ServiceState,
@@ -347,12 +348,19 @@ impl Tasks {
         self.trim();
     }
 
-    pub fn commodore(&mut self, listed: &[CommodoreTask], at: i64) {
-        let id = |entry: &CommodoreTask| TaskId::Harness(format!("commodore:{}", entry.id));
+    pub fn source(&mut self, source: &str, listed: &[SourceTask], at: i64) {
+        let id = |entry: &SourceTask| TaskId::Harness(format!("{source}:{}", entry.id));
+        let service = |entry: &SourceTask| Service {
+            source: source.to_owned(),
+            name: entry.name.clone(),
+            port: entry.port,
+            state: entry.state,
+        };
+        let mine = |task: &Task| task.service.as_ref().is_some_and(|s| s.source == source);
         for task in self
             .tasks
             .iter_mut()
-            .filter(|task| task.end.is_none() && task.service.is_some())
+            .filter(|task| task.end.is_none() && mine(task))
         {
             let Some(entry) = listed.iter().find(|entry| id(entry) == task.id) else {
                 task.end = Some((at.max(task.start), EndReason::Withdrawn));
@@ -362,11 +370,7 @@ impl Tasks {
                 task.end = Some((at.max(task.start), EndReason::Exited));
                 continue;
             }
-            task.service = Some(Service {
-                name: entry.name.clone(),
-                port: entry.port,
-                state: entry.state,
-            });
+            task.service = Some(service(entry));
         }
         for entry in listed.iter().filter(|entry| !entry.state.over()) {
             if self
@@ -389,11 +393,7 @@ impl Tasks {
                 listed: false,
                 evident: true,
                 listened: false,
-                service: Some(Service {
-                    name: entry.name.clone(),
-                    port: entry.port,
-                    state: entry.state,
-                }),
+                service: Some(service(entry)),
             });
         }
         self.trim();
