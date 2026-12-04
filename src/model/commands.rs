@@ -1,7 +1,29 @@
 //! Classifies a shell command: its category, and whether it is a server or a timer.
 
-const SKIPPED: [&str; 6] = ["cd", "echo", "export", "set", "source", "true"];
-const WRAPPERS: [&str; 5] = ["timeout", "nice", "env", "time", "nohup"];
+const SKIPPED: [&str; 11] = ["cd", "echo", "export", "set", "source", "true", "for", "done", "fi", "[", "[["];
+// Each wrapper or shell keyword, with its short options that take a value.
+const WRAPPERS: [(&str, &str); 19] = [
+    ("timeout", "sk"),
+    ("nice", "n"),
+    ("env", "uC"),
+    ("time", ""),
+    ("nohup", ""),
+    ("sudo", "ugCp"),
+    ("exec", "a"),
+    ("xargs", "InPLdasE"),
+    ("watch", "n"),
+    ("stdbuf", "ioe"),
+    ("ionice", "cn"),
+    ("until", ""),
+    ("while", ""),
+    ("if", ""),
+    ("elif", ""),
+    ("then", ""),
+    ("else", ""),
+    ("do", ""),
+    ("!", ""),
+];
+const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
 const SUBCOMMANDS: [&str; 8] = ["cargo", "npm", "npx", "pnpm", "git", "gh", "uv", "go"];
 
 const CATEGORY_CHARS: usize = 64;
@@ -145,6 +167,10 @@ fn segments(command: &str) -> Vec<Vec<String>> {
                 if !word.is_empty() {
                     words.push(std::mem::take(&mut word));
                 }
+                let feeds = c == '|' && chars.get(at) != Some(&'|') && words.first().is_some_and(|word| word == "cat");
+                if feeds {
+                    words.clear();
+                }
                 if !words.is_empty() {
                     out.push(std::mem::take(&mut words));
                 }
@@ -158,7 +184,20 @@ fn segments(command: &str) -> Vec<Vec<String>> {
     if !words.is_empty() {
         out.push(words);
     }
-    out
+    let unwrap = |words: Vec<String>| match script(&words) {
+        Some(script) => segments(script),
+        None => vec![words],
+    };
+    out.into_iter().flat_map(unwrap).collect()
+}
+
+fn script(words: &[String]) -> Option<&str> {
+    let rest = &words[skip_wrappers(words)..];
+    if !SHELLS.contains(&basename(rest.first()?)) {
+        return None;
+    }
+    let flag = rest.iter().position(|word| word.starts_with('-') && !word.starts_with("--") && word.ends_with('c'))?;
+    Some(rest.get(flag + 1)?.trim_matches(['"', '\'']))
 }
 
 fn assignment(word: &str) -> bool {
@@ -177,18 +216,23 @@ fn basename(word: &str) -> &str {
 
 fn skip_wrappers(words: &[String]) -> usize {
     let mut at = 0;
-    let mut after_wrapper = false;
+    let mut valued: Option<&str> = None;
     while let Some(word) = words.get(at) {
-        let skip = assignment(word)
-            || WRAPPERS.contains(&basename(word))
-            || (after_wrapper && (word.starts_with('-') || word.starts_with(|c: char| c.is_ascii_digit())));
-        if !skip {
+        let wrapper = WRAPPERS.iter().find(|(name, _)| *name == basename(word));
+        let option = valued.is_some() && (word.starts_with('-') || word.starts_with(|c: char| c.is_ascii_digit()));
+        if !(assignment(word) || wrapper.is_some() || option) {
             break;
         }
-        after_wrapper = WRAPPERS.contains(&basename(word)) || (after_wrapper && !assignment(word));
         at += 1;
+        if option && word.len() == 2 && valued.is_some_and(|flags| flags.contains(&word[1..])) {
+            at += 1;
+        }
+        valued = match wrapper {
+            Some((_, flags)) => Some(flags),
+            None => valued.filter(|_| !assignment(word)),
+        };
     }
-    at
+    at.min(words.len())
 }
 
 fn classify(words: &[String], wrappers: &[String]) -> Option<String> {
@@ -204,6 +248,9 @@ fn classify(words: &[String], wrappers: &[String]) -> Option<String> {
             Some(split) => classify(&rest[split + 1..], wrappers),
             None => Some(wrapper.clone()),
         };
+    }
+    if program.starts_with("python") && rest.first().is_some_and(|word| word == "-m") {
+        return classify(&rest[1..], wrappers);
     }
     if !SUBCOMMANDS.contains(&program) {
         return Some(program.into());
@@ -234,8 +281,6 @@ mod tests {
             ("nice -n 10 cargo build", "cargo build"),
             ("env FOO=1 BAR=2 npm run build", "npm run"),
             ("time nohup pnpm install", "pnpm install"),
-            ("until curl -s localhost:8080; do sleep 1; done", "until"),
-            ("for f in *.rs; do wc -l $f; done", "for"),
             ("python3 <<'EOF'\nimport os\nprint(os.getcwd())\nEOF", "python3"),
             ("cd x && echo hi && true; ./scripts/setup", "setup"),
             ("echo done", "?"),
@@ -262,6 +307,49 @@ mod tests {
         for (command, expected) in table {
             assert_eq!(category(command, &[]), expected, "{command:?}");
         }
+    }
+
+    #[test]
+    fn should_name_the_working_program_when_the_command_is_wrapped_looped_or_piped() {
+        let table = [
+            ("until curl -s localhost:8080; do sleep 1; done", "curl"),
+            ("while ! nc -z localhost 80; do sleep 1; done", "nc"),
+            ("while true; do cargo test; done", "cargo test"),
+            ("if [ -f Makefile ]; then make -j8; else echo none; fi", "make"),
+            ("if ! cargo check; then echo bad; fi", "cargo check"),
+            ("for f in *.rs; do wc -l $f; done", "wc"),
+            ("for f in *.rs\ndo\n  wc -l $f\ndone | sort", "wc"),
+            ("sh -c \"cargo test\"", "cargo test"),
+            ("bash -lc 'cd x && npm run build'", "npm run"),
+            ("zsh -c \"sh -c 'make -j8'\"", "make"),
+            ("timeout 60 /bin/sh -c 'cargo test'", "cargo test"),
+            ("sh -c", "sh"),
+            ("bash scripts/setup.sh", "bash"),
+            ("timeout -s KILL 60 cargo test", "cargo test"),
+            ("env -u HOME cargo test", "cargo test"),
+            ("nice -n 10 ionice -c 3 make", "make"),
+            ("sudo -u user cargo test", "cargo test"),
+            ("sudo -n cargo test", "cargo test"),
+            ("exec cargo run", "cargo run"),
+            ("xargs -n 1 -I {} rm {}", "rm"),
+            ("watch -n 1 cargo test", "cargo test"),
+            ("stdbuf -oL -e L cargo test", "cargo test"),
+            ("env A=1 7z x", "7z"),
+            ("python3 -m pytest", "pytest"),
+            ("python -m http.server 8000", "http.server"),
+            ("python3 script.py -m x", "python3"),
+            ("cat log | rg x", "rg"),
+            ("cat log || rg x", "cat"),
+            ("cat log", "cat"),
+            ("cat > f <<EOF\nimport os\nEOF", "cat"),
+            ("cargo test 2>&1 | tail -20", "cargo test"),
+        ];
+        for (command, expected) in table {
+            assert_eq!(category(command, &[]), expected, "{command:?}");
+        }
+        assert!(is_server("sh -c 'npm run dev'"));
+        assert!(is_server("sudo npm run dev"));
+        assert!(!is_server("sh -c 'npm run build'"));
     }
 
     #[test]
@@ -305,6 +393,10 @@ mod tests {
     fn should_not_panic_when_given_odd_input() {
         for command in ["'", "\"unterminated && x", "=", "A=", "timeout", "timeout 5", "queue run --", "\u{1F600} && \u{0}"] {
             let _ = category(command, &["queue run".to_owned()]);
+        }
+        let nested = "sh -c \"sh -c '".repeat(20_000);
+        for command in ["timeout -s", "env -u", "sh -c '", "bash -c \"\"", "python3 -m", "cat |", "do", "until", nested.as_str()] {
+            let _ = category(command, &[]);
         }
     }
 
