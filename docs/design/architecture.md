@@ -16,7 +16,7 @@ edges, and the layers depend downward only.
   board from the same rows and `board/macos.rs` puts it on screen. `keys.rs`
   parses hotkey bindings and `sys` registers them.
 - Everything else is the shared core: events in (`collector.rs`, `hook.rs`,
-  `provider.rs`), state and history (`model/`, `history/`), and the live view
+  `report.rs`), state and history (`model/`, `history/`), and the live view
   and timeline out (`view.rs`, `feed.rs`, `web.rs`).
 
 The other notes here:

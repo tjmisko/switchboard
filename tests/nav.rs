@@ -471,7 +471,7 @@ fn should_never_pick_a_suspended_permission_row_when_cycling_in_attention_mode()
     assert_eq!(switchboard::nav::choose_any(&view, &[], Some(&id(3)), "next", false), Some(id(1)));
 }
 
-fn provider_target(pid: i32, status: u8) -> switchboard::model::live::Target {
+fn reported_target(pid: i32, status: u8) -> switchboard::model::live::Target {
     switchboard::model::live::Target {
         harness: switchboard::Harness::from_name("aider").unwrap(),
         session: Some(format!("aider:{pid}")),
@@ -482,9 +482,9 @@ fn provider_target(pid: i32, status: u8) -> switchboard::model::live::Target {
 }
 
 #[test]
-fn should_skip_provider_rows_when_cycling_next_prev_cycle_and_attention() {
+fn should_skip_reported_rows_when_cycling_next_prev_cycle_and_attention() {
     let view = switchboard::model::live::LiveView {
-        targets: vec![target(1, 2), provider_target(2, 3), target(3, 2), provider_target(4, 3)],
+        targets: vec![target(1, 2), reported_target(2, 3), target(3, 2), reported_target(4, 3)],
         ..Default::default()
     };
     let key = |pid| switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });
@@ -503,9 +503,9 @@ fn should_skip_provider_rows_when_cycling_next_prev_cycle_and_attention() {
 }
 
 #[test]
-fn should_return_none_when_focusing_a_provider_row_by_selector_or_session() {
+fn should_return_none_when_focusing_a_reported_row_by_selector_or_session() {
     let view = switchboard::model::live::LiveView {
-        targets: vec![target(1, 2), provider_target(2, 3)],
+        targets: vec![target(1, 2), reported_target(2, 3)],
         ..Default::default()
     };
     let boot = u128::MAX;
@@ -520,9 +520,9 @@ fn should_return_none_when_focusing_a_provider_row_by_selector_or_session() {
 }
 
 #[test]
-fn should_return_none_when_only_provider_rows_are_live() {
+fn should_return_none_when_only_reported_rows_are_live() {
     let view = switchboard::model::live::LiveView {
-        targets: vec![provider_target(2, 3)],
+        targets: vec![reported_target(2, 3)],
         ..Default::default()
     };
     for command in ["next", "prev", "cycle", "attention"] {
@@ -531,9 +531,9 @@ fn should_return_none_when_only_provider_rows_are_live() {
 }
 
 #[test]
-fn should_mark_provider_rows_not_navigable_when_listing_live_json() {
+fn should_mark_reported_rows_not_navigable_when_listing_live_json() {
     let view = switchboard::model::live::LiveView {
-        targets: vec![target(1, 2), provider_target(2, 3)],
+        targets: vec![target(1, 2), reported_target(2, 3)],
         ..Default::default()
     };
     let json = view.json();
@@ -553,7 +553,7 @@ fn custom_target(pid: i32, status: u8) -> switchboard::model::live::Target {
 #[test]
 fn should_visit_custom_rows_with_a_tty_and_skip_those_without_when_cycling() {
     let view = switchboard::model::live::LiveView {
-        targets: vec![target(1, 2), custom_target(2, 3), target(3, 2), provider_target(4, 3)],
+        targets: vec![target(1, 2), custom_target(2, 3), target(3, 2), reported_target(4, 3)],
         ..Default::default()
     };
     let key = |pid| switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 });

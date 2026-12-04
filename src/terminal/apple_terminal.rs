@@ -11,6 +11,7 @@ use std::{io, time::Duration};
 
 pub(crate) const SPEC: Spec = Spec {
     name: "appleterminal",
+    process: "Terminal",
     window_classes: &["terminal"],
     on_failure: OnFailure::KeepLastGood,
     raises_own_window: true,

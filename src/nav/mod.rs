@@ -154,10 +154,11 @@ async fn refresh(wm: Option<Wm>) -> io::Result<Map> {
         Some(wm) => wm.windows().await?,
         None => Vec::new(),
     };
+    let procs = crate::sys::recent(crate::sys::RECENT);
     let found = crate::terminal::gather(
         Terminal::ALL,
         &windows,
-        Terminal::installed,
+        |terminal| terminal.present(&procs),
         |terminal| terminal.scan(&windows),
         crate::terminal::last_good_found,
     )
@@ -273,6 +274,7 @@ pub fn choose_any(
             federation::Merged::Local(_, t) => {
                 Some((RowId::Local(t.key), ring_status(t.status, t.suspended)))
             }
+            federation::Merged::Remote(r) if r.json["parent"].is_object() => None,
             federation::Merged::Remote(r) => Some((
                 RowId::Remote(r.key.clone()),
                 ring_status(Status::from_u8(r.status), r.suspended),

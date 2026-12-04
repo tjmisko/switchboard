@@ -56,8 +56,8 @@ pub fn hooks_socket() -> PathBuf {
     runtime_dir().join("hooks.sock")
 }
 
-pub fn providers_socket() -> PathBuf {
-    runtime_dir().join("providers.sock")
+pub fn events_socket() -> PathBuf {
+    runtime_dir().join("events.sock")
 }
 
 pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -93,10 +93,10 @@ pub fn hosts_path() -> PathBuf {
         .unwrap_or_else(|| config_dir().join("hosts"))
 }
 
-pub fn providers_path() -> PathBuf {
-    std::env::var_os("SWITCHBOARD_PROVIDERS")
+pub fn harnesses_path() -> PathBuf {
+    std::env::var_os("SWITCHBOARD_HARNESSES")
         .map(PathBuf::from)
-        .unwrap_or_else(|| config_dir().join("providers"))
+        .unwrap_or_else(|| config_dir().join("harnesses"))
 }
 
 pub fn keys_path() -> PathBuf {
