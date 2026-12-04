@@ -161,12 +161,7 @@ fn parse_index(index: &str) -> io::Result<usize> {
 
 #[cfg(feature = "history")]
 fn history_rebuild() -> io::Result<()> {
-    let projects = std::env::var_os("SWITCHBOARD_CLAUDE_PROJECTS")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join(".claude/projects")
-        });
+    let projects = crate::claude::paths::projects();
     let mut conn = crate::history::open(&config::history_path()).map_err(io::Error::other)?;
     conn.busy_timeout(std::time::Duration::from_secs(10))
         .map_err(io::Error::other)?;

@@ -42,26 +42,10 @@ pub async fn run(
     rescan: Arc<Notify>,
     backfills: mpsc::UnboundedSender<BackfillRequest>,
 ) {
-    let base = std::env::var_os("SWITCHBOARD_CLAUDE_PROJECTS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude/projects")
-        });
-    let sessions = std::env::var_os("SWITCHBOARD_CLAUDE_SESSIONS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude/sessions")
-        });
-    let codex = std::env::var_os("SWITCHBOARD_CODEX_INDEX")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join(".codex/session_index.jsonl")
-        });
-    let rollouts = codex
-        .parent()
-        .map(|parent| parent.join("sessions"))
-        .unwrap_or_default();
+    let base = crate::claude::paths::projects();
+    let sessions = crate::claude::paths::sessions();
+    let codex = crate::codex::paths::index();
+    let rollouts = crate::codex::paths::sessions();
     let mut scanner = Scanner::default().with_markers(backfill::marker_dir());
     let mut full = true;
     let mut quiet_ticks = 0;

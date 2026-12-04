@@ -1,6 +1,7 @@
 //! Claude Code observers supplementing hooks.
 
 pub mod idle;
+pub mod paths;
 pub mod scan;
 pub mod tasks;
 pub mod workflows;
