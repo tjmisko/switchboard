@@ -49,11 +49,11 @@ pub enum EventKind {
     ToolCallObserved(ToolCall),
     WorkflowObserved {
         key: AgentKey,
-        run: crate::workflows::Run,
+        run: crate::model::workflows::Run,
     },
     WorkerObserved {
         child: ChildObservation,
-        worker: crate::workflows::Worker,
+        worker: crate::model::workflows::Worker,
     },
     Usage(Usage),
     Placement(std::collections::HashMap<crate::model::location::Location, Place>),

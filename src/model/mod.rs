@@ -13,3 +13,4 @@ pub mod spans;
 pub mod status;
 pub mod switchboard;
 pub mod tasks;
+pub mod workflows;

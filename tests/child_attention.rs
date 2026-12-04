@@ -2,7 +2,7 @@ use switchboard::model::status::Status;
 use switchboard::{
     model::events::{Action, ChildObservation, Event, EventKind, Hook},
     model::spans::Spans,
-    workflows::Worker,
+    model::workflows::Worker,
     Harness, Process, Switchboard,
 };
 

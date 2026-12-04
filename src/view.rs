@@ -785,12 +785,12 @@ fn build(
     finished_attention: &[ClosedAttention],
     finished_waits: &[crate::settled::ClosedWait],
     finished_calls: &[crate::model::events::ToolCall],
-    saved_workflows: &[crate::workflows::Run],
-    saved_workers: &[crate::workflows::Worker],
+    saved_workflows: &[crate::model::workflows::Run],
+    saved_workers: &[crate::model::workflows::Worker],
     prices: Option<&Catalog>,
     plan: &[crate::plan::Sample],
 ) -> Value {
-    let mut workflows: std::collections::BTreeMap<(String, String), crate::workflows::Run> =
+    let mut workflows: std::collections::BTreeMap<(String, String), crate::model::workflows::Run> =
         saved_workflows
             .iter()
             .map(|run| ((run.session.clone(), run.id.clone()), run.clone()))
@@ -798,7 +798,7 @@ fn build(
     for record in finished.iter().filter(|c| c.id.starts_with("wf_")) {
         workflows
             .entry((record.session.clone(), record.id.clone()))
-            .or_insert_with(|| crate::workflows::Run {
+            .or_insert_with(|| crate::model::workflows::Run {
                 updated_at: 0,
                 session: record.session.clone(),
                 id: record.id.clone(),
@@ -809,7 +809,7 @@ fn build(
                 status: "unknown".into(),
             });
     }
-    let mut workers: std::collections::HashMap<(String, String), crate::workflows::Worker> =
+    let mut workers: std::collections::HashMap<(String, String), crate::model::workflows::Worker> =
         saved_workers
             .iter()
             .map(|worker| ((worker.session.clone(), worker.id.clone()), worker.clone()))

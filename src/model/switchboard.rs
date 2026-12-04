@@ -331,7 +331,7 @@ impl Switchboard {
                     return false;
                 };
                 if c.id.starts_with("wf_") {
-                    let mut run = crate::workflows::Run::legacy(&c);
+                    let mut run = crate::model::workflows::Run::legacy(&c);
                     run.updated_at = event.at;
                     agent.spans.observe_workflow(run)
                 } else {
