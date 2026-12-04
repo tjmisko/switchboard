@@ -19,7 +19,7 @@ use macos as os;
 use os::read_boot_id;
 pub use os::{
     ExitWatch, cmdline, cwd, environ, hostname, listening, lower_thread_priority, runtime_base, started_ms, stat,
-    tty_path, uid, watch_exit, wezterm_socket_dir,
+    tty_path, uid, watch_exit,
 };
 
 static LAST: std::sync::Mutex<Option<(std::time::Instant, std::sync::Arc<[Stat]>)>> = std::sync::Mutex::new(None);
