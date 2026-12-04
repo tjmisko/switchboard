@@ -2,7 +2,6 @@
 
 use crate::{
     harness::Harness,
-    limit,
     model::events::{Action, Event, EventKind, Hook, Usage},
     model::live::{LiveView, Target},
 };
@@ -95,6 +94,16 @@ fn identifier(value: &Value) -> Option<String> {
     (!text.is_empty() && text.len() <= MAX_ID).then(|| text.to_owned())
 }
 
+pub fn limit(info: &Value) -> bool {
+    let tag = match info {
+        Value::String(tag) => tag.as_str(),
+        Value::Object(map) if map.len() == 1 => map.keys().next().map_or("", String::as_str),
+        _ => return false,
+    };
+    tag.replace('_', "")
+        .eq_ignore_ascii_case("usagelimitexceeded")
+}
+
 pub fn turn(thread: &str, turn: &Value, now: i64) -> Option<Observation> {
     let id = identifier(&turn["id"])?;
     let at = turn["completedAt"]
@@ -112,7 +121,7 @@ pub fn turn(thread: &str, turn: &Value, now: i64) -> Option<Observation> {
             thread,
             turn: id,
             at,
-            limit: limit::codex(&turn["error"]["codexErrorInfo"]),
+            limit: limit(&turn["error"]["codexErrorInfo"]),
         }),
         _ => None,
     }
