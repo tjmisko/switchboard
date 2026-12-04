@@ -183,6 +183,12 @@ fn subagents(value: &Value) -> Value {
         .into()
 }
 
+fn parent(value: &Value) -> Option<Value> {
+    let pid = value["pid"].as_i64().filter(|pid| *pid > 0)?;
+    let boot = value["boot"].as_str().filter(|b| valid_boot(b))?;
+    Some(json!({"pid": pid, "starttime": value["starttime"].as_u64()?, "boot": boot.to_lowercase()}))
+}
+
 fn parse_row(row: &Value) -> Option<Row> {
     if row.get("remote").is_some() || row.get("host").is_some() {
         return None;
@@ -197,7 +203,7 @@ fn parse_row(row: &Value) -> Option<Row> {
         "session": text(&row["session"]), "agent": text(&row["agent"]),
         "harness": if row["harness"].is_string() { text(&row["harness"]) } else { text(&row["agent"]) }, "provider": text(&row["provider"]),
         "model": text(&row["model"]), "subagents": subagents(&row["subagents"]),
-        "cwd": text(&row["cwd"]),
+        "cwd": text(&row["cwd"]), "parent": parent(&row["parent"]),
         "observed_at": row["observed_at"].as_i64().unwrap_or(0),
         "status_since": row["status_since"].as_i64().unwrap_or(0),
         "children": row["children"].as_u64().unwrap_or(0).min(10_000),
