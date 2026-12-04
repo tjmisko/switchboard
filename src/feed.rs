@@ -22,7 +22,9 @@ pub fn terminal_names(available: impl Fn(crate::terminal::Terminal) -> bool) -> 
 pub fn capabilities() -> serde_json::Value {
     let terminals = terminal_names(crate::terminal::Terminal::available);
     let wm = crate::wm::Wm::detect().map_or("none", crate::wm::Wm::name);
-    serde_json::json!({"terminals": terminals, "wm": wm})
+    // What a session with no pane route is brought forward by.
+    let fallback = if cfg!(target_os = "macos") { "app" } else { "window" };
+    serde_json::json!({"terminals": terminals, "wm": wm, "fallback": fallback})
 }
 
 #[cfg(feature = "attention")]
