@@ -336,7 +336,7 @@ async fn spawn_readers(
         Arc::new(classifier),
     ));
     #[cfg(all(feature = "attention", target_os = "linux"))]
-    tokio::spawn(switchboard::wm::context::run(live.clone(), events.downgrade()));
+    tokio::spawn(switchboard::window_context::run(live.clone(), events.downgrade()));
     tokio::spawn(feed::publish_with(
         live.clone(),
         focus,
