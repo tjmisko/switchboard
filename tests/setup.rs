@@ -37,6 +37,7 @@ fn healthy() -> Facts {
             hooked: true,
         }],
         dashboard: Some(("127.0.0.1:8788".parse().unwrap(), true)),
+        unsupported_desktop: None,
     }
 }
 
@@ -203,6 +204,22 @@ fn should_skip_the_dashboard_when_none_is_configured() {
         ..healthy()
     };
     assert!(level_of(&facts, "dashboard").is_empty());
+}
+
+#[test]
+fn should_name_the_desktop_and_warn_when_focus_is_not_supported_there() {
+    let facts = Facts {
+        unsupported_desktop: Some("GNOME on Wayland".into()),
+        ..healthy()
+    };
+    let findings = evaluate(&facts);
+    assert_eq!(level_of(&facts, "desktop"), [Level::Warn]);
+    assert!(!failed(&findings));
+    assert!(
+        switchboard::setup::report(&findings)
+            .contains("warn desktop   GNOME on Wayland: focus is not supported there yet\n")
+    );
+    assert!(level_of(&healthy(), "desktop").is_empty());
 }
 
 #[test]
