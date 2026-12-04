@@ -1,7 +1,8 @@
 //! The board, in the macOS menu bar or on a Wayland layer surface: one circle or
 //! chip per session. Everything here is portable (model, layout, hit-testing,
-//! rasterizing, menu) and draws its rows from `present::cells`, so both bars agree on labels and statuses; `macos.rs`
-//! turns a `Frame` into a status item image and a menu.
+//! rasterizing, menu) and draws its rows from `present::cells`, as `bar` does,
+//! so the board and every status bar agree on labels and statuses. `macos.rs`
+//! and `wayland.rs` put a `Frame` on screen.
 
 use crate::{
     bar::palette::{Style, style},
