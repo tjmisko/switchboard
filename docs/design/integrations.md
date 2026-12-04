@@ -16,7 +16,8 @@ behind it.
 | Codex transcript poll / usage | rollout tail for run start, end and usage limit; usage comes from the app-server |
 | Pi extension (lifecycle, dialogs) | yes |
 | Pi usage and session-file naming | usage yes; names from `session_name` |
-| herdr status (agents with no adapter: OpenCode, Cursor, …) | yes for tracked agents' panes; no sessions for agents without an adapter |
+| OpenCode TUI plugin (lifecycle, dialogs) | yes, installed by hand; no usage, children, summaries or tool processes |
+| herdr status (agents with no adapter: Cursor, …) | yes for tracked agents' panes; no sessions for agents without an adapter |
 | Usage-limit status (StopFailure classification) | yes |
 
 Codex run ends and usage limits have two sources besides the hooks. The

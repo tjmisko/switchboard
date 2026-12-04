@@ -4,6 +4,12 @@ use crate::model::{events::Focus, live::LiveView};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
+static WRITTEN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn written() -> String {
+    WRITTEN.lock().unwrap().clone()
+}
+
 pub fn terminal_names(available: impl Fn(crate::terminal::Terminal) -> bool) -> Vec<String> {
     crate::terminal::Terminal::ALL
         .iter()
@@ -135,8 +141,11 @@ pub async fn publish_with(
             if let Some(remote_view) = remote_view {
                 combine(&mut json, &view, &remote_view, &focus);
             }
-            std::fs::write(&tmp, json.to_string())?;
-            std::fs::rename(tmp, dest)
+            let json = json.to_string();
+            std::fs::write(&tmp, &json)?;
+            std::fs::rename(tmp, dest)?;
+            *WRITTEN.lock().unwrap() = json;
+            Ok(())
         })
         .await;
         match result {

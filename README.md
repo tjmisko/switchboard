@@ -7,7 +7,7 @@ Since we're already recording status, you can optionally turn on a status record
 which presents a timeline of every session served over a local dashboard. Your status
 data never leaves your machine.
 
-Switchboard integrates with Claude Code, Codex and Pi terminal harnesses currently,
+Switchboard integrates with Claude Code, Codex, Pi and OpenCode terminal harnesses currently,
 with more integrations on the way. It also supports parsing status datagrams
 from any harness or tool over a socket.
 

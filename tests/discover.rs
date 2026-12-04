@@ -55,6 +55,34 @@ fn should_keep_an_interactive_codex_when_no_subcommand_is_given() {
     assert!(interactive(Harness::Codex, &argv(&["codex"])));
 }
 
+#[test]
+fn should_keep_an_opencode_tui_when_it_has_no_verb_or_runs_mini() {
+    assert!(interactive(Harness::Opencode, &argv(&["opencode"])));
+    assert!(interactive(Harness::Opencode, &argv(&["opencode", "--continue"])));
+    assert!(interactive(Harness::Opencode, &argv(&["opencode", "/home/user/project"])));
+    assert!(interactive(Harness::Opencode, &argv(&["opencode", "mini", "-c"])));
+    assert!(interactive(Harness::Opencode, &argv(&["opencode", "--prompt", "run the tests"])));
+}
+
+#[test]
+fn should_skip_opencode_when_it_is_the_background_server_or_a_batch_verb() {
+    assert!(!interactive(Harness::Opencode, &argv(&["opencode", "serve", "--service"])));
+    assert!(!interactive(Harness::Opencode, &argv(&["opencode", "run", "do it"])));
+    assert!(!interactive(Harness::Opencode, &argv(&["opencode", "--print-logs", "acp"])));
+    assert!(!interactive(Harness::Opencode, &argv(&["opencode", "service", "start"])));
+}
+
+#[test]
+fn should_identify_opencode_when_the_comm_or_argv0_is_its_name() {
+    assert_eq!(Harness::from_comm("opencode", &[]).map(|(h, _)| h), Some(Harness::Opencode));
+    assert_eq!(
+        Harness::from_argv0(&argv(&["/home/user/.opencode/bin/opencode"])),
+        Some(Harness::Opencode)
+    );
+    assert_eq!(Harness::from_argv0(&argv(&["opencode2"])), None);
+    assert_eq!(Harness::Opencode.name(), "opencode");
+}
+
 fn aider() -> switchboard::harness::Custom {
     let (customs, skipped) = switchboard::harness::parse_customs("aider aider --message -m\n");
     assert!(skipped.is_empty());

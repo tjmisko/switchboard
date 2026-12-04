@@ -152,7 +152,7 @@ impl Route {
 pub fn route(harness: Option<Harness>, reported_cost: bool) -> Route {
     match harness {
         Some(Harness::Claude | Harness::Codex) => Route::Plan,
-        Some(Harness::Pi | Harness::External(_)) => Route::Metered,
+        Some(Harness::Pi | Harness::Opencode | Harness::External(_)) => Route::Metered,
         None if reported_cost => Route::Metered,
         None => Route::Plan,
     }

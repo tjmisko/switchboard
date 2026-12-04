@@ -159,7 +159,8 @@ site cannot read it through a rebound DNS name.
 
 `GET /api/timeline?day=YYYY-MM-DD` clips maintained status spans to a local day.
 Times are millisecond offsets from `t0`; null durations remain open. Responses
-support gzip and ETags. `/api/live` returns the compact live view.
+support gzip and ETags. `/api/live` returns the contents of
+[live.json](live.md).
 
 `switchboard query` and `/api/query/` answer questions about a session from the
 history store; the contract is in [query.md](query.md).
