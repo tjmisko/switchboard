@@ -99,12 +99,13 @@ fn should_exit_nonzero_without_writing_when_switchboard_bin_is_unset_and_nothing
 fn picker_dir(name: &str, live: &str, choice: Option<&str>) -> PathBuf {
     let dir = temp(name);
     fs::write(dir.join("run/live.json"), live).unwrap();
-    fs::write(dir.join("run/display.json"), r#"{"sessions":[]}"#).unwrap();
     let menu = dir.join("menu");
     let pick = choice.map(|c| format!("echo {c}")).unwrap_or("exit 1".into());
     fake_rofi(&dir, &format!("cat > {}\n{pick}", menu.display()));
     let record = dir.join("bin/record");
-    fs::write(&record, format!("#!/bin/sh\necho \"$@\" > {}\n", dir.join("ran").display())).unwrap();
+    let real = env!("CARGO_BIN_EXE_switchboard");
+    let ran = dir.join("ran");
+    fs::write(&record, format!("#!/bin/sh\n[ \"$1\" = bar ] && exec {real} \"$@\"\necho \"$@\" > {}\n", ran.display())).unwrap();
     fs::set_permissions(&record, fs::Permissions::from_mode(0o755)).unwrap();
     dir
 }
@@ -117,7 +118,9 @@ fn picker(dir: &Path) -> (Vec<String>, Option<String>) {
         .env("SWITCHBOARD_BIN", dir.join("bin/record"))
         .env("SWITCHBOARD_RUNTIME_DIR", dir.join("run"))
         .env("HOME", dir)
+        .env("XDG_CONFIG_HOME", dir)
         .env("PATH", path)
+        .env_remove("SWITCHBOARD_PROJECTS")
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -127,9 +130,9 @@ fn picker(dir: &Path) -> (Vec<String>, Option<String>) {
 }
 
 const TWO_AGENTS: &str = r#"{"targets":[
-  {"boot":"b","pid":1,"starttime":10,"project":"alpha","cwd":"/tmp/a","focused":true,
+  {"boot":"b","pid":1,"starttime":10,"selector":"boot:b:pid:1:start:10","project":"alpha","cwd":"/tmp/a","focused":true,
    "readers":[{"pid":501,"name":"limpid","since":0,"focused":false},{"pid":502,"name":"limpid","since":0,"focused":true}]},
-  {"boot":"b","pid":2,"starttime":20,"project":"beta","cwd":"/tmp/b","readers":[]}],
+  {"boot":"b","pid":2,"starttime":20,"selector":"boot:b:pid:2:start:20","project":"beta","cwd":"/tmp/b","readers":[]}],
  "unattached_readers":[{"pid":900,"name":"limpid","since":0,"focused":false}]}"#;
 
 #[test]
@@ -170,10 +173,25 @@ fn should_show_the_picker_when_only_unattached_readers_exist() {
 
 #[test]
 fn should_list_agent_rows_unchanged_when_live_json_has_no_reader_fields() {
-    let live = r#"{"targets":[{"boot":"b","pid":1,"starttime":10,"project":"alpha","cwd":"/tmp/a"}]}"#;
+    let live = r#"{"targets":[{"boot":"b","pid":1,"starttime":10,"selector":"boot:b:pid:1:start:10","project":"alpha","cwd":"/tmp/a"}]}"#;
     let dir = picker_dir("picker-old", live, Some("0"));
     let (lines, ran) = picker(&dir);
     assert_eq!(lines.len(), 1);
+    assert_eq!(ran.as_deref(), Some("focus boot:b:pid:1:start:10"));
+}
+
+#[test]
+fn should_show_the_board_label_when_display_json_is_absent() {
+    let key = switchboard::process::key_for_pid(std::process::id() as i32).unwrap();
+    let live = serde_json::json!({"version": 1, "publisher_pid": key.pid, "publisher_started": key.starttime,
+        "publisher_boot": format!("{:032x}", key.boot), "targets": [{"boot": "b", "pid": 1, "starttime": 10,
+        "selector": "boot:b:pid:1:start:10", "project": "alpha", "title": "Fix the bug", "agent": "claude",
+        "cwd": "/tmp/a", "status": 1}]});
+    let dir = picker_dir("picker-board", &live.to_string(), Some("0"));
+    let (lines, ran) = picker(&dir);
+    assert!(!dir.join("run/display.json").exists());
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("alpha Fix The Bug"), "{}", lines[0]);
     assert_eq!(ran.as_deref(), Some("focus boot:b:pid:1:start:10"));
 }
 
