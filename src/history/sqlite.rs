@@ -984,8 +984,8 @@ fn write_bindings(tx: &rusqlite::Transaction, changes: &[BindingChange]) -> rusq
     Ok(())
 }
 
-fn workflow_row(row: &rusqlite::Row) -> rusqlite::Result<crate::workflows::Run> {
-    Ok(crate::workflows::Run {
+fn workflow_row(row: &rusqlite::Row) -> rusqlite::Result<crate::model::workflows::Run> {
+    Ok(crate::model::workflows::Run {
         session: row.get(0)?,
         id: row.get(1)?,
         label: row.get(2)?,
@@ -1122,13 +1122,13 @@ pub fn read_stored(
     let snapshot = conn.unchecked_transaction()?;
     let conn = &snapshot;
     let children = read(conn, window_start, window_end)?;
-    let mut workflows: HashMap<(String, String), crate::workflows::Run> = children
+    let mut workflows: HashMap<(String, String), crate::model::workflows::Run> = children
         .iter()
         .filter(|c| c.id.starts_with("wf_"))
         .map(|c| {
             (
                 (c.session.clone(), c.id.clone()),
-                crate::workflows::Run {
+                crate::model::workflows::Run {
                     updated_at: 0,
                     session: c.session.clone(),
                     id: c.id.clone(),
@@ -1169,7 +1169,7 @@ pub fn read_stored(
     let workers = if has_table("workflow_workers")? {
         conn.prepare_cached("SELECT session,id,workflow,description,phase FROM workflow_workers w
             WHERE EXISTS (SELECT 1 FROM subagents c WHERE c.session=w.session AND c.id=w.id AND c.start < ?2 AND c.end > ?1)")?
-            .query_map(params![window_start, window_end], |row| Ok(crate::workflows::Worker {
+            .query_map(params![window_start, window_end], |row| Ok(crate::model::workflows::Worker {
                 session: row.get(0)?, id: row.get(1)?, workflow: row.get(2)?, description: row.get(3)?, phase: row.get(4)?
             }))?.collect::<rusqlite::Result<Vec<_>>>()?
     } else {
@@ -1822,8 +1822,8 @@ fn run(
 
 #[derive(Default)]
 struct Pending {
-    workflows: HashMap<(String, String), crate::workflows::Run>,
-    workers: HashMap<(String, String), crate::workflows::Worker>,
+    workflows: HashMap<(String, String), crate::model::workflows::Run>,
+    workers: HashMap<(String, String), crate::model::workflows::Worker>,
     children: HashMap<(String, String), Vec<Closed>>,
     waits: HashMap<(String, String, i64), crate::settled::ClosedWait>,
     usage: HashMap<(String, String), (i64, Usage)>,

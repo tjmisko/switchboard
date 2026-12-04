@@ -554,7 +554,7 @@ impl Scanner {
                         at,
                         kind: EventKind::WorkflowObserved {
                             key: root.key,
-                            run: crate::workflows::Run {
+                            run: crate::model::workflows::Run {
                                 updated_at: at,
                                 session: session.clone(),
                                 id: run.into(),
@@ -562,7 +562,7 @@ impl Scanner {
                                 start: open.start,
                                 last_activity: millis(snapshot),
                                 end: Some(millis(snapshot)),
-                                status: crate::workflows::snapshot(&session_dir, run)
+                                status: crate::claude::workflows::snapshot(&session_dir, run)
                                     .and_then(|v| v["status"].as_str().map(str::to_owned))
                                     .unwrap_or_else(|| "unknown".into()),
                             },
@@ -617,7 +617,7 @@ impl Scanner {
                     at,
                     kind: EventKind::WorkflowObserved {
                         key: root.key,
-                        run: crate::workflows::Run {
+                        run: crate::model::workflows::Run {
                             updated_at: at,
                             session: session.clone(),
                             id: run.into(),
@@ -706,7 +706,7 @@ impl Scanner {
                 .collect();
             for run in live_runs {
                 let dir = subagents.join("workflows").join(&run);
-                let journal = crate::workflows::journal(&dir);
+                let journal = crate::claude::workflows::journal(&dir);
                 for (id, data) in agent_transcripts(&dir) {
                     let values = self.read_new(root.key, &data, first, &mut tracked);
                     let times: Vec<_> = values
@@ -728,7 +728,7 @@ impl Scanner {
                         let current = (start, last, ended);
                         if previous != Some(current) {
                             self.workers.insert(worker_key, current);
-                            let mut worker = crate::workflows::metadata(&dir, session, &run, &id);
+                            let mut worker = crate::claude::workflows::metadata(&dir, session, &run, &id);
                             if let Some(entry) = journal.get(&id) {
                                 if worker.description.is_empty() {
                                     worker.description = entry.label.clone();

@@ -17,10 +17,10 @@ pub struct Span {
 
 #[derive(Debug, Clone, Default)]
 pub struct Spans {
-    pub workflows: HashMap<String, crate::workflows::Run>,
-    pub workers: HashMap<String, crate::workflows::Worker>,
-    pub workflow_updates: Vec<crate::workflows::Run>,
-    pub worker_updates: Vec<crate::workflows::Worker>,
+    pub workflows: HashMap<String, crate::model::workflows::Run>,
+    pub workers: HashMap<String, crate::model::workflows::Worker>,
+    pub workflow_updates: Vec<crate::model::workflows::Run>,
+    pub worker_updates: Vec<crate::model::workflows::Worker>,
     pub activity: Vec<Span>,
     pub attention: Vec<Span>,
     pub limits: Vec<Span>,
@@ -727,7 +727,7 @@ impl Spans {
 
     pub fn observe(&mut self, record: ChildObservation) -> bool {
         if record.id.starts_with("wf_") {
-            return self.observe_workflow(crate::workflows::Run::legacy(&record));
+            return self.observe_workflow(crate::model::workflows::Run::legacy(&record));
         }
         let before = self.open_children();
         let waiting = self.open_attention();
@@ -809,7 +809,7 @@ impl Spans {
         changed
     }
 
-    pub fn observe_workflow(&mut self, run: crate::workflows::Run) -> bool {
+    pub fn observe_workflow(&mut self, run: crate::model::workflows::Run) -> bool {
         let id = run.id.clone();
         let changed = if let Some(old) = self.workflows.get_mut(&id) {
             old.merge(run)
@@ -823,7 +823,7 @@ impl Spans {
         changed
     }
 
-    pub fn observe_worker(&mut self, worker: crate::workflows::Worker) -> bool {
+    pub fn observe_worker(&mut self, worker: crate::model::workflows::Worker) -> bool {
         if self.workers.get(&worker.id) == Some(&worker) {
             return false;
         }

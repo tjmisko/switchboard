@@ -974,7 +974,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let fields = r.fields()?;
             let value = serde_json::from_slice(fields.get(&1).ok_or_else(invalid)?)
                 .map_err(|_| invalid())?;
-            let run = crate::workflows::Run::parse(&value).ok_or_else(invalid)?;
+            let run = crate::model::workflows::Run::parse(&value).ok_or_else(invalid)?;
             EventKind::WorkflowObserved { key, run }
         }
         11 => {
@@ -988,7 +988,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             };
             let value = serde_json::from_slice(fields.get(&2).ok_or_else(invalid)?)
                 .map_err(|_| invalid())?;
-            let worker = crate::workflows::Worker::parse(&value).ok_or_else(invalid)?;
+            let worker = crate::model::workflows::Worker::parse(&value).ok_or_else(invalid)?;
             if child.session != worker.session || child.id != worker.id {
                 return Err(invalid());
             }

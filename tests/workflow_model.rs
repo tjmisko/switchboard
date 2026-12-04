@@ -8,7 +8,7 @@ use switchboard::{
     model::events::{Action, ChildObservation, Event, EventKind, Hook},
     process::ProcessKey,
     view::{History, Window},
-    workflows::{Run, Worker},
+    model::workflows::{Run, Worker},
 };
 use serde_json::Value;
 

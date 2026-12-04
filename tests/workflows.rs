@@ -98,11 +98,11 @@ impl Fixture {
         self.write(&self.snapshot(run), &body, secs);
     }
 
-    fn probe(&self, scanner: &mut Scanner) -> Vec<switchboard::workflows::Run> {
+    fn probe(&self, scanner: &mut Scanner) -> Vec<switchboard::model::workflows::Run> {
         self.probe_at(scanner, 100)
     }
 
-    fn probe_at(&self, scanner: &mut Scanner, at: i64) -> Vec<switchboard::workflows::Run> {
+    fn probe_at(&self, scanner: &mut Scanner, at: i64) -> Vec<switchboard::model::workflows::Run> {
         scanner
             .workflows(&self.dir, &self.targets, at)
             .into_iter()

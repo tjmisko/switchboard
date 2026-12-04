@@ -64,8 +64,8 @@ pub struct ClosedWait {
 
 #[derive(Debug, Default)]
 pub struct Settled {
-    pub workflows: Vec<crate::workflows::Run>,
-    pub workers: Vec<crate::workflows::Worker>,
+    pub workflows: Vec<crate::model::workflows::Run>,
+    pub workers: Vec<crate::model::workflows::Worker>,
     pub agents: Vec<AgentRow>,
     pub sessions: Vec<SessionRow>,
     pub bindings: Vec<BindingChange>,

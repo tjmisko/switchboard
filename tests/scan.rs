@@ -694,7 +694,7 @@ fn board_with_run(tag: &str) -> (std::path::PathBuf, Switchboard, switchboard::p
         board.apply(Event { at: 1_000, kind: EventKind::WorkerObserved {
             child: switchboard::model::events::ChildObservation { key: key.into(), session: "session".into(), id: id.into(),
                 label: "workflow-subagent".into(), start: 1_000, last_activity: 1_000, end: Some(1_000), blocking: false, in_flight: false, },
-            worker: switchboard::workflows::Worker { session: "session".into(), id: id.into(), workflow: "wf_run".into(),
+            worker: switchboard::model::workflows::Worker { session: "session".into(), id: id.into(), workflow: "wf_run".into(),
                 description: "impl:task".into(), phase: "Implement".into() } } });
     }
     (dir, board, key)
