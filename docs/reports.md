@@ -13,8 +13,8 @@ per datagram. The sender gets no reply.
 Required:
 
 - `v`: `1`.
-- `source`: 1 to 32 characters of `a-z 0-9 _ -`. `claude`, `codex` and `pi` are
-  taken.
+- `source`: 1 to 32 characters of `a-z 0-9 _ -`. `claude`, `codex`, `pi` and
+  `opencode` are taken.
 - `session_id`: 1 to 200 characters, no control characters.
 - `event`: `SessionStart`, `RunStart`, `RunEnd`, `RunFailed`, `AttentionRaise`,
   `AttentionClear`, `SessionEnd` or `Heartbeat`.
@@ -46,7 +46,7 @@ Send a `Heartbeat` every 10 s. After a daemon restart the row gets a fresh 30 s.
 
 With `pid` and `starttime` (field 22 of `/proc/PID/stat`), the row dies when the
 process does. This needs a live process of the same user that is not a claude,
-codex or pi. A process listed in `harnesses` under the same source also gives
+codex, pi or opencode. A process listed in `harnesses` under the same source also gives
 the row its terminal (see Custom harnesses). If the check fails, the
 row has no pid and falls back to the rules above. `SessionEnd` then only closes
 the session.
@@ -68,7 +68,7 @@ printf '%s' "$json" | socat - "UNIX-SENDTO:$XDG_RUNTIME_DIR/switchboard/events.s
 ## Custom harnesses
 
 List a tool in `~/.config/switchboard/harnesses` (or `$SWITCHBOARD_HARNESSES`) and switchboard
-finds it like claude, codex and pi: by process name, on a terminal, with death,
+finds it like claude, codex, pi and opencode: by process name, on a terminal, with death,
 suspend and navigation.
 
     # name  comm   words that mean non-interactive
@@ -79,8 +79,8 @@ listed word in its arguments is skipped, as is one with `app-server`,
 `--daemon` or `--daemonize`. Restart the daemon after editing.
 
 A line is `name comm [word ...]`. `name` follows the `source` rules above. A
-name may have several lines, one per comm. A comm cannot be claude, codex or pi
-and the first line wins when it repeats. At most 32 lines, 16 words per line
+name may have several lines, one per comm. A comm cannot be claude, codex, pi or
+opencode and the first line wins when it repeats. At most 32 lines, 16 words per line
 and 64 bytes per word. A bad line is skipped and logged once at startup. A
 missing file means no custom harnesses. A file that cannot be read stops the daemon.
 A file over 16 KiB is ignored.
@@ -102,7 +102,7 @@ counts only rows without a terminal.
 
 Avoid a comm like `node` or `python3`. Every such process on a terminal would
 join the board. Use a wrapper binary with its own name. A listed tool started
-directly by another listed tool, or by claude, codex or pi, is dropped in
+directly by another listed tool, or by claude, codex, pi or opencode, is dropped in
 favour of its parent.
 
 ## Renamed in this release

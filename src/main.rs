@@ -155,7 +155,9 @@ fn still_live(harness: switchboard::Harness, key: process::ProcessKey) -> bool {
     use switchboard::Harness;
     match harness {
         Harness::Codex => switchboard::codex::recovery::live(key),
-        Harness::Claude | Harness::Pi | Harness::External(_) => harness.still_live(key),
+        Harness::Claude | Harness::Pi | Harness::Opencode | Harness::External(_) => {
+            harness.still_live(key)
+        }
     }
 }
 
