@@ -1,6 +1,6 @@
-//! Reads the service tasks Commodore lists for each session.
+//! Reads the service tasks a source lists for each session.
 
-use crate::model::events::{CommodoreTask, Event, EventKind};
+use crate::model::events::{Event, EventKind, SourceTask};
 use crate::model::tasks::ServiceState;
 use serde_json::Value;
 use std::{io::Read, os::unix::fs::MetadataExt, path::PathBuf, time::Duration};
@@ -16,7 +16,7 @@ pub const POLL: Duration = Duration::from_secs(5);
 #[cfg(not(target_os = "macos"))]
 pub const POLL: Duration = Duration::from_secs(1);
 
-pub fn parse(bytes: &[u8]) -> Option<Vec<CommodoreTask>> {
+pub fn parse(bytes: &[u8]) -> Option<Vec<SourceTask>> {
     if bytes.len() as u64 > MAX_BYTES {
         return None;
     }
@@ -50,12 +50,12 @@ fn state(name: &str) -> Option<ServiceState> {
     }
 }
 
-fn entry(entry: &Value) -> Option<CommodoreTask> {
+fn entry(entry: &Value) -> Option<SourceTask> {
     let session = text(entry, "session")?;
     if !crate::transcript::safe_id(&session) {
         return None;
     }
-    Some(CommodoreTask {
+    Some(SourceTask {
         id: text(entry, "id")?,
         name: text(entry, "name")?,
         session,
@@ -98,9 +98,9 @@ fn read(path: &std::path::Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-pub async fn run(path: PathBuf, events: mpsc::Sender<Event>, every: Duration) {
+pub async fn run(source: String, path: PathBuf, events: mpsc::Sender<Event>, every: Duration) {
     let mut last: Option<Stamp> = None;
-    let mut listed: Vec<CommodoreTask> = Vec::new();
+    let mut listed: Vec<SourceTask> = Vec::new();
     let mut sent = std::time::Instant::now();
     loop {
         let now = stamp(&path);
@@ -121,11 +121,11 @@ pub async fn run(path: PathBuf, events: mpsc::Sender<Event>, every: Duration) {
         }
         if send {
             sent = std::time::Instant::now();
-            if events
-                .send(Event::now(EventKind::CommodoreTasks(listed.clone())))
-                .await
-                .is_err()
-            {
+            let tasks = EventKind::SourceTasks {
+                source: source.clone(),
+                tasks: listed.clone(),
+            };
+            if events.send(Event::now(tasks)).await.is_err() {
                 return;
             }
         }

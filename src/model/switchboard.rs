@@ -129,7 +129,7 @@ impl Switchboard {
             | EventKind::StatusClaims(_)
             | EventKind::Activity { .. }
             | EventKind::Focus(_)
-            | EventKind::CommodoreTasks(_)
+            | EventKind::SourceTasks { .. }
             | EventKind::Provided(_) => None,
             #[cfg(feature = "attention")]
             EventKind::Window(_)
@@ -442,7 +442,7 @@ impl Switchboard {
                 agent.spans.tasks.snapshot(&tasks, event.at);
                 before != agent.spans.status_underlying()
             }
-            EventKind::CommodoreTasks(listed) => {
+            EventKind::SourceTasks { source, tasks: listed } => {
                 let mut changed = false;
                 for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
                     let Some(session) = agent.session.as_deref() else {
@@ -454,7 +454,7 @@ impl Switchboard {
                         .cloned()
                         .collect();
                     let before = (agent.spans.status_underlying(), agent.spans.services());
-                    agent.spans.tasks.commodore(&mine, event.at);
+                    agent.spans.tasks.source(&source, &mine, event.at);
                     if before == (agent.spans.status_underlying(), agent.spans.services()) {
                         continue;
                     }

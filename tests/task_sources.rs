@@ -1,13 +1,13 @@
 mod common;
 
-use switchboard::commodore;
 use switchboard::model::events::{
-    Action, CommodoreTask, Descendant, Event, EventKind, Hook, TaskDeclared, TreeDiff,
+    Action, Descendant, Event, EventKind, Hook, SourceTask, TaskDeclared, TreeDiff,
 };
 use switchboard::model::live::LiveView;
 use switchboard::model::status::Status;
 use switchboard::model::tasks::{Classifier, ProcessOrigin, ServiceState, TaskId, TaskKind};
-use switchboard::{Harness, Process, Switchboard, explain, process::ProcessKey, wire};
+use switchboard::view::{History, Window, envelope};
+use switchboard::{Harness, Process, Switchboard, explain, process::ProcessKey, task_source, wire};
 
 const AGENT: i32 = 42;
 
@@ -66,8 +66,8 @@ fn idle_board() -> Switchboard {
     board
 }
 
-fn entry(id: &str, session: &str, state: ServiceState) -> CommodoreTask {
-    CommodoreTask {
+fn entry(id: &str, session: &str, state: ServiceState) -> SourceTask {
+    SourceTask {
         id: id.into(),
         name: "dev".into(),
         session: session.into(),
@@ -78,11 +78,25 @@ fn entry(id: &str, session: &str, state: ServiceState) -> CommodoreTask {
     }
 }
 
-fn listed(board: &mut Switchboard, tasks: Vec<CommodoreTask>, at: i64) -> bool {
+fn listed(board: &mut Switchboard, tasks: Vec<SourceTask>, at: i64) -> bool {
+    listed_by(board, "queue", tasks, at)
+}
+
+fn listed_by(board: &mut Switchboard, source: &str, tasks: Vec<SourceTask>, at: i64) -> bool {
     board.apply(Event {
         at,
-        kind: EventKind::CommodoreTasks(tasks),
+        kind: EventKind::SourceTasks {
+            source: source.into(),
+            tasks,
+        },
     })
+}
+
+fn sources(board: &Switchboard) -> Vec<String> {
+    let held = board.agents().next().unwrap().spans.services();
+    held.iter()
+        .map(|held| held.service.as_ref().unwrap().source.clone())
+        .collect()
 }
 
 fn status(board: &Switchboard) -> Status {
@@ -123,9 +137,36 @@ fn should_declare_a_service_when_tasks_json_lists_one_for_a_live_session() {
     assert_eq!(row["name"], "dev");
     assert_eq!(row["port"], 5173);
     assert_eq!(row["state"], "ready");
-    assert_eq!(row["source"], "commodore");
+    assert_eq!(row["source"], "queue");
     let report = explain::report_tasks(board.agents().next().unwrap(), &Classifier::default(), 40);
-    assert!(report.contains("source commodore dev ready"), "{report}");
+    assert!(report.contains("source queue dev ready"), "{report}");
+    let history = History {
+        version: 1,
+        generated_at: 40,
+        agents: board.agents().cloned().collect(),
+        usage: Vec::new(),
+        activity: Vec::new(),
+        focus: Vec::new(),
+    };
+    let window = Window {
+        day: "test".into(),
+        start: 0,
+        end: 100,
+    };
+    let chip = envelope(history, &window)["lanes"][0]["services"][0].clone();
+    assert_eq!(chip["source"], "queue");
+}
+
+#[test]
+fn should_keep_one_sources_services_when_another_source_lists_none() {
+    let mut board = idle_board();
+    listed_by(&mut board, "queue", vec![entry("t-1", "s", ServiceState::Ready)], 30);
+    assert!(!listed_by(&mut board, "compose", vec![], 40));
+    assert_eq!(sources(&board), ["queue"]);
+    listed_by(&mut board, "compose", vec![entry("t-1", "s", ServiceState::Ready)], 50);
+    assert_eq!(sources(&board), ["queue", "compose"]);
+    assert!(listed_by(&mut board, "queue", vec![], 60));
+    assert_eq!(sources(&board), ["compose"]);
 }
 
 #[test]
@@ -189,14 +230,14 @@ fn should_keep_the_service_past_two_hours_when_the_entry_stays_in_the_file() {
 }
 
 #[test]
-fn should_stay_idle_when_a_commodore_service_is_the_only_task_between_turns() {
+fn should_stay_idle_when_a_listed_service_is_the_only_task_between_turns() {
     let mut board = idle_board();
     listed(&mut board, vec![entry("t-1", "s", ServiceState::Ready)], 30);
     assert_eq!(status(&board), Status::Idle);
 }
 
 #[test]
-fn should_stay_working_when_a_commodore_service_is_listed_during_a_turn() {
+fn should_stay_working_when_a_service_is_listed_during_a_turn() {
     let mut board = board();
     board.apply(run(Action::RunStart, 10));
     listed(&mut board, vec![entry("t-1", "s", ServiceState::Ready)], 12);
@@ -206,7 +247,7 @@ fn should_stay_working_when_a_commodore_service_is_listed_during_a_turn() {
 }
 
 #[test]
-fn should_drop_declared_services_when_commodore_reports_unavailable() {
+fn should_drop_declared_services_when_the_source_reports_unavailable() {
     let mut board = idle_board();
     board.apply(Event {
         at: 25,
@@ -223,7 +264,7 @@ fn should_drop_declared_services_when_commodore_reports_unavailable() {
     assert_eq!(status(&board), Status::Waiting);
     listed(&mut board, vec![entry("t-1", "s", ServiceState::Ready)], 30);
     assert_eq!(services(&board), 1);
-    let none = commodore::parse(br#"{"v":1,"available":false,"host":"h","tasks":[]}"#).unwrap();
+    let none = task_source::parse(br#"{"v":1,"available":false,"host":"h","tasks":[]}"#).unwrap();
     assert!(none.is_empty());
     listed(&mut board, none, 40);
     assert_eq!(services(&board), 0);
@@ -231,7 +272,7 @@ fn should_drop_declared_services_when_commodore_reports_unavailable() {
 }
 
 #[test]
-fn should_keep_observed_tasks_when_the_commodore_file_goes_away() {
+fn should_keep_observed_tasks_when_the_source_file_goes_away() {
     let mut board = idle_board();
     listed(&mut board, vec![entry("t-1", "s", ServiceState::Ready)], 30);
     board.apply(Event {
@@ -261,7 +302,7 @@ fn should_keep_observed_tasks_when_the_commodore_file_goes_away() {
 #[test]
 fn should_parse_a_file_in_the_shipped_shape() {
     let text = file(&json_entry("t-1", r#""s""#, "ready"));
-    let tasks = commodore::parse(text.as_bytes()).unwrap();
+    let tasks = task_source::parse(text.as_bytes()).unwrap();
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].id, "t-1");
     assert_eq!(tasks[0].session, "s");
@@ -277,7 +318,7 @@ fn should_ignore_an_entry_when_the_session_is_null() {
         json_entry("t-1", "null", "ready"),
         json_entry("t-2", r#""s""#, "ready")
     ));
-    let tasks = commodore::parse(text.as_bytes()).unwrap();
+    let tasks = task_source::parse(text.as_bytes()).unwrap();
     assert_eq!(
         tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
         ["t-2"]
@@ -287,46 +328,49 @@ fn should_ignore_an_entry_when_the_session_is_null() {
 #[test]
 fn should_ignore_an_entry_when_the_state_is_unknown() {
     let text = file(&json_entry("t-1", r#""s""#, "paused"));
-    assert!(commodore::parse(text.as_bytes()).unwrap().is_empty());
+    assert!(task_source::parse(text.as_bytes()).unwrap().is_empty());
 }
 
 #[test]
 fn should_ignore_the_file_when_the_version_is_not_one() {
     let text = file(&json_entry("t-1", r#""s""#, "ready")).replace(r#""v":1"#, r#""v":2"#);
-    assert!(commodore::parse(text.as_bytes()).is_none());
-    assert!(commodore::parse(br#"{"available":true,"tasks":[]}"#).is_none());
+    assert!(task_source::parse(text.as_bytes()).is_none());
+    assert!(task_source::parse(br#"{"available":true,"tasks":[]}"#).is_none());
 }
 
 #[test]
 fn should_ignore_the_file_when_it_is_malformed() {
-    assert!(commodore::parse(b"{\"v\":1,\"tasks\":[").is_none());
-    assert!(commodore::parse(b"[]").is_none());
-    assert!(commodore::parse(br#"{"v":1,"available":true,"tasks":{}}"#).is_none());
+    assert!(task_source::parse(b"{\"v\":1,\"tasks\":[").is_none());
+    assert!(task_source::parse(b"[]").is_none());
+    assert!(task_source::parse(br#"{"v":1,"available":true,"tasks":{}}"#).is_none());
 }
 
 #[test]
 fn should_ignore_the_file_when_it_is_over_256_kb() {
-    let pad = " ".repeat(commodore::MAX_BYTES as usize);
+    let pad = " ".repeat(task_source::MAX_BYTES as usize);
     let text = format!(
         r#"{{"v":1,"available":true,"tasks":[{}]{pad}}}"#,
         json_entry("t-1", r#""s""#, "ready")
     );
-    assert!(commodore::parse(text.as_bytes()).is_none());
+    assert!(task_source::parse(text.as_bytes()).is_none());
 }
 
 #[test]
 fn should_redact_secrets_when_the_command_carries_a_token() {
     let text =
         file(&json_entry("t-1", r#""s""#, "ready").replace("npm run dev", "serve --token=hunter2"));
-    let tasks = commodore::parse(text.as_bytes()).unwrap();
+    let tasks = task_source::parse(text.as_bytes()).unwrap();
     assert!(!tasks[0].command.as_deref().unwrap().contains("hunter2"));
 }
 
 #[test]
-fn should_not_journal_a_commodore_event() {
+fn should_not_journal_a_source_event() {
     let event = Event {
         at: 1,
-        kind: EventKind::CommodoreTasks(vec![]),
+        kind: EventKind::SourceTasks {
+            source: "queue".into(),
+            tasks: vec![],
+        },
     };
     assert!(!switchboard::journal::kept(&event.kind));
     assert!(wire::encode(&event).is_err());
@@ -334,28 +378,89 @@ fn should_not_journal_a_commodore_event() {
 
 fn fresh(name: &str) -> std::path::PathBuf {
     let dir = common::scratch(format!(
-        "switchboard-commodore-{}-{name}",
+        "switchboard-task-source-{}-{name}",
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
     dir.join("tasks.json")
 }
 
-async fn next(inbox: &mut tokio::sync::mpsc::Receiver<Event>) -> Option<Vec<CommodoreTask>> {
+async fn next(inbox: &mut tokio::sync::mpsc::Receiver<Event>) -> Option<Vec<SourceTask>> {
     match tokio::time::timeout(std::time::Duration::from_millis(400), inbox.recv()).await {
         Ok(Some(Event {
-            kind: EventKind::CommodoreTasks(tasks),
+            kind: EventKind::SourceTasks { source, tasks },
             ..
-        })) => Some(tasks),
+        })) => {
+            assert_eq!(source, "queue");
+            Some(tasks)
+        }
         _ => None,
     }
+}
+
+#[tokio::test]
+async fn should_withdraw_a_sources_tasks_when_its_file_is_missing() {
+    let path = fresh("withdrawn");
+    std::fs::write(&path, file(&json_entry("t-1", r#""s""#, "ready"))).unwrap();
+    let mut board = idle_board();
+    listed_by(&mut board, "compose", vec![entry("t-1", "s", ServiceState::Ready)], 30);
+    let (events, mut inbox) = tokio::sync::mpsc::channel(8);
+    let watcher = tokio::spawn(task_source::run(
+        "queue".into(),
+        path.clone(),
+        events,
+        std::time::Duration::from_millis(20),
+    ));
+    listed(&mut board, next(&mut inbox).await.unwrap(), 40);
+    assert_eq!(sources(&board), ["compose", "queue"]);
+    std::fs::remove_file(&path).unwrap();
+    assert!(listed(&mut board, next(&mut inbox).await.unwrap(), 50));
+    assert_eq!(sources(&board), ["compose"]);
+    watcher.abort();
+}
+
+#[test]
+fn should_read_each_tasks_line_when_the_config_names_sources() {
+    let text = "tasks queue /run/user/1000/queue/tasks.json\ntasks compose  /srv/my stack/tasks.json # two\n";
+    let got = switchboard::config::resolve_task_sources(Some(text)).unwrap();
+    let want = [("queue", "/run/user/1000/queue/tasks.json"), ("compose", "/srv/my stack/tasks.json")];
+    assert_eq!(got.len(), want.len());
+    for ((name, path), (want_name, want_path)) in got.iter().zip(want) {
+        assert_eq!((name.as_str(), path.to_str().unwrap()), (want_name, want_path));
+    }
+}
+
+#[test]
+fn should_read_no_sources_when_the_config_has_no_tasks_line() {
+    assert!(switchboard::config::resolve_task_sources(None).unwrap().is_empty());
+    assert!(switchboard::config::resolve_task_sources(Some("record nothing\n")).unwrap().is_empty());
+}
+
+#[test]
+fn should_reject_a_tasks_line_when_the_name_or_path_is_bad() {
+    for text in [
+        "tasks\n",
+        "tasks queue\n",
+        "tasks queue tasks.json\n",
+        "tasks Queue /t.json\n",
+        "tasks a:b /t.json\n",
+        "tasks claude /t.json\n",
+        "tasks /t.json\n",
+    ] {
+        let error = switchboard::config::resolve_task_sources(Some(text)).unwrap_err().to_string();
+        assert!(error.contains("line 1: tasks needs a source name and an absolute path"), "{text}: {error}");
+    }
+    let twice = "tasks queue /a.json\ntasks queue /b.json\n";
+    let error = switchboard::config::resolve_task_sources(Some(twice)).unwrap_err().to_string();
+    assert!(error.contains("line 2: tasks queue is set twice"), "{error}");
 }
 
 #[tokio::test]
 async fn should_change_nothing_when_the_file_is_absent() {
     let path = fresh("absent");
     let (events, mut inbox) = tokio::sync::mpsc::channel(8);
-    let watcher = tokio::spawn(commodore::run(
+    let watcher = tokio::spawn(task_source::run(
+        "queue".into(),
         path,
         events,
         std::time::Duration::from_millis(20),
@@ -368,7 +473,8 @@ async fn should_change_nothing_when_the_file_is_absent() {
 async fn should_pick_the_file_up_when_it_appears_after_the_daemon_started() {
     let path = fresh("late");
     let (events, mut inbox) = tokio::sync::mpsc::channel(8);
-    let watcher = tokio::spawn(commodore::run(
+    let watcher = tokio::spawn(task_source::run(
+        "queue".into(),
         path.clone(),
         events,
         std::time::Duration::from_millis(20),
@@ -385,7 +491,8 @@ async fn should_send_an_empty_list_when_the_file_is_removed() {
     let path = fresh("removed");
     std::fs::write(&path, file(&json_entry("t-1", r#""s""#, "ready"))).unwrap();
     let (events, mut inbox) = tokio::sync::mpsc::channel(8);
-    let watcher = tokio::spawn(commodore::run(
+    let watcher = tokio::spawn(task_source::run(
+        "queue".into(),
         path.clone(),
         events,
         std::time::Duration::from_millis(20),
@@ -402,7 +509,8 @@ async fn should_keep_the_last_list_when_the_file_becomes_malformed() {
     let path = fresh("malformed");
     std::fs::write(&path, file(&json_entry("t-1", r#""s""#, "ready"))).unwrap();
     let (events, mut inbox) = tokio::sync::mpsc::channel(8);
-    let watcher = tokio::spawn(commodore::run(
+    let watcher = tokio::spawn(task_source::run(
+        "queue".into(),
         path.clone(),
         events,
         std::time::Duration::from_millis(20),

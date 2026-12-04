@@ -139,7 +139,7 @@ fn held(held: &crate::model::tasks::Held) -> serde_json::Value {
         row["name"] = service.name.clone().into();
         row["port"] = service.port.into();
         row["state"] = service.state.name().into();
-        row["source"] = "commodore".into();
+        row["source"] = service.source.clone().into();
     }
     row
 }
