@@ -215,10 +215,15 @@ fn should_give_no_pane_when_one_process_has_several_windows() {
 }
 
 #[test]
-fn should_give_no_pane_when_one_process_owns_several_ptys() {
-    let windows = [window("foot", 100, None)];
-    let panes = pty_owner_panes(Terminal::Foot, &windows, |_| scan(&[3, 4], None));
-    assert!(panes.is_empty());
+fn should_route_to_the_window_when_one_window_holds_two_ptys() {
+    let windows = [window("Alacritty", 100, None)];
+    let panes = pty_owner_panes(Terminal::Alacritty, &windows, |_| scan(&[3, 4], None));
+    let ttys: Vec<i32> = panes.iter().map(|p| p.tty).collect();
+    assert_eq!(ttys, [pts_number(3), pts_number(4)]);
+    assert!(panes.iter().all(|p| p.window == WindowHint::Pid(100) && !p.focused));
+    let routes = join(&panes, &windows);
+    assert_eq!(routes.len(), 2);
+    assert!(routes.values().all(|r| r.window.pid == 100 && !r.focused()));
 }
 
 #[test]

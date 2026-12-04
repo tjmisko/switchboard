@@ -153,6 +153,54 @@ fn should_still_focus_when_the_raise_fails_after_the_app_activated() {
     assert!(switchboard::wm::focus_with("pid:100", activate, |_, _| Err(std::io::Error::other("unused"))).is_ok());
 }
 
+// claude 40 under zsh 30 under login 20 under the terminal app 10, under launchd.
+fn session_parent(pid: i32) -> Option<i32> {
+    match pid {
+        40 => Some(30),
+        30 => Some(20),
+        20 => Some(10),
+        10 => Some(1),
+        _ => None,
+    }
+}
+
+#[test]
+fn should_activate_the_terminal_app_when_a_session_has_no_route() {
+    use std::cell::RefCell;
+    let tried = RefCell::new(Vec::new());
+    let activate = |pid: i32| {
+        tried.borrow_mut().push(pid);
+        if pid == 10 { Ok(()) } else { Err(std::io::Error::other("not an app")) }
+    };
+    assert_eq!(switchboard::wm::activate_owner(40, session_parent, activate).unwrap(), 10);
+    assert_eq!(*tried.borrow(), [40, 30, 20, 10]);
+}
+
+#[test]
+fn should_fail_without_activating_launchd_when_no_ancestor_is_an_app() {
+    use std::cell::RefCell;
+    let tried = RefCell::new(Vec::new());
+    let activate = |pid: i32| {
+        tried.borrow_mut().push(pid);
+        Err(std::io::Error::other("not an app"))
+    };
+    assert!(switchboard::wm::activate_owner(40, session_parent, activate).is_err());
+    assert_eq!(*tried.borrow(), [40, 30, 20, 10]);
+    assert!(switchboard::wm::activate_owner(0, session_parent, |_| Ok(())).is_err());
+}
+
+#[test]
+fn should_stop_when_the_parent_chain_loops() {
+    let looping = |pid: i32| Some(if pid == 50 { 60 } else { 50 });
+    let calls = std::cell::Cell::new(0);
+    let activate = |_: i32| {
+        calls.set(calls.get() + 1);
+        Err(std::io::Error::other("not an app"))
+    };
+    assert!(switchboard::wm::activate_owner(50, looping, activate).is_err());
+    assert!(calls.get() <= 32);
+}
+
 
 #[cfg(target_os = "linux")]
 #[test]

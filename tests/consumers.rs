@@ -51,6 +51,12 @@ fn should_report_wm_and_terminals_when_capabilities_are_probed() {
 }
 
 #[test]
+fn should_list_the_fallback_when_capabilities_are_probed() {
+    let expected = if cfg!(target_os = "macos") { "app" } else { "window" };
+    assert_eq!(feed::capabilities()["fallback"], expected);
+}
+
+#[test]
 fn should_emit_one_clickable_cell_per_session_when_rendering_polybar() {
     let out = polybar(&fixture());
     assert_eq!(out.matches("%{A1:").count(), 2);

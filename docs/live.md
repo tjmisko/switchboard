@@ -15,7 +15,7 @@ Top level:
 | `version` | Counter that increases with every change. |
 | `generated_at` | Milliseconds since the epoch. |
 | `omitted` | Sessions left out because the list is capped at 256. |
-| `capabilities` | `{"terminals": [...], "wm": "hyprland"}`. `wm` is `hyprland`, `i3`, `x11` or `macos` (the Accessibility backend), or `none` when no window manager is detected. |
+| `capabilities` | `{"terminals": [...], "wm": "hyprland", "fallback": "window"}`. `wm` is `hyprland`, `i3`, `x11` or `macos` (the Accessibility backend), or `none` when no window manager is detected. `fallback` is how a terminal with no pane API is brought forward: `window` on Linux, `app` on macOS. |
 | `publisher_pid`, `publisher_started`, `publisher_boot` | Identity of the daemon that wrote the file. |
 | `targets` | Sessions, in navigation order. |
 
