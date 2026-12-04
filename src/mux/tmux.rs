@@ -6,6 +6,7 @@ use std::io;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "tmux",
+    process: "tmux",
     window_classes: &[],
     on_failure: OnFailure::KeepLastGood,
     raises_own_window: false,

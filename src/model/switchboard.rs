@@ -673,7 +673,7 @@ impl Switchboard {
                 let external = self.index.get(&key).is_some_and(|i| {
                     matches!(self.agents[*i].harness, crate::harness::Harness::External(_))
                 });
-                if external { "provider_claim" } else { "session_file" }
+                if external { "report_claim" } else { "session_file" }
             }
         };
         let binds = match evidence {

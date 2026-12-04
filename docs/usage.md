@@ -80,7 +80,7 @@ existing hook configuration. Do not replace the entire configuration. The
 emitter drains stdin, sends only selected metadata, exits silently, and
 tolerates a missing daemon.
 
-Permission clears require a matching writer and call ID. When a provider omits
+Permission clears require a matching writer and call ID. When a harness omits
 the call ID, attention remains until that writer's stop or a positive child end.
 A sibling completion cannot clear it.
 
@@ -100,7 +100,7 @@ reads turn end, turn failure, usage-limit, and token-usage evidence for bound
 Codex sessions, and reconnects with backoff. It never starts the daemon.
 
 Pi reports through `integrations/pi/switchboard.ts`. Any other tool can report
-through the providers socket; see [providers.md](providers.md).
+through the events socket; see [reports.md](reports.md).
 
 ## Consumers
 

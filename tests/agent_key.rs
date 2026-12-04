@@ -5,7 +5,7 @@ use switchboard::{
     harness::Source,
     model::live::LiveView,
     process::{ProcessKey, watchable},
-    provider, wire,
+    report, wire,
 };
 
 const BOOT_SENTINEL: u128 = u128::MAX;
@@ -39,14 +39,14 @@ fn process(pid: i32) -> Process {
 
 fn datagram(session: &str, event: &str) -> Event {
     let text = format!(r#"{{"v":1,"source":"aider","session_id":"{session}","event":"{event}"}}"#);
-    provider::parse(text.as_bytes(), 1_000).unwrap()
+    report::parse(text.as_bytes(), 1_000).unwrap()
 }
 
-fn expand(board: &mut Switchboard, heard: &mut provider::Heard, event: Event, at: i64) {
+fn expand(board: &mut Switchboard, heard: &mut report::Heard, event: Event, at: i64) {
     let EventKind::Provided(provided) = event.kind else {
-        panic!("not a provider event");
+        panic!("not a reported event");
     };
-    for expanded in provider::expand(board, heard, provided, at) {
+    for expanded in report::expand(board, heard, provided, at) {
         board.apply(expanded);
     }
 }
@@ -153,10 +153,10 @@ fn should_end_a_process_agent_when_its_process_exits() {
 #[test]
 fn should_end_a_reported_agent_when_its_reports_stop() {
     let mut board = Switchboard::new();
-    let mut heard = provider::Heard::new();
+    let mut heard = report::Heard::new();
     expand(&mut board, &mut heard, datagram("a", "RunStart"), 1_000);
     assert!(board.agents().next().unwrap().key().reported());
-    for end in provider::stale(&board, &mut heard, 1_000 + provider::PROVIDER_SILENT_MS + 1) {
+    for end in report::stale(&board, &mut heard, 1_000 + report::REPORT_SILENT_MS + 1) {
         board.apply(end);
     }
     assert_eq!(board.agents().next().unwrap().ended_at, Some(1_000));
@@ -165,15 +165,15 @@ fn should_end_a_reported_agent_when_its_reports_stop() {
 #[test]
 fn should_keep_a_reported_agent_when_it_reports_within_the_timeout() {
     let mut board = Switchboard::new();
-    let mut heard = provider::Heard::new();
+    let mut heard = report::Heard::new();
     expand(&mut board, &mut heard, datagram("a", "RunStart"), 1_000);
-    assert!(provider::stale(&board, &mut heard, 1_000 + provider::PROVIDER_SILENT_MS).is_empty());
+    assert!(report::stale(&board, &mut heard, 1_000 + report::REPORT_SILENT_MS).is_empty());
 }
 
 #[test]
 fn should_end_a_reported_agent_when_a_session_end_arrives() {
     let mut board = Switchboard::new();
-    let mut heard = provider::Heard::new();
+    let mut heard = report::Heard::new();
     expand(&mut board, &mut heard, datagram("a", "RunStart"), 1_000);
     expand(&mut board, &mut heard, datagram("a", "SessionEnd"), 2_000);
     assert_eq!(board.agents().next().unwrap().ended_at, Some(2_000));
@@ -182,7 +182,7 @@ fn should_end_a_reported_agent_when_a_session_end_arrives() {
 #[test]
 fn should_never_open_an_exit_watch_for_a_reported_agent() {
     let mut board = Switchboard::new();
-    let mut heard = provider::Heard::new();
+    let mut heard = report::Heard::new();
     board.apply(Event { at: 1, kind: EventKind::ProcessDetect(process(10)) });
     expand(&mut board, &mut heard, datagram("a", "RunStart"), 1_000);
     let view = LiveView::new(&board, 1, 1_000);
@@ -194,7 +194,7 @@ fn should_never_open_an_exit_watch_for_a_reported_agent() {
 #[test]
 fn should_omit_pid_starttime_and_boot_from_live_json_when_an_agent_is_reported() {
     let mut board = Switchboard::new();
-    let mut heard = provider::Heard::new();
+    let mut heard = report::Heard::new();
     board.apply(Event { at: 1, kind: EventKind::ProcessDetect(process(10)) });
     expand(&mut board, &mut heard, datagram("a", "RunStart"), 1_000);
     let json = LiveView::new(&board, 1, 1_000).json();
