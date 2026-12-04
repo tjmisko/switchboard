@@ -606,6 +606,21 @@ fn should_hide_a_remote_nested_agent_when_its_parent_is_listed() {
 }
 
 #[test]
+fn should_skip_a_remote_nested_agent_when_cycling() {
+    let mut nested = row(43, 100, 3);
+    nested["parent"] = json!({"pid": 42, "starttime": 100, "boot": BOOT});
+    let hosts = hosts_with(vec![row(42, 100, 1), nested]);
+    let remote = remote_rows(&hosts, &[]);
+    let view = view_of(vec![target(1, None)]);
+    let pick = |from: RowId, cmd: &str| switchboard::nav::choose_any(&view, &remote, Some(&from), cmd, false);
+    assert_eq!(pick(local_id(1), "next"), Some(remote_id(42)));
+    assert_eq!(pick(remote_id(42), "next"), Some(local_id(1)));
+    assert_eq!(pick(local_id(1), "prev"), Some(remote_id(42)));
+    assert_eq!(pick(local_id(1), "attention"), None);
+    assert_eq!(switchboard::nav::choose_any(&view, &remote, Some(&local_id(1)), "next", true), None);
+}
+
+#[test]
 fn should_drop_the_parent_when_a_remote_row_sends_a_malformed_one() {
     let parents = [json!("x"), json!(7), json!({"pid": 0, "starttime": 1, "boot": BOOT}),
         json!({"pid": 42, "boot": BOOT}), json!({"pid": 42, "starttime": 100, "boot": "zz"})];
