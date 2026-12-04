@@ -41,7 +41,6 @@ pub mod keys;
 pub mod limit;
 pub mod limpid;
 pub mod model;
-#[cfg(target_os = "linux")]
 pub mod mux;
 pub mod names;
 pub mod nav;

@@ -271,29 +271,6 @@ pub fn started_ms(starttime: u64) -> Option<i64> {
     i64::try_from(u128::from(boot) * 1000 + since_boot).ok()
 }
 
-/// Unconnected stream sockets a process holds, in table order. Abstract
-/// sockets keep their leading `@`.
-pub fn listening_unix_paths(pid: i32) -> Vec<PathBuf> {
-    let inodes = socket_inodes(pid);
-    let mut out = Vec::new();
-    if inodes.is_empty() {
-        return out;
-    }
-    for entry in procfs::net::unix().into_iter().flatten() {
-        if entry.state == procfs::net::UnixState::UNCONNECTED
-            && entry.socket_type == 1
-            && inodes.contains(&entry.inode)
-            && let Some(path) = entry.path
-        {
-            out.push(path);
-        }
-        if out.len() >= 4 {
-            break;
-        }
-    }
-    out
-}
-
 /// Inotify watch over directories, reporting only changes to the named files.
 pub struct DirWatch {
     fd: AsyncFd<OwnedFd>,
