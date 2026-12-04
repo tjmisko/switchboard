@@ -1,6 +1,6 @@
 mod common;
 
-use switchboard::model::events::{Action, CommodoreTask, Descendant, Event, EventKind, Hook, TaskDeclared, TreeDiff};
+use switchboard::model::events::{Action, Descendant, Event, EventKind, Hook, SourceTask, TaskDeclared, TreeDiff};
 use switchboard::model::tasks::{
     Candidate, Classifier, Decided, EndReason, Origin, ProcessOrigin, Role, ServiceState, Signal, TASK_EXPIRE_MS, Task, TaskId, TaskKind, Tasks,
 };
@@ -171,10 +171,11 @@ fn should_keep_an_observed_process_open_when_a_snapshot_omits_it() {
 }
 
 #[test]
-fn should_keep_a_commodore_service_open_when_a_snapshot_omits_it() {
+fn should_keep_a_source_service_open_when_a_snapshot_omits_it() {
     let mut tasks = in_turn(1_000);
-    tasks.commodore(
-        &[CommodoreTask {
+    tasks.source(
+        "queue",
+        &[SourceTask {
             id: "dev".into(),
             name: "dev".into(),
             session: "s".into(),
@@ -186,7 +187,7 @@ fn should_keep_a_commodore_service_open_when_a_snapshot_omits_it() {
         1_200,
     );
     tasks.snapshot(&[], 2_000);
-    assert_eq!(task(&tasks, "commodore:dev").end, None);
+    assert_eq!(task(&tasks, "queue:dev").end, None);
 }
 
 #[test]
