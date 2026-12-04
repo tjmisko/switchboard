@@ -21,42 +21,12 @@ impl Sample {
 }
 
 pub fn claude_samples(body: &Value, at: i64) -> Vec<Sample> {
-    let limits = body["limits"]
+    body["limits"]
         .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    if !limits.is_empty() {
-        return limits
-            .iter()
-            .filter_map(|limit| claude_limit(limit, at))
-            .collect();
-    }
-    // Bodies without `limits[]` named each window by key. Anthropic now lists
-    // every limit it enforces in `limits[]`, and these keys are null or repeat it.
-    [
-        ("five_hour", "5-hour", None),
-        ("seven_day", "Weekly", None),
-        ("seven_day_opus", "Weekly", Some("opus")),
-        ("seven_day_sonnet", "Weekly", Some("sonnet")),
-    ]
-    .into_iter()
-    .filter_map(|(key, label, model)| {
-        let window = &body[key];
-        let label = match model {
-            Some(model) => format!("{label} · {}{}", model[..1].to_uppercase(), &model[1..]),
-            None => label.into(),
-        };
-        Some(Sample {
-            provider: "claude".into(),
-            limit: key.into(),
-            label,
-            model: model.map(String::from),
-            at,
-            percent: percent(&window["utilization"])?,
-            resets_at: timestamp(&window["resets_at"]),
-        })
-    })
-    .collect()
+        .into_iter()
+        .flatten()
+        .filter_map(|limit| claude_limit(limit, at))
+        .collect()
 }
 
 fn claude_limit(limit: &Value, at: i64) -> Option<Sample> {

@@ -42,15 +42,14 @@ fn should_read_every_limit_when_the_usage_endpoint_lists_limits() {
 }
 
 #[test]
-fn should_fall_back_to_the_named_windows_when_the_endpoint_lists_no_limits() {
-    let body = json!({"five_hour": null, "seven_day": {"utilization": 52.0, "resets_at": RESET},
-        "seven_day_opus": {"utilization": 10.5, "resets_at": null}, "limits": []});
-    let samples = claude_samples(&body, 5);
-    let ids: Vec<_> = samples.iter().map(Sample::id).collect();
-    assert_eq!(ids, ["claude:seven_day", "claude:seven_day_opus"]);
-    assert_eq!(samples[1].label, "Weekly · Opus");
-    assert_eq!(samples[1].model.as_deref(), Some("opus"));
-    assert_eq!(samples[1].resets_at, None);
+fn should_return_no_samples_when_the_body_has_no_limits_list() {
+    let windows = json!({"five_hour": {"utilization": 3.0, "resets_at": RESET},
+        "seven_day": {"utilization": 52.0, "resets_at": RESET}});
+    let mut empty = windows.clone();
+    empty["limits"] = json!([]);
+    for body in [windows, empty] {
+        assert!(claude_samples(&body, 5).is_empty(), "{body}");
+    }
 }
 
 #[test]
