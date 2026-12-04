@@ -96,7 +96,8 @@ newest rollout files. Restart the daemon after changing the line.
 
 `history` and `dashboard` are on by default; a build without them has no SQLite
 code or no HTTP server. `attention` is off by default; see
-[attention.md](attention.md). `scripts/check-features` checks each combination.
+[attention.md](attention.md). `bar` is off by default and adds `switchboard ui`
+on Wayland; see [bars.md](bars.md). `scripts/check-features` checks each combination.
 
 ## Project names
 

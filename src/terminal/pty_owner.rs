@@ -1,6 +1,20 @@
-use super::{Pane, PaneHandle, Terminal};
+use super::{OnFailure, Pane, PaneHandle, Spec, Terminal};
 use crate::route::WindowHint;
 use std::time::Duration;
+
+pub(crate) const FOOT: Spec = Spec {
+    name: "foot",
+    window_classes: &["foot", "footclient"],
+    on_failure: OnFailure::FailRefresh,
+    raises_own_window: false,
+};
+
+pub(crate) const ALACRITTY: Spec = Spec {
+    name: "alacritty",
+    window_classes: &["alacritty"],
+    on_failure: OnFailure::FailRefresh,
+    raises_own_window: false,
+};
 
 const PTMX: &str = "/dev/ptmx";
 const SCAN_TTL: Duration = Duration::from_millis(250);

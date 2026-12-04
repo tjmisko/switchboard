@@ -1,7 +1,14 @@
-use super::{Pane, PaneHandle, Terminal, last_good_panes, output, tty_number};
+use super::{OnFailure, Pane, PaneHandle, Spec, Terminal, last_good_panes, output, tty_number};
 use crate::route::{Marker, WindowHint};
 use serde_json::Value;
 use std::io;
+
+pub(crate) const SPEC: Spec = Spec {
+    name: "wezterm",
+    window_classes: &["wezterm"],
+    on_failure: OnFailure::FailRefresh,
+    raises_own_window: false,
+};
 
 pub async fn panes() -> io::Result<Value> {
     panes_for(None).await

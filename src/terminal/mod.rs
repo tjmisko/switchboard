@@ -186,6 +186,13 @@ pub enum OnFailure {
     KeepLastGood,
 }
 
+pub struct Spec {
+    pub name: &'static str,
+    pub window_classes: &'static [&'static str],
+    pub on_failure: OnFailure,
+    pub raises_own_window: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Found {
     pub panes: Vec<Pane>,
@@ -291,40 +298,31 @@ impl Terminal {
         Terminal::AppleTerminal,
     ];
 
-    pub fn name(self) -> &'static str {
+    fn spec(self) -> &'static Spec {
         match self {
-            Terminal::WezTerm => "wezterm",
+            Terminal::WezTerm => &wezterm::SPEC,
             #[cfg(target_os = "linux")]
-            Terminal::Kitty => "kitty",
+            Terminal::Kitty => &kitty::SPEC,
             #[cfg(target_os = "linux")]
-            Terminal::Foot => "foot",
+            Terminal::Foot => &pty_owner::FOOT,
             #[cfg(target_os = "linux")]
-            Terminal::Alacritty => "alacritty",
+            Terminal::Alacritty => &pty_owner::ALACRITTY,
             #[cfg(target_os = "linux")]
-            Terminal::Tmux => "tmux",
+            Terminal::Tmux => &crate::mux::tmux::SPEC,
             #[cfg(target_os = "linux")]
-            Terminal::Herdr => "herdr",
-            Terminal::HerdrApp => "herdr-app",
+            Terminal::Herdr => &crate::mux::herdr::SPEC,
+            Terminal::HerdrApp => &herdr_app::SPEC,
             #[cfg(target_os = "macos")]
-            Terminal::AppleTerminal => "appleterminal",
+            Terminal::AppleTerminal => &apple_terminal::SPEC,
         }
     }
 
+    pub fn name(self) -> &'static str {
+        self.spec().name
+    }
+
     pub fn window_classes(self) -> &'static [&'static str] {
-        match self {
-            Terminal::WezTerm => &["wezterm"],
-            #[cfg(target_os = "linux")]
-            Terminal::Kitty => &["kitty"],
-            #[cfg(target_os = "linux")]
-            Terminal::Foot => &["foot", "footclient"],
-            #[cfg(target_os = "linux")]
-            Terminal::Alacritty => &["alacritty"],
-            #[cfg(target_os = "linux")]
-            Terminal::Tmux | Terminal::Herdr => &[],
-            Terminal::HerdrApp => &["herdr-app"],
-            #[cfg(target_os = "macos")]
-            Terminal::AppleTerminal => &["terminal"],
-        }
+        self.spec().window_classes
     }
 
     pub fn owns_window(self, class: &str) -> bool {
@@ -339,18 +337,7 @@ impl Terminal {
     }
 
     pub fn on_failure(self) -> OnFailure {
-        match self {
-            Terminal::WezTerm => OnFailure::FailRefresh,
-            #[cfg(target_os = "linux")]
-            Terminal::Kitty => OnFailure::Skip,
-            #[cfg(target_os = "linux")]
-            Terminal::Foot | Terminal::Alacritty => OnFailure::FailRefresh,
-            #[cfg(target_os = "linux")]
-            Terminal::Tmux | Terminal::Herdr => OnFailure::KeepLastGood,
-            Terminal::HerdrApp => OnFailure::KeepLastGood,
-            #[cfg(target_os = "macos")]
-            Terminal::AppleTerminal => OnFailure::KeepLastGood,
-        }
+        self.spec().on_failure
     }
 
     pub fn asked(
@@ -429,11 +416,7 @@ impl Terminal {
 
     /// Whether activating a pane also raises its window and activates the app.
     pub fn raises_own_window(self) -> bool {
-        #[cfg(target_os = "macos")]
-        if self == Terminal::AppleTerminal {
-            return true;
-        }
-        false
+        self.spec().raises_own_window
     }
 
     pub async fn panes(self, windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {

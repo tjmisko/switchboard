@@ -1,7 +1,14 @@
-use super::{Pane, PaneHandle, Terminal, output};
+use super::{OnFailure, Pane, PaneHandle, Spec, Terminal, output};
 use crate::route::WindowHint;
 use serde_json::Value;
 use std::io;
+
+pub(crate) const SPEC: Spec = Spec {
+    name: "kitty",
+    window_classes: &["kitty"],
+    on_failure: OnFailure::Skip,
+    raises_own_window: false,
+};
 
 pub async fn kitty(socket: &std::path::Path, args: &[&str]) -> io::Result<Vec<u8>> {
     let mut cmd = tokio::process::Command::new("kitty");
