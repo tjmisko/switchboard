@@ -1,6 +1,6 @@
 //! Handles desktop focus dispatch and confirmation
 
-use crate::{nav::raise_tty, route::Route, terminal::Pane, wm::Wm};
+use crate::{nav::raise_tty, route::Route, terminal::Pane, wm::Desktop};
 use std::{future::Future, io};
 
 /// Focus strategy: how a desktop brings a session forward and how the result is known.
@@ -51,7 +51,7 @@ impl FocusStrategy {
     }
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-    pub async fn dispatch(self, wm: Wm, route: &Route, raise: bool) -> io::Result<()> {
+    pub async fn dispatch(self, wm: impl Desktop, route: &Route, raise: bool) -> io::Result<()> {
         match self {
             #[cfg(target_os = "linux")]
             FocusStrategy::ExactWindow | FocusStrategy::ExactWindowUnreported => {
@@ -121,8 +121,7 @@ where
     Ok(())
 }
 
-pub async fn app_level(wm: Wm, route: &Route, raise: bool) -> io::Result<()> {
-    wm.expect_focus_change();
+pub async fn app_level(wm: impl Desktop, route: &Route, raise: bool) -> io::Result<()> {
     app_level_with(
         route,
         activate_pane,
