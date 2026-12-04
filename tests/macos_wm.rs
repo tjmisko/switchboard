@@ -109,7 +109,7 @@ fn should_count_the_mux_windows_of_one_gui_when_panes_span_windows() {
 fn should_fail_to_focus_when_the_address_is_not_an_app_address() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     for bad in ["0x1", "pid:", "pid:1;2"] {
-        assert!(rt.block_on(Wm::MacOS.focus(bad)).is_err(), "{bad}");
+        assert!(rt.block_on(Wm::Accessibility.focus(bad)).is_err(), "{bad}");
     }
 }
 
@@ -277,7 +277,7 @@ fn should_not_need_a_window_raise_when_the_route_names_an_ax_window() {
 fn should_fail_to_focus_when_an_ax_address_is_malformed() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     for bad in ["ax:", "ax:5:", "ax:x:[sbw:1:1]"] {
-        assert!(rt.block_on(Wm::MacOS.focus(bad)).is_err(), "{bad}");
+        assert!(rt.block_on(Wm::Accessibility.focus(bad)).is_err(), "{bad}");
     }
 }
 
@@ -301,7 +301,13 @@ fn should_join_a_pane_to_the_app_window_when_two_ax_windows_share_a_marker() {
 
 #[test]
 fn should_focus_per_app_when_the_wm_is_macos() {
-    assert_eq!(Wm::MacOS.focus_strategy(), switchboard::nav::focus::FocusStrategy::AppLevel);
+    assert_eq!(Wm::Accessibility.focus_strategy(), switchboard::nav::focus::FocusStrategy::AppLevel);
+}
+
+#[test]
+fn should_publish_macos_as_the_wm_name_when_the_backend_is_accessibility() {
+    assert_eq!(Wm::Accessibility.name(), "macos");
+    assert_eq!(switchboard::feed::capabilities()["wm"], "macos");
 }
 
 fn ax_unfocused(title: &str) -> AxWindow {
