@@ -102,6 +102,23 @@ Codex sessions, and reconnects with backoff. It never starts the daemon.
 Pi reports through `integrations/pi/switchboard.ts`. Any other tool can report
 through the events socket; see [reports.md](reports.md).
 
+OpenCode v2 reports through the TUI plugin in `integrations/opencode`. It is not
+installed for you: add the directory's absolute path to `plugins` in
+`~/.config/opencode/cli.json` and restart OpenCode. `switchboard setup --check`
+does not look for it.
+
+| Capability | OpenCode |
+|---|---|
+| Discovery, death, suspend, navigation | yes, by the process name `opencode`; `serve`, `run` and the other non-TUI verbs are skipped |
+| Session, run start, end and failure, title | yes, for the session on screen |
+| Permission and question dialogs | yes, including those of its child sessions |
+| `switchboard query whoami` | yes, from `OPENCODE_SESSION_ID` |
+| Usage and cost | no: the plugin reports none. Any usage would be billed as metered, never against a plan |
+| Child sessions | no |
+| Summaries | no: sessions are in a database, not a transcript file |
+| Tool processes | no: tools run under OpenCode's background server, not under the TUI |
+| Scheduled wake-ups | no |
+
 ## Consumers
 
 The key binding examples (`examples/hyprland.lua`, `sway.conf`, `i3.conf`,
@@ -115,7 +132,7 @@ after replacement. The contract is in [live.md](live.md).
 
 Claude has the most complete hook and artifact path. Codex and Pi processes are
 discovered and navigated; Codex is also read by the app-server observer, and Pi
-by its extension. Codex hooks use the same emitter vocabulary, but shared
+by its extension. OpenCode has lifecycle and dialogs only. Codex hooks use the same emitter vocabulary, but shared
 app-server attribution depends on an existing session binding. Codex child
 agents are not tracked.
 
