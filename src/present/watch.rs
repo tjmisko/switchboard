@@ -3,18 +3,18 @@
 use std::{io, path::Path};
 
 #[cfg(target_os = "linux")]
-pub struct Changes(crate::sys::linux::DirWatch);
+pub struct FeedWatch(crate::sys::linux::DirWatch);
 
 #[cfg(target_os = "linux")]
-impl Changes {
-    pub fn open(path: &Path) -> io::Result<Changes> {
+impl FeedWatch {
+    pub fn new(path: &Path) -> io::Result<FeedWatch> {
         let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
             return Err(io::Error::other("feed path has no directory"));
         };
-        crate::sys::linux::watch_dirs(&[dir], vec![name.as_encoded_bytes().to_vec()]).map(Changes)
+        crate::sys::linux::watch_dirs(&[dir], vec![name.as_encoded_bytes().to_vec()]).map(FeedWatch)
     }
 
-    pub async fn next(&mut self) -> io::Result<()> {
+    pub async fn changed(&mut self) -> io::Result<()> {
         while !self.0.changed().await? {}
         Ok(())
     }
@@ -22,24 +22,24 @@ impl Changes {
 
 // No file watch outside Linux yet: compare the file's stamp four times a second.
 #[cfg(not(target_os = "linux"))]
-pub struct Changes {
+pub struct FeedWatch {
     path: std::path::PathBuf,
     stamp: Option<(std::time::SystemTime, u64, u64)>,
 }
 
 #[cfg(not(target_os = "linux"))]
-impl Changes {
+impl FeedWatch {
     fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64, u64)> {
         use std::os::unix::fs::MetadataExt;
         let meta = std::fs::metadata(path).ok()?;
         Some((meta.modified().ok()?, meta.len(), meta.ino()))
     }
 
-    pub fn open(path: &Path) -> io::Result<Changes> {
-        Ok(Changes { path: path.to_owned(), stamp: Self::stamp(path) })
+    pub fn new(path: &Path) -> io::Result<FeedWatch> {
+        Ok(FeedWatch { path: path.to_owned(), stamp: Self::stamp(path) })
     }
 
-    pub async fn next(&mut self) -> io::Result<()> {
+    pub async fn changed(&mut self) -> io::Result<()> {
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             let stamp = Self::stamp(&self.path);

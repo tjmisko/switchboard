@@ -2,7 +2,7 @@
 
 use crate::{
     bar::format::summary,
-    present::{self, Feed, watch::Changes},
+    present::{self, Feed, watch::FeedWatch},
     process,
 };
 use std::{io, os::unix::fs::DirBuilderExt, path::Path};
@@ -21,7 +21,7 @@ pub async fn run(
     if let Some(dir) = path.parent() {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     }
-    let mut changes = Changes::open(path)?;
+    let mut changes = FeedWatch::new(path)?;
     let mut publisher = None;
     let mut shown = None;
     loop {
@@ -50,7 +50,7 @@ pub async fn run(
             }
         };
         tokio::select! {
-            changed = changes.next() => changed?,
+            changed = changes.changed() => changed?,
             _ = exited => {}
         }
     }

@@ -10,8 +10,6 @@ use tokio::{
 
 pub const MAX_LINE: usize = 1 << 20;
 pub const HEARTBEAT: Duration = Duration::from_secs(10);
-#[cfg(not(target_os = "linux"))]
-const POLL: Duration = Duration::from_millis(250);
 
 pub fn read_live_view() -> Option<(Value, crate::process::ProcessKey)> {
     let bytes = std::fs::read(config::feed_path()).ok()?;
@@ -107,37 +105,6 @@ pub async fn stream<W: AsyncWrite + Unpin>(
     }
 }
 
-#[cfg(target_os = "linux")]
-struct FeedWatch(crate::sys::linux::DirWatch);
-
-#[cfg(target_os = "linux")]
-impl FeedWatch {
-    fn new() -> io::Result<FeedWatch> {
-        let names = vec![b"live.json".to_vec()];
-        crate::sys::linux::watch_dirs(&[config::runtime_dir().as_path()], names).map(FeedWatch)
-    }
-
-    async fn changed(&self) -> io::Result<()> {
-        while !self.0.changed().await? {}
-        Ok(())
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-struct FeedWatch;
-
-#[cfg(not(target_os = "linux"))]
-impl FeedWatch {
-    fn new() -> io::Result<FeedWatch> {
-        Ok(FeedWatch)
-    }
-
-    async fn changed(&self) -> io::Result<()> {
-        tokio::time::sleep(POLL).await;
-        Ok(())
-    }
-}
-
 async fn exited(publisher: Option<&crate::sys::ExitWatch>) {
     match publisher {
         Some(publisher) => drop(publisher.readable().await),
@@ -146,7 +113,7 @@ async fn exited(publisher: Option<&crate::sys::ExitWatch>) {
 }
 
 pub async fn run() -> io::Result<()> {
-    let feed = FeedWatch::new()?;
+    let mut feed = present::watch::FeedWatch::new(&config::feed_path())?;
     if read_live_view().is_none() {
         return Err(io::Error::other("Switchboard daemon is not running"));
     }
