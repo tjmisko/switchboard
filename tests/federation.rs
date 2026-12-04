@@ -590,6 +590,34 @@ fn should_add_the_remote_class_when_a_waybar_row_is_remote() {
 }
 
 #[test]
+fn should_hide_a_remote_nested_agent_when_its_parent_is_listed() {
+    let mut nested = row(43, 100, 1);
+    nested["parent"] = json!({"pid": 42, "starttime": 100, "boot": BOOT});
+    let mut hosts = Hosts::new(&["server".to_owned()]);
+    hosts.apply("server", line(1, vec![row(42, 100, 1), nested]), 1000);
+    let remote = RemoteView { revision: 1, rows: remote_rows(&hosts, &[]), hosts: Vec::new() };
+    let view = view_of(vec![]);
+    let mut json = view.json();
+    switchboard::feed::combine(&mut json, &view, &remote, &Focus::None);
+    assert_eq!(json["targets"].as_array().unwrap().len(), 2);
+    let cells = switchboard::present::cells(&switchboard::present::Feed::from_json(&json), &Default::default(), 0);
+    let pids: Vec<_> = cells.iter().map(|c| c.pid).collect();
+    assert_eq!(pids, [Some(42)]);
+}
+
+#[test]
+fn should_drop_the_parent_when_a_remote_row_sends_a_malformed_one() {
+    let parents = [json!("x"), json!(7), json!({"pid": 0, "starttime": 1, "boot": BOOT}),
+        json!({"pid": 42, "boot": BOOT}), json!({"pid": 42, "starttime": 100, "boot": "zz"})];
+    for parent in parents {
+        let mut odd = row(43, 100, 1);
+        odd["parent"] = parent.clone();
+        let rows = rendered(&hosts_with(vec![odd]), &[], 1001);
+        assert!(rows[0].json["parent"].is_null(), "{parent}");
+    }
+}
+
+#[test]
 fn should_leave_published_rows_alone_when_no_host_is_configured() {
     let view = view_of(vec![target(1, None)]);
     let mut json = view.json();
