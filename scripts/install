@@ -5,7 +5,6 @@ unset CDPATH
 name=switchboard
 
 bins=("$name" "$name-hook")
-module=libswitchboard-waybar.so
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 keep=3
 prefix=$HOME/.local
@@ -14,7 +13,6 @@ from=
 revision=
 revision_set=0
 allow_dirty=0
-no_module=0
 no_next=0
 restart=0
 features=${SWITCHBOARD_FEATURES-}
@@ -26,11 +24,10 @@ usage() {
 usage: scripts/install [options]
   --dry-run        print every action as "would: ..." and write nothing
   --prefix DIR     install prefix (default \$HOME/.local)
-  --from DIR       take binaries (and the module) from DIR, skip cargo
+  --from DIR       take binaries from DIR, skip cargo
   --revision R     override the revision and skip the dirty check
   --allow-dirty    permit tracked changes (revision gets -dirty-<stamp>)
   --keep N         previous releases to keep (default 3)
-  --no-module      skip the waybar module
   --features LIST  cargo features to add to the release build (commas or spaces)
   --no-next        skip the closing restart hint
   --restart        restart the daemon and wait until the new release runs
@@ -49,7 +46,6 @@ while (($#)); do
     case $1 in
     --dry-run) dry=1 ;;
     --allow-dirty) allow_dirty=1 ;;
-    --no-module) no_module=1 ;;
     --no-next) no_next=1 ;;
     --restart) restart=1 ;;
     --rollback) action=rollback ;;
@@ -95,11 +91,9 @@ features=$list
 [[ -z $features || $features =~ ^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$ ]] || bad "bad --features: $features"
 
 root=$prefix/share/$name
-libdir=$prefix/lib/$name
 bindir=$prefix/bin
 unitdir=$prefix/share/systemd/user
-units=("$name.service" "$name-waybar.service")
-templates=(daemon.service waybar.service)
+unit=$name.service
 vre='^[0-9]+\.[0-9]+\.[0-9]+\+[0-9A-Za-z.-]+$'
 stage=
 lockdir=
@@ -147,16 +141,6 @@ smoke() {
         [[ $out == "$b $ver" ]] || die "$b reports '$out', expected '$b $ver'"
     done
     [[ -f $dir/switchboard.lua && -f $dir/switchboard.ts ]] || die "missing integration files in $dir"
-    [[ -f $dir/$module ]] || return 0
-    python3 - "$dir/$module" "$ver" <<'PY' || die "module check failed for $dir/$module"
-import ctypes, sys
-lib = ctypes.CDLL(sys.argv[1])
-for symbol in ("wbcffi_init", "wbcffi_deinit", "wbcffi_version"):
-    getattr(lib, symbol)
-revision = ctypes.string_at(ctypes.addressof(ctypes.c_char.in_dll(lib, "switchboard_display_revision")))
-if revision.decode() != sys.argv[2]:
-    raise SystemExit(f"module revision {revision!r} != {sys.argv[2]}")
-PY
 }
 
 flip() {
@@ -176,12 +160,10 @@ flip() {
 }
 
 unit_shadows() {
-    local cfg=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user u
+    local cfg=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
     [[ $os == Linux ]] || return 0
-    for u in "${units[@]}"; do
-        [[ -e $cfg/$u || -L $cfg/$u ]] || continue
-        echo "$cfg/$u overrides the installed unit ($(grep -m1 '^ExecStart=' "$cfg/$u" 2>/dev/null || echo 'no ExecStart'))"
-    done
+    [[ -e $cfg/$unit || -L $cfg/$unit ]] || return 0
+    echo "$cfg/$unit overrides the installed unit ($(grep -m1 '^ExecStart=' "$cfg/$unit" 2>/dev/null || echo 'no ExecStart'))"
 }
 
 status() {
@@ -196,7 +178,7 @@ status() {
         done < <(ls -1t "$root/releases")
     fi
     echo "links:"
-    for l in "${bins[@]/#/$bindir/}" "$libdir/$module"; do
+    for l in "${bins[@]/#/$bindir/}"; do
         if [[ -L $l ]]; then
             echo "  $l -> $(readlink "$l")"
         elif [[ -e $l ]]; then
@@ -253,9 +235,6 @@ restart_daemon() {
         systemctl --user daemon-reload </dev/null
         systemctl --user enable --now "$name.service" </dev/null
         ((active)) && systemctl --user restart "$name.service" </dev/null
-        if systemctl --user is-active --quiet "$name-waybar.service" </dev/null; then
-            systemctl --user restart "$name-waybar.service"
-        fi
         ;;
     Darwin)
         bash "$root/current/scripts/install-launchd.sh" "$bindir/$name" </dev/null
@@ -306,20 +285,11 @@ fi
 ver=$cargo_version+$revision
 [[ $ver =~ $vre ]] || die "bad version: $ver"
 
-want_module=1
-((no_module)) && want_module=0
-[[ $os == Darwin ]] && want_module=0
-if ((want_module)) && [[ -z $from ]]; then
-    command -v waybar >/dev/null 2>&1 || want_module=0
-fi
-
 if [[ -L $root/current || ! -e $root/current ]]; then :; else die "$root/current is not a symlink"; fi
-for l in "${bins[@]/#/$bindir/}" "$libdir/$module"; do
+for l in "${bins[@]/#/$bindir/}"; do
     [[ -e $l && ! -L $l ]] && die "$l is a regular file; move it away first"
 done
-for u in "${units[@]}"; do
-    [[ $os == Linux && -L $unitdir/$u ]] && die "$unitdir/$u is a symlink; remove it first"
-done
+[[ $os == Linux && -L $unitdir/$unit ]] && die "$unitdir/$unit is a symlink; remove it first"
 
 relsrc=
 if ((dry)); then
@@ -327,7 +297,6 @@ if ((dry)); then
     [[ -d $root/releases/$ver ]] && echo "would: reuse existing release $ver"
     if [[ -z $from && ! -d $root/releases/$ver ]]; then
         echo "would: BUILD_REVISION=$revision cargo build --release --locked${features:+ --features $features}"
-        ((want_module)) && echo "would: SWITCHBOARD_DISPLAY_REVISION=$ver python3 scripts/build-waybar-circles.py"
     fi
     [[ -d $root/releases/$ver ]] || echo "would: copy switchboard.lua switchboard.ts into the release"
     [[ -d $root/releases/$ver ]] || echo "would: copy scripts/install-hooks.sh and its examples into the release"
@@ -336,7 +305,6 @@ if ((dry)); then
         echo "would: write units to $unitdir"
     fi
     echo "would: link ${bins[*]} in $bindir"
-    echo "would: link $module in $libdir"
     echo "would: flip $root/current to releases/$ver"
     echo "would: prune to $keep previous releases"
     ((restart)) && echo "would: restart the daemon and wait for $ver"
@@ -379,13 +347,6 @@ if [[ ! -d $rel ]]; then
         mkdir -p "$(dirname "$stage/$f")"
         install -m$mode "$repo/$f" "$stage/$f"
     done
-    if ((want_module)); then
-        if [[ -n $from ]]; then
-            [[ ! -f $from/$module ]] || install -m755 "$from/$module" "$stage/$module"
-        else
-            (cd "$repo" && SWITCHBOARD_DISPLAY_REVISION=$ver python3 scripts/build-waybar-circles.py "$stage/$module" >/dev/null)
-        fi
-    fi
     printf '%s\n' "$features" >"$stage/features"
     smoke "$stage" "$ver"
     mv "$stage" "$rel"
@@ -398,28 +359,17 @@ else
 fi
 
 mkdir -p "$bindir"
-for i in 0 1; do
-    [[ $os == Linux ]] || break
+if [[ $os == Linux ]]; then
     mkdir -p "$unitdir"
-    t=$(<"$repo/systemd/${templates[i]}")
+    t=$(<"$repo/systemd/daemon.service")
     t=${t//@NAME@/$name}
     t=${t//@CURRENT@/$root/current}
-    dest=$unitdir/${units[i]}
-    if [[ -f $dest && $(<"$dest") == "$t" ]]; then
-        continue
-    fi
-    printf '%s\n' "$t" >"$dest"
-done
+    [[ -f $unitdir/$unit && $(<"$unitdir/$unit") == "$t" ]] || printf '%s\n' "$t" >"$unitdir/$unit"
+fi
 
 for b in "${bins[@]}"; do
     ln -sfn "$root/current/$b" "$bindir/$b"
 done
-if [[ -f $rel/$module ]]; then
-    mkdir -p "$libdir"
-    ln -sfn "$root/current/$module" "$libdir/$module"
-elif ((want_module)) || [[ -L $libdir/$module ]]; then
-    warn "release $ver has no $module; $libdir/$module may dangle"
-fi
 
 flip "$ver"
 
@@ -436,6 +386,9 @@ while IFS= read -r r; do
 done < <(ls -1t "$root/releases")
 
 unit_shadows | sed 's/^/install: warning: /' >&2
+for old in "$unitdir/$name-waybar.service" "$prefix/lib/$name/libswitchboard-waybar.so"; do
+    [[ -e $old || -L $old ]] && warn "$old is from the retired Waybar publisher; disable and remove it"
+done
 cfg=${XDG_CONFIG_HOME:-$HOME/.config}
 paths=()
 for p in "$cfg/systemd/user" "$cfg/waybar" "$cfg/hypr" "$cfg/wezterm" "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json" "$HOME/.pi/agent/extensions"; do
@@ -459,5 +412,5 @@ if [[ $os == Darwin ]]; then
     echo "  bash $root/current/scripts/install-launchd.sh $bindir/$name"
 else
     echo "  systemctl --user daemon-reload"
-    echo "  systemctl --user restart $name.service $name-waybar.service"
+    echo "  systemctl --user restart $name.service"
 fi

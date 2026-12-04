@@ -2812,7 +2812,7 @@ function swSummary(list) {
 const mmss = (m, s) => m * 60 + s;
 
 test("should count two switches in the 16:00 to 16:12 fixture", () => {
-  const com = swLane("commodore", [[mmss(2, 46), mmss(3, 31)], [mmss(11, 58), mmss(11, 59)]]);
+  const com = swLane("builder", [[mmss(2, 46), mmss(3, 31)], [mmss(11, 58), mmss(11, 59)]]);
   const sb = swLane("switchboard", [
     [mmss(0, 18), mmss(2, 10)], [mmss(2, 11), mmss(2, 46)],
     [mmss(3, 31), mmss(4, 10)], [mmss(4, 20), mmss(6, 21)],
@@ -2821,8 +2821,8 @@ test("should count two switches in the 16:00 to 16:12 fixture", () => {
     [mmss(8, 41), mmss(9, 41)], [mmss(9, 56), mmss(11, 58)],
   ]);
   assert.deepEqual(swSummary(contextSwitches([com, sb], SW_RULES)), [
-    [mmss(2, 46), "switchboard", "commodore", "session"],
-    [mmss(3, 31), "commodore", "switchboard", "session"],
+    [mmss(2, 46), "switchboard", "builder", "session"],
+    [mmss(3, 31), "builder", "switchboard", "session"],
   ]);
 });
 

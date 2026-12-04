@@ -17,7 +17,12 @@ unsafe extern "C" {
     pub(crate) fn objc_msgSend();
     pub(crate) fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra: usize) -> Id;
     pub(crate) fn objc_registerClassPair(class: Id);
-    pub(crate) fn class_addMethod(class: Id, selector: Id, imp: *const c_void, types: *const c_char) -> u8;
+    pub(crate) fn class_addMethod(
+        class: Id,
+        selector: Id,
+        imp: *const c_void,
+        types: *const c_char,
+    ) -> u8;
 }
 
 /// Call an Objective-C method: `send!(Return; receiver, "selector:", arg => Type, ...)`.
@@ -55,7 +60,9 @@ pub(crate) unsafe fn shared_application() -> Id {
 pub(crate) unsafe fn ns_string(text: &str) -> Id {
     let text = std::ffi::CString::new(text.replace('\0', "")).unwrap_or_default();
     // SAFETY: `text` is a NUL-terminated UTF-8 C string that outlives the call, and the NSString copies it.
-    unsafe { send!(Id; class(c"NSString"), "stringWithUTF8String:", text.as_ptr() => *const c_char) }
+    unsafe {
+        send!(Id; class(c"NSString"), "stringWithUTF8String:", text.as_ptr() => *const c_char)
+    }
 }
 
 pub(crate) unsafe fn release(object: Id) {

@@ -3,35 +3,61 @@ use switchboard::model::bursts::{Call, Entry, Mark, Segment, segment};
 const MIN: i64 = 60_000;
 
 fn at(minutes: i64, mark: Mark) -> Entry {
-    Entry { at: minutes * MIN, mark }
+    Entry {
+        at: minutes * MIN,
+        mark,
+    }
 }
 
 fn secs(seconds: i64, mark: Mark) -> Entry {
-    Entry { at: seconds * 1_000, mark }
+    Entry {
+        at: seconds * 1_000,
+        mark,
+    }
 }
 
 fn closed(start: i64, end: i64) -> Segment {
-    Segment { start: start * MIN, end: Some(end * MIN) }
+    Segment {
+        start: start * MIN,
+        end: Some(end * MIN),
+    }
 }
 
 fn open(start: i64) -> Segment {
-    Segment { start: start * MIN, end: None }
+    Segment {
+        start: start * MIN,
+        end: None,
+    }
 }
 
 fn bash(id: &str) -> Mark {
-    Mark::ToolUse { id: id.into(), bash: true, last: false }
+    Mark::ToolUse {
+        id: id.into(),
+        bash: true,
+        last: false,
+    }
 }
 
 fn read(id: &str) -> Mark {
-    Mark::ToolUse { id: id.into(), bash: false, last: false }
+    Mark::ToolUse {
+        id: id.into(),
+        bash: false,
+        last: false,
+    }
 }
 
 fn result(id: &str) -> Mark {
-    Mark::ToolResult { id: id.into(), background: None }
+    Mark::ToolResult {
+        id: id.into(),
+        background: None,
+    }
 }
 
 fn backgrounded(id: &str, task: &str) -> Mark {
-    Mark::ToolResult { id: id.into(), background: Some(task.into()) }
+    Mark::ToolResult {
+        id: id.into(),
+        background: Some(task.into()),
+    }
 }
 
 fn done(task: &str) -> Mark {
@@ -57,7 +83,14 @@ fn should_split_bursts_when_a_message_arrives_hours_after_end_turn() {
 fn should_end_the_burst_at_the_handback_result_when_a_subagent_hands_back() {
     let entries = [
         at(0, Mark::Inbound),
-        at(1, Mark::ToolUse { id: "h".into(), bash: false, last: true }),
+        at(
+            1,
+            Mark::ToolUse {
+                id: "h".into(),
+                bash: false,
+                last: true,
+            },
+        ),
         at(1, result("h")),
         at(184, Mark::Inbound),
         at(190, Mark::TurnEnd),
@@ -68,26 +101,52 @@ fn should_end_the_burst_at_the_handback_result_when_a_subagent_hands_back() {
 
 #[test]
 fn should_record_a_tool_wait_when_a_bash_call_runs_thirty_seconds() {
-    let entries = [secs(0, Mark::Inbound), secs(10, bash("a")), secs(40, result("a")), secs(41, Mark::TurnEnd)];
+    let entries = [
+        secs(0, Mark::Inbound),
+        secs(10, bash("a")),
+        secs(40, result("a")),
+        secs(41, Mark::TurnEnd),
+    ];
     let out = segment(&entries, 3_600_000);
-    assert_eq!(out.waits, vec![Segment { start: 10_000, end: Some(40_000) }]);
+    assert_eq!(
+        out.waits,
+        vec![Segment {
+            start: 10_000,
+            end: Some(40_000)
+        }]
+    );
 }
 
 #[test]
 fn should_not_record_a_tool_wait_when_a_bash_call_runs_twenty_nine_seconds() {
-    let entries = [secs(0, Mark::Inbound), secs(10, bash("a")), secs(39, result("a")), secs(40, Mark::TurnEnd)];
+    let entries = [
+        secs(0, Mark::Inbound),
+        secs(10, bash("a")),
+        secs(39, result("a")),
+        secs(40, Mark::TurnEnd),
+    ];
     assert!(segment(&entries, 3_600_000).waits.is_empty());
 }
 
 #[test]
 fn should_not_record_a_tool_wait_when_the_slow_tool_is_not_bash() {
-    let entries = [at(0, Mark::Inbound), at(1, read("a")), at(5, result("a")), at(6, Mark::TurnEnd)];
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, read("a")),
+        at(5, result("a")),
+        at(6, Mark::TurnEnd),
+    ];
     assert!(segment(&entries, 60 * MIN).waits.is_empty());
 }
 
 #[test]
 fn should_keep_the_burst_open_when_a_bash_call_runs_past_the_quiet_cutoff() {
-    let entries = [at(0, Mark::Inbound), at(1, bash("a")), at(25, result("a")), at(26, Mark::TurnEnd)];
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(25, result("a")),
+        at(26, Mark::TurnEnd),
+    ];
     let out = segment(&entries, 60 * MIN);
     assert_eq!(out.bursts, vec![closed(0, 26)]);
     assert_eq!(out.waits, vec![closed(1, 25)]);
@@ -143,14 +202,27 @@ fn should_union_waits_when_tool_calls_run_in_parallel() {
 
 #[test]
 fn should_stay_active_when_a_turn_goes_quiet_for_nine_minutes_with_no_tool_pending() {
-    let entries = [at(0, Mark::Inbound), at(1, Mark::Model), at(10, Mark::Model), at(11, Mark::TurnEnd)];
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, Mark::Model),
+        at(10, Mark::Model),
+        at(11, Mark::TurnEnd),
+    ];
     assert_eq!(segment(&entries, 60 * MIN).bursts, vec![closed(0, 11)]);
 }
 
 #[test]
 fn should_cut_idle_when_a_turn_goes_quiet_for_eleven_minutes_with_no_tool_pending() {
-    let entries = [at(0, Mark::Inbound), at(1, Mark::Model), at(12, Mark::Model), at(13, Mark::TurnEnd)];
-    assert_eq!(segment(&entries, 60 * MIN).bursts, vec![closed(0, 1), closed(12, 13)]);
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, Mark::Model),
+        at(12, Mark::Model),
+        at(13, Mark::TurnEnd),
+    ];
+    assert_eq!(
+        segment(&entries, 60 * MIN).bursts,
+        vec![closed(0, 1), closed(12, 13)]
+    );
 }
 
 #[test]
@@ -180,7 +252,12 @@ fn should_report_an_open_wait_when_a_bash_call_is_still_running() {
 
 #[test]
 fn should_keep_the_burst_open_when_the_turn_ended_with_a_background_task_running() {
-    let entries = [at(0, Mark::Inbound), at(1, bash("a")), at(1, backgrounded("a", "t1")), at(2, Mark::TurnEnd)];
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(1, backgrounded("a", "t1")),
+        at(2, Mark::TurnEnd),
+    ];
     let out = segment(&entries, 40 * MIN);
     assert_eq!(out.bursts, vec![open(0)]);
     assert_eq!(out.waits, vec![open(1)]);
@@ -188,7 +265,12 @@ fn should_keep_the_burst_open_when_the_turn_ended_with_a_background_task_running
 
 #[test]
 fn should_stop_counting_a_call_as_busy_when_its_result_never_arrives_within_an_hour() {
-    let entries = [at(0, Mark::Inbound), at(1, bash("a")), at(200, Mark::Inbound), at(201, Mark::TurnEnd)];
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(200, Mark::Inbound),
+        at(201, Mark::TurnEnd),
+    ];
     let out = segment(&entries, 600 * MIN);
     assert_eq!(out.bursts, vec![closed(0, 1), closed(200, 201)]);
 }
@@ -239,16 +321,36 @@ fn should_keep_one_burst_when_the_next_message_arrives_within_a_minute_of_end_tu
         secs(150, Mark::TurnEnd),
     ];
     let out = segment(&entries, 3_600_000);
-    assert_eq!(out.bursts, vec![Segment { start: 0, end: Some(150_000) }]);
+    assert_eq!(
+        out.bursts,
+        vec![Segment {
+            start: 0,
+            end: Some(150_000)
+        }]
+    );
 }
 
 #[test]
 fn should_split_bursts_when_a_minute_passes_after_end_turn() {
-    let entries = [secs(0, Mark::Inbound), secs(30, Mark::TurnEnd), secs(90, Mark::Inbound), secs(100, Mark::TurnEnd)];
+    let entries = [
+        secs(0, Mark::Inbound),
+        secs(30, Mark::TurnEnd),
+        secs(90, Mark::Inbound),
+        secs(100, Mark::TurnEnd),
+    ];
     let out = segment(&entries, 3_600_000);
     assert_eq!(
         out.bursts,
-        vec![Segment { start: 0, end: Some(30_000) }, Segment { start: 90_000, end: Some(100_000) }]
+        vec![
+            Segment {
+                start: 0,
+                end: Some(30_000)
+            },
+            Segment {
+                start: 90_000,
+                end: Some(100_000)
+            }
+        ]
     );
 }
 
@@ -260,14 +362,27 @@ fn should_return_nothing_when_there_are_no_entries() {
 
 #[test]
 fn should_extend_an_open_burst_when_an_unrecognized_line_arrives() {
-    let entries = [at(0, Mark::Inbound), at(5, Mark::Activity), at(9, Mark::Activity)];
+    let entries = [
+        at(0, Mark::Inbound),
+        at(5, Mark::Activity),
+        at(9, Mark::Activity),
+    ];
     assert_eq!(segment(&entries, 60 * MIN).bursts, vec![closed(0, 9)]);
 }
 
 #[test]
 fn should_not_start_a_burst_when_an_unrecognized_line_arrives_while_idle() {
-    let entries = [at(0, Mark::Inbound), at(1, Mark::TurnEnd), at(60, Mark::Activity), at(120, Mark::Inbound), at(121, Mark::TurnEnd)];
-    assert_eq!(segment(&entries, 600 * MIN).bursts, vec![closed(0, 1), closed(120, 121)]);
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, Mark::TurnEnd),
+        at(60, Mark::Activity),
+        at(120, Mark::Inbound),
+        at(121, Mark::TurnEnd),
+    ];
+    assert_eq!(
+        segment(&entries, 600 * MIN).bursts,
+        vec![closed(0, 1), closed(120, 121)]
+    );
 }
 
 #[test]
@@ -349,24 +464,46 @@ fn should_return_none_when_there_are_no_entries_or_only_idle_activity() {
 }
 
 fn call(id: &str, start: i64, end: Option<i64>) -> Call {
-    Call { id: id.into(), start: start * MIN, end: end.map(|end| end * MIN) }
+    Call {
+        id: id.into(),
+        start: start * MIN,
+        end: end.map(|end| end * MIN),
+    }
 }
 
 #[test]
 fn should_report_a_closed_call_with_its_id_when_a_foreground_bash_call_runs_thirty_seconds() {
-    let entries = [at(0, Mark::Inbound), at(1, bash("a")), at(2, result("a")), at(3, Mark::TurnEnd)];
-    assert_eq!(segment(&entries, 600 * MIN).calls, vec![call("a", 1, Some(2))]);
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(2, result("a")),
+        at(3, Mark::TurnEnd),
+    ];
+    assert_eq!(
+        segment(&entries, 600 * MIN).calls,
+        vec![call("a", 1, Some(2))]
+    );
 }
 
 #[test]
 fn should_report_no_call_when_a_bash_call_is_shorter_than_thirty_seconds() {
-    let entries = [secs(0, Mark::Inbound), secs(1, bash("a")), secs(30, result("a")), secs(31, Mark::TurnEnd)];
+    let entries = [
+        secs(0, Mark::Inbound),
+        secs(1, bash("a")),
+        secs(30, result("a")),
+        secs(31, Mark::TurnEnd),
+    ];
     assert!(segment(&entries, 600 * MIN).calls.is_empty());
 }
 
 #[test]
 fn should_report_no_call_when_the_slow_tool_is_not_bash() {
-    let entries = [at(0, Mark::Inbound), at(1, read("a")), at(9, result("a")), at(10, Mark::TurnEnd)];
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, read("a")),
+        at(9, result("a")),
+        at(10, Mark::TurnEnd),
+    ];
     assert!(segment(&entries, 600 * MIN).calls.is_empty());
 }
 
@@ -381,7 +518,10 @@ fn should_report_each_call_separately_when_parallel_calls_overlap() {
         at(7, Mark::TurnEnd),
     ];
     let out = segment(&entries, 600 * MIN);
-    assert_eq!(out.calls, vec![call("a", 1, Some(5)), call("b", 2, Some(6))]);
+    assert_eq!(
+        out.calls,
+        vec![call("a", 1, Some(5)), call("b", 2, Some(6))]
+    );
     assert_eq!(out.waits, vec![closed(1, 6)]);
 }
 
@@ -394,7 +534,10 @@ fn should_end_a_background_call_at_the_task_notification_when_it_started_in_the_
         at(2, Mark::TurnEnd),
         at(11, done("t1")),
     ];
-    assert_eq!(segment(&entries, 600 * MIN).calls, vec![call("a", 1, Some(11))]);
+    assert_eq!(
+        segment(&entries, 600 * MIN).calls,
+        vec![call("a", 1, Some(11))]
+    );
 }
 
 #[test]
@@ -408,7 +551,10 @@ fn should_report_one_call_spanning_both_waits_when_a_call_times_out_into_the_bac
         at(30, Mark::Model),
         at(31, Mark::TurnEnd),
     ];
-    assert_eq!(segment(&entries, 600 * MIN).calls, vec![call("a", 1, Some(30))]);
+    assert_eq!(
+        segment(&entries, 600 * MIN).calls,
+        vec![call("a", 1, Some(30))]
+    );
 }
 
 #[test]
@@ -420,7 +566,10 @@ fn should_report_a_call_when_only_the_foreground_part_waited_and_the_task_finish
         at(5, done("t1")),
         at(6, Mark::TurnEnd),
     ];
-    assert_eq!(segment(&entries, 600 * MIN).calls, vec![call("a", 1, Some(5))]);
+    assert_eq!(
+        segment(&entries, 600 * MIN).calls,
+        vec![call("a", 1, Some(5))]
+    );
 }
 
 #[test]
@@ -443,24 +592,137 @@ fn should_report_an_open_call_when_a_bash_call_is_still_running() {
 
 #[test]
 fn should_report_an_open_call_under_its_own_id_when_a_background_task_is_still_running() {
-    let entries = [at(0, Mark::Inbound), at(1, bash("a")), at(1, backgrounded("a", "t1")), at(2, Mark::TurnEnd)];
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(1, backgrounded("a", "t1")),
+        at(2, Mark::TurnEnd),
+    ];
     assert_eq!(segment(&entries, 5 * MIN).calls, vec![call("a", 1, None)]);
 }
 
 #[test]
 fn should_ignore_a_task_notification_when_no_call_started_that_task() {
-    let entries = [at(0, Mark::Inbound), at(5, done("unknown")), at(6, Mark::TurnEnd)];
+    let entries = [
+        at(0, Mark::Inbound),
+        at(5, done("unknown")),
+        at(6, Mark::TurnEnd),
+    ];
     assert!(segment(&entries, 600 * MIN).calls.is_empty());
 }
 
 #[test]
 fn should_release_a_burst_when_its_pending_call_is_not_bash() {
-    let entries = [at(0, Mark::Inbound), at(1, read("never")), at(2, Mark::TurnEnd), at(100, Mark::Inbound), at(101, Mark::TurnEnd)];
-    assert_eq!(switchboard::model::bursts::keep_from(&entries, 200 * MIN), Some(100 * MIN));
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, read("never")),
+        at(2, Mark::TurnEnd),
+        at(100, Mark::Inbound),
+        at(101, Mark::TurnEnd),
+    ];
+    assert_eq!(
+        switchboard::model::bursts::keep_from(&entries, 200 * MIN),
+        Some(100 * MIN)
+    );
 }
 
 #[test]
 fn should_release_a_burst_when_its_bash_call_never_returned_within_an_hour() {
-    let entries = [at(0, Mark::Inbound), at(1, bash("lost")), at(100, Mark::Inbound), at(101, Mark::TurnEnd)];
-    assert_eq!(switchboard::model::bursts::keep_from(&entries, 200 * MIN), Some(100 * MIN));
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, bash("lost")),
+        at(100, Mark::Inbound),
+        at(101, Mark::TurnEnd),
+    ];
+    assert_eq!(
+        switchboard::model::bursts::keep_from(&entries, 200 * MIN),
+        Some(100 * MIN)
+    );
+}
+
+#[test]
+fn should_leave_the_call_pending_when_its_result_sorts_before_its_use_at_the_same_millisecond() {
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, result("a")),
+        at(1, bash("a")),
+        at(2, Mark::TurnEnd),
+    ];
+    let out = segment(&entries, 20 * MIN);
+    assert_eq!(out.bursts, vec![open(0)]);
+    assert_eq!(out.waits, vec![open(1)]);
+    assert_eq!(out.calls, vec![call("a", 1, None)]);
+}
+
+#[test]
+fn should_stay_in_flight_when_an_activity_line_follows_a_model_request() {
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, Mark::Model),
+        at(2, Mark::Activity),
+    ];
+    let out = segment(&entries, 3 * MIN);
+    assert_eq!(out.bursts, vec![open(0)]);
+    assert!(out.in_flight);
+    assert_eq!(out.last, Some(2 * MIN));
+}
+
+#[test]
+fn should_open_a_burst_when_a_task_notification_arrives_while_idle() {
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, Mark::TurnEnd),
+        at(60, done("t1")),
+    ];
+    assert_eq!(
+        segment(&entries, 65 * MIN).bursts,
+        vec![closed(0, 1), open(60)]
+    );
+    assert_eq!(
+        segment(&entries, 600 * MIN).bursts,
+        vec![closed(0, 1), closed(60, 60)]
+    );
+}
+
+#[test]
+fn should_report_one_open_wait_and_both_calls_when_an_open_bash_call_overlaps_an_open_background_task()
+ {
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(2, backgrounded("a", "t1")),
+        at(3, bash("b")),
+    ];
+    let out = segment(&entries, 10 * MIN);
+    assert_eq!(out.bursts, vec![open(0)]);
+    assert_eq!(out.waits, vec![open(1)]);
+    assert_eq!(out.calls, vec![call("a", 1, None), call("b", 3, None)]);
+}
+
+#[test]
+fn should_time_the_call_from_the_later_use_when_a_tool_use_id_repeats() {
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, bash("a")),
+        at(5, bash("a")),
+        at(6, result("a")),
+        at(7, Mark::TurnEnd),
+    ];
+    let out = segment(&entries, 600 * MIN);
+    assert_eq!(out.bursts, vec![closed(0, 7)]);
+    assert_eq!(out.waits, vec![closed(5, 6)]);
+    assert_eq!(out.calls, vec![call("a", 5, Some(6))]);
+}
+
+#[test]
+fn should_keep_the_burst_open_when_a_non_bash_call_is_pending_past_the_quiet_cutoff() {
+    let entries = [
+        at(0, Mark::Inbound),
+        at(1, read("a")),
+        at(25, result("a")),
+        at(26, Mark::TurnEnd),
+    ];
+    let out = segment(&entries, 60 * MIN);
+    assert_eq!(out.bursts, vec![closed(0, 26)]);
+    assert!(out.waits.is_empty());
 }

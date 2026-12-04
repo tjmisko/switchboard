@@ -3,6 +3,7 @@
 The daemon publishes the live view to `$XDG_RUNTIME_DIR/switchboard/live.json`
 (`SWITCHBOARD_RUNTIME_DIR` overrides the directory). The file is replaced
 atomically. Watch the directory and reopen the file after each replacement.
+`switchboard list` and `GET /api/live` on the dashboard return the same JSON.
 
 ## Contract (v2)
 
@@ -14,7 +15,7 @@ Top level:
 | `version` | Counter that increases with every change. |
 | `generated_at` | Milliseconds since the epoch. |
 | `omitted` | Sessions left out because the list is capped at 256. |
-| `capabilities` | `{"terminals": [...], "wm": "hyprland"}`. `wm` is `none` when no window manager is detected. |
+| `capabilities` | `{"terminals": [...], "wm": "hyprland", "fallback": "window"}`. `wm` is `hyprland`, `i3`, `x11` or `macos` (the Accessibility backend), or `none` when no window manager is detected. `fallback` is how a terminal with no pane API is brought forward: `window` on Linux, `app` on macOS. |
 | `publisher_pid`, `publisher_started`, `publisher_boot` | Identity of the daemon that wrote the file. |
 | `targets` | Sessions, in navigation order. |
 
@@ -22,8 +23,9 @@ Each target:
 
 | Field | Meaning |
 |---|---|
-| `pid`, `starttime`, `boot` | Process identity. Together they make the selector `boot:BOOT:pid:PID:start:STARTTIME`. Absent on a row reported over `providers.sock` without a process. |
-| `serial` | Only on a row reported over `providers.sock` without a process: the daemon's number for it. The row has no `pid`, `starttime` or `boot`, and is not navigable. |
+| `pid`, `starttime`, `boot` | Process identity. Together they make the selector `boot:BOOT:pid:PID:start:STARTTIME`. Absent on a row reported over `events.sock` without a process. |
+| `selector` | `boot:BOOT:pid:PID:start:STARTTIME`. Use it with `switchboard focus`. Absent on a row without a process. |
+| `serial` | Only on a row reported over `events.sock` without a process: the daemon's number for it. The row has no `pid`, `starttime` or `boot`, and is not navigable. |
 | `tty` | Controlling tty number. `0` when the row has no terminal. |
 | `title`, `project`, `session`, `cwd`, `agent` | Names. `session` and `cwd` may be null. |
 | `status` | Code: 0 unknown, 1 working, 2 idle, 3 permission, 4 delegating, 5 suspended, 6 limited (usage limit reached), 7 waiting (between turns, background work running), 8 scheduled (between turns, only a timer pending). The daemon does not write 5 here: a stopped session keeps the status it had and sets `suspended`. Readers still accept 5. |

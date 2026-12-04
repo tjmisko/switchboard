@@ -1,5 +1,7 @@
-use serde_json::Value;
+//! Model list prices and the cost estimate made from them.
+
 use crate::{Harness, model::events::Usage};
+use serde_json::Value;
 use std::{collections::HashMap, path::Path};
 
 pub const OPENROUTER_MODELS: &str = "https://openrouter.ai/api/v1/models";
@@ -34,11 +36,15 @@ impl Catalog {
         let mut short: HashMap<String, (bool, Option<Price>)> = HashMap::new();
         let mut by_vendor = HashMap::new();
         for model in body["data"].as_array()? {
-            let Some(id) = model["id"].as_str() else { continue };
+            let Some(id) = model["id"].as_str() else {
+                continue;
+            };
             if id.contains(':') || id.starts_with('~') {
                 continue;
             }
-            let Some(price) = price(&model["pricing"]) else { continue };
+            let Some(price) = price(&model["pricing"]) else {
+                continue;
+            };
             exact.insert(id.to_ascii_lowercase(), price.clone());
             let (vendor, _) = id.split_once('/').unwrap_or_default();
             let first_party = FIRST_PARTY.contains(&vendor);
@@ -58,20 +64,35 @@ impl Catalog {
         if exact.is_empty() {
             return None;
         }
-        let short = short.into_iter().map(|(k, (_, price))| (k, price)).collect();
-        Some(Catalog { fetched_at, exact, short, by_vendor })
+        let short = short
+            .into_iter()
+            .map(|(k, (_, price))| (k, price))
+            .collect();
+        Some(Catalog {
+            fetched_at,
+            exact,
+            short,
+            by_vendor,
+        })
     }
 
     pub fn cost_micros(&self, model: &str, tokens: [u64; 4]) -> Option<u64> {
         self.cost_micros_for(None, model, tokens)
     }
 
-    pub fn cost_micros_for(&self, provider: Option<&str>, model: &str, tokens: [u64; 4]) -> Option<u64> {
+    pub fn cost_micros_for(
+        &self,
+        provider: Option<&str>,
+        model: &str,
+        tokens: [u64; 4],
+    ) -> Option<u64> {
         if tokens == [0; 4] {
             return Some(0);
         }
-        let by_provider = provider
-            .and_then(|provider| self.by_vendor.get(&(provider.to_ascii_lowercase(), key(model))));
+        let by_provider = provider.and_then(|provider| {
+            self.by_vendor
+                .get(&(provider.to_ascii_lowercase(), key(model)))
+        });
         let price = by_provider
             .or_else(|| self.exact.get(&model.to_ascii_lowercase()))
             .or_else(|| self.short.get(&key(model))?.as_ref())?;
@@ -95,7 +116,11 @@ impl Catalog {
 }
 
 pub fn key(model: &str) -> String {
-    let name = model.rsplit('/').next().unwrap_or(model).to_ascii_lowercase();
+    let name = model
+        .rsplit('/')
+        .next()
+        .unwrap_or(model)
+        .to_ascii_lowercase();
     let name = match name.rsplit_once('-') {
         Some((head, date)) if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) => head,
         _ => &name,
@@ -129,7 +154,12 @@ fn rates(value: &Value, fallback: Option<&Rates>) -> Option<Rates> {
     let output = rate("completion")?.or(fallback.map(|f| f.output))?;
     let cache_read = rate("input_cache_read")?.or(fallback.and_then(|f| f.cache_read));
     let cache_write = rate("input_cache_write")?.or(fallback.and_then(|f| f.cache_write));
-    Some(Rates { input, output, cache_read, cache_write })
+    Some(Rates {
+        input,
+        output,
+        cache_read,
+        cache_write,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,7 +180,7 @@ impl Route {
 pub fn route(harness: Option<Harness>, reported_cost: bool) -> Route {
     match harness {
         Some(Harness::Claude | Harness::Codex) => Route::Plan,
-        Some(_) => Route::Metered,
+        Some(Harness::Pi | Harness::Opencode | Harness::External(_)) => Route::Metered,
         None if reported_cost => Route::Metered,
         None => Route::Plan,
     }
@@ -178,22 +208,57 @@ pub fn estimate(
 ) -> Cost {
     let route = route(harness, report.cost_micros.is_some());
     if let Some(micros) = report.cost_micros {
-        return Cost { micros: Some(micros), source: Source::Reported, route };
+        return Cost {
+            micros: Some(micros),
+            source: Source::Reported,
+            route,
+        };
     }
-    let priced = prices.and_then(|prices| prices.cost_micros_for(report.provider.as_deref().or(provider), &report.model, report.tokens));
+    let priced = prices.and_then(|prices| {
+        prices.cost_micros_for(
+            report.provider.as_deref().or(provider),
+            &report.model,
+            report.tokens,
+        )
+    });
     match priced {
-        Some(micros) => Cost { micros: Some(micros), source: Source::Catalog, route },
-        None => Cost { micros: None, source: Source::Unknown, route },
+        Some(micros) => Cost {
+            micros: Some(micros),
+            source: Source::Catalog,
+            route,
+        },
+        None => Cost {
+            micros: None,
+            source: Source::Unknown,
+            route,
+        },
     }
 }
 
 pub fn load_cached(path: &Path) -> Option<Catalog> {
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    let at = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64;
+    let at = modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as i64;
     let body = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     Catalog::parse(&body, at)
 }
 
+pub fn source() -> String {
+    std::env::var("SWITCHBOARD_PRICES_URL")
+        .ok()
+        .or_else(|| crate::config::prices().unwrap_or_default())
+        .unwrap_or_else(|| OPENROUTER_MODELS.into())
+}
+
+pub fn file(source: &str) -> Option<&Path> {
+    (!matches!(source, "" | "off") && !source.contains("://")).then(|| Path::new(source))
+}
+
 pub fn cache_path() -> std::path::PathBuf {
-    crate::config::state_dir().join("openrouter-models.json")
+    match file(&source()) {
+        Some(path) => path.to_owned(),
+        None => crate::config::state_dir().join("openrouter-models.json"),
+    }
 }

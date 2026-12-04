@@ -1,3 +1,5 @@
+//! Parses commands accepted by the command socket (`commands.sock`).
+
 use super::{PaneState, parse_pane_state};
 use crate::federation::{self, PaneId};
 
@@ -40,8 +42,16 @@ pub fn parse(text: &str) -> Result<Command, &'static str> {
         "metrics" => return Ok(Command::Metrics),
         "health" => return Ok(Command::Health),
         "list" => return Ok(Command::List),
-        "mode all" => return Ok(Command::Mode { attention_only: false }),
-        "mode attention" => return Ok(Command::Mode { attention_only: true }),
+        "mode all" => {
+            return Ok(Command::Mode {
+                attention_only: false,
+            });
+        }
+        "mode attention" => {
+            return Ok(Command::Mode {
+                attention_only: true,
+            });
+        }
         "next" => return Ok(Command::Navigate(Verb::Next)),
         "prev" => return Ok(Command::Navigate(Verb::Prev)),
         "cycle" => return Ok(Command::Navigate(Verb::Cycle)),

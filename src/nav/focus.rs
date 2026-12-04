@@ -1,4 +1,6 @@
-use crate::{nav::raise_tty, route::Route, terminal::Pane, wm::Wm};
+//! Handles desktop focus dispatch and confirmation
+
+use crate::{nav::raise_tty, route::Route, terminal::Pane, wm::Desktop};
 use std::{future::Future, io};
 
 /// Focus strategy: how a desktop brings a session forward and how the result is known.
@@ -8,12 +10,7 @@ pub enum FocusStrategy {
     ExactWindow,
     #[cfg(target_os = "linux")]
     ExactWindowUnreported,
-    /// Some windows stand for whole applications, which changes how navigation works:
-    /// panes join a window by GUI pid as well as by title tag, each pane is activated
-    /// before its app so the app comes up showing it, a focus is confirmed by
-    /// `nav::verify` (front-most app and every pane active) rather than by address,
-    /// and an app-level route of a multi-window GUI also asks the terminal's integration
-    /// to raise the window (`SWITCHBOARD_FOCUS`).
+    /// Some windows stand for a whole app; a focus is confirmed by `nav::verify`, not by address.
     #[cfg(target_os = "macos")]
     AppLevel,
 }
@@ -49,11 +46,14 @@ impl FocusStrategy {
     }
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-    pub async fn dispatch(self, wm: Wm, route: &Route, raise: bool) -> io::Result<()> {
+    pub async fn dispatch(self, wm: impl Desktop, route: &Route, raise: bool) -> io::Result<()> {
         match self {
             #[cfg(target_os = "linux")]
             FocusStrategy::ExactWindow | FocusStrategy::ExactWindowUnreported => {
-                exact_window_with(route, activate_pane, |address| async move { wm.focus(&address).await }).await
+                exact_window_with(route, activate_pane, |address| async move {
+                    wm.focus(&address).await
+                })
+                .await
             }
             #[cfg(target_os = "macos")]
             FocusStrategy::AppLevel => app_level(wm, route, raise).await,
@@ -76,7 +76,11 @@ where
     Ok(())
 }
 
-pub async fn exact_window_with<P, PF, W, WF>(route: &Route, activate: P, focus_window: W) -> io::Result<()>
+pub async fn exact_window_with<P, PF, W, WF>(
+    route: &Route,
+    activate: P,
+    focus_window: W,
+) -> io::Result<()>
 where
     P: Fn(Pane) -> PF,
     PF: Future<Output = io::Result<()>>,
@@ -112,8 +116,7 @@ where
     Ok(())
 }
 
-pub async fn app_level(wm: Wm, route: &Route, raise: bool) -> io::Result<()> {
-    wm.expect_focus_change();
+pub async fn app_level(wm: impl Desktop, route: &Route, raise: bool) -> io::Result<()> {
     app_level_with(
         route,
         activate_pane,
@@ -136,7 +139,11 @@ pub async fn raise_window(route: &Route, raise: bool) {
     let _ = tokio::task::spawn_blocking(move || {
         let token = crate::announce::focus_token().ok()?;
         let path = crate::announce::tty_path(tty)?;
-        crate::announce::write_to(&path, &crate::announce::focus_var(&token, &nonce.to_string())).ok()
+        crate::announce::write_to(
+            &path,
+            &crate::announce::focus_var(&token, &nonce.to_string()),
+        )
+        .ok()
     })
     .await;
 }

@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 mod common;
 
-use switchboard::wm::{Wm, hyprland_instance};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -9,6 +8,7 @@ use std::{
         atomic::{AtomicU32, Ordering},
     },
 };
+use switchboard::wm::{Wm, hyprland_instance};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixListener,
@@ -228,7 +228,10 @@ fn should_list_windows_from_the_request_socket() {
     assert_eq!(windows.len(), 1);
     assert_eq!(windows[0].address, "0x1");
     assert!(windows[0].focused);
-    assert_eq!(*seen.lock().unwrap(), vec!["j/clients".to_string(), "j/activewindow".to_string()]);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec!["j/clients".to_string(), "j/activewindow".to_string()]
+    );
 }
 
 const TWO_CLIENTS: &[u8] = br#"[
@@ -241,14 +244,24 @@ fn listed_windows(active_reply: &'static [u8]) -> Vec<(String, bool)> {
     let dir = env.instance("sig", std::process::id() as i32);
     env.set("HYPRLAND_INSTANCE_SIGNATURE", "sig");
     let rt = runtime();
-    serve(&rt, &dir.join(".socket.sock"), vec![TWO_CLIENTS, active_reply]);
+    serve(
+        &rt,
+        &dir.join(".socket.sock"),
+        vec![TWO_CLIENTS, active_reply],
+    );
     let windows = rt.block_on(Wm::Hyprland.windows()).unwrap();
-    windows.into_iter().map(|w| (w.address, w.focused)).collect()
+    windows
+        .into_iter()
+        .map(|w| (w.address, w.focused))
+        .collect()
 }
 
 #[test]
 fn should_mark_no_window_focused_when_the_active_workspace_is_empty() {
-    assert_eq!(listed_windows(b"{}"), vec![("0x1".into(), false), ("0x2".into(), false)]);
+    assert_eq!(
+        listed_windows(b"{}"),
+        vec![("0x1".into(), false), ("0x2".into(), false)]
+    );
 }
 
 #[test]
@@ -261,7 +274,10 @@ fn should_mark_the_active_window_focused_when_focus_history_disagrees() {
 
 #[test]
 fn should_keep_focus_history_when_the_active_window_request_fails() {
-    assert_eq!(listed_windows(b"not json"), vec![("0x1".into(), true), ("0x2".into(), false)]);
+    assert_eq!(
+        listed_windows(b"not json"),
+        vec![("0x1".into(), true), ("0x2".into(), false)]
+    );
 }
 
 #[test]

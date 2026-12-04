@@ -81,7 +81,7 @@ download() {
 
 install_release() {
     [ -x "$dir/scripts/install" ] || die "archive has no scripts/install"
-    bash "$dir/scripts/install" --from "$dir" --revision "$revision" --no-module --no-next --restart "$@" </dev/null
+    bash "$dir/scripts/install" --from "$dir" --revision "$revision" --no-next --restart "$@" </dev/null
 }
 
 ask() {

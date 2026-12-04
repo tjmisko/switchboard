@@ -1,8 +1,8 @@
-use switchboard::terminal::LastGood;
 use std::{
     io,
     time::{Duration, Instant},
 };
+use switchboard::terminal::LastGood;
 
 fn fail() -> io::Result<u32> {
     Err(io::Error::other("timed out"))
@@ -19,7 +19,10 @@ fn should_reuse_last_result_when_call_fails_within_ttl() {
     let mut last = LastGood::new(Duration::from_secs(10));
     let now = Instant::now();
     last.take("gui", Ok(1), now);
-    assert_eq!(last.take("gui", fail(), now + Duration::from_secs(9)), Some(1));
+    assert_eq!(
+        last.take("gui", fail(), now + Duration::from_secs(9)),
+        Some(1)
+    );
 }
 
 #[test]
@@ -27,8 +30,14 @@ fn should_drop_result_when_call_keeps_failing_past_ttl() {
     let mut last = LastGood::new(Duration::from_secs(10));
     let now = Instant::now();
     last.take("gui", Ok(1), now);
-    assert_eq!(last.take("gui", fail(), now + Duration::from_secs(10)), None);
-    assert_eq!(last.take("gui", fail(), now + Duration::from_secs(11)), None);
+    assert_eq!(
+        last.take("gui", fail(), now + Duration::from_secs(10)),
+        None
+    );
+    assert_eq!(
+        last.take("gui", fail(), now + Duration::from_secs(11)),
+        None
+    );
 }
 
 #[test]
@@ -43,7 +52,10 @@ fn should_replace_held_result_when_call_succeeds_again() {
     let now = Instant::now();
     last.take("gui", Ok(1), now);
     last.take("gui", Ok(2), now + Duration::from_secs(1));
-    assert_eq!(last.take("gui", fail(), now + Duration::from_secs(2)), Some(2));
+    assert_eq!(
+        last.take("gui", fail(), now + Duration::from_secs(2)),
+        Some(2)
+    );
 }
 
 #[test]

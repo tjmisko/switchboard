@@ -16,7 +16,11 @@ fn offenders(root: &Path, allowed: &[&str]) -> Vec<String> {
     rust_files(root, &mut files);
     let mut offenders = Vec::new();
     for file in files {
-        let name = file.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+        let name = file
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
         if allowed.contains(&name.as_str()) {
             continue;
         }
@@ -34,12 +38,17 @@ fn offenders(root: &Path, allowed: &[&str]) -> Vec<String> {
 fn should_find_no_direct_temp_dir_call_when_scanning_test_files() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let found = offenders(&tests, &["common/scratch.rs", "scratch_hygiene.rs"]);
-    assert!(found.is_empty(), "use common::scratch instead of temp_dir: {found:?}");
+    assert!(
+        found.is_empty(),
+        "use common::scratch instead of temp_dir: {found:?}"
+    );
 }
 
 #[test]
 fn should_flag_a_direct_temp_dir_call_when_a_test_file_makes_one() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("scratch-hygiene-probe");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("scratch-hygiene-probe");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("bad.rs"), "let d = std::env::temp_dir();\n").unwrap();
     std::fs::write(root.join("good.rs"), "let d = common::scratch(\"x\");\n").unwrap();

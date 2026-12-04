@@ -5,14 +5,17 @@ use rusqlite::Connection;
 use std::path::PathBuf;
 use switchboard::{
     history,
-    model::events::Usage,
     model::agents::AgentKey,
+    model::events::Usage,
     process::ProcessKey,
     settled::{AgentRow, BindingChange, SessionRow, Settled},
 };
 
 fn db_path(name: &str) -> PathBuf {
-    let dir = common::scratch(format!("switchboard-sessions-{}-{name}", std::process::id()));
+    let dir = common::scratch(format!(
+        "switchboard-sessions-{}-{name}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir.join("history.sqlite")
@@ -97,18 +100,46 @@ fn should_keep_every_row_when_a_version_10_database_is_migrated() {
     let conn = history::open(&path).unwrap();
     assert_eq!(count(&conn, "PRAGMA user_version"), 11);
     assert_eq!(count(&conn, "SELECT count(*) FROM harness_processes"), 4);
-    assert_eq!(count(&conn, "SELECT count(*) FROM harness_processes WHERE title = 'two' AND session = 's1'"), 1);
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT count(*) FROM harness_processes WHERE title = 'two' AND session = 's1'"
+        ),
+        1
+    );
     assert_eq!(count(&conn, "SELECT count(*) FROM subagents"), 2);
-    assert_eq!(count(&conn, "SELECT count(*) FROM subagents WHERE id = 'kid' AND type = 'Explore'"), 1);
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT count(*) FROM subagents WHERE id = 'kid' AND type = 'Explore'"
+        ),
+        1
+    );
     assert_eq!(count(&conn, "SELECT count(*) FROM runs"), 10);
-    assert_eq!(count(&conn, "SELECT count(*) FROM usage WHERE provider IS NULL"), 2);
-    assert_eq!(count(&conn, "SELECT count(*) FROM sqlite_master WHERE name IN ('agents', 'children')"), 0);
+    assert_eq!(
+        count(&conn, "SELECT count(*) FROM usage WHERE provider IS NULL"),
+        2
+    );
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT count(*) FROM sqlite_master WHERE name IN ('agents', 'children')"
+        ),
+        0
+    );
 }
 
 #[test]
 fn should_make_one_binding_per_process_and_session_stretch_when_backfilling_from_runs() {
     let conn = history::open(&v10("stretches", &history_rows())).unwrap();
-    assert_eq!(bindings(&conn, "s1"), [(1, 0, Some(300)), (1, 500, Some(600)), (2, 1000, Some(1500))]);
+    assert_eq!(
+        bindings(&conn, "s1"),
+        [
+            (1, 0, Some(300)),
+            (1, 500, Some(600)),
+            (2, 1000, Some(1500))
+        ]
+    );
     assert_eq!(bindings(&conn, "s2"), [(1, 300, Some(500))]);
     assert_eq!(count(&conn, "SELECT count(*) FROM bindings"), 5);
 }
@@ -123,7 +154,13 @@ fn should_leave_the_last_stretch_open_when_the_process_has_not_ended() {
 fn should_not_bind_a_reported_agent_when_backfilling() {
     let conn = history::open(&v10("reported", &history_rows())).unwrap();
     assert!(bindings(&conn, "r1").is_empty());
-    assert_eq!(count(&conn, "SELECT count(*) FROM harness_sessions WHERE session = 'r1'"), 1);
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT count(*) FROM harness_sessions WHERE session = 'r1'"
+        ),
+        1
+    );
 }
 
 #[test]
@@ -137,7 +174,16 @@ fn should_make_one_harness_session_per_session_when_backfilling_from_runs() {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
         .unwrap();
-    assert_eq!(row, ("claude".into(), "alpha".into(), Some("sonnet".into()), 0, 1500));
+    assert_eq!(
+        row,
+        (
+            "claude".into(),
+            "alpha".into(),
+            Some("sonnet".into()),
+            0,
+            1500
+        )
+    );
 }
 
 #[test]
@@ -179,8 +225,10 @@ fn should_roll_the_whole_migration_back_when_a_step_fails() {
     let path = db_path("rollback");
     let old = Connection::open(&path).unwrap();
     old.execute_batch(V10).unwrap();
-    old.execute_batch("DROP TABLE agents; CREATE TABLE agents (pid INTEGER, session TEXT);").unwrap();
-    old.execute_batch("INSERT INTO agents VALUES (1, 's')").unwrap();
+    old.execute_batch("DROP TABLE agents; CREATE TABLE agents (pid INTEGER, session TEXT);")
+        .unwrap();
+    old.execute_batch("INSERT INTO agents VALUES (1, 's')")
+        .unwrap();
     drop(old);
     assert!(history::open(&path).is_err());
     let old = Connection::open(&path).unwrap();
@@ -190,26 +238,53 @@ fn should_roll_the_whole_migration_back_when_a_step_fails() {
 }
 
 fn key(pid: i32) -> AgentKey {
-    ProcessKey { pid, starttime: 5, boot: 1 }.into()
+    ProcessKey {
+        pid,
+        starttime: 5,
+        boot: 1,
+    }
+    .into()
 }
 
 fn open_binding(session: &str, pid: i32, start: i64, source: &'static str) -> BindingChange {
-    BindingChange::Open { session: session.into(), key: key(pid), start, source }
+    BindingChange::Open {
+        session: session.into(),
+        key: key(pid),
+        start,
+        source,
+    }
 }
 
 fn close_binding(session: &str, pid: i32, end: i64) -> BindingChange {
-    BindingChange::Close { session: session.into(), key: key(pid), end }
+    BindingChange::Close {
+        session: session.into(),
+        key: key(pid),
+        end,
+    }
 }
 
 fn write(conn: &mut Connection, bindings: Vec<BindingChange>) {
-    history::write_settled(conn, &Settled { bindings, ..Default::default() }).unwrap();
+    history::write_settled(
+        conn,
+        &Settled {
+            bindings,
+            ..Default::default()
+        },
+    )
+    .unwrap();
 }
 
 #[test]
 fn should_hold_one_binding_open_when_the_same_open_arrives_twice() {
     let mut conn = history::open(&db_path("open-twice")).unwrap();
     write(&mut conn, vec![open_binding("s", 7, 10, "hook")]);
-    write(&mut conn, vec![open_binding("s", 7, 10, "hook"), open_binding("s", 7, 40, "session_file")]);
+    write(
+        &mut conn,
+        vec![
+            open_binding("s", 7, 10, "hook"),
+            open_binding("s", 7, 40, "session_file"),
+        ],
+    );
     assert_eq!(bindings(&conn, "s"), [(7, 10, None)]);
 }
 
@@ -218,7 +293,11 @@ fn should_close_one_binding_and_open_the_next_when_a_process_clears_its_session(
     let mut conn = history::open(&db_path("clear")).unwrap();
     write(
         &mut conn,
-        vec![open_binding("a", 7, 10, "hook"), close_binding("a", 7, 50), open_binding("b", 7, 50, "hook")],
+        vec![
+            open_binding("a", 7, 10, "hook"),
+            close_binding("a", 7, 50),
+            open_binding("b", 7, 50, "hook"),
+        ],
     );
     assert_eq!(bindings(&conn, "a"), [(7, 10, Some(50))]);
     assert_eq!(bindings(&conn, "b"), [(7, 50, None)]);
@@ -227,7 +306,10 @@ fn should_close_one_binding_and_open_the_next_when_a_process_clears_its_session(
 #[test]
 fn should_open_a_binding_on_a_new_process_when_a_session_is_resumed() {
     let mut conn = history::open(&db_path("resume")).unwrap();
-    write(&mut conn, vec![open_binding("s", 7, 10, "hook"), close_binding("s", 7, 30)]);
+    write(
+        &mut conn,
+        vec![open_binding("s", 7, 10, "hook"), close_binding("s", 7, 30)],
+    );
     write(&mut conn, vec![open_binding("s", 8, 60, "hook")]);
     assert_eq!(bindings(&conn, "s"), [(7, 10, Some(30)), (8, 60, None)]);
 }
@@ -236,14 +318,20 @@ fn should_open_a_binding_on_a_new_process_when_a_session_is_resumed() {
 fn should_close_the_victims_binding_when_a_second_process_takes_the_session() {
     let mut conn = history::open(&db_path("takeover")).unwrap();
     write(&mut conn, vec![open_binding("s", 7, 10, "hook")]);
-    write(&mut conn, vec![close_binding("s", 7, 50), open_binding("s", 8, 50, "hook")]);
+    write(
+        &mut conn,
+        vec![close_binding("s", 7, 50), open_binding("s", 8, 50, "hook")],
+    );
     assert_eq!(bindings(&conn, "s"), [(7, 10, Some(50)), (8, 50, None)]);
 }
 
 #[test]
 fn should_not_end_a_binding_before_it_starts_when_the_close_is_early() {
     let mut conn = history::open(&db_path("early-close")).unwrap();
-    write(&mut conn, vec![open_binding("s", 7, 100, "hook"), close_binding("s", 7, 40)]);
+    write(
+        &mut conn,
+        vec![open_binding("s", 7, 100, "hook"), close_binding("s", 7, 40)],
+    );
     assert_eq!(bindings(&conn, "s"), [(7, 100, Some(100))]);
 }
 
@@ -268,12 +356,31 @@ fn session_row(session: &str) -> SessionRow {
     }
 }
 
-fn sessions_of(conn: &Connection, session: &str) -> (Option<String>, Option<String>, Option<String>, Option<String>, i64, i64) {
+fn sessions_of(
+    conn: &Connection,
+    session: &str,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+    i64,
+) {
     conn.query_row(
         "SELECT provider, model, parent_session, parent_kind, first_seen, last_seen
         FROM harness_sessions WHERE session = ?1",
         [session],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        },
     )
     .unwrap()
 }
@@ -286,23 +393,61 @@ fn should_record_the_parent_session_when_a_nested_session_is_written() {
         parent_kind: Some("nested".into()),
         ..session_row("inner")
     };
-    history::write_settled(&mut conn, &Settled { sessions: vec![nested], ..Default::default() }).unwrap();
-    history::write_settled(&mut conn, &Settled { sessions: vec![session_row("inner")], ..Default::default() }).unwrap();
+    history::write_settled(
+        &mut conn,
+        &Settled {
+            sessions: vec![nested],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    history::write_settled(
+        &mut conn,
+        &Settled {
+            sessions: vec![session_row("inner")],
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let row = sessions_of(&conn, "inner");
-    assert_eq!((row.2.as_deref(), row.3.as_deref()), (Some("outer"), Some("nested")));
+    assert_eq!(
+        (row.2.as_deref(), row.3.as_deref()),
+        (Some("outer"), Some("nested"))
+    );
 }
 
 #[test]
 fn should_keep_the_latest_model_and_widen_the_seen_range_when_a_session_is_written_again() {
     let mut conn = history::open(&db_path("session-update")).unwrap();
-    let first = SessionRow { model: Some("opus".into()), provider: Some("anthropic".into()), ..session_row("s") };
-    let later = SessionRow { model: Some("sonnet".into()), seen: 90, ..session_row("s") };
-    let older = SessionRow { seen: 5, ..session_row("s") };
+    let first = SessionRow {
+        model: Some("opus".into()),
+        provider: Some("anthropic".into()),
+        ..session_row("s")
+    };
+    let later = SessionRow {
+        model: Some("sonnet".into()),
+        seen: 90,
+        ..session_row("s")
+    };
+    let older = SessionRow {
+        seen: 5,
+        ..session_row("s")
+    };
     for row in [first, later, older] {
-        history::write_settled(&mut conn, &Settled { sessions: vec![row], ..Default::default() }).unwrap();
+        history::write_settled(
+            &mut conn,
+            &Settled {
+                sessions: vec![row],
+                ..Default::default()
+            },
+        )
+        .unwrap();
     }
     let row = sessions_of(&conn, "s");
-    assert_eq!((row.0.as_deref(), row.1.as_deref(), row.4, row.5), (Some("anthropic"), Some("sonnet"), 5, 90));
+    assert_eq!(
+        (row.0.as_deref(), row.1.as_deref(), row.4, row.5),
+        (Some("anthropic"), Some("sonnet"), 5, 90)
+    );
 }
 
 #[test]
@@ -319,9 +464,20 @@ fn should_write_the_cwd_and_parent_process_when_a_process_row_is_written() {
         cwd: Some("/work".into()),
         parent: Some(key(7)),
     };
-    history::write_settled(&mut conn, &Settled { agents: vec![row], ..Default::default() }).unwrap();
+    history::write_settled(
+        &mut conn,
+        &Settled {
+            agents: vec![row],
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let (cwd, parent): (Option<String>, Option<i32>) = conn
-        .query_row("SELECT cwd, parent_pid FROM harness_processes WHERE pid = 8", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row(
+            "SELECT cwd, parent_pid FROM harness_processes WHERE pid = 8",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .unwrap();
     assert_eq!((cwd.as_deref(), parent), (Some("/work"), Some(7)));
 }
@@ -342,7 +498,12 @@ fn should_persist_the_usage_provider_when_usage_is_written() {
     let reports = [(10, usage("a", Some("bedrock"))), (10, usage("b", None))];
     history::write_usage(&mut conn, &reports).unwrap();
     let read = history::read_usage(&conn, 0, 100).unwrap();
-    assert_eq!(read.iter().map(|u| u.provider.as_deref()).collect::<Vec<_>>(), [Some("bedrock"), None]);
+    assert_eq!(
+        read.iter()
+            .map(|u| u.provider.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("bedrock"), None]
+    );
 }
 
 #[test]
@@ -351,7 +512,10 @@ fn should_read_the_old_table_names_when_a_version_10_file_is_opened_read_only() 
     let stored = history::read_stored_file(&path, 0, 10_000);
     assert_eq!(stored.agents.len(), 4);
     assert_eq!(stored.children.len(), 1);
-    assert_eq!(count(&Connection::open(&path).unwrap(), "PRAGMA user_version"), 10);
+    assert_eq!(
+        count(&Connection::open(&path).unwrap(), "PRAGMA user_version"),
+        10
+    );
 }
 
 #[test]
@@ -361,8 +525,18 @@ fn should_migrate_a_copy_of_a_real_database_quickly() {
     let started = std::time::Instant::now();
     let conn = history::open(&path).unwrap();
     println!("migrated in {:?}", started.elapsed());
-    for table in ["harness_processes", "harness_sessions", "bindings", "subagents", "runs", "usage"] {
-        println!("{table}: {}", count(&conn, &format!("SELECT count(*) FROM {table}")));
+    for table in [
+        "harness_processes",
+        "harness_sessions",
+        "bindings",
+        "subagents",
+        "runs",
+        "usage",
+    ] {
+        println!(
+            "{table}: {}",
+            count(&conn, &format!("SELECT count(*) FROM {table}"))
+        );
     }
     drop(conn);
     let started = std::time::Instant::now();

@@ -1,12 +1,63 @@
-#![cfg(target_os = "linux")]
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use switchboard::{
     route::WindowHint,
     route::join,
-    terminal::{PaneHandle, parse_kitty_panes},
+    sys::{ProcState, Stat},
+    terminal::{PaneHandle, kitty_sockets, parse_kitty_panes},
     wm::Window,
 };
-use serde_json::{Value, json};
-use std::path::Path;
+
+fn stat(pid: i32, ppid: i32, comm: &str) -> Stat {
+    Stat {
+        pid,
+        ppid,
+        tty: 0,
+        starttime: 1,
+        state: ProcState::Sleeping,
+        comm: comm.into(),
+    }
+}
+
+#[test]
+fn should_find_the_kitty_socket_when_a_window_process_carries_kitty_listen_on() {
+    let stats = [
+        stat(500, 1, "kitty"),
+        stat(501, 500, "zsh"),
+        stat(502, 500, "zsh"),
+        stat(600, 1, "zsh"),
+    ];
+    let environ = |pid| match pid {
+        501 => Some(b"TERM=xterm-kitty\0".to_vec()),
+        502 => Some(b"KITTY_WINDOW_ID=2\0KITTY_LISTEN_ON=unix:/tmp/kitty-500\0".to_vec()),
+        600 => Some(b"KITTY_LISTEN_ON=unix:/tmp/kitty-600\0".to_vec()),
+        _ => None,
+    };
+    assert_eq!(
+        kitty_sockets(&stats, 500, environ, None),
+        [PathBuf::from("/tmp/kitty-500")]
+    );
+    assert!(kitty_sockets(&stats, 700, environ, None).is_empty());
+}
+
+#[test]
+fn should_keep_the_at_sign_when_kitty_listens_on_an_abstract_socket() {
+    let stats = [stat(500, 1, "kitty"), stat(501, 500, "zsh")];
+    let environ = |_| Some(b"KITTY_LISTEN_ON=unix:@kitty-500\0".to_vec());
+    assert_eq!(
+        kitty_sockets(&stats, 500, environ, None),
+        [PathBuf::from("@kitty-500")]
+    );
+}
+
+#[test]
+fn should_find_no_kitty_socket_when_kitty_listens_on_tcp_or_not_at_all() {
+    let stats = [stat(500, 1, "kitty"), stat(501, 500, "zsh")];
+    let tcp = |_| Some(b"KITTY_LISTEN_ON=tcp:localhost:5000\0".to_vec());
+    assert!(kitty_sockets(&stats, 500, tcp, None).is_empty());
+    assert!(kitty_sockets(&stats, 500, |_| Some(b"TERM=xterm-kitty\0".to_vec()), None).is_empty());
+    assert!(kitty_sockets(&stats, 500, |_| None, Some("/nonexistent/kitty-{pid}")).is_empty());
+}
 
 fn fixture() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kitty/ls.json");
@@ -95,7 +146,12 @@ fn should_route_by_pid_when_one_window_manager_window_belongs_to_the_kitty_proce
     let panes = parse_kitty_panes(&fixture(), 500, Path::new("/s"), &tty_of);
     let routes = join(&panes, &[window("0x1", 500), window("0x2", 600)]);
     assert_eq!(routes.len(), 3);
-    assert_eq!(routes[&switchboard::model::location::Location::Tty(103)].window.address, "0x1");
+    assert_eq!(
+        routes[&switchboard::model::location::Location::Tty(103)]
+            .window
+            .address,
+        "0x1"
+    );
     assert!(routes[&switchboard::model::location::Location::Tty(103)].focused());
     assert!(!routes[&switchboard::model::location::Location::Tty(101)].focused());
 }

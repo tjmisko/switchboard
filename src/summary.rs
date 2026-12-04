@@ -1,3 +1,5 @@
+//! Session summaries prompt, command, and records.
+
 use crate::{harness::Harness, model::live::LiveView, transcript};
 use serde_json::{Value, json};
 use std::{
@@ -74,7 +76,11 @@ fn parts(content: &Value, kinds: &[&str]) -> String {
         Value::String(text) => text.clone(),
         Value::Array(items) => items
             .iter()
-            .filter(|item| item["type"].as_str().is_some_and(|kind| kinds.contains(&kind)))
+            .filter(|item| {
+                item["type"]
+                    .as_str()
+                    .is_some_and(|kind| kinds.contains(&kind))
+            })
             .filter_map(|item| item["text"].as_str())
             .collect::<Vec<_>>()
             .join("\n"),
@@ -104,16 +110,19 @@ fn codex_turn(value: &Value) -> Option<(&'static str, String)> {
         "assistant" => "Assistant",
         _ => return None,
     };
-    Some((role, parts(&payload["content"], &["input_text", "output_text", "text"])))
+    Some((
+        role,
+        parts(&payload["content"], &["input_text", "output_text", "text"]),
+    ))
 }
 
-/// The conversation as plain text: user and assistant prose only, each message clipped, and
-/// the middle dropped when the whole is over the budget. None when there is too little to summarize.
+/// The conversation as clipped plain text; None when there is too little to summarize.
 pub fn digest(harness: Harness, transcript: &Path) -> Option<String> {
     let turn = match harness {
         Harness::Claude => claude_turn,
         Harness::Codex => codex_turn,
-        _ => return None,
+        Harness::Pi => |value: &Value| claude_turn(&crate::pi::claude_line(value)?),
+        Harness::Opencode | Harness::External(_) => return None,
     };
     let mut text = String::new();
     let mut prompts = 0;
@@ -134,7 +143,11 @@ pub fn digest(harness: Harness, transcript: &Path) -> Option<String> {
     if text.len() > HEAD_BYTES + TAIL_BYTES {
         let head = floor(&text, HEAD_BYTES);
         let tail = ceil(&text, text.len() - TAIL_BYTES);
-        text = format!("{}\n[... middle of the session omitted ...]\n\n{}", &text[..head], &text[tail..]);
+        text = format!(
+            "{}\n[... middle of the session omitted ...]\n\n{}",
+            &text[..head],
+            &text[tail..]
+        );
     }
     Some(text)
 }
@@ -198,13 +211,18 @@ fn file(dir: &Path, session: &str) -> Option<PathBuf> {
 }
 
 pub fn store(dir: &Path, session: &str, record: &Record, at: i64) -> io::Result<PathBuf> {
-    let path = file(dir, session).ok_or_else(|| io::Error::other("session id is not a safe file name"))?;
+    let path =
+        file(dir, session).ok_or_else(|| io::Error::other("session id is not a safe file name"))?;
     std::fs::create_dir_all(dir)?;
     let mut value = record.json();
     value["generated_at"] = at.into();
     let tmp = path.with_extension("next");
     let _ = std::fs::remove_file(&tmp);
-    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
     io::Write::write_all(&mut out, value.to_string().as_bytes())?;
     std::fs::rename(tmp, &path)?;
     Ok(path)
@@ -220,14 +238,20 @@ pub fn served(dir: &Path) -> Value {
             let path = entry.path();
             let meta = entry.metadata().ok()?;
             let session = path.file_stem()?.to_str()?.to_owned();
-            (path.extension()? == "json" && meta.is_file() && meta.len() <= FILE_BYTES && transcript::safe_id(&session))
-                .then_some((meta.modified().ok()?, session, path))
+            (path.extension()? == "json"
+                && meta.is_file()
+                && meta.len() <= FILE_BYTES
+                && transcript::safe_id(&session))
+            .then_some((meta.modified().ok()?, session, path))
         })
         .collect();
     files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     let mut sessions = serde_json::Map::new();
     for (_, session, path) in files.into_iter().take(SERVED) {
-        let Some(value) = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) else {
+        let Some(value) = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        else {
             continue;
         };
         if value.is_object() {
@@ -238,61 +262,53 @@ pub fn served(dir: &Path) -> Value {
 }
 
 fn fresh(dir: &Path, session: &str, transcript: &Path) -> bool {
-    let modified = |path: &Path| std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
-    match (file(dir, session).and_then(|path| modified(&path)), modified(transcript)) {
+    let modified = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok()
+    };
+    match (
+        file(dir, session).and_then(|path| modified(&path)),
+        modified(transcript),
+    ) {
         (Some(stored), Some(source)) => stored >= source,
         _ => false,
     }
 }
 
-fn home(tail: &str) -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(tail)
-}
-
-fn claude_projects() -> PathBuf {
-    std::env::var_os("SWITCHBOARD_CLAUDE_PROJECTS").map(PathBuf::from).unwrap_or_else(|| home(".claude/projects"))
-}
-
-fn codex_sessions() -> PathBuf {
-    std::env::var_os("SWITCHBOARD_CODEX_INDEX")
-        .map(PathBuf::from)
-        .and_then(|index| Some(index.parent()?.join("sessions")))
-        .unwrap_or_else(|| home(".codex/sessions"))
-}
-
-pub fn claude_transcript(base: &Path, session: &str, cwd: Option<&Path>) -> Option<PathBuf> {
-    let name = format!("{session}.jsonl");
-    if let Some(cwd) = cwd {
-        let encoded: String = cwd
-            .to_string_lossy()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect();
-        let path = base.join(encoded).join(&name);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    std::fs::read_dir(base)
-        .ok()?
-        .take(4096)
-        .filter_map(Result::ok)
-        .map(|project| project.path().join(&name))
-        .find(|path| path.is_file())
-}
-
 /// Finds the transcript of a session that has ended. None for a harness with no known transcript.
-pub fn locate(session: &str, harness: Option<Harness>, cwd: Option<&Path>) -> Option<(Harness, PathBuf)> {
+pub fn locate(
+    session: &str,
+    harness: Option<Harness>,
+    cwd: Option<&Path>,
+) -> Option<(Harness, PathBuf)> {
     if !transcript::safe_id(session) {
         return None;
     }
-    let claude = || Some((Harness::Claude, claude_transcript(&claude_projects(), session, cwd)?));
-    let codex = || Some((Harness::Codex, crate::scan::codex_rollout(&codex_sessions(), session)?));
+    let claude = || {
+        Some((
+            Harness::Claude,
+            crate::claude::paths::transcript(&crate::claude::paths::projects(), session, cwd)?,
+        ))
+    };
+    let codex = || {
+        Some((
+            Harness::Codex,
+            crate::codex::rollout::codex_rollout(&crate::codex::paths::sessions(), session)?,
+        ))
+    };
+    let pi = || {
+        Some((
+            Harness::Pi,
+            crate::pi::paths::transcript(&crate::pi::paths::sessions(), session, cwd)?,
+        ))
+    };
     match harness {
         Some(Harness::Claude) => claude(),
         Some(Harness::Codex) => codex(),
-        Some(_) => None,
-        None => claude().or_else(codex),
+        Some(Harness::Pi) => pi(),
+        Some(Harness::Opencode | Harness::External(_)) => None,
+        None => claude().or_else(codex).or_else(pi),
     }
 }
 
@@ -317,9 +333,17 @@ pub async fn run_command(
         .process_group(0)
         .kill_on_drop(true)
         .spawn()?;
-    let group = child.id().and_then(|pid| rustix::process::Pid::from_raw(pid as i32));
-    let mut stdin = child.stdin.take().ok_or_else(|| io::Error::other("no stdin"))?;
-    let stdout = child.stdout.take().ok_or_else(|| io::Error::other("no stdout"))?;
+    let group = child
+        .id()
+        .and_then(|pid| rustix::process::Pid::from_raw(pid as i32));
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("no stdin"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("no stdout"))?;
     // A command that never reads stdin closes the pipe; that is not a failure.
     let feed = tokio::spawn(async move {
         let _ = stdin.write_all(input.as_bytes()).await;
@@ -337,16 +361,26 @@ pub async fn run_command(
         let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
     }
     match result {
-        Err(_) => Err(io::Error::other(format!("timed out after {} s", timeout.as_secs()))),
+        Err(_) => Err(io::Error::other(format!(
+            "timed out after {} s",
+            timeout.as_secs()
+        ))),
         Ok(Err(error)) => Err(error),
-        Ok(Ok((status, _))) if !status.success() => Err(io::Error::other(format!("command failed: {status}"))),
+        Ok(Ok((status, _))) if !status.success() => {
+            Err(io::Error::other(format!("command failed: {status}")))
+        }
         Ok(Ok((_, bytes))) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
     }
 }
 
 /// Summarizes one ended session and stores the record. `Ok(None)` means there was nothing to do:
 /// no transcript, too little conversation, or a stored record newer than the transcript.
-pub async fn summarize(command: &str, ended: &Ended, dir: &Path, force: bool) -> io::Result<Option<Record>> {
+pub async fn summarize(
+    command: &str,
+    ended: &Ended,
+    dir: &Path,
+    force: bool,
+) -> io::Result<Option<Record>> {
     let (session, harness, cwd) = (ended.session.clone(), ended.harness, ended.cwd.clone());
     let store_dir = dir.to_path_buf();
     let found = tokio::task::spawn_blocking(move || {
@@ -364,27 +398,46 @@ pub async fn summarize(command: &str, ended: &Ended, dir: &Path, force: bool) ->
     std::fs::create_dir_all(dir)?;
     let env = [
         ("SWITCHBOARD_SESSION_ID", ended.session.clone()),
-        ("SWITCHBOARD_TRANSCRIPT", transcript.to_string_lossy().into_owned()),
+        (
+            "SWITCHBOARD_TRANSCRIPT",
+            transcript.to_string_lossy().into_owned(),
+        ),
         ("SWITCHBOARD_HARNESS", harness.name().to_owned()),
     ];
     let output = run_command(command, prompt(&digest), &env, dir, TIMEOUT).await?;
-    let record = parse(&output).ok_or_else(|| io::Error::other("command printed nothing usable"))?;
-    store(dir, &ended.session, &record, chrono::Utc::now().timestamp_millis())?;
+    let record =
+        parse(&output).ok_or_else(|| io::Error::other("command printed nothing usable"))?;
+    store(
+        dir,
+        &ended.session,
+        &record,
+        chrono::Utc::now().timestamp_millis(),
+    )?;
     Ok(Some(record))
 }
 
-/// Sessions that were bound in `seen` and are bound to no live agent in `view`: the agent ended
-/// or moved to another session. `seen` is replaced by the view's sessions.
+/// Sessions in `seen` that no live agent holds now; `seen` becomes the view's sessions.
 pub fn ended(seen: &mut HashMap<String, Ended>, view: &LiveView) -> Vec<Ended> {
     let now: HashMap<String, Ended> = view
         .targets
         .iter()
         .filter_map(|target| {
             let session = target.session.clone()?;
-            Some((session.clone(), Ended { session, harness: target.harness, cwd: target.cwd.clone() }))
+            Some((
+                session.clone(),
+                Ended {
+                    session,
+                    harness: target.harness,
+                    cwd: target.cwd.clone(),
+                },
+            ))
         })
         .collect();
-    let mut gone: Vec<Ended> = seen.values().filter(|old| !now.contains_key(&old.session)).cloned().collect();
+    let mut gone: Vec<Ended> = seen
+        .values()
+        .filter(|old| !now.contains_key(&old.session))
+        .cloned()
+        .collect();
     gone.sort_by(|a, b| a.session.cmp(&b.session));
     *seen = now;
     gone
@@ -417,9 +470,14 @@ pub async fn run(mut live: watch::Receiver<Arc<LiveView>>, command: String) {
 
 /// `switchboard summarize SESSION`: runs the configured command for one session now and prints the record.
 pub async fn cli(session: &str) -> io::Result<()> {
-    let command = crate::config::summarize()?
-        .ok_or_else(|| io::Error::other("no summarize command; add a `summarize COMMAND` line to the config"))?;
-    let job = Ended { session: session.to_owned(), harness: Harness::Claude, cwd: None };
+    let command = crate::config::summarize()?.ok_or_else(|| {
+        io::Error::other("no summarize command; add a `summarize COMMAND` line to the config")
+    })?;
+    let job = Ended {
+        session: session.to_owned(),
+        harness: Harness::Claude,
+        cwd: None,
+    };
     let job = match tokio::task::spawn_blocking({
         let session = session.to_owned();
         move || locate(&session, None, None)
@@ -428,7 +486,11 @@ pub async fn cli(session: &str) -> io::Result<()> {
     .map_err(io::Error::other)?
     {
         Some((harness, _)) => Ended { harness, ..job },
-        None => return Err(io::Error::other(format!("no Claude or Codex transcript for session {session}"))),
+        None => {
+            return Err(io::Error::other(format!(
+                "no Claude, Codex or Pi transcript for session {session}"
+            )));
+        }
     };
     match summarize(&command, &job, &dir(), true).await? {
         Some(record) => println!("{}", record.json()),

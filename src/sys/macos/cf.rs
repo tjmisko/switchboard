@@ -28,9 +28,19 @@ unsafe extern "C" {
     fn CFStringGetLength(string: CfRef) -> isize;
     fn CFStringGetMaximumSizeForEncoding(length: isize, encoding: u32) -> isize;
     fn CFStringGetCString(string: CfRef, buffer: *mut c_char, size: isize, encoding: u32) -> u8;
-    fn CFStringCreateWithBytes(allocator: CfRef, bytes: *const u8, length: isize, encoding: u32, external: u8) -> CfRef;
+    fn CFStringCreateWithBytes(
+        allocator: CfRef,
+        bytes: *const u8,
+        length: isize,
+        encoding: u32,
+        external: u8,
+    ) -> CfRef;
     pub(crate) fn CFDataCreate(allocator: CfRef, bytes: *const u8, length: isize) -> CfRef;
-    pub(crate) fn CFAttributedStringCreate(allocator: CfRef, text: CfRef, attributes: CfRef) -> CfRef;
+    pub(crate) fn CFAttributedStringCreate(
+        allocator: CfRef,
+        text: CfRef,
+        attributes: CfRef,
+    ) -> CfRef;
     pub(crate) fn CFAbsoluteTimeGetCurrent() -> f64;
     pub(crate) fn CFRunLoopGetMain() -> CfRef;
     pub(crate) fn CFRunLoopAddTimer(run_loop: CfRef, timer: CfRef, mode: CfRef);
@@ -68,7 +78,15 @@ impl Drop for Owned {
 
 pub(crate) fn string(text: &str) -> Owned {
     // SAFETY: the bytes are valid for the call; the string is copied.
-    Owned(unsafe { CFStringCreateWithBytes(std::ptr::null(), text.as_ptr(), text.len() as isize, UTF8, 0) })
+    Owned(unsafe {
+        CFStringCreateWithBytes(
+            std::ptr::null(),
+            text.as_ptr(),
+            text.len() as isize,
+            UTF8,
+            0,
+        )
+    })
 }
 
 /// A dictionary of CF objects, which it retains.
@@ -105,14 +123,23 @@ pub(crate) fn to_string(value: CfRef) -> Option<String> {
         if CFStringGetCString(value, buf.as_mut_ptr().cast(), size, UTF8) == 0 {
             return None;
         }
-        Some(CStr::from_bytes_until_nul(&buf).ok()?.to_string_lossy().into_owned())
+        Some(
+            CStr::from_bytes_until_nul(&buf)
+                .ok()?
+                .to_string_lossy()
+                .into_owned(),
+        )
     }
 }
 
 /// A boolean's value; false for a null or any other type.
 pub(crate) fn to_bool(value: CfRef) -> bool {
     // SAFETY: the type is checked before the boolean read.
-    unsafe { !value.is_null() && CFGetTypeID(value) == CFBooleanGetTypeID() && CFBooleanGetValue(value) != 0 }
+    unsafe {
+        !value.is_null()
+            && CFGetTypeID(value) == CFBooleanGetTypeID()
+            && CFBooleanGetValue(value) != 0
+    }
 }
 
 /// The integer under `key` in a dictionary.
@@ -120,6 +147,7 @@ pub(crate) fn int_value(dict: CfRef, key: CfRef) -> Option<i32> {
     // SAFETY: Get rule, nothing is owned; `out` is the size the int type needs.
     let value = unsafe { CFDictionaryGetValue(dict, key) };
     let mut out = 0i32;
-    let read = !value.is_null() && unsafe { CFNumberGetValue(value, NUMBER_INT, (&raw mut out).cast()) } != 0;
+    let read = !value.is_null()
+        && unsafe { CFNumberGetValue(value, NUMBER_INT, (&raw mut out).cast()) } != 0;
     read.then_some(out)
 }

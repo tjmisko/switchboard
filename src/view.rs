@@ -1,10 +1,12 @@
+//! Builds the timeline envelope served by `/api/timeline`.
+
 use crate::{
-    model::status::Status,
-    model::agents::Agent,
     children::Closed,
-    model::events::Focus,
+    model::agents::Agent,
     model::agents::AgentKey,
+    model::events::Focus,
     model::spans::{Spans, StatusSpan},
+    model::status::Status,
     pricing::Catalog,
     settled::{ClosedAttention, RunRow},
     stored::Stored,
@@ -40,7 +42,11 @@ impl Window {
     }
 
     pub fn from_query(query: &str) -> Result<Self, &'static str> {
-        Self::from_query_within(query, MAX_WINDOW_MS, "window must be positive and at most 4 days")
+        Self::from_query_within(
+            query,
+            MAX_WINDOW_MS,
+            "window must be positive and at most 4 days",
+        )
     }
 
     pub fn from_query_within(
@@ -119,7 +125,11 @@ pub fn activity_spans(edges: &[(i64, bool)], window: &Window, now: i64) -> Vec<V
             None if window.end >= now => None,
             end => Some(end.unwrap_or(i64::MAX).min(window.end)),
         };
-        out.push(json!([start - window.start, end.map(|end| end - start), u8::from(*active)]));
+        out.push(json!([
+            start - window.start,
+            end.map(|end| end - start),
+            u8::from(*active)
+        ]));
     }
     out
 }
@@ -172,7 +182,9 @@ fn focus_spans_at<'a>(
     now: i64,
     lane: Option<(i64, Option<i64>)>,
 ) -> Vec<(i64, Option<i64>, &'a Focus)> {
-    let (low, high) = lane.map_or((window.start, None), |(start, end)| (start.max(window.start), end));
+    let (low, high) = lane.map_or((window.start, None), |(start, end)| {
+        (start.max(window.start), end)
+    });
     let mut out = Vec::new();
     for i in indices {
         let (at, target) = &edges[i];
@@ -203,7 +215,18 @@ pub fn envelope(history: History, window: &Window) -> Value {
 }
 
 pub fn envelope_with(history: History, window: &Window, finished: &[Closed]) -> Value {
-    let value = build(history, window, finished, &[], &[], &[], &[], &[], None, &[]);
+    let value = build(
+        history,
+        window,
+        finished,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+    );
     with_operator(value, &Stored::default(), window)
 }
 
@@ -259,7 +282,18 @@ pub fn envelope_priced(
         activity: edges,
         focus: focus_edges,
     };
-    let value = build(history, window, &stored.children, &stored.attention, &stored.tool_waits, &stored.tool_calls, &stored.workflows, &stored.workers, prices, plan);
+    let value = build(
+        history,
+        window,
+        &stored.children,
+        &stored.attention,
+        &stored.tool_waits,
+        &stored.tool_calls,
+        &stored.workflows,
+        &stored.workers,
+        prices,
+        plan,
+    );
     with_operator(value, stored, window)
 }
 
@@ -267,7 +301,11 @@ pub fn envelope_priced(
 fn with_operator(mut value: Value, stored: &Stored, window: &Window) -> Value {
     value["operator"] = operator_json(&stored.operator, window);
     value["operator"]["since"] = json!(stored.operator_since.map(|since| since - window.start));
-    value["readers"] = readers_json(&stored.readers, window, chrono::Utc::now().timestamp_millis());
+    value["readers"] = readers_json(
+        &stored.readers,
+        window,
+        chrono::Utc::now().timestamp_millis(),
+    );
     value
 }
 
@@ -296,8 +334,24 @@ pub fn readers_json(edges: &[(i64, crate::history::Edge)], window: &Window, now:
         if let Some(reading) = held.remove(&pid) {
             spans.push((pid, reading, Some(*at)));
         }
-        if let Edge::ReaderAttach { window, resource, title, session: Some(session), .. } = edge {
-            held.insert(pid, Reading { start: *at, window: *window, resource: resource.clone(), title: title.clone(), session: session.clone() });
+        if let Edge::ReaderAttach {
+            window,
+            resource,
+            title,
+            session: Some(session),
+            ..
+        } = edge
+        {
+            held.insert(
+                pid,
+                Reading {
+                    start: *at,
+                    window: *window,
+                    resource: resource.clone(),
+                    title: title.clone(),
+                    session: session.clone(),
+                },
+            );
         }
     }
     spans.extend(held.into_iter().map(|(pid, reading)| (pid, reading, None)));
@@ -367,10 +421,12 @@ fn lane_identity(field: &serde_json::Value) -> Option<(i64, i64)> {
 
 pub fn nest_lanes(lanes: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
     let own: Vec<Option<(i64, i64)>> = lanes.iter().map(lane_identity).collect();
-    let parent: Vec<Option<(i64, i64)>> = lanes.iter().map(|l| lane_identity(&l["parent"])).collect();
+    let parent: Vec<Option<(i64, i64)>> =
+        lanes.iter().map(|l| lane_identity(&l["parent"])).collect();
     let present: std::collections::HashSet<(i64, i64)> = own.iter().flatten().copied().collect();
     let mut last: std::collections::HashMap<(i64, i64), usize> = std::collections::HashMap::new();
-    let mut under: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
+    let mut under: std::collections::HashMap<(i64, i64), Vec<usize>> =
+        std::collections::HashMap::new();
     for i in 0..lanes.len() {
         if let Some(key) = own[i] {
             last.insert(key, i);
@@ -379,7 +435,8 @@ pub fn nest_lanes(lanes: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
             under.entry(key).or_default().push(i);
         }
     }
-    let nested = |i: usize| parent[i].is_some_and(|key| present.contains(&key) && Some(key) != own[i]);
+    let nested =
+        |i: usize| parent[i].is_some_and(|key| present.contains(&key) && Some(key) != own[i]);
     let mut order = Vec::with_capacity(lanes.len());
     let mut placed = vec![false; lanes.len()];
     let mut stack: Vec<usize> = (0..lanes.len()).rev().filter(|i| !nested(*i)).collect();
@@ -388,8 +445,17 @@ pub fn nest_lanes(lanes: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
             continue;
         }
         order.push(i);
-        let Some(key) = own[i].filter(|key| last.get(key) == Some(&i)) else { continue };
-        stack.extend(under.get(&key).into_iter().flatten().rev().filter(|c| !placed[**c]));
+        let Some(key) = own[i].filter(|key| last.get(key) == Some(&i)) else {
+            continue;
+        };
+        stack.extend(
+            under
+                .get(&key)
+                .into_iter()
+                .flatten()
+                .rev()
+                .filter(|c| !placed[**c]),
+        );
     }
     order.extend((0..lanes.len()).filter(|i| !placed[*i]));
     let mut lanes: Vec<Option<serde_json::Value>> = lanes.into_iter().map(Some).collect();
@@ -454,7 +520,10 @@ fn merge_stored(mut agents: Vec<Agent>, stored: &Stored) -> Vec<Agent> {
             }
         };
         let episodes = &mut by_agent[at].1;
-        match episodes.iter_mut().find(|(session, _)| *session == run.session) {
+        match episodes
+            .iter_mut()
+            .find(|(session, _)| *session == run.session)
+        {
             Some((_, runs)) => runs.push(run),
             None => episodes.push((run.session.clone(), vec![run])),
         }
@@ -514,7 +583,11 @@ fn wait_spans(
     window: &Window,
     permission: &[(i64, Option<i64>)],
 ) -> Vec<Value> {
-    let live = spans.tool_waits.iter().filter(|s| s.writer == writer).map(|s| (s.start, s.end));
+    let live = spans
+        .tool_waits
+        .iter()
+        .filter(|s| s.writer == writer)
+        .map(|s| (s.start, s.end));
     let saved = stored
         .iter()
         .filter(|w| w.session == session && w.writer == writer)
@@ -543,7 +616,10 @@ fn wait_spans(
         .into_iter()
         .map(|(start, end)| {
             let from = start.max(window.start);
-            json!([from - window.start, end.map(|end| end.min(window.end) - from)])
+            json!([
+                from - window.start,
+                end.map(|end| end.min(window.end) - from)
+            ])
         })
         .collect()
 }
@@ -555,7 +631,7 @@ fn service_chips(spans: &Spans) -> Vec<Value> {
         .iter()
         .filter(|task| task.end.is_none())
         .filter_map(|task| task.service.as_ref())
-        .map(|service| json!({"name": service.name, "port": service.port, "state": service.state.name()}))
+        .map(|service| json!({"source": service.source, "name": service.name, "port": service.port, "state": service.state.name()}))
         .collect()
 }
 
@@ -565,7 +641,9 @@ fn task_spans(spans: &Spans, window: &Window) -> Vec<Value> {
         .tasks
         .tasks()
         .iter()
-        .filter(|task| task.start < window.end && task.end.is_none_or(|(end, _)| end > window.start))
+        .filter(|task| {
+            task.start < window.end && task.end.is_none_or(|(end, _)| end > window.start)
+        })
         .map(|task| {
             let from = task.start.max(window.start);
             let kind = match task.kind {
@@ -707,28 +785,45 @@ fn build(
     finished_attention: &[ClosedAttention],
     finished_waits: &[crate::settled::ClosedWait],
     finished_calls: &[crate::model::events::ToolCall],
-    saved_workflows: &[crate::workflows::Run],
-    saved_workers: &[crate::workflows::Worker],
+    saved_workflows: &[crate::model::workflows::Run],
+    saved_workers: &[crate::model::workflows::Worker],
     prices: Option<&Catalog>,
     plan: &[crate::plan::Sample],
 ) -> Value {
-    let mut workflows: std::collections::BTreeMap<(String, String), crate::workflows::Run> = saved_workflows.iter()
-        .map(|run| ((run.session.clone(), run.id.clone()), run.clone())).collect();
+    let mut workflows: std::collections::BTreeMap<(String, String), crate::model::workflows::Run> =
+        saved_workflows
+            .iter()
+            .map(|run| ((run.session.clone(), run.id.clone()), run.clone()))
+            .collect();
     for record in finished.iter().filter(|c| c.id.starts_with("wf_")) {
-        workflows.entry((record.session.clone(), record.id.clone())).or_insert_with(|| crate::workflows::Run {
-            updated_at: 0,
-            session: record.session.clone(), id: record.id.clone(), label: record.label.clone(), start: record.start,
-            last_activity: record.end, end: Some(record.end), status: "unknown".into() });
+        workflows
+            .entry((record.session.clone(), record.id.clone()))
+            .or_insert_with(|| crate::model::workflows::Run {
+                updated_at: 0,
+                session: record.session.clone(),
+                id: record.id.clone(),
+                label: record.label.clone(),
+                start: record.start,
+                last_activity: record.end,
+                end: Some(record.end),
+                status: "unknown".into(),
+            });
     }
-    let mut workers: std::collections::HashMap<(String, String), crate::workflows::Worker> = saved_workers.iter()
-        .map(|worker| ((worker.session.clone(), worker.id.clone()), worker.clone())).collect();
+    let mut workers: std::collections::HashMap<(String, String), crate::model::workflows::Worker> =
+        saved_workers
+            .iter()
+            .map(|worker| ((worker.session.clone(), worker.id.clone()), worker.clone()))
+            .collect();
     for agent in &history.agents {
         let session = agent.session.clone().unwrap_or_else(|| pid_id(agent));
         for (_, spans) in episodes_of(agent, &session) {
             for run in spans.workflows.values() {
                 let key = (run.session.clone(), run.id.clone());
-                if let Some(old) = workflows.get_mut(&key) { old.merge(run.clone()); }
-                else { workflows.insert(key, run.clone()); }
+                if let Some(old) = workflows.get_mut(&key) {
+                    old.merge(run.clone());
+                } else {
+                    workflows.insert(key, run.clone());
+                }
             }
             for worker in spans.workers.values() {
                 workers.insert((worker.session.clone(), worker.id.clone()), worker.clone());
@@ -736,7 +831,8 @@ fn build(
         }
     }
     let mut lanes = Vec::new();
-    let mut local_edges: std::collections::HashMap<AgentKey, Vec<usize>> = std::collections::HashMap::new();
+    let mut local_edges: std::collections::HashMap<AgentKey, Vec<usize>> =
+        std::collections::HashMap::new();
     for (i, (_, target)) in history.focus.iter().enumerate() {
         if let Focus::Local(key) = target {
             local_edges.entry(*key).or_default().push(i);
@@ -754,8 +850,11 @@ fn build(
     }
     let mut routes = [(0u64, 0usize, 0usize); 2];
     let mut unpriced: [std::collections::BTreeSet<String>; 2] = Default::default();
-    let harness_of_key: std::collections::HashMap<AgentKey, crate::Harness> =
-        history.agents.iter().map(|agent| (agent.key(), agent.harness)).collect();
+    let harness_of_key: std::collections::HashMap<AgentKey, crate::Harness> = history
+        .agents
+        .iter()
+        .map(|agent| (agent.key(), agent.harness))
+        .collect();
     let harness_of_session: std::collections::HashMap<&str, crate::Harness> = history
         .agents
         .iter()
@@ -782,7 +881,8 @@ fn build(
         let provider = match harness {
             Some(crate::Harness::Claude) => Some("claude"),
             Some(crate::Harness::Codex) => Some("codex"),
-            _ => None,
+            Some(crate::Harness::Pi | crate::Harness::Opencode | crate::Harness::External(_))
+            | None => None,
         };
         if let Some(provider) = provider.filter(|_| route == Route::Plan) {
             spends.push(crate::plan::Spend {
@@ -827,7 +927,8 @@ fn build(
     let routed = |(micros, priced, unpriced): (u64, usize, usize)| {
         (priced > 0 || unpriced == 0).then(|| micros as f64 / 1_000_000.)
     };
-    let mut session_lanes: std::collections::HashMap<String, Vec<LaneRuns>> = std::collections::HashMap::new();
+    let mut session_lanes: std::collections::HashMap<String, Vec<LaneRuns>> =
+        std::collections::HashMap::new();
     for agent in &history.agents {
         let lane_id = agent.session.clone().unwrap_or_else(|| pid_id(agent));
         for (id, spans) in episodes_of(agent, &lane_id) {
@@ -850,13 +951,17 @@ fn build(
                 continue;
             }
             let lanes_here = session_lanes.get(id).map_or(&[][..], Vec::as_slice);
-            let owns = |at: i64| {
-                lanes_here.len() < 2 || owner(lanes_here, at) == agent.key()
-            };
+            let owns = |at: i64| lanes_here.len() < 2 || owner(lanes_here, at) == agent.key();
             let start = runs[0].start.max(window.start);
             let end = runs.last().unwrap().end.map(|end| end.min(window.end));
             let before = (runs[0].status == Status::Suspended)
-                .then(|| spans.settled.iter().chain(&spans.hot).rfind(|run| run.end == Some(runs[0].start)))
+                .then(|| {
+                    spans
+                        .settled
+                        .iter()
+                        .chain(&spans.hot)
+                        .rfind(|run| run.end == Some(runs[0].start))
+                })
                 .flatten()
                 .map(|run| run.status)
                 .filter(|status| *status != Status::Unknown && *status != Status::Suspended);
@@ -881,7 +986,9 @@ fn build(
             let mut ids: Vec<_> = spans.children.keys().collect();
             ids.sort();
             for id in ids {
-                if id.starts_with("wf_") { continue; }
+                if id.starts_with("wf_") {
+                    continue;
+                }
                 let child = &spans.children[id];
                 let activity: Vec<_> = spans
                     .activity
@@ -940,7 +1047,9 @@ fn build(
                     record.start.max(window.start) - window.start,
                     record.end.min(window.end) - record.start.max(window.start)
                 ]);
-                let existing = children.iter_mut().find(|child| child["id"] == record.id.as_str());
+                let existing = children
+                    .iter_mut()
+                    .find(|child| child["id"] == record.id.as_str());
                 let Some(existing) = existing else {
                     let mut child = json!({"id": record.id, "type": record.label, "activity": [bar], "attention": [], "suspect": record.suspect});
                     if record.suspect {
@@ -978,7 +1087,9 @@ fn build(
                     record.end.min(window.end) - record.start.max(window.start),
                     u8::from(record.user_input)
                 ]);
-                let existing = children.iter_mut().find(|child| child["id"] == record.id.as_str());
+                let existing = children
+                    .iter_mut()
+                    .find(|child| child["id"] == record.id.as_str());
                 let Some(existing) = existing else {
                     let label = finished
                         .iter()
@@ -1000,28 +1111,58 @@ fn build(
                     .flatten()
                     .filter_map(|span| {
                         let offset = span[0].as_i64()?;
-                        Some((window.start + offset, span[1].as_i64().map(|length| window.start + offset + length)))
+                        Some((
+                            window.start + offset,
+                            span[1]
+                                .as_i64()
+                                .map(|length| window.start + offset + length),
+                        ))
                     })
                     .collect();
-                child["tool_waits"] = json!(wait_spans(spans, finished_waits, id, &child_id, window, &held));
+                child["tool_waits"] = json!(wait_spans(
+                    spans,
+                    finished_waits,
+                    id,
+                    &child_id,
+                    window,
+                    &held
+                ));
                 child["tool_calls"] = json!(call_spans(finished_calls, id, &child_id, window));
-                if let Some(worker) = child["id"].as_str().and_then(|child_id| workers.get(&(id.into(), child_id.into()))) {
+                if let Some(worker) = child["id"]
+                    .as_str()
+                    .and_then(|child_id| workers.get(&(id.into(), child_id.into())))
+                {
                     child["workflow_id"] = json!(worker.workflow);
                     child["description"] = json!(worker.description);
                     child["phase"] = json!(worker.phase);
                 }
             }
-            let lane_workflows: Vec<_> = workflows.values().filter(|run| run.session == id
-                && run.start < window.end && run.end.is_none_or(|end| end > window.start)
-                && run.start < end.unwrap_or(window.end) && run.end.is_none_or(|stop| stop > start))
-                .map(|run| json!({"id": run.id, "name": run.label, "status": run.status,
+            let lane_workflows: Vec<_> = workflows
+                .values()
+                .filter(|run| {
+                    run.session == id
+                        && run.start < window.end
+                        && run.end.is_none_or(|end| end > window.start)
+                        && run.start < end.unwrap_or(window.end)
+                        && run.end.is_none_or(|stop| stop > start)
+                })
+                .map(|run| {
+                    json!({"id": run.id, "name": run.label, "status": run.status,
                     "start": run.start.max(window.start) - window.start,
-                    "end": run.end.map(|end| end.min(window.end) - window.start)})).collect();
-            let own = local_edges.get(&agent.key()).map_or(&[][..], Vec::as_slice);
-            let focus: Vec<_> = focus_spans_at(&history.focus, own.iter().copied(), window, history.generated_at, Some((start, end)))
-                .into_iter()
-                .map(|(offset, length, _)| json!([offset, length]))
+                    "end": run.end.map(|end| end.min(window.end) - window.start)})
+                })
                 .collect();
+            let own = local_edges.get(&agent.key()).map_or(&[][..], Vec::as_slice);
+            let focus: Vec<_> = focus_spans_at(
+                &history.focus,
+                own.iter().copied(),
+                window,
+                history.generated_at,
+                Some((start, end)),
+            )
+            .into_iter()
+            .map(|(offset, length, _)| json!([offset, length]))
+            .collect();
             let held: Vec<(i64, Option<i64>)> = spans
                 .settled
                 .iter()
@@ -1114,14 +1255,22 @@ pub fn operator_json(rows: &[crate::model::operator::OperatorRow], window: &Wind
                     contexts.push((a, json!([a - window.start, b - a, ctx_json(ctx)])));
                 }
             }
-            OperatorRow::Switch { at, from, to, reason } => {
+            OperatorRow::Switch {
+                at,
+                from,
+                to,
+                reason,
+            } => {
                 if *at >= window.start && *at < window.end {
                     let reason = match reason {
                         Reason::Session => "session",
                         Reason::Project => "project",
                         Reason::Resumed => "resumed",
                     };
-                    switches.push((*at, json!([at - window.start, ctx_json(from), ctx_json(to), reason])));
+                    switches.push((
+                        *at,
+                        json!([at - window.start, ctx_json(from), ctx_json(to), reason]),
+                    ));
                 }
             }
             OperatorRow::Recovery { start, end } => {

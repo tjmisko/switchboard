@@ -1,4 +1,4 @@
-//! Global hotkey bindings: parsing is portable, registration is `sys::run_hotkeys`.
+//! Global hotkey bindings: parsing is portable, registration is `sys::macos::run_hotkeys`.
 
 use crate::{config, nav};
 use std::{io, sync::mpsc};
@@ -24,11 +24,16 @@ pub struct Binding {
 impl Binding {
     /// The canonical `ctrl+alt+shift+cmd+KEY` spelling.
     pub fn combo(&self) -> String {
-        let mut parts: Vec<&str> = [(CONTROL, "ctrl"), (OPTION, "alt"), (SHIFT, "shift"), (CMD, "cmd")]
-            .iter()
-            .filter(|(mask, _)| self.modifiers & mask != 0)
-            .map(|(_, name)| *name)
-            .collect();
+        let mut parts: Vec<&str> = [
+            (CONTROL, "ctrl"),
+            (OPTION, "alt"),
+            (SHIFT, "shift"),
+            (CMD, "cmd"),
+        ]
+        .iter()
+        .filter(|(mask, _)| self.modifiers & mask != 0)
+        .map(|(_, name)| *name)
+        .collect();
         parts.push(&self.key);
         parts.join("+")
     }
@@ -135,11 +140,11 @@ pub fn load() -> io::Result<Vec<Binding>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULTS.into(),
         Err(error) => return Err(error),
     };
-    parse(&text).map_err(|error| io::Error::other(format!("{}: {error}", config::keys_path().display())))
+    parse(&text)
+        .map_err(|error| io::Error::other(format!("{}: {error}", config::keys_path().display())))
 }
 
-/// Register every binding and serve presses until killed. Blocks the calling
-/// thread, which must be the process's main thread.
+/// Register every binding and serve presses on the main thread until killed.
 #[cfg(target_os = "macos")]
 pub fn run() -> io::Result<()> {
     let bindings = load()?;
@@ -152,12 +157,12 @@ pub fn run() -> io::Result<()> {
     })
 }
 
-/// Start the worker that sends commands to the daemon socket, so the run loop
-/// never waits on the daemon. At most one command waits behind the one in
-/// flight; others are dropped, not replayed late. `who` prefixes log lines.
+/// Start the worker that sends commands to the daemon; one may wait, later ones are dropped.
 pub fn spawn_dispatch(who: &'static str) -> io::Result<mpsc::SyncSender<String>> {
     let socket = config::commands_socket();
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
     let (commands, worker) = mpsc::sync_channel::<String>(1);
     std::thread::spawn(move || dispatch(who, runtime, socket, worker));
     Ok(commands)
@@ -198,7 +203,10 @@ mod tests {
 
     #[test]
     fn should_keep_command_arguments_when_command_has_several_words() {
-        assert_eq!(one("cmd+shift+m \t mode attention").command, "mode attention");
+        assert_eq!(
+            one("cmd+shift+m \t mode attention").command,
+            "mode attention"
+        );
     }
 
     #[test]
@@ -239,7 +247,9 @@ mod tests {
 
     #[test]
     fn should_map_every_letter_to_a_distinct_keycode_when_mapping_keys() {
-        let mut codes: Vec<u32> = ('a'..='z').map(|c| keycode(&c.to_string()).unwrap()).collect();
+        let mut codes: Vec<u32> = ('a'..='z')
+            .map(|c| keycode(&c.to_string()).unwrap())
+            .collect();
         codes.sort();
         codes.dedup();
         assert_eq!(codes.len(), 26);
@@ -255,8 +265,16 @@ mod tests {
 
     #[test]
     fn should_reject_modifier_when_unknown() {
-        assert!(parse("hyper+a next").unwrap_err().contains("unknown modifier"));
-        assert!(parse("ctrl++a next").unwrap_err().contains("unknown modifier"));
+        assert!(
+            parse("hyper+a next")
+                .unwrap_err()
+                .contains("unknown modifier")
+        );
+        assert!(
+            parse("ctrl++a next")
+                .unwrap_err()
+                .contains("unknown modifier")
+        );
     }
 
     #[test]
@@ -279,12 +297,19 @@ mod tests {
 
     #[test]
     fn should_name_the_line_when_a_line_is_bad() {
-        assert!(parse("# c\nctrl+a next\nctrl+nope next").unwrap_err().starts_with("line 3:"));
+        assert!(
+            parse("# c\nctrl+a next\nctrl+nope next")
+                .unwrap_err()
+                .starts_with("line 3:")
+        );
     }
 
     #[test]
     fn should_spell_the_combo_canonically_when_modifiers_are_written_in_any_order() {
-        assert_eq!(one("Shift+CMD+alt+ctrl+F13 next").combo(), "ctrl+alt+shift+cmd+f13");
+        assert_eq!(
+            one("Shift+CMD+alt+ctrl+F13 next").combo(),
+            "ctrl+alt+shift+cmd+f13"
+        );
         assert_eq!(one("alt+ctrl+a attention").combo(), "ctrl+alt+a");
     }
 

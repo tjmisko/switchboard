@@ -1,3 +1,5 @@
+//! Serves history for the timeline.
+
 use crate::{
     children::Closed,
     model::events::Focus,
@@ -6,8 +8,8 @@ use crate::{
 
 #[derive(Debug, Default)]
 pub struct Stored {
-    pub workflows: Vec<crate::workflows::Run>,
-    pub workers: Vec<crate::workflows::Worker>,
+    pub workflows: Vec<crate::model::workflows::Run>,
+    pub workers: Vec<crate::model::workflows::Worker>,
     pub agents: Vec<AgentRow>,
     pub runs: Vec<RunRow>,
     pub children: Vec<Closed>,

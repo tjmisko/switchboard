@@ -1,56 +1,43 @@
-use switchboard::{
-    present::{self, Feed, Projects},
-    process::ProcessKey,
-};
 use serde_json::{Value, json};
+use switchboard::present::{self, Feed, Projects};
 
-struct Out {
-    frame: Value,
-    ini: String,
-    slots: Vec<Value>,
+fn render(view: &Value, projects: Projects, connected: bool, now: i64) -> Vec<Value> {
+    let feed = Feed::from_json(view);
+    let cells = if connected {
+        present::cells(&feed, &projects, now)
+    } else {
+        Vec::new()
+    };
+    switchboard::bar::format::waybar::slots(&cells, 1400.)
+        .iter()
+        .map(|slot| serde_json::from_str(slot).unwrap())
+        .collect()
 }
 
-fn render(view: &Value, projects: Projects, mode: &str, connected: bool, owner: ProcessKey, now: i64) -> Out {
-    let feed = Feed::from_json(view);
-    let cells = if connected { present::cells(&feed, &projects, now) } else { Vec::new() };
-    Out {
-        frame: serde_json::from_str(&present::frame(&cells, mode, connected, true, owner)).unwrap(),
-        ini: present::circles(&cells, mode, connected, true, owner),
-        slots: present::slots(&cells, 1400.)
-            .iter()
-            .map(|slot| serde_json::from_str(slot).unwrap())
-            .collect(),
-    }
+fn tooltip(slot: &Value) -> &str {
+    slot["tooltip"].as_str().unwrap()
 }
 
 #[test]
-fn native_frame_preserves_stable_identity_status_focus_and_escaping() {
+fn should_keep_the_selector_status_focus_and_escaping_when_drawing_slots() {
     let view = json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
         "title":"task <&>\n[display]", "project":"pro <&>\n[display]", "agent":"claude", "cwd":"/tmp/elsewhere",
         "status":3, "focused":true, "tty":1, "observed_at":0, "children":2}]});
-    let owner = ProcessKey {
-        pid: 100,
-        starttime: 20,
-        boot: 1,
-    };
-    let projects = Projects::from_json(json!({"projects":{"/tmp/project":{"canonical":"pr","full":"Project"}}}));
-    let out = render(&view, projects, "circles", true, owner, 120000);
+    let projects = Projects::from_json(
+        json!({"projects":{"/tmp/project":{"canonical":"pr","full":"Project"}}}),
+    );
+    let slots = render(&view, projects, true, 120000);
     assert_eq!(
-        out.frame["sessions"][0]["focus_selector"],
+        slots[0]["selector"],
         "boot:00000000000000000000000000000001:pid:42:start:100"
     );
-    assert_eq!(
-        out.frame["sessions"][0]["classes"],
-        json!(["permission", "focused"])
-    );
-    assert!(out.ini.contains("pro\\s&lt;&amp;&gt;\\n[display]"));
-    assert!(out.ini.contains("Task\\sDisplay"));
-    assert_eq!(out.ini.matches("\n[display]\n").count(), 0);
-    assert_eq!(out.slots.len(), 10);
-    assert_eq!(out.slots[1]["class"], json!(["empty"]));
-    let down = render(&view, Projects::default(), "circles", false, owner, 120000);
-    assert_eq!(down.frame["sessions"], json!([]));
-    assert_eq!(down.slots[0]["text"], "");
+    assert_eq!(slots[0]["class"], json!(["permission", "focused"]));
+    assert!(tooltip(&slots[0]).contains("&lt;&amp;&gt;"), "{}", slots[0]);
+    assert!(!slots[0].to_string().contains("<&>"), "{}", slots[0]);
+    assert_eq!(slots.len(), 10);
+    assert_eq!(slots[1]["class"], json!(["empty"]));
+    let down = render(&view, Projects::default(), false, 120000);
+    assert_eq!(down[0]["text"], "");
 }
 
 #[test]
@@ -70,27 +57,31 @@ fn fitting_is_stable_unicode_safe_and_keeps_short_labels() {
 
 #[test]
 fn should_pluralize_children_only_when_count_is_not_one() {
-    let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
-    for (n, text) in [(0, "· 0 children<"), (1, "· 1 child<"), (2, "· 2 children<")] {
+    for (n, text) in [
+        (0, "· 0 children<"),
+        (1, "· 1 child<"),
+        (2, "· 2 children<"),
+    ] {
         let view = json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
             "title":"t", "project":"p", "agent":"claude", "cwd":"/tmp/p", "status":1, "tty":1,
             "observed_at":0, "children":n}]});
-        let out = render(&view, Projects::default(), "chips", true, owner, 0);
-        assert!(out.frame["sessions"][0]["tooltip_markup"].as_str().unwrap().contains(text), "{n}");
+        let slots = render(&view, Projects::default(), true, 0);
+        assert!(tooltip(&slots[0]).contains(text), "{n}");
     }
 }
 
 #[test]
 fn should_render_the_suspended_class_and_grey_tooltip_when_a_live_row_has_status_5() {
-    let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
     let view = json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
         "title":"task", "project":"pro", "agent":"claude", "cwd":"/tmp/elsewhere",
         "status":5, "tty":1, "observed_at":0, "children":0}]});
-    let out = render(&view, Projects::default(), "circles", true, owner, 120000);
-    assert_eq!(out.frame["sessions"][0]["classes"], json!(["unknown", "suspended"]));
-    let rendered = format!("{} {}", out.frame, out.slots.iter().map(|s| s.to_string()).collect::<String>());
-    let seen = rendered.contains("#9399b2'>● suspended") || out.ini.contains("#9399b2'>● suspended");
-    assert!(seen, "{rendered}");
+    let slots = render(&view, Projects::default(), true, 120000);
+    assert_eq!(slots[0]["class"], json!(["unknown", "suspended"]));
+    assert!(
+        tooltip(&slots[0]).contains("#9399b2'>● suspended"),
+        "{}",
+        slots[0]
+    );
 }
 
 fn suspended_row(status: u64, extra: Value) -> Value {
@@ -105,47 +96,41 @@ fn suspended_row(status: u64, extra: Value) -> Value {
 
 #[test]
 fn should_keep_the_status_colour_and_hide_the_age_when_a_permission_row_is_suspended() {
-    let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
     let view = json!({"targets":[suspended_row(3, json!({}))]});
-    let out = render(&view, Projects::default(), "circles", true, owner, 120000);
-    let session = &out.frame["sessions"][0];
-    assert_eq!(session["classes"], json!(["permission", "suspended"]));
-    assert_eq!(session["suspended"], true);
-    let markup = session["tooltip_markup"].as_str().unwrap();
-    assert!(markup.contains("#f38ba8'>● permission · suspended"), "{markup}");
+    let slots = render(&view, Projects::default(), true, 120000);
+    assert_eq!(slots[0]["class"], json!(["permission", "suspended"]));
+    let markup = tooltip(&slots[0]);
+    assert!(
+        markup.contains("#f38ba8'>● permission · suspended"),
+        "{markup}"
+    );
     assert!(!markup.contains("permission · 2m"), "{markup}");
-    assert_eq!(session["tooltip"], "pro Task\npermission · suspended");
-    assert!(out.ini.contains("classes=permission;suspended;"), "{}", out.ini);
 }
 
 #[test]
 fn should_list_every_class_in_order_when_a_delegating_focused_row_is_suspended() {
-    let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
     let view = json!({"targets":[suspended_row(4, json!({"focused":true}))]});
-    let out = render(&view, Projects::default(), "circles", true, owner, 0);
+    let slots = render(&view, Projects::default(), true, 0);
     assert_eq!(
-        out.frame["sessions"][0]["classes"],
+        slots[0]["class"],
         json!(["working", "delegating", "focused", "suspended"])
     );
 }
 
 #[test]
 fn should_not_add_the_suspended_class_when_the_flag_is_not_a_boolean() {
-    let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
     for flag in [json!("true"), json!(1), json!(null)] {
         let view = json!({"targets":[suspended_row(3, json!({"suspended": flag}))]});
-        let out = render(&view, Projects::default(), "circles", true, owner, 0);
-        assert_eq!(out.frame["sessions"][0]["classes"], json!(["permission"]));
-        assert_eq!(out.frame["sessions"][0]["suspended"], false);
+        let slots = render(&view, Projects::default(), true, 0);
+        assert_eq!(slots[0]["class"], json!(["permission"]));
     }
 }
 
 #[test]
 fn should_not_duplicate_the_suspended_class_when_a_legacy_status_5_row_carries_the_flag() {
-    let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
     let view = json!({"targets":[suspended_row(5, json!({}))]});
-    let out = render(&view, Projects::default(), "circles", true, owner, 0);
-    assert_eq!(out.frame["sessions"][0]["classes"], json!(["unknown", "suspended"]));
+    let slots = render(&view, Projects::default(), true, 0);
+    assert_eq!(slots[0]["class"], json!(["unknown", "suspended"]));
 }
 
 fn row(status: u64) -> Value {
@@ -156,7 +141,6 @@ fn row(status: u64) -> Value {
 
 #[test]
 fn should_publish_the_tone_class_then_the_status_when_they_differ() {
-    let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
     for (status, classes, colour) in [
         (1, json!(["working"]), "#a6e3a1"),
         (4, json!(["working", "delegating"]), "#a6e3a1"),
@@ -167,44 +151,39 @@ fn should_publish_the_tone_class_then_the_status_when_they_differ() {
         (0, json!(["unknown"]), "#9399b2"),
         (6, json!(["idle", "limited"]), "#f9e2af"),
     ] {
-        let out = render(&json!({"targets":[row(status)]}), Projects::default(), "circles", true, owner, 0);
-        let session = &out.frame["sessions"][0];
-        assert_eq!(session["classes"], classes, "{status}");
-        assert_eq!(out.slots[0]["alt"], classes[0], "{status}");
-        let markup = session["tooltip_markup"].as_str().unwrap();
-        assert!(markup.contains(&format!("{colour}'>● {}", session["status"].as_str().unwrap())), "{markup}");
+        let slots = render(
+            &json!({"targets":[row(status)]}),
+            Projects::default(),
+            true,
+            0,
+        );
+        assert_eq!(slots[0]["class"], classes, "{status}");
+        assert_eq!(slots[0]["alt"], classes[0], "{status}");
+        let name = classes
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_str()
+            .unwrap();
+        let markup = tooltip(&slots[0]);
+        assert!(markup.contains(&format!("{colour}'>● {name}")), "{markup}");
     }
 }
 
 #[test]
 fn should_name_the_detailed_status_in_the_tooltip_when_a_row_is_waiting_or_scheduled() {
-    let owner = ProcessKey { pid: 100, starttime: 20, boot: 1 };
     for (status, name) in [(7, "waiting"), (8, "scheduled")] {
-        let out = render(&json!({"targets":[row(status)]}), Projects::default(), "circles", true, owner, 0);
-        assert_eq!(out.frame["sessions"][0]["status"], name);
-        assert!(out.frame["sessions"][0]["tooltip"].as_str().unwrap().contains(name), "{}", out.frame);
+        let slots = render(
+            &json!({"targets":[row(status)]}),
+            Projects::default(),
+            true,
+            0,
+        );
+        assert!(
+            tooltip(&slots[0]).contains(&format!("● {name}")),
+            "{}",
+            slots[0]
+        );
     }
-}
-
-mod common;
-
-#[test]
-fn should_write_ready_without_errors_when_writers_run_concurrently() {
-    let dir = common::scratch_dir(format!("switchboard-ready-{}", std::process::id()));
-    let path = dir.join("waybar.ready");
-    let handles: Vec<_> = (0..8)
-        .map(|_| {
-            let path = path.clone();
-            std::thread::spawn(move || {
-                for _ in 0..200 {
-                    switchboard::waybar::write_ready(&path, b"42 100\n").unwrap();
-                }
-            })
-        })
-        .collect();
-    for handle in handles {
-        handle.join().unwrap();
-    }
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "42 100\n");
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }

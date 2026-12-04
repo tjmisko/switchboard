@@ -1912,7 +1912,7 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal,
     t.textContent = chip;
     attachTip(t, () => `<div class="t-status" style="color:${STATUS_COLORS.suspended}">Service</div>`
       + (lane.services || []).map((s) => `<div class="t-desc">${escapeHTML(s.name)}${s.port ? " :" + s.port : ""} · ${escapeHTML(s.state)}</div>`).join("")
-      + `<div class="t-hint">Declared by Commodore. Does not hold the session in Waiting</div>`);
+      + `<div class="t-hint">Declared by ${escapeHTML([...new Set((lane.services || []).map((s) => s.source))].join(", "))}. Does not hold the session in Waiting</div>`);
     el.svg.appendChild(t);
   }
 

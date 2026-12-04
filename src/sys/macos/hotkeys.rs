@@ -93,19 +93,29 @@ fn register_hotkey(index: usize, (modifiers, keycode): (u32, u32)) -> io::Result
     let mut hotkey = std::ptr::null_mut();
     // SAFETY: plain FFI call; `hotkey` receives the reference on success.
     let status = unsafe {
-        RegisterEventHotKey(keycode, modifiers, id, GetApplicationEventTarget(), 0, &mut hotkey)
+        RegisterEventHotKey(
+            keycode,
+            modifiers,
+            id,
+            GetApplicationEventTarget(),
+            0,
+            &mut hotkey,
+        )
     };
     match status {
         0 => Ok(hotkey),
-        status => Err(io::Error::other(format!("RegisterEventHotKey status {status}"))),
+        status => Err(io::Error::other(format!(
+            "RegisterEventHotKey status {status}"
+        ))),
     }
 }
 
-/// Register `(carbon modifiers, keycode)` pairs, calling `on_press(index)` on each
-/// press once an AppKit event loop runs. Needs no permission, but the process must
-/// be in the GUI session. Pairs that fail to register are logged and skipped; the
-/// result is how many registered.
-pub(crate) fn install_hotkeys(who: &str, keys: &[(u32, u32)], on_press: impl Fn(usize) + 'static) -> io::Result<usize> {
+/// Register the pairs, calling `on_press(index)` on each press; returns how many registered.
+pub(crate) fn install_hotkeys(
+    who: &str,
+    keys: &[(u32, u32)],
+    on_press: impl Fn(usize) + 'static,
+) -> io::Result<usize> {
     let context: *mut Box<dyn Fn(usize)> = Box::into_raw(Box::new(Box::new(on_press)));
     let spec = EventTypeSpec {
         class: KEYBOARD_CLASS,
@@ -123,7 +133,9 @@ pub(crate) fn install_hotkeys(who: &str, keys: &[(u32, u32)], on_press: impl Fn(
         )
     };
     if status != 0 {
-        return Err(io::Error::other(format!("InstallEventHandler status {status}")));
+        return Err(io::Error::other(format!(
+            "InstallEventHandler status {status}"
+        )));
     }
     let mut registered = 0;
     for (index, key) in keys.iter().enumerate() {
@@ -136,9 +148,7 @@ pub(crate) fn install_hotkeys(who: &str, keys: &[(u32, u32)], on_press: impl Fn(
     Ok(registered)
 }
 
-/// Register `(carbon modifiers, keycode)` pairs and run AppKit's event loop on
-/// the calling thread, which must be the main thread, calling `on_press(index)`
-/// on each press. None registering is an error.
+/// Register the pairs and run AppKit's event loop on the main thread; fails if none register.
 pub fn run_hotkeys(keys: &[(u32, u32)], on_press: impl Fn(usize) + 'static) -> io::Result<()> {
     if install_hotkeys("switchboard keys", keys, on_press)? == 0 {
         return Err(io::Error::other("no hotkey registered"));

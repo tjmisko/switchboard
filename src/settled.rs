@@ -1,3 +1,6 @@
+//! The rows history stores. The board collects them in `Settled` as agents,
+//! runs and waits end.
+
 use crate::{model::agents::AgentKey, model::events::Focus};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,8 +31,17 @@ pub struct SessionRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BindingChange {
-    Open { session: String, key: AgentKey, start: i64, source: &'static str },
-    Close { session: String, key: AgentKey, end: i64 },
+    Open {
+        session: String,
+        key: AgentKey,
+        start: i64,
+        source: &'static str,
+    },
+    Close {
+        session: String,
+        key: AgentKey,
+        end: i64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -61,8 +73,8 @@ pub struct ClosedWait {
 
 #[derive(Debug, Default)]
 pub struct Settled {
-    pub workflows: Vec<crate::workflows::Run>,
-    pub workers: Vec<crate::workflows::Worker>,
+    pub workflows: Vec<crate::model::workflows::Run>,
+    pub workers: Vec<crate::model::workflows::Worker>,
     pub agents: Vec<AgentRow>,
     pub sessions: Vec<SessionRow>,
     pub bindings: Vec<BindingChange>,

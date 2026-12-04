@@ -1,5 +1,7 @@
-use crate::model::location::Location;
+//! Live view, republished after each change.
+
 use crate::model::agents::AgentKey;
+use crate::model::location::Location;
 use crate::model::status::Status;
 use crate::model::switchboard::Switchboard;
 
@@ -118,6 +120,11 @@ impl Target {
                 row["pid"] = key.pid.into();
                 row["starttime"] = key.starttime.into();
                 row["boot"] = format!("{:032x}", key.boot).into();
+                row["selector"] = format!(
+                    "boot:{:032x}:pid:{}:start:{}",
+                    key.boot, key.pid, key.starttime
+                )
+                .into();
             }
             AgentKey::Reported { serial } => {
                 row["serial"] = serial.into();
@@ -136,14 +143,18 @@ fn held(held: &crate::model::tasks::Held) -> serde_json::Value {
         row["name"] = service.name.clone().into();
         row["port"] = service.port.into();
         row["state"] = service.state.name().into();
-        row["source"] = "commodore".into();
+        row["source"] = service.source.clone().into();
     }
     row
 }
 
 type Order = (bool, Option<(bool, crate::model::events::Place)>, i64, i32);
 
+pub fn hidden(place: &crate::model::events::Place) -> bool {
+    place.workspace < 0
+}
+
 fn order(t: &Target) -> Order {
-    let place = t.place.map(|p| (p.workspace < 0, p));
+    let place = t.place.map(|p| (hidden(&p), p));
     (place.is_none(), place, t.observed_at, t.key.parts().0)
 }

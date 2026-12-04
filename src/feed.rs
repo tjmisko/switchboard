@@ -1,6 +1,14 @@
+//! Publishes `live.json` feed.
+
 use crate::model::{events::Focus, live::LiveView};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::watch;
+
+static WRITTEN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn written() -> String {
+    WRITTEN.lock().unwrap().clone()
+}
 
 pub fn terminal_names(available: impl Fn(crate::terminal::Terminal) -> bool) -> Vec<String> {
     crate::terminal::Terminal::ALL
@@ -13,8 +21,14 @@ pub fn terminal_names(available: impl Fn(crate::terminal::Terminal) -> bool) -> 
 
 pub fn capabilities() -> serde_json::Value {
     let terminals = terminal_names(crate::terminal::Terminal::available);
-    let wm = crate::wm::Wm::detect().map_or("none".into(), |wm| format!("{wm:?}").to_lowercase());
-    serde_json::json!({"terminals": terminals, "wm": wm})
+    let wm = crate::wm::Wm::detect().map_or("none", crate::wm::Wm::name);
+    // What a session with no pane route is brought forward by.
+    let fallback = if cfg!(target_os = "macos") {
+        "app"
+    } else {
+        "window"
+    };
+    serde_json::json!({"terminals": terminals, "wm": wm, "fallback": fallback})
 }
 
 #[cfg(feature = "attention")]
@@ -59,7 +73,11 @@ pub fn combine(
     let version = json["version"].as_u64().unwrap_or(0) + remote.revision;
     json["version"] = version.into();
     if !remote.hosts.is_empty() {
-        json["hosts"] = remote.hosts.iter().map(crate::federation::HostStatus::json).collect();
+        json["hosts"] = remote
+            .hosts
+            .iter()
+            .map(crate::federation::HostStatus::json)
+            .collect();
     }
     if remote.rows.is_empty() {
         return;
@@ -129,8 +147,11 @@ pub async fn publish_with(
             if let Some(remote_view) = remote_view {
                 combine(&mut json, &view, &remote_view, &focus);
             }
-            std::fs::write(&tmp, json.to_string())?;
-            std::fs::rename(tmp, dest)
+            let json = json.to_string();
+            std::fs::write(&tmp, &json)?;
+            std::fs::rename(tmp, dest)?;
+            *WRITTEN.lock().unwrap() = json;
+            Ok(())
         })
         .await;
         match result {

@@ -22,7 +22,13 @@ fn process() -> Process {
     }
 }
 
-fn hook(action: Action, writer: &str, model: Option<&str>, provider: Option<&str>, agent_type: Option<&str>) -> Event {
+fn hook(
+    action: Action,
+    writer: &str,
+    model: Option<&str>,
+    provider: Option<&str>,
+    agent_type: Option<&str>,
+) -> Event {
     Event {
         at: 10,
         kind: EventKind::Hook(Hook {
@@ -60,7 +66,10 @@ fn usage(model: &str, provider: Option<&str>, at: i64) -> Event {
 
 fn board() -> Switchboard {
     let mut board = Switchboard::new();
-    board.apply(Event { at: 1, kind: EventKind::ProcessDetect(process()) });
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(process()),
+    });
     board
 }
 
@@ -71,7 +80,13 @@ fn target(board: &Switchboard) -> Value {
 #[test]
 fn should_seed_model_and_provider_from_session_start_when_no_usage_has_arrived() {
     let mut board = board();
-    board.apply(hook(Action::SessionStart, "", Some("claude-a"), Some("bedrock"), None));
+    board.apply(hook(
+        Action::SessionStart,
+        "",
+        Some("claude-a"),
+        Some("bedrock"),
+        None,
+    ));
     let t = target(&board);
     assert_eq!(t["model"], "claude-a");
     assert_eq!(t["provider"], "bedrock");
@@ -157,9 +172,18 @@ fn should_keep_agent_equal_to_harness_for_old_readers() {
 fn should_label_a_hook_first_child_with_its_agent_type() {
     let mut board = board();
     board.apply(hook(Action::SessionStart, "", None, None, None));
-    board.apply(hook(Action::AttentionRaise, "a1", None, None, Some("Explore")));
+    board.apply(hook(
+        Action::AttentionRaise,
+        "a1",
+        None,
+        None,
+        Some("Explore"),
+    ));
     let t = target(&board);
-    assert_eq!(t["subagents"], json!([{"id": "a1", "type": "Explore", "open": true}]));
+    assert_eq!(
+        t["subagents"],
+        json!([{"id": "a1", "type": "Explore", "open": true}])
+    );
 }
 
 #[test]
@@ -234,17 +258,24 @@ fn should_pass_provider_and_model_through_federation() {
     row["provider"] = "bedrock".into();
     row["model"] = "claude-a".into();
     row["subagents"] = json!([{"id": "a1", "type": "Explore", "open": true}]);
-    let Line::Snapshot { snapshot, .. } = snapshot(row) else { panic!() };
+    let Line::Snapshot { snapshot, .. } = snapshot(row) else {
+        panic!()
+    };
     let fields = &snapshot.rows[0].fields;
     assert_eq!(fields["harness"], "claude");
     assert_eq!(fields["provider"], "bedrock");
     assert_eq!(fields["model"], "claude-a");
-    assert_eq!(fields["subagents"], json!([{"id": "a1", "type": "Explore", "open": true}]));
+    assert_eq!(
+        fields["subagents"],
+        json!([{"id": "a1", "type": "Explore", "open": true}])
+    );
 }
 
 #[test]
 fn should_render_a_remote_row_when_it_has_none_of_the_new_keys() {
-    let Line::Snapshot { snapshot, .. } = snapshot(base_row()) else { panic!() };
+    let Line::Snapshot { snapshot, .. } = snapshot(base_row()) else {
+        panic!()
+    };
     let fields = &snapshot.rows[0].fields;
     assert_eq!(fields["harness"], "claude");
     assert_eq!(fields["provider"], Value::Null);
@@ -256,8 +287,13 @@ fn should_render_a_remote_row_when_it_has_none_of_the_new_keys() {
 fn should_drop_malformed_subagents_when_a_remote_row_sends_junk() {
     let mut row = base_row();
     row["subagents"] = json!([1, {"type": "x"}, {"id": "ok", "type": 5, "open": "yes"}]);
-    let Line::Snapshot { snapshot, .. } = snapshot(row) else { panic!() };
-    assert_eq!(snapshot.rows[0].fields["subagents"], json!([{"id": "ok", "type": null, "open": false}]));
+    let Line::Snapshot { snapshot, .. } = snapshot(row) else {
+        panic!()
+    };
+    assert_eq!(
+        snapshot.rows[0].fields["subagents"],
+        json!([{"id": "ok", "type": null, "open": false}])
+    );
 }
 
 fn subagent_usage(model: &str, provider: Option<&str>, at: i64) -> Event {

@@ -1,10 +1,13 @@
-use crate::{config, names, nav, present, utils, waybar};
+//! The `switchboard` subcommands (not in the daemon).
+
+use crate::bar::{Bar, Format};
+use crate::{config, names, nav, present, utils};
 use std::io;
 
 #[cfg(target_os = "linux")]
-pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [polybar] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | waybar serve]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN]]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 #[cfg(target_os = "macos")]
-pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [polybar] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 
 pub async fn run(args: &[String]) -> io::Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -21,12 +24,9 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             Ok(())
         }
         ["backfill", ..] => crate::backfill::run(&args[1..]),
-        ["bar"] => bar(),
-        ["bar", "polybar"] => {
-            let feed = read_feed()?;
-            println!("{}", present::polybar::line(&present::cells(&feed, &present::Projects::load(), now())));
-            Ok(())
-        }
+        ["bar", rest @ ..] => bar(rest).await,
+        #[cfg(all(target_os = "linux", feature = "bar"))]
+        ["ui"] => crate::board::run(),
         ["activity", state] => activity(state),
         #[cfg(feature = "attention")]
         ["focus-reader", pid] => crate::readers::focus(crate::readers::parse_pid(pid)?).await,
@@ -34,7 +34,10 @@ pub async fn run(args: &[String]) -> io::Result<()> {
         ["focus-reader", ..] => Err(io::Error::other("focus-reader PID")),
         ["config", "record", value] => {
             let path = config::set_record(value)?;
-            println!("record {value} written to {}; restart the daemon to apply it", path.display());
+            println!(
+                "record {value} written to {}; restart the daemon to apply it",
+                path.display()
+            );
             Ok(())
         }
         ["config", ..] => Err(io::Error::other("config record nothing|history|dashboard")),
@@ -50,12 +53,17 @@ pub async fn run(args: &[String]) -> io::Result<()> {
         ["stream"] => crate::stream::run().await,
         ["attach", target] => crate::reattach::cli(target),
         ["attach", ..] => Err(io::Error::other("attach SELECTOR")),
-        ["watch"] => {
-            utils::watch(config::feed_path(), std::time::Duration::from_millis(250)).await
-        }
+        ["watch"] => utils::watch(config::feed_path(), std::time::Duration::from_millis(250)).await,
         ["pick"] => {
             let feed = read_feed()?;
-            print!("{}", present::pick::lines(&present::cells(&feed, &present::Projects::load(), now())));
+            print!(
+                "{}",
+                crate::bar::format::pick::lines(&present::cells(
+                    &feed,
+                    &present::Projects::load(),
+                    now()
+                ))
+            );
             Ok(())
         }
         ["display"] | ["display", "status"] => {
@@ -73,13 +81,6 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             println!("{}", names::path().display());
             Ok(())
         }
-        ["waybar", "refresh"] => refresh(),
-        #[cfg(target_os = "linux")]
-        ["waybar", "serve"] => waybar::run()
-            .await
-            .map_err(|error| io::Error::other(format!("Waybar publisher: {error}"))),
-        ["waybar", "slot", index] => slot(index),
-        ["waybar", "focus", index] => focus(index).await,
         command => send(&command.join(" ")).await,
     }
 }
@@ -90,7 +91,8 @@ fn activity(state: &str) -> io::Result<()> {
         "idle" => false,
         _ => return Err(io::Error::other("activity idle|active")),
     };
-    let event = crate::model::events::Event::now(crate::model::events::EventKind::Activity { active });
+    let event =
+        crate::model::events::Event::now(crate::model::events::EventKind::Activity { active });
     let bytes = crate::wire::encode(&event)?;
     let socket = std::os::unix::net::UnixDatagram::unbound()?;
     socket.set_nonblocking(true)?;
@@ -106,31 +108,44 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn bar() -> io::Result<()> {
-    println!("{}", present::summary::bar(&read_feed()?));
-    Ok(())
-}
+const BAR_USAGE: &str = "bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9]";
 
-fn refresh() -> io::Result<()> {
-    let stamp = chrono::Utc::now().timestamp_millis().to_string();
-    config::atomic(
-        &config::runtime_dir().join("waybar.refresh"),
-        stamp.as_bytes(),
-    )
-}
-
-fn slot(index: &str) -> io::Result<()> {
-    print!("{}", waybar::slot(parse_index(index)?)?);
-    Ok(())
-}
-
-async fn focus(index: &str) -> io::Result<()> {
-    let selector = waybar::slot_selector(parse_index(index)?)?;
-    let response = nav::client(&config::commands_socket(), &format!("focus {selector}")).await?;
-    if response != "ok\n" {
-        return Err(io::Error::other(response.trim_end().to_owned()));
+fn parse_bar(args: &[&str]) -> io::Result<(Bar, bool)> {
+    let mut bar = Bar::default();
+    let mut follow = false;
+    let mut args = args.iter().copied();
+    while let Some(arg) = args.next() {
+        match arg {
+            "--follow" => follow = true,
+            // The older spelling of `--format polybar`.
+            "polybar" => bar.format = Format::Polybar,
+            "--format" => {
+                bar.format = args
+                    .next()
+                    .and_then(Format::parse)
+                    .ok_or_else(|| io::Error::other(BAR_USAGE))?
+            }
+            "--slot" => {
+                let slot = args.next().and_then(|n| n.parse().ok()).filter(|n| *n < 10);
+                bar.slot = Some(slot.ok_or_else(|| io::Error::other(BAR_USAGE))?);
+            }
+            _ => return Err(io::Error::other(BAR_USAGE)),
+        }
     }
-    print!("{response}");
+    Ok((bar, follow))
+}
+
+async fn bar(args: &[&str]) -> io::Result<()> {
+    use io::Write;
+    let (bar, follow) = parse_bar(args)?;
+    if follow {
+        return crate::bar::follow::run(&config::feed_path(), bar, present::read, |line| {
+            writeln!(io::stdout(), "{line}")
+        })
+        .await;
+    }
+    let feed = read_feed()?;
+    println!("{}", bar.show(&feed, present::live_owner(&feed).is_some()));
     Ok(())
 }
 
@@ -143,32 +158,39 @@ async fn send(command: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn parse_index(index: &str) -> io::Result<usize> {
-    index.parse().map_err(io::Error::other)
-}
-
 #[cfg(feature = "history")]
 fn history_rebuild() -> io::Result<()> {
-    let projects = std::env::var_os("SWITCHBOARD_CLAUDE_PROJECTS")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude/projects"));
+    let projects = crate::claude::paths::projects();
     let mut conn = crate::history::open(&config::history_path()).map_err(io::Error::other)?;
-    conn.busy_timeout(std::time::Duration::from_secs(10)).map_err(io::Error::other)?;
-    let report = crate::history::rebuild::rebuild(&mut conn, &projects, now()).map_err(io::Error::other)?;
+    conn.busy_timeout(std::time::Duration::from_secs(10))
+        .map_err(io::Error::other)?;
+    let report =
+        crate::history::rebuild::rebuild(&mut conn, &projects, now()).map_err(io::Error::other)?;
     println!(
         "rebuilt {} sessions: {} subagents into {} bursts, {} tool waits; {} workflow workers kept; {} legacy rows left without a transcript",
-        report.sessions, report.children, report.bursts, report.waits, report.workers, report.missing
+        report.sessions,
+        report.children,
+        report.bursts,
+        report.waits,
+        report.workers,
+        report.missing
     );
     Ok(())
 }
 
 #[cfg(feature = "attention")]
 fn rebuild_operator(date: &str) -> io::Result<()> {
-    let window = crate::view::Window::local(date).ok_or_else(|| io::Error::other("date must be YYYY-MM-DD"))?;
+    let window = crate::view::Window::local(date)
+        .ok_or_else(|| io::Error::other("date must be YYYY-MM-DD"))?;
     let mut conn = crate::history::open(&config::history_path()).map_err(io::Error::other)?;
-    conn.busy_timeout(std::time::Duration::from_secs(10)).map_err(io::Error::other)?;
+    conn.busy_timeout(std::time::Duration::from_secs(10))
+        .map_err(io::Error::other)?;
     let settings = crate::model::ingest::operator_rules();
-    let report = crate::history::operator::rebuild(&mut conn, window.start, now(), settings).map_err(io::Error::other)?;
-    println!("rebuilt {} operator rows over {} days", report.rows, report.days);
+    let report = crate::history::operator::rebuild(&mut conn, window.start, now(), settings)
+        .map_err(io::Error::other)?;
+    println!(
+        "rebuilt {} operator rows over {} days",
+        report.rows, report.days
+    );
     Ok(())
 }

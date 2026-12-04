@@ -1,19 +1,16 @@
 mod common;
 
-use switchboard::{
-    Harness,
-    board,
-    model::events::Place,
-    feed,
-    model::live::{LiveView, Target},
-    model::location::Location,
-    present::{self, Feed, Projects},
-    process::{ProcessKey, key_for_pid},
-    model::status::Status,
-    waybar,
-};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
+use switchboard::{
+    Harness, board, feed,
+    model::events::Place,
+    model::live::{LiveView, Target},
+    model::location::Location,
+    model::status::Status,
+    present::{self, Feed, Projects},
+    process::{ProcessKey, key_for_pid},
+};
 
 fn scratch(name: &str) -> std::path::PathBuf {
     let dir = common::scratch(format!("switchboard-present-{}-{name}", std::process::id()));
@@ -30,7 +27,11 @@ fn cells_of(view: &Value) -> Vec<present::Cell> {
 async fn should_read_back_every_field_the_daemon_writes_when_a_row_goes_through_live_json() {
     let dir = scratch("roundtrip");
     let path = dir.join("live.json");
-    let key = ProcessKey { pid: 4242, starttime: 77, boot: 9 };
+    let key = ProcessKey {
+        pid: 4242,
+        starttime: 77,
+        boot: 9,
+    };
     let target = Target {
         key: key.into(),
         location: Some(Location::Tty(5)),
@@ -45,7 +46,14 @@ async fn should_read_back_every_field_the_daemon_writes_when_a_row_goes_through_
         cwd: Some("/work/demo".into()),
         children: 3,
         children_seen: 4,
-        place: Some(Place { workspace: 2, x: 0, y: 0, tab: 0, col: 0, row: 0 }),
+        place: Some(Place {
+            workspace: 2,
+            x: 0,
+            y: 0,
+            tab: 0,
+            col: 0,
+            row: 0,
+        }),
         provider: None,
         model: None,
         subagents: Vec::new(),
@@ -59,7 +67,8 @@ async fn should_read_back_every_field_the_daemon_writes_when_a_row_goes_through_
         targets: vec![target],
         omitted: 0,
     }));
-    let (_focus, focus_rx) = tokio::sync::watch::channel(switchboard::model::events::Focus::Local(key.into()));
+    let (_focus, focus_rx) =
+        tokio::sync::watch::channel(switchboard::model::events::Focus::Local(key.into()));
     let task = tokio::spawn(feed::publish(receiver, focus_rx, path.clone()));
     let read = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
@@ -97,7 +106,9 @@ fn should_give_the_waybar_slot_and_the_menu_bar_chip_the_same_label_for_a_row() 
         "title":"fix <the> parser", "project":"demo & co", "agent":"claude", "cwd":"/nonexistent/demo",
         "status":1, "tty":1, "observed_at":0}]});
     let cells = cells_of(&view);
-    let slot: Value = serde_json::from_str(&present::slots(&cells, 100_000.)[0]).unwrap();
+    let slot: Value =
+        serde_json::from_str(&switchboard::bar::format::waybar::slots(&cells, 100_000.)[0])
+            .unwrap();
     let text = slot["text"].as_str().unwrap();
     let unmarked = text
         .replace("<span size='90%'><b>", "")
@@ -115,7 +126,8 @@ fn should_give_the_waybar_slot_and_the_menu_bar_chip_the_same_label_for_a_row() 
 #[test]
 fn should_dim_a_cell_when_its_row_is_suspended_or_stale() {
     let row = |extra: Value| {
-        let mut row = json!({"boot":"b", "pid":1, "starttime":1, "title":"t", "project":"p", "status":1});
+        let mut row =
+            json!({"boot":"b", "pid":1, "starttime":1, "title":"t", "project":"p", "status":1});
         for (key, value) in extra.as_object().unwrap() {
             row[key] = value.clone();
         }
@@ -140,7 +152,10 @@ fn should_read_an_unknown_status_number_as_unknown_rather_than_fail_the_feed() {
     std::fs::write(&path, view.to_string()).unwrap();
     let feed = present::read(&path).unwrap();
     let statuses: Vec<_> = feed.rows.iter().map(|row| row.status).collect();
-    assert_eq!(statuses, [Status::Unknown, Status::Unknown, Status::Permission]);
+    assert_eq!(
+        statuses,
+        [Status::Unknown, Status::Unknown, Status::Permission]
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -149,7 +164,10 @@ fn should_fail_the_read_with_invalid_data_when_the_feed_is_not_json() {
     let dir = scratch("not-json");
     let path = dir.join("live.json");
     std::fs::write(&path, "{not json").unwrap();
-    assert_eq!(present::read(&path).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(
+        present::read(&path).unwrap_err().kind(),
+        std::io::ErrorKind::InvalidData
+    );
     assert_eq!(
         present::read(&dir.join("missing.json")).unwrap_err().kind(),
         std::io::ErrorKind::NotFound
@@ -157,18 +175,6 @@ fn should_fail_the_read_with_invalid_data_when_the_feed_is_not_json() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[test]
-fn should_treat_the_bar_as_visible_when_no_hidden_flag_path_is_set() {
-    assert!(waybar::visible(None));
-    let dir = scratch("hidden-flag");
-    let flag = dir.join("waybar-hidden");
-    assert!(waybar::visible(Some(&flag)));
-    std::fs::write(&flag, "").unwrap();
-    assert!(!waybar::visible(Some(&flag)));
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[cfg(target_os = "linux")]
 #[test]
 fn should_look_for_no_extra_kitty_socket_when_no_template_is_set() {
     use switchboard::terminal::kitty_socket_candidate;

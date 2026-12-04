@@ -1,3 +1,5 @@
+//! `switchboard setup`: checks an install and reports what is wrong.
+
 use crate::config;
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};
@@ -72,6 +74,7 @@ pub struct Facts {
     pub harnesses: Vec<Harness>,
     /// The dashboard address and whether it answered; None when no dashboard is configured.
     pub dashboard: Option<(SocketAddr, bool)>,
+    pub unsupported_desktop: Option<String>,
 }
 
 pub fn evaluate(facts: &Facts) -> Vec<Finding> {
@@ -87,6 +90,10 @@ pub fn evaluate(facts: &Facts) -> Vec<Finding> {
     }
     if let Some((address, answered)) = facts.dashboard {
         out.push(dashboard_finding(address, answered));
+    }
+    if let Some(desktop) = &facts.unsupported_desktop {
+        let detail = format!("{desktop}: focus is not supported there yet");
+        out.push(finding("desktop", Level::Warn, detail));
     }
     out
 }
@@ -378,7 +385,18 @@ async fn gather() -> io::Result<Facts> {
         shadows: shadows(&exe, std::env::var_os("PATH").unwrap_or_default()),
         harnesses: harnesses(&home),
         dashboard,
+        unsupported_desktop: unsupported_desktop(),
     })
+}
+
+#[cfg(target_os = "linux")]
+fn unsupported_desktop() -> Option<String> {
+    crate::wm::unsupported_desktop()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn unsupported_desktop() -> Option<String> {
+    None
 }
 
 fn ps() -> io::Result<String> {

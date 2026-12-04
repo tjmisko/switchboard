@@ -8,7 +8,11 @@ use switchboard::{
     wire,
 };
 
-const KEY: ProcessKey = ProcessKey { pid: 42, starttime: 7, boot: 1 };
+const KEY: ProcessKey = ProcessKey {
+    pid: 42,
+    starttime: 7,
+    boot: 1,
+};
 const MIN: i64 = 60_000;
 
 fn child(last: i64, end: Option<i64>, in_flight: bool) -> ChildObservation {
@@ -51,7 +55,11 @@ fn lead_with_child(in_flight: bool) -> Spans {
 }
 
 fn open_kid_spans(spans: &Spans) -> usize {
-    spans.activity.iter().filter(|s| s.writer == "kid" && s.end.is_none()).count()
+    spans
+        .activity
+        .iter()
+        .filter(|s| s.writer == "kid" && s.end.is_none())
+        .count()
 }
 
 #[test]
@@ -111,7 +119,10 @@ fn should_accept_a_repeat_observation_when_only_in_flight_changed() {
 }
 
 fn entry(minutes: i64, mark: Mark) -> Entry {
-    Entry { at: minutes * MIN, mark }
+    Entry {
+        at: minutes * MIN,
+        mark,
+    }
 }
 
 fn observed(events: &[Event]) -> Vec<(Option<i64>, bool)> {
@@ -125,7 +136,12 @@ fn observed(events: &[Event]) -> Vec<(Option<i64>, bool)> {
 }
 
 fn step(entries: &[Entry], previous: &Segments, now: i64) -> (Segments, Vec<(Option<i64>, bool)>) {
-    let writer = Writer { key: KEY.into(), session: "session", id: "kid", label: Some("implementer") };
+    let writer = Writer {
+        key: KEY.into(),
+        session: "session",
+        id: "kid",
+        label: Some("implementer"),
+    };
     let (next, events) = segment_events(entries, previous, &writer, now * MIN);
     (next, observed(&events))
 }
@@ -141,7 +157,14 @@ fn should_flag_the_open_burst_in_flight_when_its_last_mark_is_a_model_request() 
 fn should_not_flag_the_burst_in_flight_when_a_tool_call_is_open() {
     let entries = [
         entry(0, Mark::Inbound),
-        entry(1, Mark::ToolUse { id: "toolu_a".into(), bash: false, last: false }),
+        entry(
+            1,
+            Mark::ToolUse {
+                id: "toolu_a".into(),
+                bash: false,
+                last: false,
+            },
+        ),
         entry(1, Mark::Model),
     ];
     let (_, events) = step(&entries, &Segments::default(), 4);
@@ -150,7 +173,11 @@ fn should_not_flag_the_burst_in_flight_when_a_tool_call_is_open() {
 
 #[test]
 fn should_not_flag_a_closed_burst_in_flight() {
-    let entries = [entry(0, Mark::Inbound), entry(1, Mark::Model), entry(2, Mark::TurnEnd)];
+    let entries = [
+        entry(0, Mark::Inbound),
+        entry(1, Mark::Model),
+        entry(2, Mark::TurnEnd),
+    ];
     let (_, events) = step(&entries, &Segments::default(), 20);
     assert_eq!(events, vec![(Some(2 * MIN), false)]);
 }
@@ -174,7 +201,11 @@ fn should_resend_the_observation_each_time_in_flight_flips_without_new_activity(
 }
 
 fn encoded(c: ChildObservation) -> Vec<u8> {
-    wire::encode(&Event { at: 5, kind: EventKind::ChildObserved(c) }).unwrap()
+    wire::encode(&Event {
+        at: 5,
+        kind: EventKind::ChildObserved(c),
+    })
+    .unwrap()
 }
 
 fn decoded(bytes: &[u8]) -> ChildObservation {

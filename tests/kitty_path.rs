@@ -1,13 +1,12 @@
-#![cfg(target_os = "linux")]
 mod common;
 
-use switchboard::terminal::{PaneHandle, Terminal};
 use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
+use switchboard::terminal::{PaneHandle, Terminal};
 
 // Every test here replaces PATH, so they run one at a time.
 static LOCK: Mutex<()> = Mutex::new(());

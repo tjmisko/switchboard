@@ -1,3 +1,6 @@
+//! Config files, paths, and environment variables
+//! Environment variables override configured settings.
+
 use std::{
     ffi::OsString,
     io,
@@ -13,7 +16,9 @@ pub fn runtime_dir() -> PathBuf {
         std::env::var_os("XDG_RUNTIME_DIR"),
         crate::sys::runtime_base,
     )
-    .expect("SWITCHBOARD_RUNTIME_DIR, XDG_RUNTIME_DIR, or a system runtime directory must be available")
+    .expect(
+        "SWITCHBOARD_RUNTIME_DIR, XDG_RUNTIME_DIR, or a system runtime directory must be available",
+    )
 }
 
 /// `SWITCHBOARD_RUNTIME_DIR`, else `XDG_RUNTIME_DIR/switchboard`, else the system base `/switchboard`.
@@ -51,19 +56,14 @@ pub fn hooks_socket() -> PathBuf {
     runtime_dir().join("hooks.sock")
 }
 
-pub fn providers_socket() -> PathBuf {
-    runtime_dir().join("providers.sock")
+pub fn events_socket() -> PathBuf {
+    runtime_dir().join("events.sock")
 }
 
 pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("next");
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(tmp, path)
-}
-
-pub fn commodore_tasks_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).or_else(crate::sys::runtime_base)?;
-    Some(base.join("commodore").join("tasks.json"))
 }
 
 pub fn feed_path() -> PathBuf {
@@ -93,10 +93,10 @@ pub fn hosts_path() -> PathBuf {
         .unwrap_or_else(|| config_dir().join("hosts"))
 }
 
-pub fn providers_path() -> PathBuf {
-    std::env::var_os("SWITCHBOARD_PROVIDERS")
+pub fn harnesses_path() -> PathBuf {
+    std::env::var_os("SWITCHBOARD_HARNESSES")
         .map(PathBuf::from)
-        .unwrap_or_else(|| config_dir().join("providers"))
+        .unwrap_or_else(|| config_dir().join("harnesses"))
 }
 
 pub fn keys_path() -> PathBuf {
@@ -157,8 +157,12 @@ struct Lines {
     listen: Option<String>,
     summarize: Option<String>,
     terminal: Option<String>,
+    plan: Option<String>,
+    prices: Option<String>,
     server: Vec<String>,
     work: Vec<String>,
+    wrapper: Vec<String>,
+    tasks: Vec<(String, PathBuf)>,
     #[cfg(feature = "attention")]
     readers: Vec<Reader>,
 }
@@ -175,6 +179,7 @@ pub struct Reader {
 pub struct ServerPatterns {
     pub server: Vec<String>,
     pub work: Vec<String>,
+    pub wrapper: Vec<String>,
 }
 
 fn parse_lines(text: &str) -> io::Result<Lines> {
@@ -187,20 +192,48 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
         let number = index + 1;
         let (key, value) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let value = value.trim();
-        if key == "server" || key == "work" {
+        if matches!(key, "server" | "work" | "wrapper") {
             if value.is_empty() {
-                return Err(io::Error::other(format!("config line {number}: {key} needs a command prefix")));
+                return Err(io::Error::other(format!(
+                    "config line {number}: {key} needs a command prefix"
+                )));
             }
-            let list = if key == "server" { &mut lines.server } else { &mut lines.work };
+            let list = match key {
+                "server" => &mut lines.server,
+                "work" => &mut lines.work,
+                _ => &mut lines.wrapper,
+            };
             list.push(value.split_whitespace().collect::<Vec<_>>().join(" "));
+            continue;
+        }
+        if key == "tasks" {
+            let (name, path) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
+            let path = Path::new(path.trim());
+            if crate::harness::Source::parse(name).is_none() || !path.is_absolute() {
+                return Err(io::Error::other(format!(
+                    "config line {number}: tasks needs a source name and an absolute path"
+                )));
+            }
+            if lines.tasks.iter().any(|(other, _)| other == name) {
+                return Err(io::Error::other(format!(
+                    "config line {number}: tasks {name} is set twice"
+                )));
+            }
+            lines.tasks.push((name.to_owned(), path.to_owned()));
             continue;
         }
         if key == "reader" {
             let [name, comm, class] = value.split_whitespace().collect::<Vec<_>>()[..] else {
-                return Err(io::Error::other(format!("config line {number}: reader needs a name, a comm and a class")));
+                return Err(io::Error::other(format!(
+                    "config line {number}: reader needs a name, a comm and a class"
+                )));
             };
             #[cfg(feature = "attention")]
-            lines.readers.push(Reader { name: name.to_owned(), comm: comm.to_owned(), class: class.to_owned() });
+            lines.readers.push(Reader {
+                name: name.to_owned(),
+                comm: comm.to_owned(),
+                class: class.to_owned(),
+            });
             #[cfg(not(feature = "attention"))]
             let _ = (name, comm, class);
             continue;
@@ -210,13 +243,22 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             "listen" => &mut lines.listen,
             "summarize" => &mut lines.summarize,
             "terminal" => &mut lines.terminal,
-            _ => return Err(io::Error::other(format!("config line {number}: unknown key {key}"))),
+            "plan" => &mut lines.plan,
+            "prices" => &mut lines.prices,
+            _ => {
+                return Err(io::Error::other(format!(
+                    "config line {number}: unknown key {key}"
+                )));
+            }
         };
         if slot.is_some() {
-            return Err(io::Error::other(format!("config line {number}: {key} is set twice")));
+            return Err(io::Error::other(format!(
+                "config line {number}: {key} is set twice"
+            )));
         }
         if key == "record" {
-            record_name(value).map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
+            record_name(value)
+                .map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
         }
         *slot = Some(value.to_owned());
     }
@@ -237,11 +279,14 @@ pub fn resolve_record(
 ) -> io::Result<Record> {
     let lines = parse_lines(file.unwrap_or_default())?;
     let name = match env_record {
-        Some(value) => record_name(value)
-            .map_err(|e| io::Error::other(format!("SWITCHBOARD_RECORD: {e}")))?,
+        Some(value) => {
+            record_name(value).map_err(|e| io::Error::other(format!("SWITCHBOARD_RECORD: {e}")))?
+        }
         None => lines.record.as_deref().unwrap_or(DEFAULT_RECORD),
     };
-    let listen = env_listen.or(lines.listen.as_deref()).unwrap_or(DEFAULT_LISTEN);
+    let listen = env_listen
+        .or(lines.listen.as_deref())
+        .unwrap_or(DEFAULT_LISTEN);
     let address = match listen {
         "off" => None,
         text => {
@@ -293,7 +338,10 @@ pub fn missing_feature(feature: &str) -> io::Error {
 /// value or `off` means none.
 pub fn resolve_summarize(file: Option<&str>, env: Option<&str>) -> io::Result<Option<String>> {
     let lines = parse_lines(file.unwrap_or_default())?;
-    let command = env.map(str::to_owned).or(lines.summarize).unwrap_or_default();
+    let command = env
+        .map(str::to_owned)
+        .or(lines.summarize)
+        .unwrap_or_default();
     let command = command.trim();
     Ok((!command.is_empty() && command != "off").then(|| command.to_owned()))
 }
@@ -302,7 +350,10 @@ pub const DEFAULT_TERMINAL: &str = "wezterm cli spawn --new-window --";
 
 pub fn resolve_terminal(file: Option<&str>) -> io::Result<Vec<String>> {
     let lines = parse_lines(file.unwrap_or_default())?;
-    let command = lines.terminal.filter(|c| !c.is_empty()).unwrap_or_else(|| DEFAULT_TERMINAL.to_owned());
+    let command = lines
+        .terminal
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| DEFAULT_TERMINAL.to_owned());
     Ok(command.split_whitespace().map(str::to_owned).collect())
 }
 
@@ -315,9 +366,44 @@ pub fn terminal() -> io::Result<Vec<String>> {
     resolve_terminal(file.as_deref())
 }
 
+pub fn resolve_plan(file: Option<&str>) -> io::Result<Option<PathBuf>> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    Ok(lines
+        .plan
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from))
+}
+
+pub fn plan() -> io::Result<Option<PathBuf>> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_plan(file.as_deref())
+}
+
+pub fn resolve_prices(file: Option<&str>) -> io::Result<Option<String>> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    Ok(lines.prices.filter(|source| !source.is_empty()))
+}
+
+pub fn prices() -> io::Result<Option<String>> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_prices(file.as_deref())
+}
+
 pub fn resolve_server_patterns(file: Option<&str>) -> io::Result<ServerPatterns> {
     let lines = parse_lines(file.unwrap_or_default())?;
-    Ok(ServerPatterns { server: lines.server, work: lines.work })
+    Ok(ServerPatterns {
+        server: lines.server,
+        work: lines.work,
+        wrapper: lines.wrapper,
+    })
 }
 
 #[cfg(feature = "attention")]
@@ -344,13 +430,29 @@ pub fn server_patterns() -> io::Result<ServerPatterns> {
     resolve_server_patterns(file.as_deref())
 }
 
+pub fn resolve_task_sources(file: Option<&str>) -> io::Result<Vec<(String, PathBuf)>> {
+    Ok(parse_lines(file.unwrap_or_default())?.tasks)
+}
+
+pub fn task_sources() -> io::Result<Vec<(String, PathBuf)>> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_task_sources(file.as_deref())
+}
+
 pub fn summarize() -> io::Result<Option<String>> {
     let file = match std::fs::read_to_string(config_path()) {
         Ok(text) => Some(text),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    resolve_summarize(file.as_deref(), std::env::var("SWITCHBOARD_SUMMARIZE").ok().as_deref())
+    resolve_summarize(
+        file.as_deref(),
+        std::env::var("SWITCHBOARD_SUMMARIZE").ok().as_deref(),
+    )
 }
 
 pub fn record() -> io::Result<Record> {
@@ -410,7 +512,10 @@ pub fn rewrite_pattern(text: &str, key: &str, pattern: &str) -> String {
     let mut present = false;
     for line in text.lines() {
         let body = line.split('#').next().unwrap_or_default();
-        let (first, rest) = body.trim().split_once(char::is_whitespace).unwrap_or((body.trim(), ""));
+        let (first, rest) = body
+            .trim()
+            .split_once(char::is_whitespace)
+            .unwrap_or((body.trim(), ""));
         let same = rest.split_whitespace().collect::<Vec<_>>().join(" ") == pattern;
         if matches!(first, "server" | "work") && same {
             if first != key {
@@ -428,8 +533,13 @@ pub fn rewrite_pattern(text: &str, key: &str, pattern: &str) -> String {
 }
 
 pub fn set_pattern(key: &str, pattern: &str) -> io::Result<PathBuf> {
-    if !matches!(key, "server" | "work") || pattern.trim().is_empty() || pattern.contains(['#', '\n']) {
-        return Err(io::Error::other("a pattern is server or work with a command prefix"));
+    if !matches!(key, "server" | "work")
+        || pattern.trim().is_empty()
+        || pattern.contains(['#', '\n'])
+    {
+        return Err(io::Error::other(
+            "a pattern is server or work with a command prefix",
+        ));
     }
     let path = config_path();
     let text = match std::fs::read_to_string(&path) {
@@ -473,9 +583,7 @@ pub fn dashboard_settings() -> std::io::Result<serde_json::Value> {
         "excursion_limit_ms": 600000});
     let path = std::env::var_os("SWITCHBOARD_DASHBOARD_SETTINGS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            config_dir().join("dashboard.json")
-        });
+        .unwrap_or_else(|| config_dir().join("dashboard.json"));
     match std::fs::read(path) {
         Ok(bytes) => {
             let values: serde_json::Value =
@@ -509,21 +617,34 @@ mod tests {
     use super::*;
 
     fn path(explicit: Option<&str>, xdg: Option<&str>, home: Option<&str>) -> PathBuf {
-        resolve_keys_path(explicit.map(Into::into), xdg.map(Into::into), home.map(Into::into))
+        resolve_keys_path(
+            explicit.map(Into::into),
+            xdg.map(Into::into),
+            home.map(Into::into),
+        )
     }
 
     #[test]
     fn should_prefer_switchboard_keys_when_all_variables_are_set() {
-        assert_eq!(path(Some("/k"), Some("/x"), Some("/h")), PathBuf::from("/k"));
+        assert_eq!(
+            path(Some("/k"), Some("/x"), Some("/h")),
+            PathBuf::from("/k")
+        );
     }
 
     #[test]
     fn should_use_xdg_config_home_when_switchboard_keys_is_unset() {
-        assert_eq!(path(None, Some("/x"), Some("/h")), PathBuf::from("/x/switchboard/keys"));
+        assert_eq!(
+            path(None, Some("/x"), Some("/h")),
+            PathBuf::from("/x/switchboard/keys")
+        );
     }
 
     #[test]
     fn should_use_home_config_when_no_override_is_set() {
-        assert_eq!(path(None, None, Some("/h")), PathBuf::from("/h/.config/switchboard/keys"));
+        assert_eq!(
+            path(None, None, Some("/h")),
+            PathBuf::from("/h/.config/switchboard/keys")
+        );
     }
 }

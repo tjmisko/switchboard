@@ -1,7 +1,7 @@
 mod common;
 
-use switchboard::wire::{self, MAX_RECORD, RECEIVE_BUFFER};
 use std::{os::unix::net::UnixDatagram, time::Duration};
+use switchboard::wire::{self, MAX_RECORD, RECEIVE_BUFFER};
 
 fn receiver(dir: &std::path::Path) -> (UnixDatagram, std::path::PathBuf) {
     let path = dir.join("hooks.sock");

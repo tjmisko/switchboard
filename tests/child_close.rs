@@ -1,7 +1,7 @@
 use switchboard::{
+    Harness, Process, Switchboard,
     model::events::{Action, ChildObservation, Event, EventKind, Hook},
     model::spans::Spans,
-    Harness, Process, Switchboard,
 };
 
 const EXPIRY: i64 = 120_000;
@@ -15,7 +15,9 @@ fn observation(id: &str, start: i64, last_activity: i64, end: Option<i64>) -> Ch
         label: "workflow-subagent".into(),
         start,
         last_activity,
-        end, blocking: false, in_flight: false,
+        end,
+        blocking: false,
+        in_flight: false,
     }
 }
 
@@ -137,7 +139,11 @@ fn should_reopen_an_expired_child_span_when_the_child_shows_activity_after_its_c
 fn should_keep_each_child_end_when_a_restart_re_observes_children_just_before_session_rollover() {
     let mut board = board();
     let rescan = 10_000_000;
-    let ids = [("a", 1_000, 5_000), ("b", 6_000, 9_000), ("c", 10_000, 20_000)];
+    let ids = [
+        ("a", 1_000, 5_000),
+        ("b", 6_000, 9_000),
+        ("c", 10_000, 20_000),
+    ];
     for (id, start, last) in ids {
         board.apply(Event {
             at: 3,

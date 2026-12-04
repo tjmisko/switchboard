@@ -1,10 +1,18 @@
-use switchboard::stream::{self, MAX_LINE};
 use serde_json::{Value, json};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
-use tokio::io::{AsyncBufReadExt, BufReader};
+use switchboard::stream::{self, MAX_LINE};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    sync::Notify,
+};
+
+mod common;
 
 fn view(version: u64) -> Value {
     json!({"v": 2, "version": version, "generated_at": 1, "omitted": 0,
@@ -12,17 +20,47 @@ fn view(version: u64) -> Value {
         "targets": [{"pid": 42, "starttime": 100, "boot": "00000000000000000000000000000001", "title": "t", "project": "p", "status": 2}]})
 }
 
-type Shared = Arc<Mutex<Option<Value>>>;
+#[derive(Default)]
+struct Shared {
+    view: Mutex<Option<Value>>,
+    changed: Notify,
+    reads: AtomicUsize,
+}
 
-fn start(shared: &Shared) -> tokio::io::Lines<BufReader<tokio::io::DuplexStream>> {
+impl Shared {
+    fn new(view: Option<Value>) -> Arc<Shared> {
+        Arc::new(Shared {
+            view: Mutex::new(view),
+            ..Shared::default()
+        })
+    }
+
+    fn publish(&self, view: Option<Value>) {
+        *self.view.lock().unwrap() = view;
+        self.changed.notify_one();
+    }
+}
+
+fn start(shared: &Arc<Shared>) -> tokio::io::Lines<BufReader<tokio::io::DuplexStream>> {
     let (writer, reader) = tokio::io::duplex(1 << 21);
     let shared = shared.clone();
+    let mut started = false;
+    let source = move || {
+        let shared = shared.clone();
+        let wait = std::mem::replace(&mut started, true);
+        async move {
+            if wait {
+                shared.changed.notified().await;
+            }
+            shared.reads.fetch_add(1, Ordering::SeqCst);
+            Ok(shared.view.lock().unwrap().clone())
+        }
+    };
     tokio::spawn(stream::stream(
-        move || shared.lock().unwrap().clone(),
+        source,
         "alpha",
         true,
         writer,
-        Duration::from_millis(250),
         Duration::from_secs(10),
     ));
     BufReader::new(reader).lines()
@@ -34,32 +72,36 @@ async fn next(lines: &mut tokio::io::Lines<BufReader<tokio::io::DuplexStream>>) 
 
 #[tokio::test(start_paused = true)]
 async fn should_write_one_complete_snapshot_per_line_when_the_view_changes() {
-    let shared: Shared = Arc::new(Mutex::new(Some(view(1))));
+    let shared = Shared::new(Some(view(1)));
     let mut lines = start(&shared);
     let first = next(&mut lines).await;
     assert_eq!(first["version"], 1);
     assert_eq!(first["hostname"], "alpha");
     assert_eq!(first["targets"].as_array().unwrap().len(), 1);
-    *shared.lock().unwrap() = Some(view(2));
+    shared.publish(Some(view(2)));
     assert_eq!(next(&mut lines).await["version"], 2);
 }
 
 #[tokio::test(start_paused = true)]
 async fn should_not_repeat_a_snapshot_when_the_view_is_unchanged() {
-    let shared: Shared = Arc::new(Mutex::new(Some(view(1))));
+    let shared = Shared::new(Some(view(1)));
     let mut lines = start(&shared);
     next(&mut lines).await;
     tokio::time::sleep(Duration::from_secs(5)).await;
-    *shared.lock().unwrap() = Some(view(2));
+    shared.publish(Some(view(1)));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    shared.publish(Some(view(2)));
     assert_eq!(next(&mut lines).await["version"], 2);
 }
 
 #[tokio::test(start_paused = true)]
 async fn should_write_a_heartbeat_when_ten_seconds_pass_without_a_change() {
-    let shared: Shared = Arc::new(Mutex::new(Some(view(1))));
+    let shared = Shared::new(Some(view(1)));
     let mut lines = start(&shared);
     next(&mut lines).await;
+    let sent = tokio::time::Instant::now();
     let beat = next(&mut lines).await;
+    assert_eq!(sent.elapsed(), Duration::from_secs(10));
     assert_eq!(beat["heartbeat"], true);
     assert_eq!(beat["hostname"], "alpha");
     assert!(beat.get("targets").is_none());
@@ -67,17 +109,138 @@ async fn should_write_a_heartbeat_when_ten_seconds_pass_without_a_change() {
 
 #[tokio::test(start_paused = true)]
 async fn should_not_heartbeat_when_the_published_view_is_unavailable() {
-    let shared: Shared = Arc::new(Mutex::new(None));
+    let shared = Shared::new(None);
     let mut lines = start(&shared);
     tokio::time::sleep(Duration::from_secs(60)).await;
-    *shared.lock().unwrap() = Some(view(3));
+    shared.publish(Some(view(3)));
     assert_eq!(next(&mut lines).await["version"], 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_stop_heartbeats_when_the_view_becomes_unavailable() {
+    let shared = Shared::new(Some(view(1)));
+    let mut lines = start(&shared);
+    next(&mut lines).await;
+    shared.publish(None);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    shared.publish(Some(view(2)));
+    assert_eq!(next(&mut lines).await["version"], 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_not_read_live_json_when_nothing_changed() {
+    let shared = Shared::new(Some(view(1)));
+    let mut lines = start(&shared);
+    next(&mut lines).await;
+    for _ in 0..6 {
+        assert_eq!(next(&mut lines).await["heartbeat"], true);
+    }
+    assert_eq!(shared.reads.load(Ordering::SeqCst), 1);
+    shared.publish(Some(view(2)));
+    assert_eq!(next(&mut lines).await["version"], 2);
+    assert_eq!(shared.reads.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_send_the_latest_snapshot_when_changes_are_coalesced() {
+    let shared = Shared::new(Some(view(1)));
+    let mut lines = start(&shared);
+    next(&mut lines).await;
+    shared.publish(Some(view(2)));
+    shared.publish(Some(view(3)));
+    shared.publish(Some(view(4)));
+    assert_eq!(next(&mut lines).await["version"], 4);
+}
+
+async fn spawn_stream(
+    dir: &std::path::Path,
+) -> (
+    tokio::process::Child,
+    tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+) {
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
+        .arg("stream")
+        .env("SWITCHBOARD_RUNTIME_DIR", dir)
+        .env("HOME", dir)
+        .env("XDG_CONFIG_HOME", dir)
+        .env_remove("SWITCHBOARD_PROJECTS")
+        .env_remove("SWITCHBOARD_DASHBOARD_SETTINGS")
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    (child, lines)
+}
+
+fn publish(dir: &std::path::Path, version: u64, publisher: i32) {
+    let key = switchboard::process::key_for_pid(publisher).unwrap();
+    let mut live = view(version);
+    live["publisher_pid"] = key.pid.into();
+    live["publisher_started"] = key.starttime.into();
+    live["publisher_boot"] = format!("{:032x}", key.boot).into();
+    switchboard::config::atomic(&dir.join("live.json"), live.to_string().as_bytes()).unwrap();
+}
+
+async fn within<T>(seconds: u64, future: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(seconds), future)
+        .await
+        .expect("timed out")
+}
+
+#[tokio::test]
+async fn should_send_the_latest_snapshot_when_live_json_is_replaced() {
+    let dir = common::scratch(format!("switchboard-stream-follow-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let me = std::process::id() as i32;
+    publish(&dir, 1, me);
+    let (_child, mut lines) = spawn_stream(&dir).await;
+    assert_eq!(within(5, next_line(&mut lines)).await["version"], 1);
+    publish(&dir, 2, me);
+    assert_eq!(within(5, next_line(&mut lines)).await["version"], 2);
+    for version in 3..=40 {
+        publish(&dir, version, me);
+    }
+    let last = within(5, async {
+        loop {
+            let line = next_line(&mut lines).await;
+            if line["version"] == 40 {
+                return line;
+            }
+        }
+    })
+    .await;
+    assert_eq!(last["hostname"], stream::hostname());
+}
+
+#[tokio::test]
+async fn should_stop_heartbeats_when_the_publisher_exits() {
+    let dir = common::scratch(format!("switchboard-stream-exit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut publisher = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    publish(&dir, 1, publisher.id() as i32);
+    let (_child, mut lines) = spawn_stream(&dir).await;
+    assert_eq!(within(5, next_line(&mut lines)).await["version"], 1);
+    publisher.kill().unwrap();
+    publisher.wait().unwrap();
+    let quiet = tokio::time::timeout(Duration::from_secs(12), lines.next_line()).await;
+    assert!(quiet.is_err(), "wrote {quiet:?} after the publisher exited");
+}
+
+async fn next_line(lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>) -> Value {
+    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap()
 }
 
 #[test]
 fn should_leave_remote_rows_out_when_building_a_snapshot_line() {
     let mut v = view(1);
-    v["targets"].as_array_mut().unwrap().push(json!({"pid": 9, "remote": true, "host": "beta"}));
+    v["targets"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"pid": 9, "remote": true, "host": "beta"}));
     let line: Value = serde_json::from_str(&stream::snapshot_line(&v, "alpha", true)).unwrap();
     assert_eq!(line["targets"].as_array().unwrap().len(), 1);
 }
@@ -117,8 +280,22 @@ fn should_mark_only_local_rows_that_are_reattachable_when_marking_a_view() {
         pid == 1
     });
     assert_eq!(asked, [(1, 10), (2, 20)]);
-    let marks: Vec<Value> = view["targets"].as_array().unwrap().iter().map(|t| t["reattach"].clone()).collect();
-    assert_eq!(marks, [json!(true), Value::Null, Value::Null, Value::Null, Value::Null]);
+    let marks: Vec<Value> = view["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["reattach"].clone())
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            json!(true),
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null
+        ]
+    );
 }
 
 #[test]

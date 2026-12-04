@@ -1,12 +1,12 @@
-use switchboard::sys::ProcState;
 use rustix::process::{Pid, Signal, kill_process};
-use switchboard::{
-    Harness, Process,
-    process::{ProcessKey, suspended, suspensions},
-};
 use std::{
     collections::HashSet,
     time::{Duration, Instant},
+};
+use switchboard::sys::ProcState;
+use switchboard::{
+    Harness, Process,
+    process::{ProcessKey, suspended, suspensions},
 };
 
 fn process(pid: i32, state: ProcState) -> Process {
@@ -44,7 +44,10 @@ fn should_treat_t_as_suspended_and_t_as_not_when_classifying_process_states() {
 fn should_report_a_suspend_when_a_watched_process_becomes_stopped() {
     let mut stopped = HashSet::new();
     let scan = [process(7, ProcState::Stopped)];
-    assert_eq!(suspensions(&scan, &watching(&[7]), &mut stopped), vec![(key(7), true)]);
+    assert_eq!(
+        suspensions(&scan, &watching(&[7]), &mut stopped),
+        vec![(key(7), true)]
+    );
     assert!(stopped.contains(&key(7)));
 }
 
@@ -52,7 +55,10 @@ fn should_report_a_suspend_when_a_watched_process_becomes_stopped() {
 fn should_report_a_resume_when_a_stopped_process_runs_again() {
     let mut stopped = HashSet::from([key(7)]);
     let scan = [process(7, ProcState::Sleeping)];
-    assert_eq!(suspensions(&scan, &watching(&[7]), &mut stopped), vec![(key(7), false)]);
+    assert_eq!(
+        suspensions(&scan, &watching(&[7]), &mut stopped),
+        vec![(key(7), false)]
+    );
     assert!(stopped.is_empty());
 }
 
@@ -60,7 +66,10 @@ fn should_report_a_resume_when_a_stopped_process_runs_again() {
 fn should_report_nothing_when_the_stopped_state_is_unchanged() {
     let mut stopped = HashSet::new();
     let watched = watching(&[7, 8]);
-    let scan = [process(7, ProcState::Stopped), process(8, ProcState::Running)];
+    let scan = [
+        process(7, ProcState::Stopped),
+        process(8, ProcState::Running),
+    ];
     suspensions(&scan, &watched, &mut stopped);
     assert!(suspensions(&scan, &watched, &mut stopped).is_empty());
 }
@@ -84,7 +93,10 @@ fn should_keep_the_last_state_when_a_watched_process_is_missing_from_the_scan() 
 fn should_report_a_resume_on_the_first_scan_when_a_restored_suspended_process_is_running() {
     let mut stopped = HashSet::from([key(7)]);
     let scan = [process(7, ProcState::Running)];
-    assert_eq!(suspensions(&scan, &watching(&[7]), &mut stopped), vec![(key(7), false)]);
+    assert_eq!(
+        suspensions(&scan, &watching(&[7]), &mut stopped),
+        vec![(key(7), false)]
+    );
 }
 
 fn state_of(pid: i32) -> ProcState {
@@ -104,7 +116,10 @@ fn wait_for(pid: i32, want: bool) -> bool {
 
 #[test]
 fn should_read_a_real_stopped_process_as_suspended_when_sent_sigstop() {
-    let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
     let raw = child.id() as i32;
     let pid = Pid::from_raw(raw).unwrap();
     kill_process(pid, Signal::STOP).unwrap();

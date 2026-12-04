@@ -3,13 +3,17 @@ use switchboard::{
     Harness,
     model::events::{Action, Hook},
     model::live::Target,
+    model::spans::Spans,
     nav::attention_target,
     process::ProcessKey,
-    model::spans::Spans,
 };
 
 fn key(pid: i32) -> ProcessKey {
-    ProcessKey { pid, starttime: 1, boot: 1 }
+    ProcessKey {
+        pid,
+        starttime: 1,
+        boot: 1,
+    }
 }
 
 fn rows(statuses: &[u8]) -> Vec<Target> {
@@ -48,36 +52,60 @@ fn should_return_nothing_when_there_are_no_rows() {
 
 #[test]
 fn should_pick_the_permission_row_when_idle_rows_exist() {
-    assert_eq!(attention_target(&rows(&[2, 3, 2]), None), Some(key(2).into()));
+    assert_eq!(
+        attention_target(&rows(&[2, 3, 2]), None),
+        Some(key(2).into())
+    );
 }
 
 #[test]
 fn should_move_to_permission_when_focus_is_on_an_idle_row() {
-    assert_eq!(attention_target(&rows(&[3, 2, 2]), Some(key(2).into())), Some(key(1).into()));
+    assert_eq!(
+        attention_target(&rows(&[3, 2, 2]), Some(key(2).into())),
+        Some(key(1).into())
+    );
 }
 
 #[test]
 fn should_cycle_permission_peers_to_the_right_of_focus() {
     let r = rows(&[3, 3, 3]);
-    assert_eq!(attention_target(&r, Some(key(1).into())), Some(key(2).into()));
-    assert_eq!(attention_target(&r, Some(key(3).into())), Some(key(1).into()));
+    assert_eq!(
+        attention_target(&r, Some(key(1).into())),
+        Some(key(2).into())
+    );
+    assert_eq!(
+        attention_target(&r, Some(key(3).into())),
+        Some(key(1).into())
+    );
 }
 
 #[test]
 fn should_stay_on_the_only_permission_row_when_it_is_focused_and_idle_rows_exist() {
-    assert_eq!(attention_target(&rows(&[3, 2, 1]), Some(key(1).into())), None);
+    assert_eq!(
+        attention_target(&rows(&[3, 2, 1]), Some(key(1).into())),
+        None
+    );
 }
 
 #[test]
 fn should_stay_on_the_only_idle_row_when_it_is_focused_between_working_rows() {
-    assert_eq!(attention_target(&rows(&[1, 2, 1]), Some(key(2).into())), None);
+    assert_eq!(
+        attention_target(&rows(&[1, 2, 1]), Some(key(2).into())),
+        None
+    );
 }
 
 #[test]
 fn should_move_to_the_only_idle_row_when_focus_is_on_a_working_row() {
     let r = rows(&[1, 2, 1]);
-    assert_eq!(attention_target(&r, Some(key(1).into())), Some(key(2).into()));
-    assert_eq!(attention_target(&r, Some(key(3).into())), Some(key(2).into()));
+    assert_eq!(
+        attention_target(&r, Some(key(1).into())),
+        Some(key(2).into())
+    );
+    assert_eq!(
+        attention_target(&r, Some(key(3).into())),
+        Some(key(2).into())
+    );
 }
 
 #[test]
@@ -92,21 +120,33 @@ fn should_stay_on_the_only_working_row_when_it_is_focused() {
 
 #[test]
 fn should_never_reach_working_when_a_permission_row_exists() {
-    assert_eq!(attention_target(&rows(&[3, 1, 4]), Some(key(1).into())), None);
+    assert_eq!(
+        attention_target(&rows(&[3, 1, 4]), Some(key(1).into())),
+        None
+    );
 }
 
 #[test]
 fn should_never_reach_working_or_delegating_when_an_idle_row_exists() {
     let r = rows(&[2, 1, 4]);
     assert_eq!(attention_target(&r, Some(key(1).into())), None);
-    assert_eq!(attention_target(&r, Some(key(2).into())), Some(key(1).into()));
-    assert_eq!(attention_target(&r, Some(key(3).into())), Some(key(1).into()));
+    assert_eq!(
+        attention_target(&r, Some(key(2).into())),
+        Some(key(1).into())
+    );
+    assert_eq!(
+        attention_target(&r, Some(key(3).into())),
+        Some(key(1).into())
+    );
 }
 
 #[test]
 fn should_cycle_working_rows_when_nothing_more_urgent_exists() {
     let r = rows(&[1, 4, 1]);
-    assert_eq!(attention_target(&r, Some(key(3).into())), Some(key(1).into()));
+    assert_eq!(
+        attention_target(&r, Some(key(3).into())),
+        Some(key(1).into())
+    );
 }
 
 #[test]
@@ -117,7 +157,10 @@ fn should_exclude_unknown_rows_when_choosing() {
 
 #[test]
 fn should_start_from_the_left_when_the_focused_row_is_gone() {
-    assert_eq!(attention_target(&rows(&[3, 3]), Some(key(99).into())), Some(key(1).into()));
+    assert_eq!(
+        attention_target(&rows(&[3, 3]), Some(key(99).into())),
+        Some(key(1).into())
+    );
 }
 
 #[test]
@@ -144,11 +187,20 @@ fn prompt_hook(action: Action, correlation: Option<&str>, tool: &str, user_input
 
 fn hold_one_red_through_prompt(tool: &str) {
     let mut spans = Spans::default();
-    spans.apply(&prompt_hook(Action::AttentionRaise, Some("c1"), tool, true), 100);
+    spans.apply(
+        &prompt_hook(Action::AttentionRaise, Some("c1"), tool, true),
+        100,
+    );
     spans.apply(&prompt_hook(Action::AttentionRaise, None, tool, false), 200);
-    assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 1);
+    assert_eq!(
+        spans.attention.iter().filter(|s| s.end.is_none()).count(),
+        1
+    );
     assert_eq!(spans.status(), Status::Permission);
-    spans.apply(&prompt_hook(Action::AttentionClear, Some("c1"), tool, false), 300);
+    spans.apply(
+        &prompt_hook(Action::AttentionClear, Some("c1"), tool, false),
+        300,
+    );
     assert_ne!(spans.status(), Status::Permission);
 }
 
@@ -214,7 +266,10 @@ fn should_clear_a_stale_root_red_when_the_root_starts_another_tool() {
     spans.apply(&root_tool_hook(Action::AttentionRaise, "t1"), 150);
     assert_eq!(spans.status(), Status::Permission);
     assert!(spans.apply(&root_tool_hook(Action::ToolStart, "t2"), 200));
-    assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 0);
+    assert_eq!(
+        spans.attention.iter().filter(|s| s.end.is_none()).count(),
+        0
+    );
     assert_eq!(spans.status(), Status::Working);
 }
 
@@ -259,7 +314,10 @@ fn should_clear_a_root_permission_red_when_the_user_submits_a_new_prompt() {
     spans.apply(&root_tool_hook(Action::AttentionRaise, "t1"), 100);
     assert_eq!(spans.status(), Status::Permission);
     assert!(spans.apply(&prompt_hook(Action::RunStart, None, "", true), 200));
-    assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 0);
+    assert_eq!(
+        spans.attention.iter().filter(|s| s.end.is_none()).count(),
+        0
+    );
     assert_eq!(spans.status(), Status::Working);
 }
 
@@ -272,7 +330,10 @@ fn should_keep_a_child_permission_red_when_the_root_submits_a_new_prompt() {
     };
     spans.apply(&child, 100);
     spans.apply(&prompt_hook(Action::RunStart, None, "", true), 200);
-    assert_eq!(spans.attention.iter().filter(|s| s.end.is_none()).count(), 1);
+    assert_eq!(
+        spans.attention.iter().filter(|s| s.end.is_none()).count(),
+        1
+    );
     assert_eq!(spans.status(), Status::Permission);
 }
 

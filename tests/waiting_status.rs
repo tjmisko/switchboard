@@ -8,7 +8,7 @@ use switchboard::model::live::LiveView;
 use switchboard::model::status::Status;
 use switchboard::model::tasks::ProcessOrigin;
 use switchboard::model::tasks::{EndReason, Role, TASK_EXPIRE_MS, TaskId, TaskKind};
-use switchboard::{Harness, Process, Switchboard, hook, journal, process::ProcessKey, wire};
+use switchboard::{Harness, Process, Switchboard, journal, process::ProcessKey, wire};
 
 const AGENT: i32 = 42;
 
@@ -286,7 +286,13 @@ fn should_withdraw_an_agent_declared_by_agent_id_when_the_stop_lists_only_anothe
     ));
     assert_eq!(status(&board), Status::Idle);
     let tasks = board.agents().next().unwrap().spans.tasks.tasks().to_vec();
-    let end = |id: &str| tasks.iter().find(|t| t.id == TaskId::Harness(id.into())).unwrap().end;
+    let end = |id: &str| {
+        tasks
+            .iter()
+            .find(|t| t.id == TaskId::Harness(id.into()))
+            .unwrap()
+            .end
+    };
     assert_eq!(end("a1"), Some((22, EndReason::Withdrawn)));
     assert_eq!(end("t9"), None);
 }
@@ -329,7 +335,7 @@ fn should_keep_waiting_when_the_user_prompts_again_and_the_task_still_runs() {
 fn should_show_waiting_when_a_monitor_is_declared() {
     let mut board = board();
     board.apply(run(Action::RunStart, 10));
-    let events = hook::parse_all(
+    let events = switchboard::claude::tasks::parse_all(
         &json!({"session_id":"s", "tool_name":"Monitor", "tool_use_id":"c", "tool_input":{"command":"until grep -q done log; do sleep 2; done"}, "tool_response":{"backgroundTaskId":"m1"}}),
         "PostToolUse",
         Some(key(AGENT)),
@@ -415,8 +421,21 @@ fn should_draw_scheduled_then_waiting_then_idle_on_the_timeline_when_tasks_come_
     board.apply(started("b1", TaskKind::Process, Some("cargo test"), 30));
     board.apply(ended("b1", 40));
     board.apply(ended("t", 50));
-    let runs: Vec<(i64, Status)> = timeline(&board).into_iter().filter(|run| run.start >= 10).map(|run| (run.start, run.status)).collect();
-    assert_eq!(runs, [(10, Status::Working), (20, Status::Scheduled), (30, Status::Waiting), (40, Status::Scheduled), (50, Status::Idle)]);
+    let runs: Vec<(i64, Status)> = timeline(&board)
+        .into_iter()
+        .filter(|run| run.start >= 10)
+        .map(|run| (run.start, run.status))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            (10, Status::Working),
+            (20, Status::Scheduled),
+            (30, Status::Waiting),
+            (40, Status::Scheduled),
+            (50, Status::Idle)
+        ]
+    );
 }
 
 #[test]

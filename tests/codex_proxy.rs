@@ -1,5 +1,6 @@
 mod common;
 
+use std::{os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
 use switchboard::model::status::Status;
 use switchboard::{
     Harness, codex,
@@ -7,7 +8,6 @@ use switchboard::{
     model::live::{LiveView, Target},
     process::ProcessKey,
 };
-use std::{os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
 use tokio::sync::{mpsc, watch};
 
 #[tokio::test]
@@ -39,7 +39,8 @@ async fn should_spawn_the_read_only_proxy_and_forward_turn_evidence() {
             pid: 42,
             starttime: 7,
             boot: 1,
-        }.into(),
+        }
+        .into(),
         location: Some(switchboard::model::location::Location::Tty(1)),
         title: String::new(),
         project: String::new(),
@@ -70,9 +71,14 @@ async fn should_spawn_the_read_only_proxy_and_forward_turn_evidence() {
         .await
         .unwrap()
         .unwrap();
-    let EventKind::Hook(hook) = event.kind else { panic!() };
+    let EventKind::Hook(hook) = event.kind else {
+        panic!()
+    };
     assert_eq!(hook.action, Action::RunEnd);
-    assert_eq!(std::fs::read_to_string(&argv).unwrap().trim(), "app-server proxy");
+    assert_eq!(
+        std::fs::read_to_string(&argv).unwrap().trim(),
+        "app-server proxy"
+    );
     task.abort();
     drop(views_tx);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -96,7 +102,8 @@ async fn should_back_off_and_stop_when_the_binary_is_missing_and_the_receiver_cl
             pid: 42,
             starttime: 7,
             boot: 1,
-        }.into(),
+        }
+        .into(),
         location: Some(switchboard::model::location::Location::Tty(1)),
         title: String::new(),
         project: String::new(),
@@ -126,6 +133,9 @@ async fn should_back_off_and_stop_when_the_binary_is_missing_and_the_receiver_cl
     tokio::time::sleep(Duration::from_secs(20)).await;
     assert!(!task.is_finished());
     drop(rx);
-    tokio::time::timeout(Duration::from_secs(120), task).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(120), task)
+        .await
+        .unwrap()
+        .unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }

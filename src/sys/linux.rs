@@ -1,9 +1,15 @@
+//! Linux implementation of the `sys` API:
+//!
+//! - Processes are read from `/proc` through `procfs`.
+//! - Exits are watched through a pidfd.
+//! - Directory changes are watched through inotify.
+
 use super::{ProcState, Stat};
-use rustix::process::{Pid, PidfdFlags, Signal};
+use rustix::process::{Pid, PidfdFlags};
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::mem::MaybeUninit;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio::io::unix::AsyncFd;
@@ -21,7 +27,8 @@ pub fn stat(pid: i32) -> io::Result<Option<Stat>> {
         Err(procfs::ProcError::NotFound(_)) => return Ok(None),
         Err(error) => return Err(io::Error::other(error)),
     };
-    let state = ProcState::from_char(stat.state).ok_or_else(|| io::Error::other("unknown process state"))?;
+    let state = ProcState::from_char(stat.state)
+        .ok_or_else(|| io::Error::other("unknown process state"))?;
     Ok(Some(Stat {
         pid: stat.pid,
         ppid: stat.ppid,
@@ -51,8 +58,12 @@ struct Table {
     full_at: Option<Instant>,
 }
 
-static TABLE: std::sync::LazyLock<std::sync::Mutex<Table>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(Table { seen: HashMap::new(), full_at: None }));
+static TABLE: std::sync::LazyLock<std::sync::Mutex<Table>> = std::sync::LazyLock::new(|| {
+    std::sync::Mutex::new(Table {
+        seen: HashMap::new(),
+        full_at: None,
+    })
+});
 
 const YOUNG: Duration = Duration::from_secs(2);
 const FULL: Duration = Duration::from_secs(30);
@@ -119,7 +130,9 @@ pub fn hostname() -> String {
 pub fn tty_path(tty_nr: i32) -> Option<PathBuf> {
     let major = (tty_nr >> 8) & 0xfff;
     let minor = (tty_nr & 0xff) | ((tty_nr >> 12) & 0xfff00);
-    (136..=143).contains(&major).then(|| PathBuf::from(format!("/dev/pts/{}", minor + (major - 136) * 256)))
+    (136..=143)
+        .contains(&major)
+        .then(|| PathBuf::from(format!("/dev/pts/{}", minor + (major - 136) * 256)))
 }
 
 pub fn lower_thread_priority() {
@@ -133,11 +146,6 @@ pub fn runtime_base() -> Option<PathBuf> {
     None
 }
 
-/// Where WezTerm keeps its `gui-sock-PID` sockets when `WEZTERM_UNIX_SOCKET` is unset.
-pub fn wezterm_socket_dir() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("wezterm"))
-}
-
 /// Root of the procfs tree, where per-process fd tables can be scanned.
 pub fn proc_root() -> Option<&'static Path> {
     Some(Path::new("/proc"))
@@ -146,34 +154,6 @@ pub fn proc_root() -> Option<&'static Path> {
 pub fn pidfd_open(pid: i32) -> io::Result<OwnedFd> {
     let pid = Pid::from_raw(pid).ok_or_else(|| io::Error::other("invalid PID"))?;
     Ok(rustix::process::pidfd_open(pid, PidfdFlags::NONBLOCK)?)
-}
-
-pub fn pidfd_send_signal(fd: &OwnedFd, signal: Signal) -> io::Result<()> {
-    Ok(rustix::process::pidfd_send_signal(fd, signal)?)
-}
-
-// Sends libc's SIGRTMIN + offset. rustix's Signal must not carry libc real-time signals.
-pub fn pidfd_send_rt_signal(fd: &OwnedFd, offset: i32) -> io::Result<()> {
-    let signal = libc::SIGRTMIN().checked_add(offset).filter(|signal| offset >= 0 && *signal <= libc::SIGRTMAX());
-    let Some(signal) = signal else {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "real-time signal offset out of range"));
-    };
-    // SAFETY: pidfd_send_signal(2) takes a pidfd, a signal number, a siginfo pointer and flags. `fd`
-    // is borrowed for the call, the signal is in libc's SIGRTMIN..=SIGRTMAX, and a null siginfo with
-    // zero flags asks the kernel to fill it in as for kill(2).
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            fd.as_raw_fd(),
-            signal,
-            std::ptr::null::<libc::siginfo_t>(),
-            0 as libc::c_uint,
-        )
-    };
-    if result == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
 }
 
 /// Watch a process for exit; the returned fd is readable once it has exited.
@@ -208,8 +188,11 @@ pub fn socket_inodes(pid: i32) -> HashSet<u64> {
 }
 
 pub fn listening(pids: &[i32]) -> HashSet<i32> {
-    let held: Vec<(i32, HashSet<u64>)> =
-        pids.iter().map(|pid| (*pid, socket_inodes(*pid))).filter(|(_, inodes)| !inodes.is_empty()).collect();
+    let held: Vec<(i32, HashSet<u64>)> = pids
+        .iter()
+        .map(|pid| (*pid, socket_inodes(*pid)))
+        .filter(|(_, inodes)| !inodes.is_empty())
+        .collect();
     let Some((first, _)) = held.first() else {
         return HashSet::new();
     };
@@ -250,29 +233,6 @@ pub fn started_ms(starttime: u64) -> Option<i64> {
     i64::try_from(u128::from(boot) * 1000 + since_boot).ok()
 }
 
-/// Unconnected stream sockets a process holds, in table order. Abstract
-/// sockets keep their leading `@`.
-pub fn listening_unix_paths(pid: i32) -> Vec<PathBuf> {
-    let inodes = socket_inodes(pid);
-    let mut out = Vec::new();
-    if inodes.is_empty() {
-        return out;
-    }
-    for entry in procfs::net::unix().into_iter().flatten() {
-        if entry.state == procfs::net::UnixState::UNCONNECTED
-            && entry.socket_type == 1
-            && inodes.contains(&entry.inode)
-            && let Some(path) = entry.path
-        {
-            out.push(path);
-        }
-        if out.len() >= 4 {
-            break;
-        }
-    }
-    out
-}
-
 /// Inotify watch over directories, reporting only changes to the named files.
 pub struct DirWatch {
     fd: AsyncFd<OwnedFd>,
@@ -292,7 +252,10 @@ pub fn watch_dirs(dirs: &[&Path], names: Vec<Vec<u8>>) -> io::Result<DirWatch> {
                 | inotify::WatchFlags::DELETE,
         )?;
     }
-    Ok(DirWatch { fd: AsyncFd::new(notify)?, names })
+    Ok(DirWatch {
+        fd: AsyncFd::new(notify)?,
+        names,
+    })
 }
 
 impl DirWatch {

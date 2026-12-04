@@ -1,22 +1,26 @@
-//! The macOS menu-bar board: one circle or chip per session. Everything here is
-//! portable (model, layout, hit-testing, rasterizing, menu) and draws its rows from
-//! `present::cells`, so both bars agree on labels and statuses; `macos.rs`
-//! turns a `Frame` into a status item image and a menu.
+//! The board, in the macOS menu bar or on a Wayland layer surface: one circle or
+//! chip per session. Everything here is portable (model, layout, hit-testing,
+//! rasterizing, menu) and draws its rows from `present::cells`, as `bar` does,
+//! so the board and every status bar agree on labels and statuses. `macos.rs`
+//! and `wayland.rs` put a `Frame` on screen.
 
 use crate::{
+    bar::palette::{Style, style},
+    model::status::Status,
     present::{self, Cell, Feed, Projects},
-    model::status::{Status, Tone},
 };
-#[cfg(target_os = "macos")]
-use crate::{config, keys, sys};
-#[cfg(target_os = "macos")]
-use std::io;
-use std::{os::unix::fs::MetadataExt, path::PathBuf, time::SystemTime};
+use std::{
+    io, net::SocketAddr, os::unix::fs::MetadataExt, path::PathBuf, sync::mpsc, time::SystemTime,
+};
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-use macos::{show, text_width};
+pub use macos::run;
+#[cfg(all(target_os = "linux", feature = "bar"))]
+mod wayland;
+#[cfg(all(target_os = "linux", feature = "bar"))]
+pub use wayland::run;
 
 /// Asked for a frame on every refresh tick; `None` keeps what the bar shows.
 pub type Poll = Box<dyn FnMut() -> Option<Frame>>;
@@ -27,7 +31,7 @@ pub type Act = Box<dyn Fn(Action)>;
 pub const MAX_SEGMENTS: usize = 10;
 /// Pixel scale of the rasterized image; the menu bar is a Retina surface.
 pub const SCALE: f64 = 2.;
-/// Menu bar space for chip labels, as `SWITCHBOARD_WAYBAR_WIDTH` is for Waybar.
+/// Menu bar space for chip labels, as `SWITCHBOARD_BAR_WIDTH` is for Waybar.
 const BOARD_WIDTH: f64 = 720.;
 
 // Sizes are in points.
@@ -66,29 +70,6 @@ pub fn current_mode() -> Mode {
         .unwrap_or(Mode::Circles)
 }
 
-/// Fill and border colors. Working and idle follow the switchboard.nexus chip:
-/// the status hue (#3fb950, #d29922) as the border, 42% of it over #0d1117 as
-/// the fill, and 60% of it over white when focused. The rest are from
-/// `waybar/circles/style.css`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Style {
-    pub fill: [u8; 3],
-    pub border: [u8; 3],
-}
-
-pub fn style(status: Status, focused: bool) -> Style {
-    let (fill, border, focus) = match status.tone() {
-        Tone::Working => ([0x22, 0x58, 0x2f], [0x3f, 0xb9, 0x50], [0x8c, 0xd5, 0x96]),
-        Tone::Idle => ([0x60, 0x4a, 0x1c], [0xd2, 0x99, 0x22], [0xe4, 0xc2, 0x7a]),
-        Tone::Attention => ([0x5a, 0x1e, 0x1e], [0x8a, 0x3a, 0x3a], [0xec, 0x80, 0x80]),
-        Tone::Muted => ([0x24, 0x24, 0x28], [0x3f, 0x3f, 0x4a], [0x8b, 0x8b, 0xa8]),
-    };
-    Style {
-        fill,
-        border: if focused { focus } else { border },
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
     pub selector: String,
@@ -112,9 +93,16 @@ pub struct Model {
 
 pub fn model(cells: &[Cell], up: bool) -> Model {
     if !up {
-        return Model { up, sessions: Vec::new() };
+        return Model {
+            up,
+            sessions: Vec::new(),
+        };
     }
-    let labels: Vec<String> = cells.iter().take(MAX_SEGMENTS).map(|cell| cell.label.clone()).collect();
+    let labels: Vec<String> = cells
+        .iter()
+        .take(MAX_SEGMENTS)
+        .map(|cell| cell.label.clone())
+        .collect();
     let width = std::env::var("SWITCHBOARD_BOARD_WIDTH")
         .ok()
         .and_then(|s| s.parse::<f64>().ok())
@@ -200,7 +188,12 @@ impl Image {
 
     pub fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
         let at = (y * self.width + x) * 4;
-        [self.rgba[at], self.rgba[at + 1], self.rgba[at + 2], self.rgba[at + 3]]
+        [
+            self.rgba[at],
+            self.rgba[at + 1],
+            self.rgba[at + 2],
+            self.rgba[at + 3],
+        ]
     }
 
     /// Anti-aliased by the distance from each pixel center to the shape's edge.
@@ -293,7 +286,9 @@ pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f
         style: Style,
         opacity: f64,
     }
-    let placeholder = (!model.up).then_some("Switchboard down").or(model.sessions.is_empty().then_some("no sessions"));
+    let placeholder = (!model.up)
+        .then_some("Switchboard down")
+        .or(model.sessions.is_empty().then_some("no sessions"));
     let cells: Vec<Cell> = match placeholder {
         Some(text) => vec![Cell {
             text: text.into(),
@@ -319,7 +314,10 @@ pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f
         })
         .collect();
     let (segments, total) = layout(&widths, GAP);
-    let mut image = Image::new((total * scale).ceil() as usize, (HEIGHT * scale).round() as usize);
+    let mut image = Image::new(
+        (total * scale).ceil() as usize,
+        (HEIGHT * scale).round() as usize,
+    );
     let mut labels = Vec::new();
     for (cell, segment) in cells.iter().zip(&segments) {
         let (side, border, radius) = match mode {
@@ -347,7 +345,15 @@ pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f
     }
     let (segments, targets) = match placeholder {
         Some(_) => (Vec::new(), Vec::new()),
-        None => (segments, model.sessions.iter().take(MAX_SEGMENTS).map(|s| s.selector.clone()).collect()),
+        None => (
+            segments,
+            model
+                .sessions
+                .iter()
+                .take(MAX_SEGMENTS)
+                .map(|s| s.selector.clone())
+                .collect(),
+        ),
     };
     Frame {
         image,
@@ -424,7 +430,14 @@ pub fn menu(model: &Model, mode: Mode, attention: Option<&str>, dashboard: bool)
         })
         .collect();
     if entries.is_empty() {
-        entries.push(item(if model.up { "No sessions" } else { "Switchboard down" }, None));
+        entries.push(item(
+            if model.up {
+                "No sessions"
+            } else {
+                "Switchboard down"
+            },
+            None,
+        ));
     }
     entries.push(Entry::Separator);
     entries.push(item(
@@ -501,7 +514,9 @@ impl Board {
             Some(self.latest.version),
             mode,
             owner.map(|o| (o.pid, o.starttime)),
-            std::fs::metadata(crate::names::path()).and_then(|m| m.modified()).ok(),
+            std::fs::metadata(crate::names::path())
+                .and_then(|m| m.modified())
+                .ok(),
         );
         if self.shown == Some(key) {
             return None;
@@ -516,34 +531,19 @@ impl Board {
     }
 }
 
-/// Run the hotkeys and the menu-bar board in this process, on the main thread.
-#[cfg(target_os = "macos")]
-pub fn run() -> io::Result<()> {
-    let bindings = keys::load().unwrap_or_else(|error| {
-        eprintln!("switchboard ui: hotkeys disabled: {error}");
-        Vec::new()
-    });
-    let commands = keys::spawn_dispatch("switchboard ui")?;
-    let attention = bindings
-        .iter()
-        .find(|b| b.command == "attention")
-        .map(keys::Binding::combo);
-    let dashboard = config::listen_address()?;
-    let mut board = Board::new(config::feed_path(), attention, dashboard.is_some(), Box::new(text_width));
-    let (press, act) = (commands.clone(), commands);
-    let hotkeys: Vec<(u32, u32)> = bindings.iter().map(|b| (b.modifiers, b.keycode)).collect();
-    let on_press = move |index: usize| {
-        if let Some(binding) = bindings.get(index) {
-            let _ = press.try_send(binding.command.clone());
-        }
-    };
+pub fn wire(
+    mut board: Board,
+    commands: mpsc::SyncSender<String>,
+    dashboard: Option<SocketAddr>,
+    open: impl Fn(&str) -> io::Result<()> + 'static,
+) -> (Poll, Act) {
     let poll = move || board.poll(current_mode());
     let act = move |action| match action {
         Action::Focus(selector) => {
-            let _ = act.try_send(format!("focus {selector}"));
+            let _ = commands.try_send(format!("focus {selector}"));
         }
         Action::Attention => {
-            let _ = act.try_send("attention".into());
+            let _ = commands.try_send("attention".into());
         }
         Action::ToggleMode => {
             if let Err(error) = present::set_mode("toggle") {
@@ -552,13 +552,13 @@ pub fn run() -> io::Result<()> {
         }
         Action::Dashboard => {
             if let Some(address) = dashboard
-                && let Err(error) = sys::macos::open_url(&format!("http://{address}"))
+                && let Err(error) = open(&format!("http://{address}"))
             {
                 eprintln!("switchboard ui: open dashboard: {error}");
             }
         }
     };
-    show(&hotkeys, on_press, Box::new(poll), Box::new(act))
+    (Box::new(poll), Box::new(act))
 }
 
 #[cfg(test)]
@@ -570,6 +570,7 @@ mod tests {
     use super::*;
     use crate::process;
     use serde_json::json;
+    use std::{cell::RefCell, rc::Rc};
 
     fn session(label: &str, status: &str, focused: bool) -> Session {
         Session {
@@ -647,9 +648,18 @@ mod tests {
     fn should_fill_the_center_with_the_status_fill_when_drawing_a_circle() {
         let image = circle(style(Status::Working, false), 1.);
         assert_eq!(image.pixel(18, 18), [0x22, 0x58, 0x2f, 255]);
-        assert_eq!(circle(style(Status::Idle, false), 1.).pixel(18, 18), [0x60, 0x4a, 0x1c, 255]);
-        assert_eq!(circle(style(Status::Permission, false), 1.).pixel(18, 18), [0x5a, 0x1e, 0x1e, 255]);
-        assert_eq!(circle(style(Status::Limited, false), 1.).pixel(18, 18), [0x60, 0x4a, 0x1c, 255]);
+        assert_eq!(
+            circle(style(Status::Idle, false), 1.).pixel(18, 18),
+            [0x60, 0x4a, 0x1c, 255]
+        );
+        assert_eq!(
+            circle(style(Status::Permission, false), 1.).pixel(18, 18),
+            [0x5a, 0x1e, 0x1e, 255]
+        );
+        assert_eq!(
+            circle(style(Status::Limited, false), 1.).pixel(18, 18),
+            [0x60, 0x4a, 0x1c, 255]
+        );
     }
 
     #[test]
@@ -661,25 +671,55 @@ mod tests {
 
     #[test]
     fn should_use_the_focused_border_when_the_session_is_focused() {
-        assert_eq!(circle(style(Status::Working, true), 1.).pixel(18, 2)[..3], [0x8c, 0xd5, 0x96]);
-        assert_eq!(circle(style(Status::Idle, true), 1.).pixel(18, 2)[..3], [0xe4, 0xc2, 0x7a]);
-        assert_eq!(circle(style(Status::Permission, true), 1.).pixel(18, 2)[..3], [0xec, 0x80, 0x80]);
-        assert_eq!(circle(style(Status::Unknown, true), 1.).pixel(18, 2)[..3], [0x8b, 0x8b, 0xa8]);
-        assert_eq!(circle(style(Status::Working, true), 1.).pixel(18, 18)[..3], [0x22, 0x58, 0x2f]);
+        assert_eq!(
+            circle(style(Status::Working, true), 1.).pixel(18, 2)[..3],
+            [0x8c, 0xd5, 0x96]
+        );
+        assert_eq!(
+            circle(style(Status::Idle, true), 1.).pixel(18, 2)[..3],
+            [0xe4, 0xc2, 0x7a]
+        );
+        assert_eq!(
+            circle(style(Status::Permission, true), 1.).pixel(18, 2)[..3],
+            [0xec, 0x80, 0x80]
+        );
+        assert_eq!(
+            circle(style(Status::Unknown, true), 1.).pixel(18, 2)[..3],
+            [0x8b, 0x8b, 0xa8]
+        );
+        assert_eq!(
+            circle(style(Status::Working, true), 1.).pixel(18, 18)[..3],
+            [0x22, 0x58, 0x2f]
+        );
     }
 
     #[test]
     fn should_treat_delegating_like_working_when_choosing_colors() {
-        assert_eq!(style(Status::Delegating, false), style(Status::Working, false));
+        assert_eq!(
+            style(Status::Delegating, false),
+            style(Status::Working, false)
+        );
     }
 
     #[test]
     fn should_draw_every_status_in_its_tone_colors_when_choosing_colors() {
         for focused in [false, true] {
-            assert_eq!(style(Status::Waiting, focused), style(Status::Working, focused));
-            assert_eq!(style(Status::Scheduled, focused), style(Status::Idle, focused));
-            assert_eq!(style(Status::Limited, focused), style(Status::Idle, focused));
-            assert_eq!(style(Status::Suspended, focused), style(Status::Unknown, focused));
+            assert_eq!(
+                style(Status::Waiting, focused),
+                style(Status::Working, focused)
+            );
+            assert_eq!(
+                style(Status::Scheduled, focused),
+                style(Status::Idle, focused)
+            );
+            assert_eq!(
+                style(Status::Limited, focused),
+                style(Status::Idle, focused)
+            );
+            assert_eq!(
+                style(Status::Suspended, focused),
+                style(Status::Unknown, focused)
+            );
         }
     }
 
@@ -708,7 +748,10 @@ mod tests {
 
     #[test]
     fn should_draw_a_dim_circle_when_the_session_is_suspended_or_stale() {
-        let model = up(vec![session("a", "working", false), session("b", "suspended", false)]);
+        let model = up(vec![
+            session("a", "working", false),
+            session("b", "suspended", false),
+        ]);
         let frame = render(&model, Mode::Circles, 2., &chars);
         let second = frame.segments[1];
         let at = (second.x + second.width / 2.) * 2.;
@@ -718,7 +761,10 @@ mod tests {
 
     #[test]
     fn should_make_one_segment_per_session_when_rendering_circles() {
-        let model = up(vec![session("a", "idle", true), session("b", "working", false)]);
+        let model = up(vec![
+            session("a", "idle", true),
+            session("b", "working", false),
+        ]);
         let frame = render(&model, Mode::Circles, 2., &chars);
         assert_eq!(frame.segments.len(), 2);
         assert_eq!(frame.targets, ["sel-a", "sel-b"]);
@@ -730,7 +776,10 @@ mod tests {
 
     #[test]
     fn should_size_chips_by_their_text_when_rendering_chips() {
-        let model = up(vec![session("ab", "idle", false), session("abcdef", "idle", false)]);
+        let model = up(vec![
+            session("ab", "idle", false),
+            session("abcdef", "idle", false),
+        ]);
         let frame = render(&model, Mode::Chips, 2., &chars);
         assert_eq!(frame.segments[0].width, 12. + 2. * CHIP_PAD);
         assert_eq!(frame.segments[1].width, 36. + 2. * CHIP_PAD);
@@ -743,27 +792,48 @@ mod tests {
     #[test]
     fn should_fade_the_chip_text_when_the_session_is_dim() {
         let model = up(vec![session("a", "suspended", false)]);
-        assert_eq!(render(&model, Mode::Chips, 2., &chars).labels[0].color[3], 102);
+        assert_eq!(
+            render(&model, Mode::Chips, 2., &chars).labels[0].color[3],
+            102
+        );
     }
 
     #[test]
     fn should_show_a_dim_placeholder_without_targets_when_the_daemon_is_down() {
-        let down = Model { up: false, sessions: vec![] };
+        let down = Model {
+            up: false,
+            sessions: vec![],
+        };
         let circles = render(&down, Mode::Circles, 2., &chars);
         assert!(circles.segments.is_empty() && circles.targets.is_empty());
         assert!(circles.image.width > 0);
         assert_eq!(circles.tooltip, "Switchboard is not running");
         let chips = render(&down, Mode::Chips, 2., &chars);
         assert_eq!(chips.labels[0].text, "Switchboard down");
-        assert_eq!(render(&up(vec![]), Mode::Chips, 2., &chars).labels[0].text, "no sessions");
+        assert_eq!(
+            render(&up(vec![]), Mode::Chips, 2., &chars).labels[0].text,
+            "no sessions"
+        );
     }
 
     #[test]
     fn should_describe_the_focused_session_when_it_has_a_tooltip() {
-        let model = up(vec![session("a", "idle", false), session("b", "working", true)]);
-        assert_eq!(render(&model, Mode::Circles, 2., &chars).tooltip, "b\nworking");
-        let none = up(vec![session("a", "idle", false), session("b", "working", false)]);
-        assert_eq!(render(&none, Mode::Circles, 2., &chars).tooltip, "a · idle\nb · working");
+        let model = up(vec![
+            session("a", "idle", false),
+            session("b", "working", true),
+        ]);
+        assert_eq!(
+            render(&model, Mode::Circles, 2., &chars).tooltip,
+            "b\nworking"
+        );
+        let none = up(vec![
+            session("a", "idle", false),
+            session("b", "working", false),
+        ]);
+        assert_eq!(
+            render(&none, Mode::Circles, 2., &chars).tooltip,
+            "a · idle\nb · working"
+        );
     }
 
     fn titles(entries: &[Entry]) -> Vec<String> {
@@ -778,14 +848,28 @@ mod tests {
 
     #[test]
     fn should_list_sessions_in_order_then_the_actions_when_building_the_menu() {
-        let model = up(vec![session("a", "idle", false), session("b", "working", true)]);
+        let model = up(vec![
+            session("a", "idle", false),
+            session("b", "working", true),
+        ]);
         let entries = menu(&model, Mode::Circles, Some("ctrl+alt+a"), true);
         assert_eq!(
             titles(&entries),
-            ["a  ·  idle", "b  ·  working", "-", "Attention  (ctrl+alt+a)", "Show chips", "Open dashboard"]
+            [
+                "a  ·  idle",
+                "b  ·  working",
+                "-",
+                "Attention  (ctrl+alt+a)",
+                "Show chips",
+                "Open dashboard"
+            ]
         );
-        let Entry::Item(first) = &entries[0] else { panic!() };
-        let Entry::Item(second) = &entries[1] else { panic!() };
+        let Entry::Item(first) = &entries[0] else {
+            panic!()
+        };
+        let Entry::Item(second) = &entries[1] else {
+            panic!()
+        };
         assert_eq!((first.checked, second.checked), (false, true));
         assert_eq!(first.action, Some(Action::Focus("sel-a".into())));
         assert_eq!(second.dot, Some(style(Status::Working, true)));
@@ -802,10 +886,26 @@ mod tests {
 
     #[test]
     fn should_list_no_sessions_when_the_daemon_is_down() {
-        let entries = menu(&Model { up: false, sessions: vec![] }, Mode::Circles, None, true);
+        let entries = menu(
+            &Model {
+                up: false,
+                sessions: vec![],
+            },
+            Mode::Circles,
+            None,
+            true,
+        );
         let focusable = entries
             .iter()
-            .filter(|e| matches!(e, Entry::Item(Item { action: Some(Action::Focus(_)), .. })))
+            .filter(|e| {
+                matches!(
+                    e,
+                    Entry::Item(Item {
+                        action: Some(Action::Focus(_)),
+                        ..
+                    })
+                )
+            })
             .count();
         assert_eq!(focusable, 0);
         assert_eq!(titles(&entries)[0], "Switchboard down");
@@ -826,13 +926,19 @@ mod tests {
         assert_eq!(model.sessions[0].status, Status::Working);
         assert!(model.sessions[0].focused && !model.sessions[1].focused);
         assert!(model.sessions[1].dim && !model.sessions[0].dim);
-        assert_eq!(model.sessions[0].selector, "boot:00000000000000000000000000000001:pid:42:start:100");
+        assert_eq!(
+            model.sessions[0].selector,
+            "boot:00000000000000000000000000000001:pid:42:start:100"
+        );
         let down = super::model(&cells, false);
         assert!(!down.up && down.sessions.is_empty());
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = super::scratch_helper::scratch(format!("switchboard-board-{}-{name}", std::process::id()));
+        let dir = super::scratch_helper::scratch(format!(
+            "switchboard-board-{}-{name}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("live.json")
     }
@@ -873,12 +979,20 @@ mod tests {
         write_view(&path, 1, std::process::id() as i32);
         let text = std::fs::read_to_string(&path).unwrap();
         let key = process::key_for_pid(std::process::id() as i32).unwrap();
-        let stale = text.replace(&format!("\"publisher_started\":{}", key.starttime), "\"publisher_started\":1");
+        let stale = text.replace(
+            &format!("\"publisher_started\":{}", key.starttime),
+            "\"publisher_started\":1",
+        );
         std::fs::write(&path, stale).unwrap();
-        let dead = board.poll(Mode::Circles).expect("frame for a dead publisher");
+        let dead = board
+            .poll(Mode::Circles)
+            .expect("frame for a dead publisher");
         assert!(dead.segments.is_empty());
         write_view(&path, 2, std::process::id() as i32);
-        assert_eq!(board.poll(Mode::Circles).expect("recovered").segments.len(), 1);
+        assert_eq!(
+            board.poll(Mode::Circles).expect("recovered").segments.len(),
+            1
+        );
     }
 
     #[test]
@@ -889,5 +1003,64 @@ mod tests {
         let frame = board.poll(Mode::Circles).unwrap();
         assert_eq!(titles(&frame.menu)[0], "proj  ·  idle");
         assert!(titles(&frame.menu).contains(&"Attention  (ctrl+alt+a)".into()));
+    }
+
+    fn wired(
+        name: &str,
+        dashboard: Option<&str>,
+    ) -> (Poll, Act, mpsc::Receiver<String>, Rc<RefCell<Vec<String>>>) {
+        let path = scratch(name);
+        write_view(&path, 1, std::process::id() as i32);
+        let board = Board::new(path, None, dashboard.is_some(), Box::new(chars));
+        let (commands, sent) = mpsc::sync_channel(1);
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let log = opened.clone();
+        let (poll, act) = wire(
+            board,
+            commands,
+            dashboard.map(|a| a.parse().unwrap()),
+            move |url| {
+                log.borrow_mut().push(url.to_string());
+                Ok(())
+            },
+        );
+        (poll, act, sent, opened)
+    }
+
+    #[test]
+    fn should_poll_the_board_when_wired() {
+        let (mut poll, ..) = wired("wire-poll", None);
+        assert_eq!(poll().expect("first frame").segments.len(), 1);
+        assert!(poll().is_none());
+    }
+
+    #[test]
+    fn should_send_the_command_when_acting_on_focus_or_attention() {
+        let (_poll, act, sent, opened) = wired("wire-act", None);
+        act(Action::Focus("sel-a".into()));
+        assert_eq!(sent.try_recv().unwrap(), "focus sel-a");
+        act(Action::Attention);
+        assert_eq!(sent.try_recv().unwrap(), "attention");
+        assert!(opened.borrow().is_empty());
+    }
+
+    #[test]
+    fn should_drop_the_command_when_one_is_already_waiting() {
+        let (_poll, act, sent, _) = wired("wire-full", None);
+        act(Action::Attention);
+        act(Action::Focus("sel-a".into()));
+        assert_eq!(sent.try_recv().unwrap(), "attention");
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn should_open_the_dashboard_only_when_it_has_an_address() {
+        let (_poll, act, sent, opened) = wired("wire-open", Some("127.0.0.1:8787"));
+        act(Action::Dashboard);
+        assert_eq!(*opened.borrow(), ["http://127.0.0.1:8787"]);
+        assert!(sent.try_recv().is_err());
+        let (_poll, act, _sent, opened) = wired("wire-closed", None);
+        act(Action::Dashboard);
+        assert!(opened.borrow().is_empty());
     }
 }

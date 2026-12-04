@@ -83,14 +83,20 @@ fn claude_artifacts_supply_children_and_keyed_usage() {
     }
     assert_eq!(reports.len(), 2);
     assert_eq!(reports.iter().map(|(_, u)| u.tokens[0]).sum::<u64>(), 20);
-    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
+    assert_eq!(
+        board.agents().next().unwrap().spans.status(),
+        Status::Delegating
+    );
     assert!(scanner.scan(&dir, &view.targets, 200).is_empty());
     let last = board.agents().next().unwrap().spans.children["child"].last_activity;
     board.apply(Event {
         at: last + 120_000,
         kind: EventKind::Tick,
     });
-    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
+    assert_eq!(
+        board.agents().next().unwrap().spans.status(),
+        Status::Delegating
+    );
     board.apply(Event {
         at: last + 30 * 60_000,
         kind: EventKind::Tick,
@@ -135,7 +141,10 @@ fn named_board_for(tag: &str, harness: Harness) -> (std::path::PathBuf, Switchbo
     if harness == Harness::Codex {
         board.apply(Event {
             at: 2,
-            kind: EventKind::SessionStart { key: key.into(), session: "session".into() },
+            kind: EventKind::SessionStart {
+                key: key.into(),
+                session: "session".into(),
+            },
         });
     }
     board.apply(Event {
@@ -252,7 +261,8 @@ fn should_not_log_name_events() {
                 boot: 1,
                 pid: 42,
                 starttime: 7,
-            }.into(),
+            }
+            .into(),
             name: "n".into(),
         },
     };
@@ -317,7 +327,13 @@ fn should_keep_default_codex_title_when_index_is_missing_unmatched_or_blank() {
 #[test]
 fn should_title_pi_session_when_hook_carries_session_name() {
     let (dir, mut board) = named_board_for("pi", Harness::Pi);
-    let key = board.agents().next().unwrap().process().unwrap().process_key();
+    let key = board
+        .agents()
+        .next()
+        .unwrap()
+        .process()
+        .unwrap()
+        .process_key();
     for (name, expected) in [("fix tests", "fix tests"), ("renamed", "renamed")] {
         let payload = serde_json::json!({"session_id": "session", "session_name": name});
         let event = switchboard::hook::parse(&payload, "SessionStart", Some(key), 10).unwrap();
@@ -658,7 +674,10 @@ fn should_keep_cursors_and_skip_a_second_backfill_when_the_project_dir_is_briefl
     let (dir, board) = named_board("transient");
     let project = dir.join("-tmp-project");
     let away = common::scratch(format!("switchboard-away-{}", std::process::id()));
-    append(&project.join("session.jsonl"), &row("m1", "2026-11-05T12:00:00Z"));
+    append(
+        &project.join("session.jsonl"),
+        &row("m1", "2026-11-05T12:00:00Z"),
+    );
     let targets = LiveView::new(&board, 1, 2).targets;
     let mut scanner = Scanner::default();
     scanner.scan(&dir, &targets, 100);
@@ -675,9 +694,21 @@ fn should_keep_cursors_and_skip_a_second_backfill_when_the_project_dir_is_briefl
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-fn board_with_run(tag: &str) -> (std::path::PathBuf, Switchboard, switchboard::process::ProcessKey) {
+fn board_with_run(
+    tag: &str,
+) -> (
+    std::path::PathBuf,
+    Switchboard,
+    switchboard::process::ProcessKey,
+) {
     let (dir, mut board) = named_board(tag);
-    let key = board.agents().next().unwrap().process().unwrap().process_key();
+    let key = board
+        .agents()
+        .next()
+        .unwrap()
+        .process()
+        .unwrap()
+        .process_key();
     board.apply(Event {
         at: 1_000,
         kind: EventKind::ChildObserved(switchboard::model::events::ChildObservation {
@@ -687,15 +718,35 @@ fn board_with_run(tag: &str) -> (std::path::PathBuf, Switchboard, switchboard::p
             label: "workflow".into(),
             start: 1_000,
             last_activity: 1_000,
-            end: None, blocking: false, in_flight: false,
+            end: None,
+            blocking: false,
+            in_flight: false,
         }),
     });
     for id in ["a0123456789abcdef", "agent"] {
-        board.apply(Event { at: 1_000, kind: EventKind::WorkerObserved {
-            child: switchboard::model::events::ChildObservation { key: key.into(), session: "session".into(), id: id.into(),
-                label: "workflow-subagent".into(), start: 1_000, last_activity: 1_000, end: Some(1_000), blocking: false, in_flight: false, },
-            worker: switchboard::workflows::Worker { session: "session".into(), id: id.into(), workflow: "wf_run".into(),
-                description: "impl:task".into(), phase: "Implement".into() } } });
+        board.apply(Event {
+            at: 1_000,
+            kind: EventKind::WorkerObserved {
+                child: switchboard::model::events::ChildObservation {
+                    key: key.into(),
+                    session: "session".into(),
+                    id: id.into(),
+                    label: "workflow-subagent".into(),
+                    start: 1_000,
+                    last_activity: 1_000,
+                    end: Some(1_000),
+                    blocking: false,
+                    in_flight: false,
+                },
+                worker: switchboard::model::workflows::Worker {
+                    session: "session".into(),
+                    id: id.into(),
+                    workflow: "wf_run".into(),
+                    description: "impl:task".into(),
+                    phase: "Implement".into(),
+                },
+            },
+        });
     }
     (dir, board, key)
 }
@@ -714,7 +765,10 @@ fn should_keep_run_delegating_when_its_agents_send_tool_hooks() {
         kind: EventKind::Tick,
     });
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
+    assert_eq!(
+        board.agents().next().unwrap().spans.status(),
+        Status::Delegating
+    );
 }
 
 #[test]
@@ -725,7 +779,10 @@ fn should_let_run_expire_when_no_heartbeat_arrives() {
         kind: EventKind::Tick,
     });
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_ne!(board.agents().next().unwrap().spans.status(), Status::Delegating);
+    assert_ne!(
+        board.agents().next().unwrap().spans.status(),
+        Status::Delegating
+    );
 }
 
 #[test]
@@ -737,7 +794,10 @@ fn should_revive_expired_run_when_a_tool_hook_arrives_within_the_stall_cap() {
     });
     board.apply(tool_hook(key, "agent", 300_000));
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Delegating);
+    assert_eq!(
+        board.agents().next().unwrap().spans.status(),
+        Status::Delegating
+    );
 }
 
 #[test]
@@ -749,7 +809,10 @@ fn should_not_revive_run_when_tool_hook_comes_from_main_thread() {
     });
     board.apply(tool_hook(key, "", 300_000));
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_ne!(board.agents().next().unwrap().spans.status(), Status::Delegating);
+    assert_ne!(
+        board.agents().next().unwrap().spans.status(),
+        Status::Delegating
+    );
 }
 
 #[test]
@@ -761,7 +824,10 @@ fn should_not_revive_run_when_it_has_been_silent_past_the_stall_cap() {
         kind: EventKind::Tick,
     });
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_ne!(board.agents().next().unwrap().spans.status(), Status::Delegating);
+    assert_ne!(
+        board.agents().next().unwrap().spans.status(),
+        Status::Delegating
+    );
 }
 
 fn child(key: switchboard::process::ProcessKey, id: &str, last: i64, end: Option<i64>) -> Event {
@@ -774,7 +840,9 @@ fn child(key: switchboard::process::ProcessKey, id: &str, last: i64, end: Option
             label: "agent".into(),
             start: last,
             last_activity: last,
-            end, blocking: false, in_flight: false,
+            end,
+            blocking: false,
+            in_flight: false,
         }),
     }
 }
@@ -787,7 +855,13 @@ fn counts(board: &Switchboard) -> (usize, u64) {
 #[test]
 fn should_count_only_running_children_when_some_have_finished() {
     let (dir, mut board) = named_board("count-live");
-    let key = board.agents().next().unwrap().process().unwrap().process_key();
+    let key = board
+        .agents()
+        .next()
+        .unwrap()
+        .process()
+        .unwrap()
+        .process_key();
     board.apply(child(key, "a", 1_000, None));
     board.apply(child(key, "b", 1_000, Some(2_000)));
     board.apply(child(key, "c", 1_000, None));
@@ -798,7 +872,13 @@ fn should_count_only_running_children_when_some_have_finished() {
 #[test]
 fn should_not_count_seen_twice_when_child_is_observed_again() {
     let (dir, mut board) = named_board("count-again");
-    let key = board.agents().next().unwrap().process().unwrap().process_key();
+    let key = board
+        .agents()
+        .next()
+        .unwrap()
+        .process()
+        .unwrap()
+        .process_key();
     board.apply(child(key, "a", 1_000, None));
     board.apply(child(key, "a", 5_000, None));
     board.apply(child(key, "a", 6_000, Some(6_000)));
@@ -809,7 +889,13 @@ fn should_not_count_seen_twice_when_child_is_observed_again() {
 #[test]
 fn should_keep_counting_past_the_child_cap_when_many_children_roll_through() {
     let (dir, mut board) = named_board("count-many");
-    let key = board.agents().next().unwrap().process().unwrap().process_key();
+    let key = board
+        .agents()
+        .next()
+        .unwrap()
+        .process()
+        .unwrap()
+        .process_key();
     for i in 0..300i64 {
         let at = 1_000 + i * 200_000;
         board.apply(child(key, &format!("agent-{i}"), at, Some(at + 1)));
@@ -822,7 +908,13 @@ fn should_keep_counting_past_the_child_cap_when_many_children_roll_through() {
 #[test]
 fn should_stop_counting_child_as_running_when_it_goes_quiet() {
     let (dir, mut board) = named_board("count-quiet");
-    let key = board.agents().next().unwrap().process().unwrap().process_key();
+    let key = board
+        .agents()
+        .next()
+        .unwrap()
+        .process()
+        .unwrap()
+        .process_key();
     board.apply(child(key, "a", 1_000, None));
     board.apply(Event {
         at: 200_000,
@@ -835,7 +927,13 @@ fn should_stop_counting_child_as_running_when_it_goes_quiet() {
 #[test]
 fn should_count_each_child_once_when_evicted_children_are_observed_again() {
     let (dir, mut board) = named_board("count-evicted");
-    let key = board.agents().next().unwrap().process().unwrap().process_key();
+    let key = board
+        .agents()
+        .next()
+        .unwrap()
+        .process()
+        .unwrap()
+        .process_key();
     for round in 0..3i64 {
         for i in 0..200i64 {
             let at = 1_000 + (round * 200 + i) * 200_000;
@@ -927,7 +1025,7 @@ fn should_roll_over_to_the_new_session_when_session_file_changes_after_clear() {
 
 #[test]
 fn should_emit_no_link_when_session_file_matches_the_linked_session() {
-    let (dir, board) = named_board("same");
+    let (dir, board) = named_board("linked");
     let record = r#"{"pid":42,"procStart":"7","sessionId":"session","updatedAt":50}"#;
     std::fs::write(dir.join("42.json"), record).unwrap();
     let view = LiveView::new(&board, 1, 2);
@@ -1020,7 +1118,10 @@ fn should_link_the_job_session_when_the_terminal_process_parked_its_session() {
 fn should_show_working_when_a_parked_job_hook_arrives_keyed_to_the_claude_daemon() {
     let (_dir, mut board) = parked_board("working", PARKED, &[("99.json", JOB)]);
     assert!(board.apply(job_hook(Action::ToolStart, Some("Bash"))));
-    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Working);
+    assert_eq!(
+        board.agents().next().unwrap().spans.status(),
+        Status::Working
+    );
     assert!(board.apply(job_hook(Action::RunEnd, None)));
     assert_eq!(board.agents().next().unwrap().spans.status(), Status::Idle);
 }
@@ -1042,12 +1143,20 @@ fn should_title_from_the_job_record_when_the_session_is_parked() {
 fn should_keep_the_own_session_when_no_record_carries_the_parked_job_id() {
     let other = r#"{"pid":99,"procStart":"9","sessionId":"job-session","jobId":"job2"}"#;
     let (_dir, board) = parked_board("missing", PARKED, &[("99.json", other)]);
-    assert_eq!(board.agents().next().unwrap().session.as_deref(), Some("session"));
+    assert_eq!(
+        board.agents().next().unwrap().session.as_deref(),
+        Some("session")
+    );
 }
 
 #[test]
 fn should_keep_the_own_session_when_the_parked_job_id_is_empty_or_not_a_string() {
-    for (tag, value) in [("empty", r#""""#), ("number", "5"), ("null", "null"), ("list", "[]")] {
+    for (tag, value) in [
+        ("empty", r#""""#),
+        ("number", "5"),
+        ("null", "null"),
+        ("list", "[]"),
+    ] {
         let own = format!(
             r#"{{"pid":42,"procStart":"7","sessionId":"session","updatedAt":50,"parkedJobId":{value}}}"#
         );
@@ -1072,14 +1181,20 @@ fn should_skip_unreadable_records_when_searching_for_the_parked_job() {
     ];
     let (dir, board) = parked_board("junk", PARKED, &others);
     std::fs::create_dir(dir.0.join("dir.json")).unwrap();
-    assert_eq!(board.agents().next().unwrap().session.as_deref(), Some("job-session"));
+    assert_eq!(
+        board.agents().next().unwrap().session.as_deref(),
+        Some("job-session")
+    );
 }
 
 #[test]
 fn should_not_link_when_the_job_session_id_is_unsafe() {
     let job = r#"{"pid":99,"procStart":"9","sessionId":"../escape","jobId":"job1"}"#;
     let (_dir, board) = parked_board("unsafe", PARKED, &[("99.json", job)]);
-    assert_eq!(board.agents().next().unwrap().session.as_deref(), Some("session"));
+    assert_eq!(
+        board.agents().next().unwrap().session.as_deref(),
+        Some("session")
+    );
 }
 
 #[test]
@@ -1091,7 +1206,10 @@ fn should_return_to_the_own_session_when_the_job_is_no_longer_parked() {
     for event in Scanner::default().links(&dir.0, &view.targets, 300) {
         board.apply(event);
     }
-    assert_eq!(board.agents().next().unwrap().session.as_deref(), Some("session"));
+    assert_eq!(
+        board.agents().next().unwrap().session.as_deref(),
+        Some("session")
+    );
 }
 
 #[test]

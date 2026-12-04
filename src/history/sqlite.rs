@@ -1,14 +1,16 @@
-use crate::{
-    children::Closed,
-    model::events::{Event, Focus, ToolCall, Usage},
-    journal,
-    model::agents::AgentKey,
-    settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled},
-    stored::Stored,
-};
+//! SQLite schema, migrations, etc.
+
 use super::edges::{Edge, EdgeLog};
 #[cfg(feature = "attention")]
 use crate::model::operator::OperatorRow;
+use crate::{
+    children::Closed,
+    journal,
+    model::agents::AgentKey,
+    model::events::{Event, Focus, ToolCall, Usage},
+    settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled},
+    stored::Stored,
+};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
     collections::HashMap,
@@ -312,9 +314,15 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         CREATE INDEX IF NOT EXISTS operator_away_start ON operator_away (start);",
     )?;
     #[cfg(feature = "attention")]
-    for (column, kind) in [("window", "INTEGER NOT NULL DEFAULT 0"), ("resource", "TEXT NOT NULL DEFAULT ''"), ("title", "TEXT NOT NULL DEFAULT ''")] {
+    for (column, kind) in [
+        ("window", "INTEGER NOT NULL DEFAULT 0"),
+        ("resource", "TEXT NOT NULL DEFAULT ''"),
+        ("title", "TEXT NOT NULL DEFAULT ''"),
+    ] {
         if !has_column(&conn, "reader_edges", column)? {
-            conn.execute_batch(&format!("ALTER TABLE reader_edges ADD COLUMN \"{column}\" {kind}"))?;
+            conn.execute_batch(&format!(
+                "ALTER TABLE reader_edges ADD COLUMN \"{column}\" {kind}"
+            ))?;
         }
     }
     migrate(&conn)?;
@@ -352,11 +360,19 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<
 
 // Readers of a file the daemon has not migrated yet fall back to the old names.
 fn subagent_table(conn: &Connection) -> rusqlite::Result<(&'static str, &'static str)> {
-    Ok(if has_table(conn, "subagents")? { ("subagents", "type") } else { ("children", "label") })
+    Ok(if has_table(conn, "subagents")? {
+        ("subagents", "type")
+    } else {
+        ("children", "label")
+    })
 }
 
 fn process_table(conn: &Connection) -> rusqlite::Result<&'static str> {
-    Ok(if has_table(conn, "harness_processes")? { "harness_processes" } else { "agents" })
+    Ok(if has_table(conn, "harness_processes")? {
+        "harness_processes"
+    } else {
+        "agents"
+    })
 }
 
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -380,15 +396,21 @@ fn migrate_in_transaction(conn: &Connection) -> rusqlite::Result<()> {
         return Ok(());
     }
     if !has_column(conn, "workflows", "updated_at")? {
-        conn.execute_batch("ALTER TABLE workflows ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0")?;
+        conn.execute_batch(
+            "ALTER TABLE workflows ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0",
+        )?;
     }
     if has_table(conn, "children")? {
         if !has_suspect_column(conn, "children")? {
-            conn.execute_batch("ALTER TABLE children ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0")?;
+            conn.execute_batch(
+                "ALTER TABLE children ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0",
+            )?;
         }
         if version < 10 {
-            conn.execute_batch("INSERT OR IGNORE INTO workflows (session,id,name,start,last_activity,end,status)
-                SELECT session,id,label,start,end,end,'unknown' FROM children WHERE id GLOB 'wf_*'")?;
+            conn.execute_batch(
+                "INSERT OR IGNORE INTO workflows (session,id,name,start,last_activity,end,status)
+                SELECT session,id,label,start,end,end,'unknown' FROM children WHERE id GLOB 'wf_*'",
+            )?;
         }
         if version < 9 {
             // Spans stored before bursts merged a resumed subagent across its idle gaps.
@@ -483,11 +505,16 @@ pub fn merge_span(old: (i64, i64, bool), new: (i64, i64, bool)) -> (i64, i64, bo
 pub fn fold_span(spans: &mut Vec<Closed>, incoming: Closed) {
     let mut merged = incoming;
     while let Some(i) = spans.iter().position(|old| {
-        old.session == merged.session && old.id == merged.id && old.start <= merged.end && merged.start <= old.end
+        old.session == merged.session
+            && old.id == merged.id
+            && old.start <= merged.end
+            && merged.start <= old.end
     }) {
         let old = spans.swap_remove(i);
-        (merged.start, merged.end, merged.suspect) =
-            merge_span((old.start, old.end, old.suspect), (merged.start, merged.end, merged.suspect));
+        (merged.start, merged.end, merged.suspect) = merge_span(
+            (old.start, old.end, old.suspect),
+            (merged.start, merged.end, merged.suspect),
+        );
         if merged.label.is_empty() {
             merged.label = old.label;
         }
@@ -558,14 +585,24 @@ pub fn write(conn: &mut Connection, closed: &[Closed]) -> rusqlite::Result<()> {
                     .into_iter()
                     .find(|label| !label.is_empty())
                     .unwrap_or_default();
-                insert.execute(params![span.session, span.id, label, span.start, span.end, span.suspect])?;
+                insert.execute(params![
+                    span.session,
+                    span.id,
+                    label,
+                    span.start,
+                    span.end,
+                    span.suspect
+                ])?;
             }
         }
     }
     tx.commit()
 }
 
-pub fn write_waits(tx: &rusqlite::Transaction, waits: &[crate::settled::ClosedWait]) -> rusqlite::Result<()> {
+pub fn write_waits(
+    tx: &rusqlite::Transaction,
+    waits: &[crate::settled::ClosedWait],
+) -> rusqlite::Result<()> {
     let mut overlapping = tx.prepare_cached(
         "SELECT min(start), max(end), count(*) FROM tool_waits
         WHERE session = ?1 AND writer = ?2 AND start <= ?4 AND end >= ?3",
@@ -615,8 +652,14 @@ pub fn write_calls(conn: &mut Connection, calls: &[ToolCall]) -> rusqlite::Resul
         )?;
         for call in calls {
             upsert.execute(params![
-                call.session, call.writer, call.id, call.start, call.end,
-                call.command, call.description, call.category
+                call.session,
+                call.writer,
+                call.id,
+                call.start,
+                call.end,
+                call.command,
+                call.description,
+                call.category
             ])?;
         }
     }
@@ -729,7 +772,10 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
         let mut run = incoming.clone();
         let old = tx.query_row("SELECT session,id,name,start,last_activity,end,status,updated_at FROM workflows WHERE session=?1 AND id=?2",
             params![run.session, run.id], workflow_row).optional()?;
-        if let Some(mut old) = old { old.merge(run); run = old; }
+        if let Some(mut old) = old {
+            old.merge(run);
+            run = old;
+        }
         tx.execute("INSERT OR REPLACE INTO workflows (session,id,name,start,last_activity,end,status,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
             params![run.session, run.id, run.label, run.start, run.last_activity, run.end, run.status, run.updated_at])?;
     }
@@ -840,7 +886,10 @@ pub fn write_settled(conn: &mut Connection, settled: &Settled) -> rusqlite::Resu
 }
 
 #[cfg(feature = "attention")]
-fn write_attention_edges(tx: &rusqlite::Transaction, edges: &[(i64, Edge)]) -> rusqlite::Result<()> {
+fn write_attention_edges(
+    tx: &rusqlite::Transaction,
+    edges: &[(i64, Edge)],
+) -> rusqlite::Result<()> {
     for (at, edge) in edges {
         match edge {
             Edge::Window(w) => tx
@@ -906,7 +955,12 @@ fn write_bindings(tx: &rusqlite::Transaction, changes: &[BindingChange]) -> rusq
     )?;
     for change in changes {
         match change {
-            BindingChange::Open { session, key, start, source } => {
+            BindingChange::Open {
+                session,
+                key,
+                start,
+                source,
+            } => {
                 open.execute(params![
                     session,
                     key.parts().0,
@@ -930,9 +984,17 @@ fn write_bindings(tx: &rusqlite::Transaction, changes: &[BindingChange]) -> rusq
     Ok(())
 }
 
-fn workflow_row(row: &rusqlite::Row) -> rusqlite::Result<crate::workflows::Run> {
-    Ok(crate::workflows::Run { session: row.get(0)?, id: row.get(1)?, label: row.get(2)?,
-        start: row.get(3)?, last_activity: row.get(4)?, end: row.get(5)?, status: row.get(6)?, updated_at: row.get(7)? })
+fn workflow_row(row: &rusqlite::Row) -> rusqlite::Result<crate::model::workflows::Run> {
+    Ok(crate::model::workflows::Run {
+        session: row.get(0)?,
+        id: row.get(1)?,
+        label: row.get(2)?,
+        start: row.get(3)?,
+        last_activity: row.get(4)?,
+        end: row.get(5)?,
+        status: row.get(6)?,
+        updated_at: row.get(7)?,
+    })
 }
 
 fn call_row(row: &rusqlite::Row) -> rusqlite::Result<ToolCall> {
@@ -955,7 +1017,14 @@ pub fn read_wait_inputs(
 ) -> rusqlite::Result<crate::waits::Inputs> {
     let snapshot = conn.unchecked_transaction()?;
     let conn = &snapshot;
-    let has_table = |table: &str| conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [table], |r| r.get::<_, i64>(0)).map(|n| n > 0);
+    let has_table = |table: &str| {
+        conn.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+            [table],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|n| n > 0)
+    };
     if !has_table("tool_calls")? {
         return Ok(crate::waits::Inputs::default());
     }
@@ -972,7 +1041,11 @@ pub fn read_wait_inputs(
             WHERE status = ?3 AND session != '' AND start < ?2 AND end > ?1",
         )?
         .query_map(
-            params![window_start, window_end, crate::model::status::Status::Permission as i64],
+            params![
+                window_start,
+                window_end,
+                crate::model::status::Status::Permission as i64
+            ],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -986,21 +1059,21 @@ pub fn read_wait_inputs(
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut projects = HashMap::new();
     let processes = process_table(conn)?;
-    let mut by_run = conn.prepare_cached(
-        &format!("SELECT r.session, a.project FROM runs r JOIN {processes} a
+    let mut by_run = conn.prepare_cached(&format!(
+        "SELECT r.session, a.project FROM runs r JOIN {processes} a
         ON a.pid = r.pid AND a.starttime = r.starttime AND a.boot = r.boot
-        WHERE r.session != '' AND r.start < ?2 AND r.end > ?1 ORDER BY r.start"),
-    )?;
+        WHERE r.session != '' AND r.start < ?2 AND r.end > ?1 ORDER BY r.start"
+    ))?;
     for row in by_run.query_map(params![window_start, window_end], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })? {
         let (session, project) = row?;
         projects.insert(session, project);
     }
-    let mut by_agent = conn.prepare_cached(
-        &format!("SELECT session, project FROM {processes}
-        WHERE session IS NOT NULL AND observed_at < ?2 AND coalesce(ended_at, ?2) > ?1"),
-    )?;
+    let mut by_agent = conn.prepare_cached(&format!(
+        "SELECT session, project FROM {processes}
+        WHERE session IS NOT NULL AND observed_at < ?2 AND coalesce(ended_at, ?2) > ?1"
+    ))?;
     for row in by_agent.query_map(params![window_start, window_end], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })? {
@@ -1014,7 +1087,11 @@ pub fn read_wait_inputs(
     })
 }
 
-pub fn read_wait_inputs_file(path: &Path, window_start: i64, window_end: i64) -> crate::waits::Inputs {
+pub fn read_wait_inputs_file(
+    path: &Path,
+    window_start: i64,
+    window_end: i64,
+) -> crate::waits::Inputs {
     if !path.exists() {
         return crate::waits::Inputs::default();
     }
@@ -1045,17 +1122,44 @@ pub fn read_stored(
     let snapshot = conn.unchecked_transaction()?;
     let conn = &snapshot;
     let children = read(conn, window_start, window_end)?;
-    let mut workflows: HashMap<(String, String), crate::workflows::Run> = children.iter()
+    let mut workflows: HashMap<(String, String), crate::model::workflows::Run> = children
+        .iter()
         .filter(|c| c.id.starts_with("wf_"))
-        .map(|c| ((c.session.clone(), c.id.clone()), crate::workflows::Run {
-            updated_at: 0,
-            session: c.session.clone(), id: c.id.clone(), label: c.label.clone(), start: c.start,
-            last_activity: c.end, end: Some(c.end), status: "unknown".into() })).collect();
-    let has_table = |table: &str| conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [table], |r| r.get::<_, i64>(0)).map(|n| n > 0);
+        .map(|c| {
+            (
+                (c.session.clone(), c.id.clone()),
+                crate::model::workflows::Run {
+                    updated_at: 0,
+                    session: c.session.clone(),
+                    id: c.id.clone(),
+                    label: c.label.clone(),
+                    start: c.start,
+                    last_activity: c.end,
+                    end: Some(c.end),
+                    status: "unknown".into(),
+                },
+            )
+        })
+        .collect();
+    let has_table = |table: &str| {
+        conn.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+            [table],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|n| n > 0)
+    };
     if has_table("workflows")? {
-        let updated = conn.query_row("SELECT count(*) FROM pragma_table_info('workflows') WHERE name='updated_at'", [], |row| row.get::<_,i64>(0))?;
-        let sql = format!("SELECT session,id,name,start,last_activity,end,status,{} FROM workflows
-            WHERE start < ?2 AND coalesce(end,last_activity+120000) > ?1", if updated > 0 { "updated_at" } else { "0" });
+        let updated = conn.query_row(
+            "SELECT count(*) FROM pragma_table_info('workflows') WHERE name='updated_at'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?;
+        let sql = format!(
+            "SELECT session,id,name,start,last_activity,end,status,{} FROM workflows
+            WHERE start < ?2 AND coalesce(end,last_activity+120000) > ?1",
+            if updated > 0 { "updated_at" } else { "0" }
+        );
         let mut query = conn.prepare_cached(&sql)?;
         for run in query.query_map(params![window_start, window_end], workflow_row)? {
             let run = run?;
@@ -1065,10 +1169,12 @@ pub fn read_stored(
     let workers = if has_table("workflow_workers")? {
         conn.prepare_cached("SELECT session,id,workflow,description,phase FROM workflow_workers w
             WHERE EXISTS (SELECT 1 FROM subagents c WHERE c.session=w.session AND c.id=w.id AND c.start < ?2 AND c.end > ?1)")?
-            .query_map(params![window_start, window_end], |row| Ok(crate::workflows::Worker {
+            .query_map(params![window_start, window_end], |row| Ok(crate::model::workflows::Worker {
                 session: row.get(0)?, id: row.get(1)?, workflow: row.get(2)?, description: row.get(3)?, phase: row.get(4)?
             }))?.collect::<rusqlite::Result<Vec<_>>>()?
-    } else { Vec::new() };
+    } else {
+        Vec::new()
+    };
     let processes = process_table(conn)?;
     let (extra, has_extra) = if processes == "agents" {
         ("NULL, NULL, NULL, NULL", false)
@@ -1229,7 +1335,10 @@ pub fn read_stored(
         workers,
         agents,
         runs,
-        children: children.into_iter().filter(|c| !c.id.starts_with("wf_")).collect(),
+        children: children
+            .into_iter()
+            .filter(|c| !c.id.starts_with("wf_"))
+            .collect(),
         attention,
         tool_waits,
         tool_calls,
@@ -1247,14 +1356,22 @@ pub fn read_stored(
 }
 
 #[cfg(feature = "attention")]
-fn read_input_edges(conn: &Connection, window_start: i64, window_end: i64) -> rusqlite::Result<Vec<(i64, bool)>> {
+fn read_input_edges(
+    conn: &Connection,
+    window_start: i64,
+    window_end: i64,
+) -> rusqlite::Result<Vec<(i64, bool)>> {
     let edge = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?));
     let mut input: Vec<(i64, bool)> = conn
-        .prepare_cached("SELECT at, active FROM input_edges WHERE at < ?1 ORDER BY at DESC, rowid DESC LIMIT 1")?
+        .prepare_cached(
+            "SELECT at, active FROM input_edges WHERE at < ?1 ORDER BY at DESC, rowid DESC LIMIT 1",
+        )?
         .query_map(params![window_start], edge)?
         .collect::<rusqlite::Result<_>>()?;
     let inside: Vec<(i64, bool)> = conn
-        .prepare_cached("SELECT at, active FROM input_edges WHERE at >= ?1 AND at < ?2 ORDER BY at, rowid")?
+        .prepare_cached(
+            "SELECT at, active FROM input_edges WHERE at >= ?1 AND at < ?2 ORDER BY at, rowid",
+        )?
         .query_map(params![window_start, window_end], edge)?
         .collect::<rusqlite::Result<_>>()?;
     input.extend(inside);
@@ -1262,7 +1379,9 @@ fn read_input_edges(conn: &Connection, window_start: i64, window_end: i64) -> ru
         return Ok(input);
     }
     let after: Vec<(i64, bool)> = conn
-        .prepare_cached("SELECT at, active FROM input_edges WHERE at >= ?1 ORDER BY at, rowid LIMIT 1")?
+        .prepare_cached(
+            "SELECT at, active FROM input_edges WHERE at >= ?1 ORDER BY at, rowid LIMIT 1",
+        )?
         .query_map(params![window_end], edge)?
         .collect::<rusqlite::Result<_>>()?;
     input.extend(after);
@@ -1274,23 +1393,37 @@ const READER_LOOKBACK_MS: i64 = 86_400_000;
 
 // The last attach before the window opens a span that is still held when the window starts.
 #[cfg(feature = "attention")]
-fn read_reader_edges(conn: &Connection, window_start: i64, window_end: i64) -> rusqlite::Result<Vec<(i64, Edge)>> {
-    let extra = if has_column(conn, "reader_edges", "title")? { "\"window\", resource, title" } else { "0, '', ''" };
+fn read_reader_edges(
+    conn: &Connection,
+    window_start: i64,
+    window_end: i64,
+) -> rusqlite::Result<Vec<(i64, Edge)>> {
+    let extra = if has_column(conn, "reader_edges", "title")? {
+        "\"window\", resource, title"
+    } else {
+        "0, '', ''"
+    };
     let edge = |row: &rusqlite::Row| -> rusqlite::Result<(i64, Edge)> {
         let at = row.get(0)?;
         if !row.get::<_, bool>(1)? {
             return Ok((at, Edge::ReaderDetach { pid: row.get(2)? }));
         }
-        let text = |i: usize| row.get::<_, String>(i).map(|s| (!s.is_empty()).then_some(s));
-        Ok((at, Edge::ReaderAttach {
-            pid: row.get(2)?,
-            starttime: row.get::<_, i64>(3)?.max(0) as u64,
-            agent: text(4)?,
-            session: text(5)?,
-            window: row.get::<_, i64>(6)?.clamp(0, u32::MAX as i64) as u32,
-            resource: row.get(7)?,
-            title: row.get(8)?,
-        }))
+        let text = |i: usize| {
+            row.get::<_, String>(i)
+                .map(|s| (!s.is_empty()).then_some(s))
+        };
+        Ok((
+            at,
+            Edge::ReaderAttach {
+                pid: row.get(2)?,
+                starttime: row.get::<_, i64>(3)?.max(0) as u64,
+                agent: text(4)?,
+                session: text(5)?,
+                window: row.get::<_, i64>(6)?.clamp(0, u32::MAX as i64) as u32,
+                resource: row.get(7)?,
+                title: row.get(8)?,
+            },
+        ))
     };
     let mut edges = conn
         .prepare(&format!(
@@ -1300,7 +1433,10 @@ fn read_reader_edges(conn: &Connection, window_start: i64, window_end: i64) -> r
                 AND (d.at > r.at OR (d.at = r.at AND d.rowid > r.rowid)))
             ORDER BY at, rowid"
         ))?
-        .query_map(params![window_start, window_start - READER_LOOKBACK_MS], edge)?
+        .query_map(
+            params![window_start, window_start - READER_LOOKBACK_MS],
+            edge,
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let inside = conn
         .prepare(&format!(
@@ -1372,13 +1508,25 @@ pub fn write_plan(conn: &mut Connection, samples: &[crate::plan::Sample]) -> rus
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )?;
         for s in samples {
-            insert.execute(params![s.provider, s.limit, s.at, s.label, s.model, s.percent, s.resets_at])?;
+            insert.execute(params![
+                s.provider,
+                s.limit,
+                s.at,
+                s.label,
+                s.model,
+                s.percent,
+                s.resets_at
+            ])?;
         }
     }
     tx.commit()
 }
 
-pub fn read_plan(conn: &Connection, window_start: i64, window_end: i64) -> rusqlite::Result<Vec<crate::plan::Sample>> {
+pub fn read_plan(
+    conn: &Connection,
+    window_start: i64,
+    window_end: i64,
+) -> rusqlite::Result<Vec<crate::plan::Sample>> {
     let mut select = conn.prepare_cached(
         "SELECT provider, limit_key, at, label, model, percent, resets_at FROM plan_samples
         WHERE at >= ?1 AND at < ?2 ORDER BY at",
@@ -1403,7 +1551,9 @@ pub fn read_plan_file(path: &Path, window_start: i64, window_end: i64) -> Vec<cr
         return Vec::new();
     }
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let Ok(conn) = Connection::open_with_flags(path, flags) else { return Vec::new() };
+    let Ok(conn) = Connection::open_with_flags(path, flags) else {
+        return Vec::new();
+    };
     let _ = conn.busy_timeout(Duration::from_millis(250));
     read_plan(&conn, window_start, window_end).unwrap_or_else(|error| {
         if !error.to_string().contains("no such table") {
@@ -1492,7 +1642,11 @@ pub fn read(
     window_end: i64,
 ) -> rusqlite::Result<Vec<Closed>> {
     let (table, label) = subagent_table(conn)?;
-    let suspect = if has_suspect_column(conn, table)? { "suspect" } else { "0" };
+    let suspect = if has_suspect_column(conn, table)? {
+        "suspect"
+    } else {
+        "0"
+    };
     let mut select = conn.prepare_cached(&format!(
         "SELECT session, id, {label}, start, end, {suspect} FROM {table}
         WHERE start < ?2 AND end > ?1
@@ -1668,8 +1822,8 @@ fn run(
 
 #[derive(Default)]
 struct Pending {
-    workflows: HashMap<(String, String), crate::workflows::Run>,
-    workers: HashMap<(String, String), crate::workflows::Worker>,
+    workflows: HashMap<(String, String), crate::model::workflows::Run>,
+    workers: HashMap<(String, String), crate::model::workflows::Worker>,
     children: HashMap<(String, String), Vec<Closed>>,
     waits: HashMap<(String, String, i64), crate::settled::ClosedWait>,
     usage: HashMap<(String, String), (i64, Usage)>,
@@ -1737,11 +1891,15 @@ impl Pending {
     fn merge_settled(&mut self, settled: Settled) {
         for run in settled.workflows {
             let id = (run.session.clone(), run.id.clone());
-            if let Some(old) = self.workflows.get_mut(&id) { old.merge(run); }
-            else { self.workflows.insert(id, run); }
+            if let Some(old) = self.workflows.get_mut(&id) {
+                old.merge(run);
+            } else {
+                self.workflows.insert(id, run);
+            }
         }
         for worker in settled.workers {
-            self.workers.insert((worker.session.clone(), worker.id.clone()), worker);
+            self.workers
+                .insert((worker.session.clone(), worker.id.clone()), worker);
         }
         for row in settled.agents {
             self.agents.insert(row.key, row);
@@ -1756,8 +1914,16 @@ impl Pending {
                 model: row.model.or(old.model),
                 parent_session: row.parent_session.or(old.parent_session),
                 parent_kind: row.parent_kind.or(old.parent_kind),
-                project: if row.project.is_empty() { old.project } else { row.project },
-                title: if row.title.is_empty() { old.title } else { row.title },
+                project: if row.project.is_empty() {
+                    old.project
+                } else {
+                    row.project
+                },
+                title: if row.title.is_empty() {
+                    old.title
+                } else {
+                    row.title
+                },
                 seen: row.seen.max(old.seen),
                 ..row
             };
@@ -1786,8 +1952,12 @@ impl Pending {
         }
         for wait in settled.tool_waits {
             let id = (wait.session.clone(), wait.writer.clone(), wait.start);
-            let end = self.waits.get(&id).map_or(wait.end, |old| old.end.max(wait.end));
-            self.waits.insert(id, crate::settled::ClosedWait { end, ..wait });
+            let end = self
+                .waits
+                .get(&id)
+                .map_or(wait.end, |old| old.end.max(wait.end));
+            self.waits
+                .insert(id, crate::settled::ClosedWait { end, ..wait });
         }
         self.activity.extend(settled.activity);
         self.focus.extend(settled.focus);
@@ -1819,7 +1989,10 @@ impl Pending {
 
     fn merge_children(&mut self, batch: Vec<Closed>) {
         for child in batch {
-            let spans = self.children.entry((child.session.clone(), child.id.clone())).or_default();
+            let spans = self
+                .children
+                .entry((child.session.clone(), child.id.clone()))
+                .or_default();
             fold_span(spans, child);
         }
     }
@@ -1945,9 +2118,14 @@ impl Writer {
     #[cfg(feature = "attention")]
     pub(super) fn operator(&mut self, rows: Vec<OperatorRow>) -> bool {
         let now = Instant::now();
-        self.recent.retain(|(at, _)| now.duration_since(*at) < OPERATOR_RECENT);
-        self.recent.extend(rows.iter().cloned().map(|row| (now, row)));
-        let settled = Settled { operator: rows, ..Settled::default() };
+        self.recent
+            .retain(|(at, _)| now.duration_since(*at) < OPERATOR_RECENT);
+        self.recent
+            .extend(rows.iter().cloned().map(|row| (now, row)));
+        let settled = Settled {
+            operator: rows,
+            ..Settled::default()
+        };
         self.sender.send(Message::Settled(settled)).is_ok()
     }
 
@@ -1993,10 +2171,14 @@ impl Writer {
         if !matches!(edge, Edge::Activity(_) | Edge::Focus(_)) {
             if matches!(edge, Edge::ReaderAttach { .. } | Edge::ReaderDetach { .. }) {
                 let now = Instant::now();
-                self.recent_readers.retain(|(seen, _, _)| now.duration_since(*seen) < OPERATOR_RECENT);
+                self.recent_readers
+                    .retain(|(seen, _, _)| now.duration_since(*seen) < OPERATOR_RECENT);
                 self.recent_readers.push((now, at, edge.clone()));
             }
-            let settled = Settled { attention_edges: vec![(at, edge)], ..Settled::default() };
+            let settled = Settled {
+                attention_edges: vec![(at, edge)],
+                ..Settled::default()
+            };
             return self.sender.send(Message::Settled(settled)).is_ok();
         }
         if !self.log.push(at, edge) {
@@ -2041,13 +2223,41 @@ mod tests {
     fn should_merge_spans_by_the_same_truth_table_when_stored_in_sql_and_in_the_pending_batch() {
         // (existing, incoming, expected)
         let cases = [
-            (span(100, 200, false), span(50, 300, false), span(50, 300, false)),
-            (span(100, 200, false), span(150, 160, false), span(100, 200, false)),
-            (span(100, 200, true), span(150, 160, false), span(150, 160, false)),
-            (span(100, 200, true), span(50, 300, false), span(50, 300, false)),
-            (span(100, 200, false), span(50, 300, true), span(100, 200, false)),
-            (span(100, 200, true), span(50, 300, true), span(50, 300, true)),
-            (span(100, 200, true), span(150, 160, true), span(100, 200, true)),
+            (
+                span(100, 200, false),
+                span(50, 300, false),
+                span(50, 300, false),
+            ),
+            (
+                span(100, 200, false),
+                span(150, 160, false),
+                span(100, 200, false),
+            ),
+            (
+                span(100, 200, true),
+                span(150, 160, false),
+                span(150, 160, false),
+            ),
+            (
+                span(100, 200, true),
+                span(50, 300, false),
+                span(50, 300, false),
+            ),
+            (
+                span(100, 200, false),
+                span(50, 300, true),
+                span(100, 200, false),
+            ),
+            (
+                span(100, 200, true),
+                span(50, 300, true),
+                span(50, 300, true),
+            ),
+            (
+                span(100, 200, true),
+                span(150, 160, true),
+                span(100, 200, true),
+            ),
         ];
         for (n, (existing, incoming, expected)) in cases.into_iter().enumerate() {
             let mut conn = Connection::open_in_memory().unwrap();
@@ -2059,7 +2269,11 @@ mod tests {
             .unwrap();
             write(&mut conn, std::slice::from_ref(&existing)).unwrap();
             write(&mut conn, std::slice::from_ref(&incoming)).unwrap();
-            assert_eq!(read(&conn, 0, 1000).unwrap(), vec![expected.clone()], "sql case {n}");
+            assert_eq!(
+                read(&conn, 0, 1000).unwrap(),
+                vec![expected.clone()],
+                "sql case {n}"
+            );
             let mut pending = Pending::default();
             pending.merge_children(vec![existing]);
             pending.merge_children(vec![incoming]);

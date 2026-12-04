@@ -1,5 +1,5 @@
-use switchboard::wm::{Raised, focus_with, raise_or_press};
 use std::{cell::RefCell, io};
+use switchboard::wm::{Raised, focus_with, raise_or_press};
 
 fn recorder() -> RefCell<Vec<String>> {
     RefCell::new(Vec::new())
@@ -16,7 +16,10 @@ fn should_activate_then_press_the_window_menu_when_accessibility_cannot_find_the
     let raise = |_: i32, _: &str| Err(io::Error::new(io::ErrorKind::NotFound, "other space"));
     let activate = |pid: i32| log(&calls, format!("activate {pid}"));
     let press = |pid: i32, marker: &str| log(&calls, format!("press {pid} {marker}"));
-    assert_eq!(raise_or_press(7, "[sbw:7:14]", raise, activate, press).unwrap(), Raised::ThroughMenu);
+    assert_eq!(
+        raise_or_press(7, "[sbw:7:14]", raise, activate, press).unwrap(),
+        Raised::ThroughMenu
+    );
     assert_eq!(*calls.borrow(), ["activate 7", "press 7 [sbw:7:14]"]);
 }
 
@@ -25,9 +28,17 @@ fn should_not_press_the_window_menu_when_the_raise_succeeds_or_fails_otherwise()
     let calls = recorder();
     let activate = |_: i32| log(&calls, "activate".into());
     let press = |_: i32, _: &str| log(&calls, "press".into());
-    assert_eq!(raise_or_press(7, "[sbw:7:0]", |_, _| Ok(()), activate, press).unwrap(), Raised::InPlace);
+    assert_eq!(
+        raise_or_press(7, "[sbw:7:0]", |_, _| Ok(()), activate, press).unwrap(),
+        Raised::InPlace
+    );
     let denied = |_: i32, _: &str| Err(io::Error::new(io::ErrorKind::PermissionDenied, "no grant"));
-    assert_eq!(raise_or_press(7, "[sbw:7:0]", denied, activate, press).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        raise_or_press(7, "[sbw:7:0]", denied, activate, press)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
     assert!(calls.borrow().is_empty());
 }
 

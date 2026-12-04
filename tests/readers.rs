@@ -14,10 +14,10 @@ use std::{
 use switchboard::{
     Event,
     config::Reader,
-    limpid::{self, Kind, Page},
     model::events::EventKind,
-    provider::{self, Datagram},
+    reader_wire::{self, Kind, Page},
     readers::{self, Change, Found, Readers, Report, Row, Session, Snapshot},
+    report::{self, Datagram},
     sys::{ProcState, Stat},
 };
 use tokio::sync::{mpsc, watch};
@@ -269,7 +269,7 @@ fn should_detach_then_attach_when_a_pid_is_reused_by_a_new_process() {
 }
 
 #[test]
-fn should_prefix_the_session_with_the_source_when_the_agent_is_a_provider() {
+fn should_prefix_the_session_with_the_source_when_the_agent_is_reported() {
     assert_eq!(
         readers::session_for("aider", "one"),
         Some(Session {
@@ -283,44 +283,44 @@ fn should_prefix_the_session_with_the_source_when_the_agent_is_a_provider() {
 }
 
 #[test]
-fn should_send_limpid_datagrams_to_the_reader_path_and_json_to_the_provider_path() {
-    let message = limpid::Message {
+fn should_send_limpid_datagrams_to_the_reader_path_and_json_to_the_session_path() {
+    let message = reader_wire::Message {
         pid: 42,
         window: 1,
         at: NOW,
         kind: Kind::Focus,
     };
-    let bytes = limpid::encode(&message);
-    assert!(matches!(provider::dispatch(&bytes, NOW), Ok(Datagram::Reader(m)) if m == message));
+    let bytes = reader_wire::encode(&message);
+    assert!(matches!(report::dispatch(&bytes, NOW), Ok(Datagram::Reader(m)) if m == message));
     let plain = json!({"v": 1, "source": "aider", "session_id": "one", "event": "RunStart"});
     assert!(matches!(
-        provider::dispatch(plain.to_string().as_bytes(), NOW),
-        Ok(Datagram::Provider(_))
+        report::dispatch(plain.to_string().as_bytes(), NOW),
+        Ok(Datagram::Session(_))
     ));
     let mut tagged = plain;
-    tagged["kind"] = json!("provider");
+    tagged["kind"] = json!("session");
     assert!(matches!(
-        provider::dispatch(tagged.to_string().as_bytes(), NOW),
-        Ok(Datagram::Provider(_))
+        report::dispatch(tagged.to_string().as_bytes(), NOW),
+        Ok(Datagram::Session(_))
     ));
 }
 
 #[test]
 fn should_reject_a_json_reader_message_when_it_uses_the_old_format() {
     let old = json!({"v": 1, "kind": "reader", "reader": "limpid", "event": "close"});
-    assert!(provider::dispatch(old.to_string().as_bytes(), NOW).is_err());
+    assert!(report::dispatch(old.to_string().as_bytes(), NOW).is_err());
 }
 
 #[test]
-fn should_reject_a_limpid_datagram_when_it_is_larger_than_a_provider_datagram() {
-    let mut bytes = limpid::encode(&limpid::Message {
+fn should_reject_a_limpid_datagram_when_it_is_larger_than_a_report_datagram() {
+    let mut bytes = reader_wire::encode(&reader_wire::Message {
         pid: 42,
         window: 1,
         at: NOW,
         kind: Kind::Focus,
     });
-    bytes.resize(provider::PROVIDER_MAX + 1, 0);
-    assert!(provider::dispatch(&bytes, NOW).is_err());
+    bytes.resize(report::REPORT_MAX + 1, 0);
+    assert!(report::dispatch(&bytes, NOW).is_err());
 }
 
 #[cfg(target_os = "linux")]
@@ -404,6 +404,35 @@ fn should_list_a_discovered_reader_once_when_it_also_sent_a_message() {
     assert_eq!(snapshot.rows.len(), 1);
     assert_eq!(snapshot.rows[0].session.as_deref(), Some("abc"));
     assert_eq!(snapshot.rows[0].window, 1);
+}
+
+#[test]
+fn should_name_reader_rows_from_config_when_two_readers_send() {
+    let configured = vec![
+        Reader {
+            name: "pages".into(),
+            comm: "pageview".into(),
+            class: "x".into(),
+        },
+        Reader {
+            name: "docs".into(),
+            comm: "docview".into(),
+            class: "y".into(),
+        },
+    ];
+    let mut known = Readers::default();
+    known.apply(2, 102, NOW, 1, show("/a.md", "claude", "abc"));
+    known.apply(3, 103, NOW, 1, Kind::Open);
+    known.apply(4, 104, NOW, 1, Kind::Open);
+    let stats = [stat(2, "pageview"), stat(3, "docview"), stat(4, "other")];
+    let found = readers::discover(&stats, &configured, |_| true, |_| None);
+    let snapshot = Snapshot::build(&known, &found, None);
+    let names: Vec<_> = snapshot
+        .rows
+        .iter()
+        .map(|r| (r.pid, r.name.as_str()))
+        .collect();
+    assert_eq!(names, [(2, "pages"), (3, "docs"), (4, "reader")]);
 }
 
 #[test]
@@ -686,14 +715,14 @@ impl Daemon {
             ("SWITCHBOARD_CODEX_INDEX", root.join("codex.jsonl")),
             ("SWITCHBOARD_CODEX", "/bin/false".into()),
             ("SWITCHBOARD_HOSTS", root.join("hosts")),
-            ("SWITCHBOARD_PROVIDERS", root.join("providers")),
+            ("SWITCHBOARD_HARNESSES", root.join("harnesses")),
             ("HOME", root.into()),
             ("XDG_CONFIG_HOME", root.into()),
         ]
     }
 
     fn socket(&self) -> PathBuf {
-        self.root.join("run/providers.sock")
+        self.root.join("run/events.sock")
     }
 
     fn wait_for(&self, mut ready: impl FnMut() -> bool) {
@@ -727,7 +756,7 @@ impl Daemon {
 
     fn send_limpid(&self, pid: i32, window: u32, kind: Kind) {
         let at = chrono::Utc::now().timestamp_millis();
-        self.send(&limpid::encode(&limpid::Message {
+        self.send(&reader_wire::encode(&reader_wire::Message {
             pid,
             window,
             at,

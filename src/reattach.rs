@@ -1,3 +1,5 @@
+//! `switchboard attach`: reattaches a remote tmux pane in a new local terminal.
+
 use crate::{announce, federation::RemoteKey, process::ProcessKey};
 use std::{
     io::{self, Write},
@@ -35,14 +37,32 @@ pub fn tmux_pane(environ: &[u8]) -> Option<TmuxPane> {
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    Some(TmuxPane { socket: socket.to_owned(), server, pane: pane.to_owned() })
+    Some(TmuxPane {
+        socket: socket.to_owned(),
+        server,
+        pane: pane.to_owned(),
+    })
 }
 
 pub fn tmux_args(pane: &TmuxPane) -> Vec<String> {
     let p = pane.pane.as_str();
-    ["-S", &pane.socket, "select-window", "-t", p, ";", "select-pane", "-t", p, ";", "attach-session", "-t", p]
-        .map(str::to_owned)
-        .to_vec()
+    [
+        "-S",
+        &pane.socket,
+        "select-window",
+        "-t",
+        p,
+        ";",
+        "select-pane",
+        "-t",
+        p,
+        ";",
+        "attach-session",
+        "-t",
+        p,
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 pub fn parse_tail(tail: &str) -> Option<ProcessKey> {
@@ -56,7 +76,10 @@ pub fn parse_tail(tail: &str) -> Option<ProcessKey> {
 
 pub fn reattachable(key: ProcessKey) -> bool {
     crate::process::key_for_pid(key.pid) == Some(key)
-        && crate::sys::environ(key.pid).as_deref().and_then(tmux_pane).is_some()
+        && crate::sys::environ(key.pid)
+            .as_deref()
+            .and_then(tmux_pane)
+            .is_some()
 }
 
 pub fn ssh_args(key: &RemoteKey) -> Vec<String> {
@@ -74,7 +97,11 @@ pub fn bind_value(key: &RemoteKey) -> String {
     format!("{}:{}", key.host, key.tail())
 }
 
-pub fn spawn_args(terminal: &[String], exe: &Path, key: &RemoteKey) -> Option<(String, Vec<String>)> {
+pub fn spawn_args(
+    terminal: &[String],
+    exe: &Path,
+    key: &RemoteKey,
+) -> Option<(String, Vec<String>)> {
     let (program, lead) = terminal.split_first()?;
     let mut args = lead.to_vec();
     args.push(exe.display().to_string());
@@ -110,22 +137,30 @@ fn attach_here(tail: &str) -> io::Result<()> {
         .as_deref()
         .and_then(tmux_pane)
         .ok_or_else(|| io::Error::other(format!("{host}: session is not in tmux")))?;
-    let error = std::process::Command::new(find_tmux(pane.server)).args(tmux_args(&pane)).exec();
+    let error = std::process::Command::new(find_tmux(pane.server))
+        .args(tmux_args(&pane))
+        .exec();
     Err(io::Error::other(format!("{host}: tmux: {error}")))
 }
 
 fn attach_remote(selector: &str) -> io::Result<()> {
-    let key = RemoteKey::from_selector(selector).ok_or_else(|| io::Error::other("attach: malformed selector"))?;
+    let key = RemoteKey::from_selector(selector)
+        .ok_or_else(|| io::Error::other("attach: malformed selector"))?;
     if let Some(bytes) = announce::user_var(&bind_value(&key)) {
         let mut out = io::stdout();
         let _ = out.write_all(&bytes);
         let _ = out.flush();
     }
-    let status = std::process::Command::new("ssh").args(ssh_args(&key)).status()?;
+    let status = std::process::Command::new("ssh")
+        .args(ssh_args(&key))
+        .status()?;
     if status.success() {
         return Ok(());
     }
-    eprint!("switchboard: could not attach to {}; press Enter to close", key.host);
+    eprint!(
+        "switchboard: could not attach to {}; press Enter to close",
+        key.host
+    );
     let _ = io::stderr().flush();
     let _ = io::stdin().read_line(&mut String::new());
     Err(io::Error::other(format!("attach to {} failed", key.host)))
@@ -140,8 +175,8 @@ pub fn cli(target: &str) -> io::Result<()> {
 
 pub async fn spawn(terminal: Vec<String>, key: RemoteKey) -> io::Result<u128> {
     let exe = std::env::current_exe()?;
-    let (program, args) =
-        spawn_args(&terminal, &exe, &key).ok_or_else(|| io::Error::other("terminal command is empty"))?;
+    let (program, args) = spawn_args(&terminal, &exe, &key)
+        .ok_or_else(|| io::Error::other("terminal command is empty"))?;
     let mut child = tokio::process::Command::new(&program)
         .args(&args)
         .stdin(std::process::Stdio::null())
@@ -151,7 +186,9 @@ pub async fn spawn(terminal: Vec<String>, key: RemoteKey) -> io::Result<u128> {
         .spawn()
         .map_err(|e| io::Error::other(format!("{program}: {e}")))?;
     match tokio::time::timeout(SPAWN_GRACE, child.wait()).await {
-        Ok(Ok(status)) if !status.success() => Err(io::Error::other(format!("{program} exited with {status}"))),
+        Ok(Ok(status)) if !status.success() => {
+            Err(io::Error::other(format!("{program} exited with {status}")))
+        }
         Ok(result) => result.map(|_| 0),
         Err(_) => {
             tokio::spawn(async move { child.wait().await });

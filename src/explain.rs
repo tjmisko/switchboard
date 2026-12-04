@@ -1,8 +1,10 @@
+//! Explains a session's status and tasks with in-process evidence.
+
 use crate::{
     model::agents::Agent,
     model::ingest::Query,
-    model::status::Status,
     model::spans::{Evidence, Spans},
+    model::status::Status,
     model::tasks::{Classifier, Decided, TaskId},
     view::{History, Window},
 };
@@ -111,7 +113,11 @@ pub fn report_tasks(agent: &Agent, classifier: &Classifier, now: i64) -> String 
     );
     let wakes = agent.harness.rules().wakes;
     out += &tasks_section(&agent.spans, wakes, classifier, now);
-    for (session, spans) in agent.previous.iter().filter(|(_, spans)| !spans.tasks.tasks().is_empty()) {
+    for (session, spans) in agent
+        .previous
+        .iter()
+        .filter(|(_, spans)| !spans.tasks.tasks().is_empty())
+    {
         out += &format!("previous session: {}\n", printable(session));
         out += &tasks_section(spans, wakes, classifier, now);
     }
@@ -142,15 +148,25 @@ fn tasks_section(spans: &Spans, wakes: bool, classifier: &Classifier, now: i64) 
     };
     let mut out = format!("candidate: {candidate:?} decided by {decided}\n");
     for task in tasks.tasks() {
-        let pid = task.pid.map_or(String::new(), |key| format!(" pid {}", key.pid));
+        let pid = task
+            .pid
+            .map_or(String::new(), |key| format!(" pid {}", key.pid));
         let state = match task.end {
             None => format!("open {}", age(now, task.start)),
             Some((end, reason)) => format!("ended {reason:?} {} ago", age(now, end)),
         };
         let (role, signal) = tasks.role(task, classifier);
-        let command = task.command.as_deref().map_or(String::new(), |c| format!("  \"{}\"", printable(c)));
+        let command = task
+            .command
+            .as_deref()
+            .map_or(String::new(), |c| format!("  \"{}\"", printable(c)));
         let source = task.service.as_ref().map_or(String::new(), |service| {
-            format!(" source commodore {} {}", printable(&service.name), service.state.name())
+            format!(
+                " source {} {} {}",
+                printable(&service.source),
+                printable(&service.name),
+                service.state.name()
+            )
         });
         out += &format!(
             "  {} {:?} {:?}{pid} {state}  role {role:?} by {signal:?}{source}{command}\n",
@@ -161,7 +177,12 @@ fn tasks_section(spans: &Spans, wakes: bool, classifier: &Classifier, now: i64) 
     }
     let mut observed: Vec<_> = tasks
         .observed_processes()
-        .filter(|(key, _)| !tasks.tasks().iter().any(|task| task.end.is_none() && task.pid == Some(**key)))
+        .filter(|(key, _)| {
+            !tasks
+                .tasks()
+                .iter()
+                .any(|task| task.end.is_none() && task.pid == Some(**key))
+        })
         .collect();
     if observed.is_empty() {
         return out;
@@ -176,7 +197,10 @@ fn tasks_section(spans: &Spans, wakes: bool, classifier: &Classifier, now: i64) 
         } else {
             "other"
         };
-        let command = process.command.as_deref().map_or(String::new(), |c| format!("  \"{}\"", printable(c)));
+        let command = process
+            .command
+            .as_deref()
+            .map_or(String::new(), |c| format!("  \"{}\"", printable(c)));
         out += &format!("  pid {} {class} {:?}{command}\n", key.pid, process.origin);
     }
     out
@@ -205,7 +229,9 @@ pub async fn run(queries: &mpsc::Sender<Query>, argument: &str, classifier: &Cla
         return "error: store unavailable\n".into();
     };
     match pick(&history, pid) {
-        Some(agent) if tasks => report_tasks(agent, classifier, chrono::Utc::now().timestamp_millis()),
+        Some(agent) if tasks => {
+            report_tasks(agent, classifier, chrono::Utc::now().timestamp_millis())
+        }
         Some(agent) => report(agent, chrono::Utc::now().timestamp_millis()),
         None => format!("error: no session with pid {pid}\n"),
     }
@@ -215,7 +241,9 @@ pub fn task_command_of<'a>(history: &'a History, id: &str) -> Option<&'a str> {
     history
         .agents
         .iter()
-        .flat_map(|agent| std::iter::once(&agent.spans).chain(agent.previous.iter().map(|(_, spans)| spans)))
+        .flat_map(|agent| {
+            std::iter::once(&agent.spans).chain(agent.previous.iter().map(|(_, spans)| spans))
+        })
         .flat_map(|spans| spans.tasks.tasks())
         .filter(|task| task_id(&task.id) == id)
         .find_map(|task| task.command.as_deref())
@@ -246,7 +274,10 @@ pub async fn set_role(queries: &mpsc::Sender<Query>, argument: &str) -> String {
     };
     let key = if *role == "service" { "server" } else { "work" };
     match crate::config::set_pattern(key, &pattern) {
-        Ok(path) => format!("{key} {pattern} written to {}; restart the daemon to apply it\n", path.display()),
+        Ok(path) => format!(
+            "{key} {pattern} written to {}; restart the daemon to apply it\n",
+            path.display()
+        ),
         Err(error) => format!("error: {error}\n"),
     }
 }

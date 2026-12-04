@@ -1,7 +1,7 @@
 mod common;
 
-use switchboard::config;
 use std::{ffi::OsString, path::PathBuf};
+use switchboard::config;
 
 fn os(text: &str) -> Option<OsString> {
     Some(text.into())

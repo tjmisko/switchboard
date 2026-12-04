@@ -1,17 +1,14 @@
+//! Reads `live.json` into rows and cells.
+
 use crate::{
     config,
-    process::{self, ProcessKey},
     model::status::Status,
+    process::{self, ProcessKey},
 };
 use serde_json::Value;
 use std::{io, os::unix::fs::PermissionsExt, path::Path};
 
-pub mod pick;
-pub mod polybar;
-pub mod summary;
-pub mod waybar;
-
-pub use waybar::{circles, frame, slot_width, slots};
+pub mod watch;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Feed {
@@ -115,7 +112,8 @@ fn publisher_of(view: &Value) -> Option<ProcessKey> {
 
 fn read_json(path: &Path) -> io::Result<Value> {
     let bytes = std::fs::read(path)?;
-    serde_json::from_slice(&bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    serde_json::from_slice(&bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 /// The only JSON parse on the consumer side.
@@ -137,7 +135,9 @@ pub struct Projects(Value);
 
 impl Projects {
     pub fn load() -> Projects {
-        read_json(&crate::names::path()).map(Projects).unwrap_or_default()
+        read_json(&crate::names::path())
+            .map(Projects)
+            .unwrap_or_default()
     }
 
     pub fn from_json(rules: Value) -> Projects {
@@ -170,7 +170,11 @@ pub struct Cell {
 }
 
 pub fn cells(feed: &Feed, projects: &Projects, now: i64) -> Vec<Cell> {
-    feed.rows.iter().filter(|row| !row.nested).map(|row| cell(row, projects, now)).collect()
+    feed.rows
+        .iter()
+        .filter(|row| !row.nested)
+        .map(|row| cell(row, projects, now))
+        .collect()
 }
 
 fn cell(row: &Row, projects: &Projects, now: i64) -> Cell {
@@ -217,7 +221,11 @@ pub fn fallback_name(project: &str, cwd: &str, remote: bool, home: Option<&Path>
     let at_home = !remote
         && !cwd.is_empty()
         && home.is_some_and(|home| !home.as_os_str().is_empty() && Path::new(cwd) == home);
-    if at_home { "~".to_owned() } else { project.to_owned() }
+    if at_home {
+        "~".to_owned()
+    } else {
+        project.to_owned()
+    }
 }
 
 pub fn display_name(row: &Row, projects: &Projects) -> (String, String, String) {
@@ -240,31 +248,23 @@ pub fn display_name(row: &Row, projects: &Projects) -> (String, String, String) 
         .then(|| crate::names::lookup(Path::new(cwd)))
         .flatten()
         .unwrap_or_default();
-    let readme = (!cwd.is_empty())
-        .then(|| crate::readme::find(Path::new(cwd)))
-        .flatten()
-        .unwrap_or_default();
-    let readme_name = readme.canonical.clone().or_else(|| readme.name.clone());
     let home = std::env::var_os("HOME");
     let fallback = fallback_name(project, cwd, row.remote, home.as_deref().map(Path::new));
     let short = own
         .short
-        .or_else(|| rule.and_then(|r| r["canonical"].as_str()).map(str::to_owned))
-        .or_else(|| readme_name.clone())
+        .or_else(|| {
+            rule.and_then(|r| r["canonical"].as_str())
+                .map(str::to_owned)
+        })
         .unwrap_or_else(|| fallback.clone());
     let full = own
         .full
         .or_else(|| rule.and_then(|r| r["full"].as_str()).map(str::to_owned))
-        .or(readme_name)
         .unwrap_or(fallback);
     let task = if row.title == row.agent || row.title == project {
         String::new()
     } else {
-        let mut prefixes: Vec<&str> = vec![&short, &full, project];
-        prefixes.extend(readme.name.as_deref());
-        prefixes.extend(readme.short.as_deref());
-        prefixes.extend(readme.aliases.iter().map(String::as_str));
-        task_title(&row.title, &prefixes)
+        task_title(&row.title, &[&short, &full, project])
     };
     (short, full, task)
 }
@@ -282,7 +282,9 @@ pub fn task_title(name: &str, projects: &[&str]) -> String {
     if let Some(prefix) = prefixes.iter().find(|p| {
         !p.is_empty()
             && p.len() <= words.len()
-            && p.iter().zip(&words).all(|(a, b)| a.to_lowercase() == b.to_lowercase())
+            && p.iter()
+                .zip(&words)
+                .all(|(a, b)| a.to_lowercase() == b.to_lowercase())
     }) {
         words.drain(..prefix.len());
     }

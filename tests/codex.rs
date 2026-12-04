@@ -1,6 +1,8 @@
 #![cfg(feature = "history")]
 mod common;
 
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
 use switchboard::model::status::Status;
 use switchboard::{
     Harness,
@@ -9,8 +11,6 @@ use switchboard::{
     model::live::{LiveView, Target},
     process::ProcessKey,
 };
-use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     sync::{mpsc, watch},
@@ -100,13 +100,19 @@ fn should_end_the_turn_when_the_server_reports_it_interrupted() {
 #[test]
 fn should_flag_a_usage_limit_when_the_error_names_it() {
     let seen = codex::notification(&limited(), NOW);
-    assert!(matches!(seen[..], [Observation::TurnFailed { limit: true, .. }]));
+    assert!(matches!(
+        seen[..],
+        [Observation::TurnFailed { limit: true, .. }]
+    ));
 }
 
 #[test]
 fn should_flag_a_plain_failure_when_the_error_is_a_network_tag() {
     let seen = codex::notification(&network(), NOW);
-    assert!(matches!(seen[..], [Observation::TurnFailed { limit: false, .. }]));
+    assert!(matches!(
+        seen[..],
+        [Observation::TurnFailed { limit: false, .. }]
+    ));
 }
 
 #[test]
@@ -118,22 +124,31 @@ fn should_ignore_the_turn_when_it_is_still_in_progress() {
 #[test]
 fn should_not_date_a_turn_in_the_future_when_the_clock_is_behind() {
     let seen = codex::notification(&completed(), 1_600_000_000_000);
-    let [Observation::TurnEnd { at, .. }] = seen[..] else { panic!() };
+    let [Observation::TurnEnd { at, .. }] = seen[..] else {
+        panic!()
+    };
     assert_eq!(at, 1_600_000_000_000);
 }
 
 #[test]
 fn should_use_the_observation_time_when_the_turn_has_no_completion_time() {
     let mut message = completed();
-    message["params"]["turn"].as_object_mut().unwrap().remove("completedAt");
-    let [Observation::TurnEnd { at, .. }] = codex::notification(&message, NOW)[..] else { panic!() };
+    message["params"]["turn"]
+        .as_object_mut()
+        .unwrap()
+        .remove("completedAt");
+    let [Observation::TurnEnd { at, .. }] = codex::notification(&message, NOW)[..] else {
+        panic!()
+    };
     assert_eq!(at, NOW);
 }
 
 #[test]
 fn should_split_cached_tokens_when_usage_updates() {
     let seen = codex::notification(&tokens(), NOW);
-    let [Observation::Tokens { tokens, total, .. }] = seen[..] else { panic!() };
+    let [Observation::Tokens { tokens, total, .. }] = seen[..] else {
+        panic!()
+    };
     assert_eq!(tokens, [30, 20, 60, 10]);
     assert_eq!(total, 1200);
 }
@@ -169,7 +184,9 @@ fn should_read_nothing_when_a_notification_is_malformed() {
 fn should_clamp_tokens_when_cached_exceeds_input() {
     let mut message = tokens();
     message["params"]["tokenUsage"]["last"]["cachedInputTokens"] = json!(500);
-    let [Observation::Tokens { tokens, .. }] = codex::notification(&message, NOW)[..] else { panic!() };
+    let [Observation::Tokens { tokens, .. }] = codex::notification(&message, NOW)[..] else {
+        panic!()
+    };
     assert_eq!(tokens[0], 0);
 }
 
@@ -177,7 +194,10 @@ fn should_clamp_tokens_when_cached_exceeds_input() {
 fn should_read_only_the_newest_turn_when_a_list_response_arrives() {
     let response = fixture(include_str!("fixtures/codex/turns-list-limit.json"));
     let seen = codex::turns_result(THREAD, &response["result"], NOW);
-    assert!(matches!(seen[..], [Observation::TurnFailed { limit: true, .. }]));
+    assert!(matches!(
+        seen[..],
+        [Observation::TurnFailed { limit: true, .. }]
+    ));
     assert!(codex::turns_result(THREAD, &json!({"data": []}), NOW).is_empty());
     assert!(codex::turns_result(THREAD, &json!({"data": "no"}), NOW).is_empty());
     assert!(codex::turns_result(THREAD, &Value::Null, NOW).is_empty());
@@ -202,8 +222,13 @@ fn should_map_observations_to_hooks_when_the_thread_is_a_codex_root() {
         let events = observer.events(codex::notification(&message, NOW), &codex_root());
         assert_eq!(events.len(), 1);
         assert_eq!(hook_action(&events[0]), action);
-        let EventKind::Hook(h) = &events[0].kind else { panic!() };
-        assert_eq!((h.key, h.session.as_str(), h.writer.as_str()), (Some(key().into()), THREAD, ""));
+        let EventKind::Hook(h) = &events[0].kind else {
+            panic!()
+        };
+        assert_eq!(
+            (h.key, h.session.as_str(), h.writer.as_str()),
+            (Some(key().into()), THREAD, "")
+        );
     }
 }
 
@@ -212,9 +237,21 @@ fn should_skip_the_thread_when_no_codex_root_owns_it() {
     let mut observer = Observer::default();
     let observed = codex::notification(&completed(), NOW);
     assert!(observer.events(observed.clone(), &[]).is_empty());
-    assert!(observer.events(observed.clone(), &[root(Harness::Claude, Some(THREAD))]).is_empty());
-    assert!(observer.events(observed.clone(), &[root(Harness::Codex, None)]).is_empty());
-    assert!(observer.events(observed, &[root(Harness::Codex, Some("other"))]).is_empty());
+    assert!(
+        observer
+            .events(observed.clone(), &[root(Harness::Claude, Some(THREAD))])
+            .is_empty()
+    );
+    assert!(
+        observer
+            .events(observed.clone(), &[root(Harness::Codex, None)])
+            .is_empty()
+    );
+    assert!(
+        observer
+            .events(observed, &[root(Harness::Codex, Some("other"))])
+            .is_empty()
+    );
 }
 
 #[test]
@@ -229,15 +266,26 @@ fn should_emit_once_when_the_same_turn_is_observed_again() {
 fn should_key_usage_by_turn_and_running_total_when_tokens_update() {
     let mut observer = Observer::default();
     let first = observer.events(codex::notification(&tokens(), NOW), &codex_root());
-    let EventKind::Usage(u) = &first[0].kind else { panic!() };
+    let EventKind::Usage(u) = &first[0].kind else {
+        panic!()
+    };
     assert_eq!(u.message, "01890f00-0000-7000-8000-000000000010:1200");
-    assert_eq!((u.key, u.session.as_str(), u.tokens, u.cost_micros), (key().into(), THREAD, [30, 20, 60, 10], None));
+    assert_eq!(
+        (u.key, u.session.as_str(), u.tokens, u.cost_micros),
+        (key().into(), THREAD, [30, 20, 60, 10], None)
+    );
     let mut later = tokens();
     later["params"]["tokenUsage"]["total"]["totalTokens"] = json!(1500);
     let second = observer.events(codex::notification(&later, NOW), &codex_root());
-    let EventKind::Usage(v) = &second[0].kind else { panic!() };
+    let EventKind::Usage(v) = &second[0].kind else {
+        panic!()
+    };
     assert_ne!(u.message, v.message);
-    assert!(observer.events(codex::notification(&tokens(), NOW), &codex_root()).is_empty());
+    assert!(
+        observer
+            .events(codex::notification(&tokens(), NOW), &codex_root())
+            .is_empty()
+    );
 }
 
 fn read_reply(thread: Value) -> Value {
@@ -246,9 +294,14 @@ fn read_reply(thread: Value) -> Value {
 
 #[test]
 fn should_read_model_and_provider_when_thread_read_carries_them() {
-    let reply = read_reply(json!({"id": THREAD, "model": "gpt-5.2-codex", "modelProvider": "azure", "status": {"type": "idle"}}));
+    let reply = read_reply(
+        json!({"id": THREAD, "model": "gpt-5.2-codex", "modelProvider": "azure", "status": {"type": "idle"}}),
+    );
     let (model, provider) = codex::recovery::identity(&reply["result"]["thread"]);
-    assert_eq!((model.as_deref(), provider.as_str()), (Some("gpt-5.2-codex"), "azure"));
+    assert_eq!(
+        (model.as_deref(), provider.as_str()),
+        (Some("gpt-5.2-codex"), "azure")
+    );
 }
 
 #[test]
@@ -257,35 +310,66 @@ fn should_default_to_openai_when_thread_read_has_no_provider_or_model() {
     let (model, provider) = codex::recovery::identity(&reply["result"]["thread"]);
     assert_eq!((model, provider.as_str()), (None, "openai"));
     let null = read_reply(json!({"id": THREAD, "model": null}));
-    assert_eq!(codex::recovery::identity(&null["result"]["thread"]), (None, "openai".to_owned()));
+    assert_eq!(
+        codex::recovery::identity(&null["result"]["thread"]),
+        (None, "openai".to_owned())
+    );
 }
 
 #[test]
 fn should_ignore_model_and_provider_when_thread_read_gives_unexpected_types() {
-    for bad in [json!(7), json!(true), json!([1]), json!({"a": 1}), json!(""), json!("x".repeat(1000))] {
+    for bad in [
+        json!(7),
+        json!(true),
+        json!([1]),
+        json!({"a": 1}),
+        json!(""),
+        json!("x".repeat(1000)),
+    ] {
         let reply = read_reply(json!({"model": bad.clone(), "modelProvider": bad}));
-        assert_eq!(codex::recovery::identity(&reply["result"]["thread"]), (None, "openai".to_owned()));
+        assert_eq!(
+            codex::recovery::identity(&reply["result"]["thread"]),
+            (None, "openai".to_owned())
+        );
     }
-    assert_eq!(codex::recovery::identity(&Value::Null), (None, "openai".to_owned()));
+    assert_eq!(
+        codex::recovery::identity(&Value::Null),
+        (None, "openai".to_owned())
+    );
 }
 
 #[test]
 fn should_carry_model_and_provider_on_usage_and_hooks_when_the_thread_was_read() {
     let mut observer = Observer::default();
-    observer.identify(THREAD, &json!({"model": "gpt-5.2-codex", "modelProvider": "azure"}));
+    observer.identify(
+        THREAD,
+        &json!({"model": "gpt-5.2-codex", "modelProvider": "azure"}),
+    );
     let events = observer.events(codex::notification(&tokens(), NOW), &codex_root());
-    let EventKind::Usage(u) = &events[0].kind else { panic!() };
-    assert_eq!((u.model.as_str(), u.provider.as_deref()), ("gpt-5.2-codex", Some("azure")));
+    let EventKind::Usage(u) = &events[0].kind else {
+        panic!()
+    };
+    assert_eq!(
+        (u.model.as_str(), u.provider.as_deref()),
+        ("gpt-5.2-codex", Some("azure"))
+    );
     let events = observer.events(codex::notification(&completed(), NOW), &codex_root());
-    let EventKind::Hook(h) = &events[0].kind else { panic!() };
-    assert_eq!((h.model.as_deref(), h.provider.as_deref()), (Some("gpt-5.2-codex"), Some("azure")));
+    let EventKind::Hook(h) = &events[0].kind else {
+        panic!()
+    };
+    assert_eq!(
+        (h.model.as_deref(), h.provider.as_deref()),
+        (Some("gpt-5.2-codex"), Some("azure"))
+    );
 }
 
 #[test]
 fn should_leave_usage_identity_empty_when_the_thread_was_never_read() {
     let mut observer = Observer::default();
     let events = observer.events(codex::notification(&tokens(), NOW), &codex_root());
-    let EventKind::Usage(u) = &events[0].kind else { panic!() };
+    let EventKind::Usage(u) = &events[0].kind else {
+        panic!()
+    };
     assert_eq!((u.model.as_str(), u.provider.as_deref()), ("", None));
 }
 
@@ -295,7 +379,9 @@ fn should_keep_the_known_identity_when_a_later_thread_read_is_not_an_object() {
     observer.identify(THREAD, &json!({"model": "m", "modelProvider": "p"}));
     observer.identify(THREAD, &Value::Null);
     let events = observer.events(codex::notification(&tokens(), NOW), &codex_root());
-    let EventKind::Usage(u) = &events[0].kind else { panic!() };
+    let EventKind::Usage(u) = &events[0].kind else {
+        panic!()
+    };
     assert_eq!((u.model.as_str(), u.provider.as_deref()), ("m", Some("p")));
 }
 
@@ -311,7 +397,14 @@ fn should_survive_the_wire_when_a_codex_event_is_encoded() {
 
 #[test]
 fn should_refuse_a_request_when_the_method_can_change_state() {
-    for method in ["thread/start", "turn/start", "turn/interrupt", "thread/archive", "", "initialized"] {
+    for method in [
+        "thread/start",
+        "turn/start",
+        "turn/interrupt",
+        "thread/archive",
+        "",
+        "initialized",
+    ] {
         assert!(codex::request(1, method, json!({})).is_err(), "{method}");
     }
     let line = codex::request(5, "thread/turns/list", json!({"threadId": "t"})).unwrap();
@@ -344,12 +437,16 @@ impl Fake {
     }
 
     async fn say(&mut self, text: &str) {
-        self.replies.write_all(format!("{}\n", text.trim()).as_bytes()).await.unwrap();
+        self.replies
+            .write_all(format!("{}\n", text.trim()).as_bytes())
+            .await
+            .unwrap();
     }
 
     async fn handshake(&mut self) {
         assert_eq!(self.request().await["method"], "initialize");
-        self.say(include_str!("fixtures/codex/initialize-response.json")).await;
+        self.say(include_str!("fixtures/codex/initialize-response.json"))
+            .await;
         assert_eq!(self.request().await["method"], "initialized");
     }
 }
@@ -376,7 +473,10 @@ fn start(targets: Vec<Target>, poll: Duration) -> (Fake, mpsc::Receiver<Event>, 
 }
 
 async fn next(rx: &mut mpsc::Receiver<Event>) -> Event {
-    tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap()
+    tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap()
 }
 
 #[tokio::test]
@@ -391,8 +491,14 @@ async fn should_handshake_then_stream_notifications_when_the_server_speaks() {
     assert_eq!(hook_action(&next(&mut rx).await), Action::RunLimited);
     assert!(matches!(next(&mut rx).await.kind, EventKind::Usage(_)));
     drop(fake);
-    let result = tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
-    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::UnexpectedEof);
+    let result = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        result.unwrap_err().kind(),
+        std::io::ErrorKind::UnexpectedEof
+    );
 }
 
 #[tokio::test]
@@ -422,8 +528,13 @@ async fn should_stamp_usage_with_model_and_provider_when_the_server_answers_thre
     reply["id"] = read["id"].clone();
     fake.say(&reply.to_string()).await;
     fake.say(&tokens().to_string()).await;
-    let EventKind::Usage(u) = next(&mut rx).await.kind else { panic!() };
-    assert_eq!((u.model.as_str(), u.provider.as_deref()), ("gpt-5.2-codex", Some("azure")));
+    let EventKind::Usage(u) = next(&mut rx).await.kind else {
+        panic!()
+    };
+    assert_eq!(
+        (u.model.as_str(), u.provider.as_deref()),
+        ("gpt-5.2-codex", Some("azure"))
+    );
 }
 
 #[tokio::test]
@@ -438,7 +549,13 @@ async fn should_only_send_read_only_methods_when_polling() {
 
 #[tokio::test]
 async fn should_not_poll_when_no_codex_root_is_bound() {
-    let (mut fake, _rx, _task) = start(vec![root(Harness::Claude, Some(THREAD)), root(Harness::Codex, None)], Duration::from_millis(10));
+    let (mut fake, _rx, _task) = start(
+        vec![
+            root(Harness::Claude, Some(THREAD)),
+            root(Harness::Codex, None),
+        ],
+        Duration::from_millis(10),
+    );
     fake.handshake().await;
     let waited = tokio::time::timeout(Duration::from_millis(200), fake.request()).await;
     assert!(waited.is_err());
@@ -449,8 +566,10 @@ async fn should_ignore_noise_when_lines_are_not_valid_or_ids_are_unknown() {
     let (mut fake, mut rx, _task) = start(codex_root(), Duration::from_secs(3600));
     assert_eq!(fake.request().await["method"], "initialize");
     fake.say("not json at all").await;
-    fake.say("{\"method\":\"thread/started\",\"params\":{}}").await;
-    fake.say(include_str!("fixtures/codex/initialize-response.json")).await;
+    fake.say("{\"method\":\"thread/started\",\"params\":{}}")
+        .await;
+    fake.say(include_str!("fixtures/codex/initialize-response.json"))
+        .await;
     assert_eq!(fake.request().await["method"], "initialized");
     fake.say("{\"id\":99,\"result\":{\"data\":[]}}").await;
     fake.say("[1,2,3]").await;
@@ -462,8 +581,14 @@ async fn should_ignore_noise_when_lines_are_not_valid_or_ids_are_unknown() {
 async fn should_stop_when_a_line_exceeds_the_limit() {
     let (mut fake, _rx, task) = start(codex_root(), Duration::from_secs(3600));
     fake.handshake().await;
-    fake.replies.write_all(&vec![b'x'; 1024 * 1024 + 16]).await.unwrap();
-    let result = tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+    fake.replies
+        .write_all(&vec![b'x'; 1024 * 1024 + 16])
+        .await
+        .unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
 }
 
@@ -472,7 +597,10 @@ async fn should_fail_when_the_server_closes_before_answering_initialize() {
     let (mut fake, _rx, task) = start(codex_root(), Duration::from_secs(3600));
     assert_eq!(fake.request().await["method"], "initialize");
     drop(fake);
-    let result = tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(result.is_err());
 }
 
@@ -482,7 +610,10 @@ async fn should_stop_when_the_event_receiver_is_gone() {
     fake.handshake().await;
     drop(rx);
     fake.say(&completed().to_string()).await;
-    let result = tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(result.is_err());
 }
 
@@ -613,9 +744,15 @@ async fn should_keep_a_partial_line_when_the_poll_tick_fires_mid_line() {
     assert!(matches!(next(&mut rx).await.kind, EventKind::Usage(_)));
 }
 
-fn stored_usage(reports: Vec<(i64, switchboard::model::events::Usage)>) -> Vec<switchboard::model::events::Usage> {
-    let path = common::scratch(format!("switchboard-usage-{}-{}", std::process::id(), reports.len()))
-        .join(format!("{:?}.sqlite", std::thread::current().id()));
+fn stored_usage(
+    reports: Vec<(i64, switchboard::model::events::Usage)>,
+) -> Vec<switchboard::model::events::Usage> {
+    let path = common::scratch(format!(
+        "switchboard-usage-{}-{}",
+        std::process::id(),
+        reports.len()
+    ))
+    .join(format!("{:?}.sqlite", std::thread::current().id()));
     let _ = std::fs::remove_file(&path);
     let mut conn = switchboard::history::open(&path).unwrap();
     switchboard::history::write_usage(&mut conn, &reports).unwrap();

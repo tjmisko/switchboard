@@ -30,8 +30,9 @@ def reader_line(reader, lead):
 if sys.argv[1:] == ["picker"]:
     if not rows and not unattached:
         raise SystemExit(0)
-    frames = json.loads((runtime / "display.json").read_text()).get("sessions", [])
-    labels = [frames[i].get("label", row.get("project", "")) if i < len(frames) and frames[i].get("key") == f'boot:{row["boot"]}:pid:{row["pid"]}:start:{row["starttime"]}' else row.get("project", "") for i, row in enumerate(rows)]
+    board = subprocess.run([str(BIN), "bar", "--format", "json"], capture_output=True, text=True, check=True)
+    names = {session["selector"]: session["label"] for session in json.loads(board.stdout).get("sessions", [])}
+    labels = [names.get(row.get("selector"), row.get("project", "")) for row in rows]
     width = max(map(len, labels), default=0)
     choices = []
     actions = []
@@ -43,14 +44,14 @@ if sys.argv[1:] == ["picker"]:
             cwd = "~" + cwd[len(str(Path.home())):]
         workspace = str(row.get("workspace", "")).ljust(6)
         choices.append(f'<span foreground="{colour}">{mark}</span> <span foreground="#89b4fa">{html.escape(workspace)}</span>{html.escape(label.ljust(width))}  <span alpha="45%">{html.escape(cwd)}</span>')
-        actions.append(["focus", f'boot:{row["boot"]}:pid:{row["pid"]}:start:{row["starttime"]}'])
+        actions.append(["focus", row["selector"]])
         for reader in row.get("readers", []):
             choices.append(reader_line(reader, "     \u21b3 "))
             actions.append(["focus-reader", str(reader["pid"])])
     for reader in unattached:
         choices.append(reader_line(reader, " "))
         actions.append(["focus-reader", str(reader["pid"])])
-    result = subprocess.run(["rofi", "-dmenu", "-i", "-format", "i", "-markup-rows", "-p", "claude"], input="\n".join(choices), text=True, capture_output=True)
+    result = subprocess.run(["rofi", "-dmenu", "-i", "-format", "i", "-markup-rows", "-p", "switchboard"], input="\n".join(choices), text=True, capture_output=True)
     chosen = result.stdout.strip()
     if result.returncode == 0 and chosen.isdigit() and int(chosen) < len(actions):
         subprocess.run([str(BIN), *actions[int(chosen)]], check=True)

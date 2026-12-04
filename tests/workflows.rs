@@ -1,15 +1,15 @@
 mod common;
 
-use switchboard::model::status::Status;
-use switchboard::{
-    model::events::{Action, ChildObservation, Event, EventKind, Hook},
-    model::live::{LiveView, Target},
-    scan::Scanner,
-    Harness, Process, Switchboard,
-};
 use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
+};
+use switchboard::model::status::Status;
+use switchboard::{
+    Harness, Process, Switchboard,
+    model::events::{Action, ChildObservation, Event, EventKind, Hook},
+    model::live::{LiveView, Target},
+    scan::Scanner,
 };
 
 const RUN: &str = "wf_x";
@@ -98,11 +98,11 @@ impl Fixture {
         self.write(&self.snapshot(run), &body, secs);
     }
 
-    fn probe(&self, scanner: &mut Scanner) -> Vec<switchboard::workflows::Run> {
+    fn probe(&self, scanner: &mut Scanner) -> Vec<switchboard::model::workflows::Run> {
         self.probe_at(scanner, 100)
     }
 
-    fn probe_at(&self, scanner: &mut Scanner, at: i64) -> Vec<switchboard::workflows::Run> {
+    fn probe_at(&self, scanner: &mut Scanner, at: i64) -> Vec<switchboard::model::workflows::Run> {
         scanner
             .workflows(&self.dir, &self.targets, at)
             .into_iter()
@@ -155,23 +155,41 @@ fn should_track_live_worker_and_journal_completion_without_another_transcript_wr
     scanner.take_backfills();
     f.journal(RUN, "{\"type\":\"started\",\"agentId\":\"worker\",\"label\":\"impl:task\",\"phase\":\"Implement\"}\n", 10);
     let transcript = f.run_dir(RUN).join("agent-worker.jsonl");
-    f.write(&transcript, &format!("{{\"timestamp\":{}}}\n{{\"timestamp\":{}}}\n", ms(20), ms(25)), 25);
-    for event in scanner.workflows(&f.dir, &f.targets, ms(25)) { f.board.apply(event); }
+    f.write(
+        &transcript,
+        &format!(
+            "{{\"timestamp\":{}}}\n{{\"timestamp\":{}}}\n",
+            ms(20),
+            ms(25)
+        ),
+        25,
+    );
+    for event in scanner.workflows(&f.dir, &f.targets, ms(25)) {
+        f.board.apply(event);
+    }
     let events = scanner.scan(&f.dir, &f.targets, ms(25));
     assert_eq!(events.len(), 1);
-    let EventKind::WorkerObserved { child, worker } = &events[0].kind else { panic!("worker missing"); };
+    let EventKind::WorkerObserved { child, worker } = &events[0].kind else {
+        panic!("worker missing");
+    };
     assert_eq!(child.start, ms(20));
     assert_eq!(child.end, None);
     assert_eq!(worker.workflow, RUN);
     assert_eq!(worker.description, "impl:task");
     assert_eq!(worker.phase, "Implement");
-    for event in events { f.board.apply(event); }
+    for event in events {
+        f.board.apply(event);
+    }
     f.journal(RUN, "{\"type\":\"started\",\"agentId\":\"worker\",\"label\":\"impl:task\",\"phase\":\"Implement\"}\n{\"type\":\"result\",\"agentId\":\"worker\"}\n", 30);
     let events = scanner.scan(&f.dir, &f.targets, ms(30));
     assert_eq!(events.len(), 1);
-    let EventKind::WorkerObserved { child, .. } = &events[0].kind else { panic!("worker missing"); };
+    let EventKind::WorkerObserved { child, .. } = &events[0].kind else {
+        panic!("worker missing");
+    };
     assert_eq!(child.end, Some(ms(25)));
-    for event in events { f.board.apply(event); }
+    for event in events {
+        f.board.apply(event);
+    }
     let spans = &f.board.agents().next().unwrap().spans;
     assert_eq!(spans.status(), Status::Delegating);
     assert_eq!(spans.children.len(), 1);
@@ -179,8 +197,8 @@ fn should_track_live_worker_and_journal_completion_without_another_transcript_wr
 }
 
 #[test]
-fn should_report_the_run_ended_at_the_snapshot_mtime_when_a_completed_snapshot_is_newer_than_the_journal_and_every_agent_transcript(
-) {
+fn should_report_the_run_ended_at_the_snapshot_mtime_when_a_completed_snapshot_is_newer_than_the_journal_and_every_agent_transcript()
+ {
     let f = Fixture::new("completed");
     f.journal(RUN, "{}\n", 10);
     f.agent(RUN, "a", 20);
@@ -206,8 +224,8 @@ fn should_keep_the_run_live_when_a_killed_snapshot_is_older_than_the_journal() {
 }
 
 #[test]
-fn should_report_the_run_ended_when_a_snapshot_is_newer_than_the_journal_but_older_than_the_newest_agent_transcript(
-) {
+fn should_report_the_run_ended_when_a_snapshot_is_newer_than_the_journal_but_older_than_the_newest_agent_transcript()
+ {
     let f = Fixture::new("agentnewer");
     f.journal(RUN, "{}\n", 10);
     f.agent(RUN, "a", 20);
@@ -247,8 +265,8 @@ fn should_emit_nothing_on_a_second_probe_when_nothing_changed() {
 }
 
 #[test]
-fn should_find_the_live_run_in_a_session_with_more_than_128_historical_agent_metas_across_several_terminal_runs(
-) {
+fn should_find_the_live_run_in_a_session_with_more_than_128_historical_agent_metas_across_several_terminal_runs()
+ {
     let f = Fixture::new("many");
     for run in 0..4 {
         let id = format!("wf_old{run}");
@@ -271,8 +289,8 @@ fn should_find_the_live_run_in_a_session_with_more_than_128_historical_agent_met
 }
 
 #[test]
-fn should_set_root_status_to_4_after_the_observation_is_applied_and_to_2_after_a_tick_120s_past_last_activity(
-) {
+fn should_set_root_status_to_4_after_the_observation_is_applied_and_to_2_after_a_tick_120s_past_last_activity()
+ {
     let mut f = Fixture::new("status");
     f.journal(RUN, "{}\n", 10);
     f.agent(RUN, "a", 20);
@@ -281,17 +299,26 @@ fn should_set_root_status_to_4_after_the_observation_is_applied_and_to_2_after_a
     for event in events {
         f.board.apply(event);
     }
-    assert_eq!(f.board.agents().next().unwrap().spans.status(), Status::Delegating);
+    assert_eq!(
+        f.board.agents().next().unwrap().spans.status(),
+        Status::Delegating
+    );
     f.board.apply(Event {
         at: ms(20) + 119_999,
         kind: EventKind::Tick,
     });
-    assert_eq!(f.board.agents().next().unwrap().spans.status(), Status::Delegating);
+    assert_eq!(
+        f.board.agents().next().unwrap().spans.status(),
+        Status::Delegating
+    );
     f.board.apply(Event {
         at: ms(20) + 120_000,
         kind: EventKind::Tick,
     });
-    assert_eq!(f.board.agents().next().unwrap().spans.status(), Status::Idle);
+    assert_eq!(
+        f.board.agents().next().unwrap().spans.status(),
+        Status::Idle
+    );
 }
 
 impl Fixture {
@@ -301,8 +328,8 @@ impl Fixture {
 }
 
 #[test]
-fn should_resolve_the_label_from_the_script_name_and_fall_back_to_workflow_when_the_script_is_absent(
-) {
+fn should_resolve_the_label_from_the_script_name_and_fall_back_to_workflow_when_the_script_is_absent()
+ {
     let f = Fixture::new("label");
     f.journal(RUN, "{}\n", 10);
     f.journal("wf_y", "{}\n", 10);
@@ -366,8 +393,8 @@ fn should_keep_a_quiet_run_without_a_snapshot_live_when_a_long_tool_call_writes_
 }
 
 #[test]
-fn should_report_a_run_without_a_snapshot_as_live_when_an_agent_transcript_is_fresh_even_though_the_journal_is_old(
-) {
+fn should_report_a_run_without_a_snapshot_as_live_when_an_agent_transcript_is_fresh_even_though_the_journal_is_old()
+ {
     let f = Fixture::new("fresh");
     f.journal(RUN, "{}\n", 10);
     f.agent(RUN, "a", 1000);
@@ -422,7 +449,9 @@ fn should_admit_the_live_run_when_the_children_map_is_full_of_stale_children() {
                 label: "workflow-subagent".into(),
                 start: ms(1),
                 last_activity: ms(5),
-                end: None, blocking: false, in_flight: false,
+                end: None,
+                blocking: false,
+                in_flight: false,
             }),
         });
     }
@@ -442,7 +471,10 @@ fn should_admit_the_live_run_when_the_children_map_is_full_of_stale_children() {
         at: ms(411),
         kind: EventKind::Tick,
     });
-    assert_eq!(f.board.agents().next().unwrap().spans.status(), Status::Delegating);
+    assert_eq!(
+        f.board.agents().next().unwrap().spans.status(),
+        Status::Delegating
+    );
 }
 
 #[test]
@@ -470,8 +502,14 @@ fn should_restamp_quiet_run_once_a_minute_when_scanned_often() {
     let real = 1_000_000;
     assert_eq!(run_activity(real, None, real + 30_000), real);
     assert_eq!(run_activity(real, None, real + 90_000), real + 90_000);
-    assert_eq!(run_activity(real, Some(real + 90_000), real + 120_000), real + 90_000);
-    assert_eq!(run_activity(real, Some(real + 90_000), real + 150_000), real + 150_000);
+    assert_eq!(
+        run_activity(real, Some(real + 90_000), real + 120_000),
+        real + 90_000
+    );
+    assert_eq!(
+        run_activity(real, Some(real + 90_000), real + 150_000),
+        real + 150_000
+    );
 }
 
 #[test]
@@ -486,5 +524,8 @@ fn should_stop_restamping_run_when_quiet_past_the_stall_cap() {
 #[test]
 fn should_prefer_real_activity_when_transcripts_advance_past_the_heartbeat() {
     use switchboard::scan::run_activity;
-    assert_eq!(run_activity(2_000_000, Some(1_500_000), 2_010_000), 2_000_000);
+    assert_eq!(
+        run_activity(2_000_000, Some(1_500_000), 2_010_000),
+        2_000_000
+    );
 }

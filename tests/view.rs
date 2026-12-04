@@ -187,7 +187,12 @@ fn should_label_a_history_ghost_with_its_source_when_the_stored_harness_is_exter
     let mut stored = switchboard::stored::Stored::default();
     for (pid, harness) in [(1, "aider"), (2, "claude"), (3, "bogus Name")] {
         stored.agents.push(switchboard::settled::AgentRow {
-            key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 }.into(),
+            key: switchboard::process::ProcessKey {
+                pid,
+                starttime: 1,
+                boot: 1,
+            }
+            .into(),
             harness: harness.into(),
             project: "p".into(),
             title: "t".into(),
@@ -198,7 +203,12 @@ fn should_label_a_history_ghost_with_its_source_when_the_stored_harness_is_exter
             parent: None,
         });
         stored.runs.push(switchboard::settled::RunRow {
-            key: switchboard::process::ProcessKey { pid, starttime: 1, boot: 1 }.into(),
+            key: switchboard::process::ProcessKey {
+                pid,
+                starttime: 1,
+                boot: 1,
+            }
+            .into(),
             session: "s".into(),
             start: 10,
             end: 20,
@@ -243,7 +253,10 @@ fn waiting_board() -> Switchboard {
         parent: None,
     };
     let key = p.process_key();
-    board.apply(Event { at: 1, kind: EventKind::ProcessDetect(p) });
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(p),
+    });
     let hook = |at, action| Event {
         at,
         kind: EventKind::Hook(Hook {
@@ -261,19 +274,17 @@ fn waiting_board() -> Switchboard {
             agent_type: None,
         }),
     };
-    let task = |id: &str, kind, command: Option<&str>, at| {
-        Event {
-            at,
-            kind: EventKind::TaskStarted(TaskDeclared {
-                key: None,
-                session: "s".into(),
-                id: TaskId::Harness(id.into()),
-                kind,
-                command: command.map(str::to_owned),
-                role: None,
-                start: at,
-            }),
-        }
+    let task = |id: &str, kind, command: Option<&str>, at| Event {
+        at,
+        kind: EventKind::TaskStarted(TaskDeclared {
+            key: None,
+            session: "s".into(),
+            id: TaskId::Harness(id.into()),
+            kind,
+            command: command.map(str::to_owned),
+            role: None,
+            start: at,
+        }),
     };
     board.apply(hook(10, Action::RunStart));
     board.apply(task("b1", TaskKind::Process, Some("cargo test"), 12));
@@ -373,7 +384,12 @@ fn should_count_scheduled_time_under_status_eight_when_only_a_timer_is_open() {
     });
     board.apply(Event {
         at: 48,
-        kind: EventKind::TaskEnded { key: None, session: "s".into(), id: TaskId::Harness("t".into()), reason: EndReason::Exited },
+        kind: EventKind::TaskEnded {
+            key: None,
+            session: "s".into(),
+            id: TaskId::Harness("t".into()),
+            reason: EndReason::Exited,
+        },
     });
     let data = timeline(&board, window(0, 100));
     assert_eq!(

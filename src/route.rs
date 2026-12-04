@@ -1,11 +1,10 @@
-use crate::{
-    model::location::Location,
-    terminal::{Pane, PaneHandle},
-    wm::Window,
-};
+//! Joins panes to windows.
+
+pub use crate::terminal::Marker;
+use crate::{model::location::Location, terminal::Pane, wm::Window};
 use std::collections::HashMap;
 
-/// Route: how to reach one location.
+/// `Route` maps Terminal Panes to Window Manager windows.
 #[derive(Clone, Debug)]
 pub struct Route {
     pub chain: Vec<Pane>,
@@ -34,76 +33,6 @@ impl Route {
             col: pane.col,
             row: pane.row,
         })
-    }
-
-    pub fn wezterm_ids(&self) -> Option<(Option<i64>, u64, u64)> {
-        self.chain.iter().find_map(|pane| match &pane.handle {
-            PaneHandle::WezTerm {
-                gui, window, pane, ..
-            } => Some((*gui, *window, *pane)),
-            _ => None,
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Marker {
-    pub gui: Option<i64>,
-    pub window: Option<u64>,
-}
-
-impl Marker {
-    pub fn parse(text: &str) -> Option<Marker> {
-        let (gui, window) = text.strip_prefix("[sbw:")?.strip_suffix(']')?.split_once(':')?;
-        Some(Marker {
-            gui: Self::number(gui)?,
-            window: Self::number(window)?,
-        })
-    }
-
-    fn number<T: std::str::FromStr>(text: &str) -> Option<Option<T>> {
-        if text == "*" {
-            return Some(None);
-        }
-        if text.is_empty() || !text.bytes().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
-        text.parse().ok().map(Some)
-    }
-
-    /// The trailing `[sbw:GUI:WINDOW]` of a window title, if it has one.
-    pub fn trailing(title: &str) -> Option<Marker> {
-        let title = title.trim_end();
-        let marker = Marker::parse(&title[title.rfind("[sbw:")?..])?;
-        (marker.gui.is_some() && marker.window.is_some()).then_some(marker)
-    }
-
-    pub fn fits(self, carried: Marker, window_pid: i32) -> bool {
-        let gui = self.gui.unwrap_or(i64::from(window_pid));
-        let (Some(window), Some(carried_window)) = (self.window, carried.window) else {
-            return false;
-        };
-        carried.gui == Some(gui) && window == carried_window
-    }
-
-    fn stands_for_app(self, window_pid: i32) -> bool {
-        self.gui == Some(i64::from(window_pid))
-    }
-}
-
-impl std::fmt::Display for Marker {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("[sbw:")?;
-        match self.gui {
-            Some(gui) => write!(f, "{gui}")?,
-            None => f.write_str("*")?,
-        }
-        f.write_str(":")?;
-        match self.window {
-            Some(window) => write!(f, "{window}")?,
-            None => f.write_str("*")?,
-        }
-        f.write_str("]")
     }
 }
 
@@ -138,7 +67,9 @@ fn hint_matches(hint: &WindowHint, window: &Window) -> bool {
                 .flatten()
                 .any(|carried| marker.fits(carried, window.pid))
         }
-        WindowHint::Tag(tag) => window.title.ends_with(tag.as_str()) || window.tag.as_deref() == Some(tag.as_str()),
+        WindowHint::Tag(tag) => {
+            window.title.ends_with(tag.as_str()) || window.tag.as_deref() == Some(tag.as_str())
+        }
         WindowHint::Pid(pid) => window.pid == *pid,
         WindowHint::HostTty(_) => false,
     }
@@ -154,8 +85,10 @@ fn resolve(
     let WindowHint::HostTty(host) = &pane.window else {
         // The app-level window also matches; a single exact window beats it, and
         // when several exact windows claim the pane (equal markers) it stands in.
-        let (wild, exact): (Vec<&Window>, Vec<&Window>) =
-            windows.iter().filter(|w| hint_matches(&pane.window, w)).partition(|w| is_app_wildcard(w));
+        let (wild, exact): (Vec<&Window>, Vec<&Window>) = windows
+            .iter()
+            .filter(|w| hint_matches(&pane.window, w))
+            .partition(|w| is_app_wildcard(w));
         let window = match (&exact[..], &wild[..]) {
             ([window], _) | (_, [window]) => *window,
             _ => return None,

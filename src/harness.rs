@@ -1,3 +1,5 @@
+//! Agent harness types, capabilities, and per-harness differences the core reads.
+
 use crate::process::DAEMON;
 use std::str::FromStr;
 
@@ -49,6 +51,16 @@ pub struct HarnessRules {
     pub binds_on_closing_hook: bool,
     pub rescans_on_run_end: bool,
     pub wakes: bool,
+    pub batch_verbs: &'static [&'static str],
+    pub tool_runner: Option<ToolRunner>,
+    pub session_env: Option<&'static str>,
+    pub roots_by_cwd: bool,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum ToolRunner {
+    Snapshot,
+    Script,
 }
 
 /// Harness: the program that runs an agent.
@@ -57,11 +69,12 @@ pub enum Harness {
     Claude,
     Codex,
     Pi,
+    Opencode,
     External(Source),
 }
 
 impl Harness {
-    const ALL: [Harness; 3] = [Self::Claude, Self::Codex, Self::Pi];
+    pub const ALL: [Harness; 4] = [Self::Claude, Self::Codex, Self::Pi, Self::Opencode];
 
     pub fn rules(self) -> HarnessRules {
         match self {
@@ -69,22 +82,83 @@ impl Harness {
                 binds_on_closing_hook: false,
                 rescans_on_run_end: false,
                 wakes: false,
+                batch_verbs: &[
+                    "exec",
+                    "review",
+                    "login",
+                    "logout",
+                    "mcp",
+                    "mcp-server",
+                    "doctor",
+                    "app-server",
+                ],
+                tool_runner: None,
+                session_env: Some("CODEX_THREAD_ID"),
+                roots_by_cwd: false,
             },
             Harness::Claude => HarnessRules {
                 binds_on_closing_hook: true,
                 rescans_on_run_end: true,
                 wakes: true,
+                batch_verbs: &["mcp", "doctor", "update", "install", "daemon"],
+                tool_runner: Some(ToolRunner::Snapshot),
+                session_env: Some("CLAUDE_CODE_SESSION_ID"),
+                roots_by_cwd: true,
             },
-            Harness::Pi | Harness::External(_) => HarnessRules {
+            Harness::Pi => HarnessRules {
                 binds_on_closing_hook: true,
                 rescans_on_run_end: false,
                 wakes: false,
+                batch_verbs: &[],
+                tool_runner: Some(ToolRunner::Script),
+                session_env: Some("PI_SESSION_ID"),
+                roots_by_cwd: true,
+            },
+            Harness::Opencode => HarnessRules {
+                binds_on_closing_hook: true,
+                rescans_on_run_end: false,
+                wakes: false,
+                batch_verbs: &[
+                    "upgrade",
+                    "update",
+                    "uninstall",
+                    "acp",
+                    "api",
+                    "debug",
+                    "auth",
+                    "mcp",
+                    "plugin",
+                    "models",
+                    "stats",
+                    "run",
+                    "session",
+                    "service",
+                    "reload",
+                    "machine",
+                    "pair",
+                    "serve",
+                ],
+                // Tools run under the background server, not under the TUI process.
+                tool_runner: None,
+                session_env: Some("OPENCODE_SESSION_ID"),
+                roots_by_cwd: true,
+            },
+            Harness::External(_) => HarnessRules {
+                binds_on_closing_hook: true,
+                rescans_on_run_end: false,
+                wakes: false,
+                batch_verbs: &[],
+                tool_runner: None,
+                session_env: None,
+                roots_by_cwd: true,
             },
         }
     }
 
-    pub fn has_tool_runner(self) -> bool {
-        matches!(self, Harness::Claude | Harness::Pi)
+    pub fn session_envs() -> impl Iterator<Item = (&'static str, Harness)> {
+        Self::ALL
+            .into_iter()
+            .filter_map(|harness| Some((harness.rules().session_env?, harness)))
     }
 
     pub fn tool_runner(self, comm: &str, args: &[String]) -> Option<String> {
@@ -92,20 +166,17 @@ impl Harness {
             return None;
         }
         let script = args.get(2)?;
-        match self {
-            Harness::Claude if script.contains("shell-snapshots/snapshot-") => {
+        match self.rules().tool_runner? {
+            ToolRunner::Snapshot if script.contains("shell-snapshots/snapshot-") => {
                 Some(crate::process::shell_command(args).unwrap_or_else(|| script.clone()))
             }
-            Harness::Pi => Some(script.clone()),
-            _ => None,
+            ToolRunner::Snapshot => None,
+            ToolRunner::Script => Some(script.clone()),
         }
     }
 
     pub fn still_live(self, key: crate::process::ProcessKey) -> bool {
-        match self {
-            Harness::Codex => crate::codex::recovery::live(key),
-            other => crate::process::snapshot(key, &[]).is_some_and(|p| p.harness == other),
-        }
+        crate::process::snapshot(key, &[]).is_some_and(|p| p.harness == self)
     }
 
     pub fn process_name(self) -> &'static str {
@@ -113,6 +184,7 @@ impl Harness {
             Harness::Claude => "claude",
             Harness::Codex => "codex",
             Harness::Pi => "pi",
+            Harness::Opencode => "opencode",
             Harness::External(_) => "external",
         }
     }
@@ -127,7 +199,9 @@ impl Harness {
     pub fn name(&self) -> &str {
         match self {
             Harness::External(source) => source.as_str(),
-            other => other.process_name(),
+            Harness::Claude | Harness::Codex | Harness::Pi | Harness::Opencode => {
+                self.process_name()
+            }
         }
     }
 
@@ -240,7 +314,7 @@ pub fn parse_customs(text: &str) -> (Vec<Custom>, Skipped) {
 }
 
 pub fn load_customs() -> std::io::Result<(Vec<Custom>, Skipped)> {
-    read_customs(&crate::config::providers_path())
+    read_customs(&crate::config::harnesses_path())
 }
 
 pub fn read_customs(path: &std::path::Path) -> std::io::Result<(Vec<Custom>, Skipped)> {

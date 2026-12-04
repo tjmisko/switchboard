@@ -1,19 +1,22 @@
+//! Navigation State: selected, focused, order, and metrics.
+
 use super::{
-    CHECK_SLACK, Confirmations, Map, PaneState, Pending, VERIFY_FOR, Work,
+    CHECK_SLACK, Confirmations, Map, PaneState, Pending, VERIFY_FOR, Work, choose, choose_any,
     commands::{Command, Verb},
+    dispatch,
     focus::{Confirm, FocusStrategy, NO_DESKTOP},
-    choose, choose_any, dispatch, multi_window, pane_tty, remote_bound, ring_status,
-    route_for_address, route_for_command, verify,
+    multi_window, pane_tty, remote_bound, ring_status, route_for_address, route_for_command,
+    verify,
 };
 use crate::{
-    model::agents::AgentKey,
     federation::{self, RemoteKey, RowId},
+    model::agents::AgentKey,
     model::live::LiveView,
     model::location::Location,
+    model::status::Status,
     reattach::Unbound,
     remote::{Link, Msg},
     route::Route,
-    model::status::Status,
     wm::Wm,
 };
 use std::{
@@ -71,7 +74,10 @@ impl Nav {
         maps: watch::Sender<Arc<Map>>,
         desktop: watch::Receiver<Option<Wm>>,
         link: Link,
-        channels: (mpsc::UnboundedSender<Done>, mpsc::UnboundedSender<(Instant, bool)>),
+        channels: (
+            mpsc::UnboundedSender<Done>,
+            mpsc::UnboundedSender<(Instant, bool)>,
+        ),
     ) -> Nav {
         let map = maps.borrow().clone();
         Nav {
@@ -107,10 +113,10 @@ impl Nav {
     pub fn focus_target(&self) -> crate::model::events::Focus {
         match *self.focused.borrow() {
             Some(key) => crate::model::events::Focus::Local(key),
-            None => self
-                .observed_remote
-                .clone()
-                .map_or(crate::model::events::Focus::None, crate::model::events::Focus::Remote),
+            None => self.observed_remote.clone().map_or(
+                crate::model::events::Focus::None,
+                crate::model::events::Focus::Remote,
+            ),
         }
     }
 
@@ -134,7 +140,10 @@ impl Nav {
 
     fn key_at(view: &LiveView, tty: Option<Location>) -> Option<AgentKey> {
         let tty = tty?;
-        view.targets.iter().find(|t| t.location == Some(tty)).map(|t| t.key)
+        view.targets
+            .iter()
+            .find(|t| t.location == Some(tty))
+            .map(|t| t.key)
     }
 
     fn remote_at(&self, tty: Option<Location>) -> Option<RemoteKey> {
@@ -160,11 +169,17 @@ impl Nav {
     pub fn on_active_window(&mut self, map: Arc<Map>, address: Option<String>, view: &LiveView) {
         self.map = map;
         // An app-granular desktop confirms at pane level instead (`verify`).
-        let by_event = (*self.desktop.borrow()).map(|wm| wm.focus_strategy().confirm()) == Some(Confirm::ActiveWindowEvent);
+        let by_event = (*self.desktop.borrow()).map(|wm| wm.focus_strategy().confirm())
+            == Some(Confirm::ActiveWindowEvent);
         if let Some(address) = address.as_ref().filter(|_| by_event) {
             self.confirmations.confirm(address, Instant::now());
         }
-        let current = self.selected.and_then(|k| view.targets.iter().find(|t| t.key == k).and_then(|t| t.location));
+        let current = self.selected.and_then(|k| {
+            view.targets
+                .iter()
+                .find(|t| t.key == k)
+                .and_then(|t| t.location)
+        });
         let tty = route_for_address(&self.map.routes, address.as_deref(), current);
         let mut next = (*self.map).clone();
         next.focused = tty;
@@ -186,7 +201,8 @@ impl Nav {
 
     pub fn on_verified(&mut self, received: Instant, landed: bool) {
         if landed {
-            self.confirmations.confirm_verified(received, Instant::now());
+            self.confirmations
+                .confirm_verified(received, Instant::now());
         } else if let Some(p) = self.confirmations.fail_verified(received) {
             eprintln!("focus did not land for pid {} window {}", p.pid, p.address);
         }
@@ -216,7 +232,7 @@ impl Nav {
                 let _ = reply.send("ok\n".into());
             }
             Command::List => {
-                let _ = reply.send(format!("{}\n", view.json()));
+                let _ = reply.send(format!("{}\n", crate::feed::written()));
             }
             Command::Navigate(verb) => self.navigate(&verb, reply, received, view),
         }
@@ -230,18 +246,26 @@ impl Nav {
             .iter()
             .map(|(tty, r)| serde_json::json!({"tty": tty.tty(), "pane": r.wezterm_ids().map(|i| i.2), "window": r.wezterm_ids().map(|i| i.1), "address": r.window.address}))
             .collect();
-        format!("{}\n", serde_json::json!({"samples": self.confirmations.samples, "failures": self.confirmations.failures, "superseded": self.confirmations.superseded, "stale_route": self.stale_route,
+        format!(
+            "{}\n",
+            serde_json::json!({"samples": self.confirmations.samples, "failures": self.confirmations.failures, "superseded": self.confirmations.superseded, "stale_route": self.stale_route,
             "max_queue": self.max_queue, "route_count": self.map.routes.len(),
             "routes": routes,
             "received": crate::collector::RECEIVED.load(Relaxed), "dropped": crate::collector::DROPPED.load(Relaxed), "malformed": crate::collector::MALFORMED.load(Relaxed),
-            "provider_received": crate::provider::RECEIVED.load(Relaxed), "provider_rejected": crate::provider::REJECTED.load(Relaxed),
-            "counters": crate::counters::json()}))
+            "report_received": crate::report::RECEIVED.load(Relaxed), "report_rejected": crate::report::REJECTED.load(Relaxed),
+            "counters": crate::counters::json()})
+        )
     }
 
     fn on_pane_state(&mut self, state: &PaneState, view: &LiveView) {
         if let Some(tty) = pane_tty(&self.map.routes, state) {
             let key = Self::key_at(view, Some(tty));
-            let current = self.selected.and_then(|k| view.targets.iter().find(|t| t.key == k).and_then(|t| t.location));
+            let current = self.selected.and_then(|k| {
+                view.targets
+                    .iter()
+                    .find(|t| t.key == k)
+                    .and_then(|t| t.location)
+            });
             let next = match (state.focused, key) {
                 (true, key) => Some(key),
                 (false, _) if current == Some(tty) => Some(None),
@@ -280,7 +304,10 @@ impl Nav {
             let (reply, answer) = oneshot::channel();
             let sent = hub.try_send(Msg::Bind { value, pane, reply }).is_ok();
             let result = match sent {
-                true => tokio::time::timeout(Duration::from_secs(2), answer).await.ok().and_then(Result::ok),
+                true => tokio::time::timeout(Duration::from_secs(2), answer)
+                    .await
+                    .ok()
+                    .and_then(Result::ok),
                 false => None,
             };
             let _ = client.send(match result {
@@ -294,22 +321,51 @@ impl Nav {
     fn choose(&self, verb: &Verb, view: &LiveView) -> Option<RowId> {
         let text = verb.text();
         let filtered;
-        let candidates = if self.attention_only && matches!(verb, Verb::Next | Verb::Prev | Verb::Cycle) {
-            filtered = LiveView { version: view.version, generated_at: view.generated_at,
-                omitted: view.omitted,
-                targets: view.targets.iter().filter(|t| ring_status(t.status, t.suspended) == Status::Permission).cloned().collect() };
-            &filtered
-        } else { view };
+        let candidates =
+            if self.attention_only && matches!(verb, Verb::Next | Verb::Prev | Verb::Cycle) {
+                filtered = LiveView {
+                    version: view.version,
+                    generated_at: view.generated_at,
+                    omitted: view.omitted,
+                    targets: view
+                        .targets
+                        .iter()
+                        .filter(|t| ring_status(t.status, t.suspended) == Status::Permission)
+                        .cloned()
+                        .collect(),
+                };
+                &filtered
+            } else {
+                view
+            };
         let remote = self.link.view.borrow().clone();
-        let federated = !remote.rows.is_empty() || self.selected_remote.is_some() || text.starts_with("focus host:");
+        let federated = !remote.rows.is_empty()
+            || self.selected_remote.is_some()
+            || text.starts_with("focus host:");
         if !federated {
             return choose(candidates, self.selected, &text).map(RowId::Local);
         }
-        let cursor = self.selected_remote.clone().map(RowId::Remote).or(self.selected.map(RowId::Local));
-        choose_any(view, &remote.rows, cursor.as_ref(), &text, self.attention_only)
+        let cursor = self
+            .selected_remote
+            .clone()
+            .map(RowId::Remote)
+            .or(self.selected.map(RowId::Local));
+        choose_any(
+            view,
+            &remote.rows,
+            cursor.as_ref(),
+            &text,
+            self.attention_only,
+        )
     }
 
-    fn navigate(&mut self, verb: &Verb, reply: oneshot::Sender<String>, received: Instant, view: &LiveView) {
+    fn navigate(
+        &mut self,
+        verb: &Verb,
+        reply: oneshot::Sender<String>,
+        received: Instant,
+        view: &LiveView,
+    ) {
         let Some(chosen) = self.choose(verb, view) else {
             let _ = reply.send("error: target unavailable or unknown command\n".into());
             return;
@@ -332,17 +388,44 @@ impl Nav {
             if let Some(wait) = wait {
                 let _ = wait.await;
             }
-            let Planned { work, address, route, pid, local, remote } = planned;
+            let Planned {
+                work,
+                address,
+                route,
+                pid,
+                local,
+                remote,
+            } = planned;
             let result = work.await;
-            let _ = done.send(Done { reply, result, desktop: (wm, strategy), address, route, pid, local, remote, received });
+            let _ = done.send(Done {
+                reply,
+                result,
+                desktop: (wm, strategy),
+                address,
+                route,
+                pid,
+                local,
+                remote,
+                received,
+            });
             let _ = release.send(());
         });
     }
 
-    fn plan_local(&mut self, key: AgentKey, view: &LiveView, desktop: (Wm, FocusStrategy), received: Instant) -> Planned {
+    fn plan_local(
+        &mut self,
+        key: AgentKey,
+        view: &LiveView,
+        desktop: (Wm, FocusStrategy),
+        received: Instant,
+    ) -> Planned {
         self.selected = Some(key);
         self.selected_remote = None;
-        let location = view.targets.iter().find(|t| t.key == key).and_then(|t| t.location);
+        let location = view
+            .targets
+            .iter()
+            .find(|t| t.key == key)
+            .and_then(|t| t.location);
         let routed = location.and_then(|location| {
             route_for_command(&self.map.routes, location, self.map.sampled, Instant::now())
                 .map(|found| (location, found))
@@ -355,27 +438,62 @@ impl Nav {
             local: Some(key),
             remote: None,
         };
+        #[cfg(target_os = "macos")]
+        if routed.is_none() {
+            let pid = key.parts().0;
+            planned.work = Box::pin(async move {
+                let parent = |pid| crate::sys::stat(pid).ok().flatten().map(|stat| stat.ppid);
+                tokio::task::spawn_blocking(move || {
+                    crate::wm::activate_owner(pid, parent, crate::sys::macos::activate_app)
+                })
+                .await
+                .map_err(io::Error::other)??;
+                Ok(received.elapsed().as_micros())
+            });
+        }
         if let Some((location, (route, stale))) = routed {
             self.stale_route += u64::from(stale);
             planned.address = Some(route.window.address.clone());
             planned.route = Some(route.clone());
             let raise = multi_window(desktop.1.is_app_level(), &self.map.routes, route);
             let route = route.clone();
-            planned.work = Box::pin(async move { super::focus(key, location, &route, received, raise, desktop).await });
+            planned.work = Box::pin(async move {
+                super::focus(key, location, &route, received, raise, desktop).await
+            });
         }
         planned
     }
 
-    fn plan_remote(&mut self, key: &RemoteKey, desktop: (Wm, FocusStrategy), received: Instant) -> Planned {
+    fn plan_remote(
+        &mut self,
+        key: &RemoteKey,
+        desktop: (Wm, FocusStrategy),
+        received: Instant,
+    ) -> Planned {
         self.selected = None;
         self.selected_remote = Some(key.clone());
         let remote = self.link.view.borrow().clone();
         let row = remote.rows.iter().find(|r| r.key == *key);
         let pane = row.and_then(|r| r.pane);
-        let route = pane.and_then(|(gui, window, pane)| {
-            let state = PaneState { gui, window, pane, focused: false };
-            route_for_command(&self.map.routes, pane_tty(&self.map.routes, &state)?, self.map.sampled, Instant::now())
-        }).map(|(route, stale)| { self.stale_route += u64::from(stale); route.clone() });
+        let route = pane
+            .and_then(|(gui, window, pane)| {
+                let state = PaneState {
+                    gui,
+                    window,
+                    pane,
+                    focused: false,
+                };
+                route_for_command(
+                    &self.map.routes,
+                    pane_tty(&self.map.routes, &state)?,
+                    self.map.sampled,
+                    Instant::now(),
+                )
+            })
+            .map(|(route, stale)| {
+                self.stale_route += u64::from(stale);
+                route.clone()
+            });
         let mut planned = Planned {
             work: Box::pin(async { Err(io::Error::other("terminal/window route unavailable")) }),
             address: None,
@@ -389,9 +507,13 @@ impl Nav {
                 planned.work = match crate::reattach::unbound(row) {
                     Unbound::Reattach => {
                         let key = key.clone();
-                        Box::pin(async move { crate::reattach::spawn(crate::config::terminal()?, key).await })
+                        Box::pin(async move {
+                            crate::reattach::spawn(crate::config::terminal()?, key).await
+                        })
                     }
-                    Unbound::Refuse(reason) => Box::pin(async move { Err(io::Error::other(reason)) }),
+                    Unbound::Refuse(reason) => {
+                        Box::pin(async move { Err(io::Error::other(reason)) })
+                    }
                 }
             }
             (_, None) => {}
@@ -399,7 +521,8 @@ impl Nav {
                 planned.address = Some(route.window.address.clone());
                 planned.route = Some(route.clone());
                 let raise = multi_window(desktop.1.is_app_level(), &self.map.routes, &route);
-                planned.work = Box::pin(async move { dispatch(desktop, &route, received, raise).await });
+                planned.work =
+                    Box::pin(async move { dispatch(desktop, &route, received, raise).await });
             }
         }
         planned
@@ -408,7 +531,17 @@ impl Nav {
     pub fn on_done(&mut self, done: Done, active: Option<String>) {
         self.in_flight -= 1;
         self.last_completed = Instant::now();
-        let Done { reply, result, address, route, pid, local, remote, received, desktop: (wm, strategy) } = done;
+        let Done {
+            reply,
+            result,
+            address,
+            route,
+            pid,
+            local,
+            remote,
+            received,
+            desktop: (wm, strategy),
+        } = done;
         let dispatch_us = match result {
             Ok(dispatch_us) => dispatch_us,
             Err(e) => {
@@ -424,7 +557,11 @@ impl Nav {
                 self.begin_verify(Pending::new(address, pid, dispatch_us, received), route, wm);
             }
             (Confirm::ActiveWindowEvent, Some(address), _) => {
-                self.confirmations.begin(Pending::new(address, pid, dispatch_us, received), active.as_deref(), Instant::now());
+                self.confirmations.begin(
+                    Pending::new(address, pid, dispatch_us, received),
+                    active.as_deref(),
+                    Instant::now(),
+                );
             }
             _ => self.confirmations.assume(dispatch_us, pid),
         }
@@ -432,9 +569,7 @@ impl Nav {
     }
 
     fn begin_verify(&mut self, mut pending: Pending, route: Route, wm: Wm) {
-        // The check's own answer settles it; the deadline only backstops
-        // a check that never answers. Its window starts now, not at
-        // receipt, so a dispatch that queued still gets the full window.
+        // The check settles it; the deadline, counted from now, only catches a check that never answers.
         let received = pending.received;
         let until = Instant::now() + VERIFY_FOR;
         pending.deadline = until + CHECK_SLACK;
@@ -443,8 +578,11 @@ impl Nav {
         if let Some(previous) = self.verifying.take() {
             previous.abort();
         }
-        self.verifying = Some(tokio::spawn(async move {
-            let _ = verified.send((received, verify(wm, &route, until).await));
-        }).abort_handle());
+        self.verifying = Some(
+            tokio::spawn(async move {
+                let _ = verified.send((received, verify(wm, &route, until).await));
+            })
+            .abort_handle(),
+        );
     }
 }

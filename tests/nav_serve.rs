@@ -3,13 +3,6 @@
 
 mod common;
 
-use switchboard::{
-    harness::Harness,
-    model::live::{LiveView, Target},
-    nav,
-    process::{ProcessKey, boot_id},
-    remote::{self, Link, Msg},
-};
 use std::{
     io::{BufRead, BufReader},
     os::unix::fs::PermissionsExt,
@@ -20,6 +13,13 @@ use std::{
         atomic::{AtomicU32, Ordering},
     },
     time::{Duration, Instant},
+};
+use switchboard::{
+    harness::Harness,
+    model::live::{LiveView, Target},
+    nav,
+    process::{ProcessKey, boot_id},
+    remote::{self, Link, Msg},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -75,7 +75,10 @@ struct Agent {
 impl Session {
     fn new(name: &str) -> Session {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = common::scratch(format!("switchboard-navserve-{}-{name}", std::process::id()));
+        let dir = common::scratch(format!(
+            "switchboard-navserve-{}-{name}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("hypr/sig")).unwrap();
         let saved = VARS.iter().map(|v| (*v, std::env::var_os(v))).collect();
@@ -238,7 +241,11 @@ impl Compositor {
 
 fn compositor(rt: &tokio::runtime::Runtime, session: &Session, clients: String) -> Compositor {
     let dir = session.dir.join("hypr/sig");
-    std::fs::write(dir.join("hyprland.lock"), format!("{}\nwayland-1\n", std::process::id())).unwrap();
+    std::fs::write(
+        dir.join("hyprland.lock"),
+        format!("{}\nwayland-1\n", std::process::id()),
+    )
+    .unwrap();
     let (requests, events) = {
         let _enter = rt.enter();
         (
@@ -283,7 +290,10 @@ fn compositor(rt: &tokio::runtime::Runtime, session: &Session, clients: String) 
             let _ = stream.write_all(line.as_bytes()).await;
         }
     });
-    Compositor { events: tx, clients }
+    Compositor {
+        events: tx,
+        clients,
+    }
 }
 
 struct Daemon {
@@ -301,7 +311,12 @@ fn daemon(rt: &tokio::runtime::Runtime, session: &Session, agents: &[&Agent]) ->
     daemon_with_link(rt, session, agents, link)
 }
 
-fn daemon_with_link(rt: &tokio::runtime::Runtime, session: &Session, agents: &[&Agent], link: Link) -> Daemon {
+fn daemon_with_link(
+    rt: &tokio::runtime::Runtime,
+    session: &Session,
+    agents: &[&Agent],
+    link: Link,
+) -> Daemon {
     let socket = session.dir.join("nav.sock");
     let listener = {
         let _enter = rt.enter();
@@ -319,8 +334,20 @@ fn daemon_with_link(rt: &tokio::runtime::Runtime, session: &Session, agents: &[&
     let (queries, _unused_queries) = mpsc::channel(8);
     let (focus_edge, _edges) = watch::channel(switchboard::model::events::Focus::None);
     let (samples, _samples_rx) = watch::channel(Arc::new(nav::PaneSample::empty()));
-    let publish = nav::Publish { focused: focused_tx, focus_edge, samples };
-    rt.spawn(nav::serve(listener, views_rx, publish, events.downgrade(), queries, link, Default::default()));
+    let publish = nav::Publish {
+        focused: focused_tx,
+        focus_edge,
+        samples,
+    };
+    rt.spawn(nav::serve(
+        listener,
+        views_rx,
+        publish,
+        events.downgrade(),
+        queries,
+        link,
+        Default::default(),
+    ));
     Daemon {
         socket,
         focused,
@@ -376,7 +403,9 @@ fn should_answer_no_desktop_session_when_a_focus_arrives_before_a_desktop_is_fou
     let rt = runtime();
     let daemon = daemon(&rt, &session, &[&first]);
     rt.block_on(async {
-        let reply = nav::client(&daemon.socket, &focus_command(&first)).await.unwrap();
+        let reply = nav::client(&daemon.socket, &focus_command(&first))
+            .await
+            .unwrap();
         assert_eq!(reply, "error: no desktop session yet\n");
     });
     rt.shutdown_background();
@@ -397,8 +426,12 @@ fn should_confirm_focus_from_the_compositor_event_when_pane_activation_is_still_
         let reply = tokio::spawn(async move { nav::client(&socket, &command).await });
         tokio::time::sleep(Duration::from_millis(150)).await;
         compositor.activate(0);
-        let confirmed = tokio::time::timeout(Duration::from_millis(300), daemon.focused.changed()).await;
-        assert!(confirmed.is_ok(), "the event arm stayed blocked behind dispatch");
+        let confirmed =
+            tokio::time::timeout(Duration::from_millis(300), daemon.focused.changed()).await;
+        assert!(
+            confirmed.is_ok(),
+            "the event arm stayed blocked behind dispatch"
+        );
         assert_eq!(*daemon.focused.borrow(), Some(first.key.into()));
         assert!(!reply.is_finished(), "dispatch should still be running");
         assert_eq!(reply.await.unwrap().unwrap(), "ok\n");
@@ -426,7 +459,9 @@ fn should_keep_the_final_focus_on_the_last_command_when_commands_arrive_during_a
         for agent in [&first, &second, &first] {
             let socket = daemon.socket.clone();
             let command = focus_command(agent);
-            replies.push(tokio::spawn(async move { nav::client(&socket, &command).await }));
+            replies.push(tokio::spawn(
+                async move { nav::client(&socket, &command).await },
+            ));
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let started = Instant::now();
@@ -484,7 +519,9 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_compositor_events_land_
         let mut replies = Vec::new();
         for _ in 0..3 {
             let socket = daemon.socket.clone();
-            replies.push(tokio::spawn(async move { nav::client(&socket, "next").await }));
+            replies.push(tokio::spawn(
+                async move { nav::client(&socket, "next").await },
+            ));
             tokio::time::sleep(Duration::from_millis(60)).await;
         }
         compositor.activate(1);
@@ -522,10 +559,20 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_pane_state_lands_mid_bu
         let mut replies = Vec::new();
         for _ in 0..3 {
             let socket = daemon.socket.clone();
-            replies.push(tokio::spawn(async move { nav::client(&socket, "next").await }));
+            replies.push(tokio::spawn(
+                async move { nav::client(&socket, "next").await },
+            ));
             tokio::time::sleep(Duration::from_millis(60)).await;
         }
-        assert_eq!(nav::client(&daemon.socket, &format!("pane-state {} 1 11 true", first.gui)).await.unwrap(), "ok\n");
+        assert_eq!(
+            nav::client(
+                &daemon.socket,
+                &format!("pane-state {} 1 11 true", first.gui)
+            )
+            .await
+            .unwrap(),
+            "ok\n"
+        );
         for reply in replies {
             assert_eq!(reply.await.unwrap().unwrap(), "ok\n");
         }
@@ -562,12 +609,17 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_a_map_refresh_lands_mid
         let mut replies = Vec::new();
         for _ in 0..6 {
             let socket = daemon.socket.clone();
-            replies.push(tokio::spawn(async move { nav::client(&socket, "next").await }));
+            replies.push(tokio::spawn(
+                async move { nav::client(&socket, "next").await },
+            ));
             tokio::time::sleep(Duration::from_millis(60)).await;
         }
         compositor.set_clients(clients_focusing(&all, Some(1)));
         tokio::time::sleep(Duration::from_millis(2500)).await;
-        assert!(replies.iter().any(|r| !r.is_finished()), "the burst should still be running");
+        assert!(
+            replies.iter().any(|r| !r.is_finished()),
+            "the burst should still be running"
+        );
         for reply in replies {
             assert_eq!(reply.await.unwrap().unwrap(), "ok\n");
         }
@@ -588,7 +640,11 @@ fn should_reply_in_command_order_when_an_instant_error_follows_a_slow_success() 
     let first = session.agent();
     let second = session.agent();
     let unrouted = session.agent();
-    desktop(&session, &[&first, &second], "$(case \"$*\" in (*' 10') echo 0.5;; (*) echo 0;; esac)");
+    desktop(
+        &session,
+        &[&first, &second],
+        "$(case \"$*\" in (*' 10') echo 0.5;; (*) echo 0;; esac)",
+    );
     let rt = runtime();
     let compositor = compositor(&rt, &session, clients(&[&first, &second]));
     let daemon = daemon(&rt, &session, &[&first, &second, &unrouted]);
@@ -598,7 +654,9 @@ fn should_reply_in_command_order_when_an_instant_error_follows_a_slow_success() 
         for agent in [&first, &unrouted, &second, &unrouted] {
             let socket = daemon.socket.clone();
             let command = focus_command(agent);
-            replies.push(tokio::spawn(async move { nav::client(&socket, &command).await.unwrap() }));
+            replies.push(tokio::spawn(async move {
+                nav::client(&socket, &command).await.unwrap()
+            }));
             tokio::time::sleep(Duration::from_millis(60)).await;
         }
         let mut finished = Vec::new();
@@ -661,7 +719,10 @@ fn should_answer_other_commands_when_a_pane_bind_is_waiting_on_the_hub() {
             "the loop should answer while pane-bind waits"
         );
         assert!(serde_json::from_str::<serde_json::Value>(&metrics).is_ok());
-        assert!(!bind.is_finished(), "pane-bind should still be waiting on the hub");
+        assert!(
+            !bind.is_finished(),
+            "pane-bind should still be waiting on the hub"
+        );
         assert_eq!(bind.await.unwrap().unwrap(), "ok\n");
     });
     rt.shutdown_background();

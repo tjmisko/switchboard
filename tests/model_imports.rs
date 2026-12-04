@@ -1,74 +1,28 @@
+mod common;
+use common::imports::{imports, rust_files};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const EDGES: [&str; 7] = ["wm", "terminal", "nav", "history", "present", "codex", "claude"];
-const MODEL_FILES: [&str; 9] =
-    ["agents", "events", "ingest", "live", "location", "spans", "status", "switchboard", "tasks"];
-
-fn leading_ident(text: &str) -> &str {
-    let end = text
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .unwrap_or(text.len());
-    &text[..end]
-}
-
-fn group_items(group: &str) -> Vec<&str> {
-    let mut items = Vec::new();
-    let mut depth = 0;
-    let mut start = 0;
-    for (at, c) in group.char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' => depth -= 1,
-            ',' if depth == 0 => {
-                items.push(group[start..at].trim());
-                start = at + 1;
-            }
-            _ => {}
-        }
-    }
-    items.push(group[start..].trim());
-    items
-}
+const EDGES: [&str; 9] = [
+    "wm", "terminal", "nav", "history", "present", "bar", "codex", "claude", "pi",
+];
+const MODEL_FILES: [&str; 9] = [
+    "agents",
+    "events",
+    "ingest",
+    "live",
+    "location",
+    "spans",
+    "status",
+    "switchboard",
+    "tasks",
+];
 
 fn edge_imports(source: &str) -> Vec<String> {
-    let code: String = source
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut found = Vec::new();
-    let mut rest = code.as_str();
-    while let Some(at) = rest.find("crate::") {
-        rest = &rest[at + "crate::".len()..];
-        let Some(group) = rest.strip_prefix('{') else {
-            let head = leading_ident(rest);
-            if EDGES.contains(&head) {
-                found.push(head.to_owned());
-            }
-            continue;
-        };
-        let mut depth = 1;
-        let mut end = group.len();
-        for (i, c) in group.char_indices() {
-            match c {
-                '{' => depth += 1,
-                '}' => depth -= 1,
-                _ => {}
-            }
-            if depth == 0 {
-                end = i;
-                break;
-            }
-        }
-        for item in group_items(&group[..end]) {
-            let head = leading_ident(item);
-            if EDGES.contains(&head) {
-                found.push(head.to_owned());
-            }
-        }
-    }
-    found
+    imports(source, "crate::")
+        .into_iter()
+        .filter(|head| EDGES.contains(&head.as_str()))
+        .collect()
 }
 
 fn violations(file_name: &str, source: &str) -> Vec<String> {
@@ -78,19 +32,10 @@ fn violations(file_name: &str, source: &str) -> Vec<String> {
         .collect()
 }
 
-fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            rust_files(&path, into);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            into.push(path);
-        }
-    }
-}
-
 fn model_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("model")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("model")
 }
 
 #[test]
@@ -109,22 +54,45 @@ fn should_find_no_edge_imports_when_scanning_the_model_directory() {
 }
 
 #[test]
+fn should_find_no_edge_imports_when_scanning_the_harness_file() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("harness.rs");
+    assert_eq!(
+        edge_imports(&fs::read_to_string(file).unwrap()),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
 fn should_hold_exactly_the_core_files_when_listing_the_model_directory() {
     for name in MODEL_FILES {
-        assert!(model_dir().join(format!("{name}.rs")).is_file(), "missing {name}.rs");
+        assert!(
+            model_dir().join(format!("{name}.rs")).is_file(),
+            "missing {name}.rs"
+        );
         let src = fs::read_to_string(model_dir().join("mod.rs")).unwrap();
-        assert!(src.contains(&format!("pub mod {name};")), "mod.rs lacks {name}");
+        assert!(
+            src.contains(&format!("pub mod {name};")),
+            "mod.rs lacks {name}"
+        );
     }
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for name in MODEL_FILES {
-        assert!(!src.join(format!("{name}.rs")).exists(), "{name}.rs left at the top of src");
+        assert!(
+            !src.join(format!("{name}.rs")).exists(),
+            "{name}.rs left at the top of src"
+        );
     }
 }
 
 #[test]
 fn should_flag_an_edge_when_a_plain_use_names_one() {
     assert_eq!(edge_imports("use crate::wm::Window;"), vec!["wm"]);
-    assert_eq!(edge_imports("let x = crate::history::Message::Quit;"), vec!["history"]);
+    assert_eq!(
+        edge_imports("let x = crate::history::Message::Quit;"),
+        vec!["history"]
+    );
 }
 
 #[test]
@@ -148,7 +116,8 @@ fn should_allow_sys_and_core_imports_when_scanning_a_source() {
 
 #[test]
 fn should_not_match_a_longer_name_when_a_module_only_starts_like_an_edge() {
-    let source = "use crate::navigation::X;\nuse crate::history_log::Y;\nuse crate::{terminals::Z};";
+    let source =
+        "use crate::navigation::X;\nuse crate::history_log::Y;\nuse crate::{terminals::Z};";
     assert!(edge_imports(source).is_empty());
 }
 
@@ -162,5 +131,8 @@ fn should_allow_the_history_handle_in_ingest_only_when_checking_files_by_name() 
     let source = "use crate::history::{Edge, History};";
     assert!(violations("ingest.rs", source).is_empty());
     assert_eq!(violations("switchboard.rs", source), vec!["history"]);
-    assert_eq!(violations("ingest.rs", "use crate::wm::Window;"), vec!["wm"]);
+    assert_eq!(
+        violations("ingest.rs", "use crate::wm::Window;"),
+        vec!["wm"]
+    );
 }

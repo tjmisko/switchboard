@@ -40,7 +40,18 @@ fn should_ignore_comments_blank_lines_tabs_and_crlf_when_the_file_mixes_them() {
 #[test]
 fn should_skip_a_line_when_the_name_is_bad() {
     let long = "a".repeat(33);
-    let names = ["Aider", long.as_str(), "a:b", "a/b", "a\u{1}b", "claude", "codex", "pi", "é"];
+    let names = [
+        "Aider",
+        long.as_str(),
+        "a:b",
+        "a/b",
+        "a\u{1}b",
+        "claude",
+        "codex",
+        "pi",
+        "opencode",
+        "é",
+    ];
     for name in names {
         let (customs, skipped) = parse(&format!("# first\n{name} comm\n"));
         assert!(customs.is_empty(), "{name:?}");
@@ -57,6 +68,7 @@ fn should_skip_a_line_when_the_comm_is_missing_too_long_built_in_or_has_a_contro
         "aider claude".to_string(),
         "aider codex".to_string(),
         "aider pi".to_string(),
+        "aider opencode".to_string(),
         "aider a\u{1}b".to_string(),
         "aider a\u{7f}b".to_string(),
     ] {
@@ -107,9 +119,9 @@ fn should_stop_at_32_lines_when_the_file_has_40_valid_lines() {
 }
 
 #[test]
-fn should_return_no_providers_when_the_file_is_missing() {
+fn should_return_no_harnesses_when_the_file_is_missing() {
     let dir = temp("missing");
-    let (customs, skipped) = read_customs(&dir.join("providers")).unwrap();
+    let (customs, skipped) = read_customs(&dir.join("harnesses")).unwrap();
     assert!(customs.is_empty() && skipped.is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -117,10 +129,10 @@ fn should_return_no_providers_when_the_file_is_missing() {
 #[test]
 fn should_error_naming_the_file_when_it_is_not_utf8_or_is_a_directory() {
     let dir = temp("invalid");
-    let path = dir.join("providers");
+    let path = dir.join("harnesses");
     std::fs::write(&path, [0xff, 0xfe, b'\n']).unwrap();
     let error = read_customs(&path).unwrap_err();
-    assert!(error.to_string().contains("providers"), "{error}");
+    assert!(error.to_string().contains("harnesses"), "{error}");
     assert!(read_customs(&dir).is_err());
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -156,8 +168,14 @@ fn should_resolve_a_configured_comm_to_its_name_and_leave_unknown_comms_unresolv
 #[test]
 fn should_accept_configured_and_built_in_names_and_reject_others() {
     let (customs, _) = parse_customs("aider aider\n");
-    assert_eq!(Harness::configured("aider", &customs).unwrap().name(), "aider");
-    assert_eq!(Harness::configured("claude", &customs), Some(Harness::Claude));
+    assert_eq!(
+        Harness::configured("aider", &customs).unwrap().name(),
+        "aider"
+    );
+    assert_eq!(
+        Harness::configured("claude", &customs),
+        Some(Harness::Claude)
+    );
     for name in ["goose", "Aider", "aider:x", "", "ai der"] {
         assert!(Harness::configured(name, &customs).is_none(), "{name:?}");
     }
@@ -202,7 +220,8 @@ fn should_not_adopt_a_custom_process_when_it_has_no_controlling_tty() {
     let mut child = tool.setsid(&["300"]);
     let pid = child.id() as i32;
     let adopted = found(&customs, pid);
-    let snap = switchboard::process::key_for_pid(pid).and_then(|k| switchboard::process::snapshot(k, &customs));
+    let snap = switchboard::process::key_for_pid(pid)
+        .and_then(|k| switchboard::process::snapshot(k, &customs));
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(adopted.is_none());
@@ -260,7 +279,8 @@ fn should_bind_with_the_real_tty_when_the_datagram_source_is_the_configured_name
     let customs = customs_for(&tool, "");
     let pty = Pty::spawn(&tool, &["300"], &[]);
     let key = switchboard::process::key_for_pid(pty.pid).unwrap();
-    let bound = switchboard::process::bind(pbtool(), pty.pid, key.starttime, None, &customs).unwrap();
+    let bound =
+        switchboard::process::bind(pbtool(), pty.pid, key.starttime, None, &customs).unwrap();
     assert_ne!(tty_nr(pty.pid), 0);
     assert_eq!(bound.tty, tty_nr(pty.pid));
     assert_eq!(bound.harness.name(), "pbtool");
@@ -286,7 +306,8 @@ fn should_bind_with_tty_zero_when_the_comm_is_not_configured() {
     let pty = Pty::spawn(&tool, &["300"], &[]);
     let key = switchboard::process::key_for_pid(pty.pid).unwrap();
     for customs in [Vec::new(), parse_customs("other somethingelse\n").0] {
-        let bound = switchboard::process::bind(pbtool(), pty.pid, key.starttime, None, &customs).unwrap();
+        let bound =
+            switchboard::process::bind(pbtool(), pty.pid, key.starttime, None, &customs).unwrap();
         assert_eq!(bound.tty, 0);
     }
 }
@@ -307,9 +328,9 @@ fn should_bind_with_tty_zero_when_the_configured_process_has_no_controlling_tty(
 }
 
 #[test]
-fn should_return_no_providers_when_the_path_is_a_fifo() {
+fn should_return_no_harnesses_when_the_path_is_a_fifo() {
     let dir = temp("fifo");
-    let path = dir.join("providers");
+    let path = dir.join("harnesses");
     let status = std::process::Command::new("mkfifo")
         .arg(&path)
         .status()
@@ -332,7 +353,7 @@ fn should_return_no_providers_when_the_path_is_a_fifo() {
 #[test]
 fn should_refuse_the_file_when_it_is_over_the_size_cap() {
     let dir = temp("oversized");
-    let path = dir.join("providers");
+    let path = dir.join("harnesses");
     let mut text = String::from("aider aider\n");
     text.push_str(&"# pad\n".repeat(4000));
     std::fs::write(&path, text).unwrap();
@@ -350,7 +371,7 @@ fn should_refuse_the_path_when_it_is_a_directory() {
 }
 
 #[test]
-fn should_yield_no_providers_when_the_comm_is_a_shell() {
+fn should_yield_no_harnesses_when_the_comm_is_a_shell() {
     for shell in ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"] {
         let (customs, skipped) = parse(&format!("x {shell}\n"));
         assert!(customs.is_empty(), "{shell}");

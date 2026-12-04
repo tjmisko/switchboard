@@ -20,7 +20,8 @@ unsafe extern "C" {
     fn pthread_set_qos_class_self_np(class: u32, relative_priority: c_int) -> c_int;
 
     // The thread-safe form of devname; libc declares only the static-buffer one.
-    fn devname_r(dev: libc::dev_t, mode: libc::mode_t, buf: *mut c_char, len: c_int) -> *mut c_char;
+    fn devname_r(dev: libc::dev_t, mode: libc::mode_t, buf: *mut c_char, len: c_int)
+    -> *mut c_char;
 }
 
 /// `sizeof(struct kinfo_proc)`; libc has no binding, so records are read by offset.
@@ -93,7 +94,11 @@ fn sysctl_bytes(mib: &mut [c_int], buf: Option<&mut Vec<u8>>, len: &mut usize) -
     // SAFETY: `mib` holds the `mib.len()` ints passed; `ptr` is null or `buf`'s storage, and `*len` was
     // clamped above to `buf.len()`, so the kernel writes at most that many bytes.
     let result = unsafe { libc::sysctl(mib.as_mut_ptr(), mib.len() as u32, ptr, len, newp, 0) };
-    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// Raw `kinfo_proc` records for a `KERN_PROC` query. The size is asked first and
@@ -133,7 +138,11 @@ pub fn stat(pid: i32) -> io::Result<Option<Stat>> {
 /// Effective uid of a live process (`kp_eproc.e_ucred.cr_uid`).
 pub fn uid(pid: i32) -> Option<u32> {
     let records = kinfo_procs(libc::KERN_PROC_PID, pid).ok()?;
-    let record = records.as_chunks::<KINFO_PROC_SIZE>().0.iter().find(|r| field::<i32>(r.as_slice(), OFFSET_PID) == pid)?;
+    let record = records
+        .as_chunks::<KINFO_PROC_SIZE>()
+        .0
+        .iter()
+        .find(|r| field::<i32>(r.as_slice(), OFFSET_PID) == pid)?;
     Some(field::<u32>(record.as_slice(), OFFSET_UID))
 }
 
@@ -144,7 +153,12 @@ pub fn processes() -> Vec<Stat> {
     let Ok(records) = kinfo_procs(libc::KERN_PROC_UID, uid) else {
         return Vec::new();
     };
-    records.as_chunks::<KINFO_PROC_SIZE>().0.iter().filter_map(|record| parse_record(record)).collect()
+    records
+        .as_chunks::<KINFO_PROC_SIZE>()
+        .0
+        .iter()
+        .filter_map(|record| parse_record(record))
+        .collect()
 }
 
 pub fn cwd(pid: i32) -> Option<PathBuf> {
@@ -153,14 +167,21 @@ pub fn cwd(pid: i32) -> Option<PathBuf> {
     let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as c_int;
     // SAFETY: `info` is writable for `size` bytes, the size passed.
     let read = unsafe {
-        libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&raw mut info).cast::<c_void>(), size)
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            (&raw mut info).cast::<c_void>(),
+            size,
+        )
     };
     if read != size {
         return None;
     }
     // SAFETY: `vip_path` is a 32x32 `c_char` array, so 1024 contiguous initialized bytes inside `info`,
     // which outlives `path`.
-    let path = unsafe { std::slice::from_raw_parts(info.pvi_cdir.vip_path.as_ptr().cast::<u8>(), 1024) };
+    let path =
+        unsafe { std::slice::from_raw_parts(info.pvi_cdir.vip_path.as_ptr().cast::<u8>(), 1024) };
     let end = path.iter().position(|b| *b == 0)?;
     (end > 0).then(|| PathBuf::from(OsStr::from_bytes(&path[..end])))
 }
@@ -173,9 +194,20 @@ fn arg_max() -> usize {
         let mut len = std::mem::size_of_val(&value);
         // SAFETY: `mib` holds the 2 ints passed and `value` is writable for `len` bytes.
         let result = unsafe {
-            libc::sysctl(mib.as_mut_ptr(), 2, (&raw mut value).cast(), &mut len, std::ptr::null_mut(), 0)
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                2,
+                (&raw mut value).cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
         };
-        if result == 0 && value > 0 { value as usize } else { 1 << 20 }
+        if result == 0 && value > 0 {
+            value as usize
+        } else {
+            1 << 20
+        }
     })
 }
 
@@ -192,7 +224,14 @@ fn with_procargs<T>(pid: i32, read: impl FnOnce(&[u8]) -> Option<T>) -> Option<T
         let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
         // SAFETY: `mib` holds the 3 ints passed and `buf` is writable for `len` bytes, its full length.
         let result = unsafe {
-            libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0)
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                3,
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
         };
         if result != 0 {
             return None;
@@ -216,7 +255,10 @@ fn split_procargs(buf: &[u8]) -> Option<(Vec<String>, &[u8])> {
         args.push(String::from_utf8_lossy(&rest[..end]).into_owned());
         rest = &rest[(end + 1).min(rest.len())..];
     }
-    let used = rest.iter().rposition(|b| *b != 0).map_or(0, |last| last + 2);
+    let used = rest
+        .iter()
+        .rposition(|b| *b != 0)
+        .map_or(0, |last| last + 2);
     Some((args, &rest[..used.min(rest.len())]))
 }
 
@@ -233,7 +275,13 @@ pub(in crate::sys) fn read_boot_id() -> io::Result<String> {
     let mut len = buf.len();
     // SAFETY: the name is a NUL-terminated literal and `buf` is writable for `len` bytes, its full length.
     let result = unsafe {
-        libc::sysctlbyname(c"kern.bootsessionuuid".as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0)
+        libc::sysctlbyname(
+            c"kern.bootsessionuuid".as_ptr(),
+            buf.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
     };
     if result != 0 {
         return Err(io::Error::last_os_error());
@@ -243,7 +291,11 @@ pub(in crate::sys) fn read_boot_id() -> io::Result<String> {
 }
 
 fn c_string(chars: &[c_char]) -> String {
-    let bytes: Vec<u8> = chars.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
+    let bytes: Vec<u8> = chars
+        .iter()
+        .take_while(|c| **c != 0)
+        .map(|c| *c as u8)
+        .collect();
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
@@ -263,7 +315,14 @@ pub fn tty_path(tty: i32) -> Option<PathBuf> {
     }
     let mut buf = [0 as c_char; 64];
     // SAFETY: `buf` is writable for the length passed, and `c_string` stops at its end if no NUL is written.
-    let name = unsafe { devname_r(tty as libc::dev_t, libc::S_IFCHR, buf.as_mut_ptr(), buf.len() as c_int) };
+    let name = unsafe {
+        devname_r(
+            tty as libc::dev_t,
+            libc::S_IFCHR,
+            buf.as_mut_ptr(),
+            buf.len() as c_int,
+        )
+    };
     if name.is_null() {
         return None;
     }
@@ -279,20 +338,16 @@ pub fn lower_thread_priority() {
     // SAFETY: takes only integers and changes only the calling thread.
     let failed = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0) };
     if failed != 0 {
-        eprintln!("switchboard: history writer priority unchanged: {}", io::Error::from_raw_os_error(failed));
+        eprintln!(
+            "switchboard: history writer priority unchanged: {}",
+            io::Error::from_raw_os_error(failed)
+        );
     }
 }
 
-/// Directory for runtime files when `XDG_RUNTIME_DIR` is unset. `/var/folders` temp
-/// files are swept after about three days without access, and connecting to a
-/// socket does not refresh its access time; `~/Library/Caches` is not swept.
+/// Directory for runtime files when `XDG_RUNTIME_DIR` is unset; `/var/folders` gets swept, this does not.
 pub fn runtime_base() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Caches"))
-}
-
-/// Where WezTerm keeps its `gui-sock-PID` sockets when `WEZTERM_UNIX_SOCKET` is unset.
-pub fn wezterm_socket_dir() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share/wezterm"))
 }
 
 const PROC_PIDFDSOCKETINFO: c_int = 3;
@@ -306,7 +361,10 @@ const UNIX_PATH_LEN: usize = 104;
 const SOCKINFO_TCP: i32 = 2;
 const SOCKINFO_UN: i32 = 3;
 const TSI_S_LISTEN: i32 = 1;
-const _: () = assert!(OFFSET_UNIX_PATH + UNIX_PATH_LEN <= SOCKET_FDINFO_SIZE && OFFSET_TCP_STATE + 4 <= SOCKET_FDINFO_SIZE);
+const _: () = assert!(
+    OFFSET_UNIX_PATH + UNIX_PATH_LEN <= SOCKET_FDINFO_SIZE
+        && OFFSET_TCP_STATE + 4 <= SOCKET_FDINFO_SIZE
+);
 
 fn socket_listens(info: &[u8]) -> bool {
     if info.len() < SOCKET_FDINFO_SIZE {
@@ -315,7 +373,8 @@ fn socket_listens(info: &[u8]) -> bool {
     match field::<i32>(info, OFFSET_SOCKET_KIND) {
         SOCKINFO_TCP => field::<i32>(info, OFFSET_TCP_STATE) == TSI_S_LISTEN,
         SOCKINFO_UN => {
-            let accepting = field::<i16>(info, OFFSET_SOCKET_OPTIONS) as c_int & libc::SO_ACCEPTCONN != 0;
+            let accepting =
+                field::<i16>(info, OFFSET_SOCKET_OPTIONS) as c_int & libc::SO_ACCEPTCONN != 0;
             accepting && info[OFFSET_UNIX_PATH] != 0
         }
         _ => false,
@@ -325,7 +384,8 @@ fn socket_listens(info: &[u8]) -> bool {
 fn fd_list(pid: i32) -> Vec<libc::proc_fdinfo> {
     let entry = std::mem::size_of::<libc::proc_fdinfo>();
     // SAFETY: a null buffer with size 0 only asks for the size needed.
-    let needed = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+    let needed =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
     if needed <= 0 {
         return Vec::new();
     }
@@ -333,7 +393,13 @@ fn fd_list(pid: i32) -> Vec<libc::proc_fdinfo> {
     let mut fds = Vec::<libc::proc_fdinfo>::with_capacity(capacity);
     // SAFETY: `fds` has room for `capacity * entry` bytes, the size passed.
     let read = unsafe {
-        libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast::<c_void>(), (capacity * entry) as c_int)
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDLISTFDS,
+            0,
+            fds.as_mut_ptr().cast::<c_void>(),
+            (capacity * entry) as c_int,
+        )
     };
     if read <= 0 {
         return Vec::new();
@@ -345,17 +411,29 @@ fn fd_list(pid: i32) -> Vec<libc::proc_fdinfo> {
 
 fn holds_listener(pid: i32) -> bool {
     let mut info = [0u8; SOCKET_FDINFO_SIZE];
-    fd_list(pid).iter().filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32).any(|fd| {
-        // SAFETY: `info` is writable for its full length, the size passed.
-        let read = unsafe {
-            libc::proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, info.as_mut_ptr().cast::<c_void>(), info.len() as c_int)
-        };
-        read as usize == SOCKET_FDINFO_SIZE && socket_listens(&info)
-    })
+    fd_list(pid)
+        .iter()
+        .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32)
+        .any(|fd| {
+            // SAFETY: `info` is writable for its full length, the size passed.
+            let read = unsafe {
+                libc::proc_pidfdinfo(
+                    pid,
+                    fd.proc_fd,
+                    PROC_PIDFDSOCKETINFO,
+                    info.as_mut_ptr().cast::<c_void>(),
+                    info.len() as c_int,
+                )
+            };
+            read as usize == SOCKET_FDINFO_SIZE && socket_listens(&info)
+        })
 }
 
 pub fn listening(pids: &[i32]) -> std::collections::HashSet<i32> {
-    pids.iter().copied().filter(|pid| holds_listener(*pid)).collect()
+    pids.iter()
+        .copied()
+        .filter(|pid| holds_listener(*pid))
+        .collect()
 }
 
 pub fn started_ms(starttime: u64) -> Option<i64> {
@@ -382,8 +460,16 @@ pub fn watch_exit(pid: i32, starttime: u64) -> Option<ExitWatch> {
         udata: std::ptr::null_mut(),
     };
     // SAFETY: `change` is one valid kevent read during the call; the event list is empty and the timeout null.
-    let registered =
-        unsafe { libc::kevent(kq.as_raw_fd(), &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+    let registered = unsafe {
+        libc::kevent(
+            kq.as_raw_fd(),
+            &change,
+            1,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+        )
+    };
     if registered < 0 {
         return None;
     }
@@ -416,7 +502,10 @@ mod tests {
         let stat = parse_record(&record(libc::SSLEEP as i8, 0x1000003, b"claude")).unwrap();
         assert_eq!((stat.pid, stat.ppid, stat.tty), (4242, 7, 0x1000003));
         assert_eq!(stat.starttime, 1_700_000_000_250_000);
-        assert_eq!((stat.state, stat.comm.as_str()), (ProcState::Sleeping, "claude"));
+        assert_eq!(
+            (stat.state, stat.comm.as_str()),
+            (ProcState::Sleeping, "claude")
+        );
     }
 
     #[test]
@@ -426,12 +515,22 @@ mod tests {
 
     #[test]
     fn should_report_no_tty_when_the_device_is_nodev() {
-        assert_eq!(parse_record(&record(libc::SRUN as i8, NODEV, b"daemon")).unwrap().tty, 0);
+        assert_eq!(
+            parse_record(&record(libc::SRUN as i8, NODEV, b"daemon"))
+                .unwrap()
+                .tty,
+            0
+        );
     }
 
     #[test]
     fn should_report_a_zombie_when_the_status_is_szomb() {
-        assert_eq!(parse_record(&record(libc::SZOMB as i8, 0, b"dead")).unwrap().state, ProcState::Zombie);
+        assert_eq!(
+            parse_record(&record(libc::SZOMB as i8, 0, b"dead"))
+                .unwrap()
+                .state,
+            ProcState::Zombie
+        );
     }
 
     #[test]
@@ -465,24 +564,44 @@ mod tests {
 
     #[test]
     fn should_not_report_a_listener_when_the_tcp_state_is_established() {
-        assert!(!socket_listens(&socket(SOCKINFO_TCP, 4, libc::SO_ACCEPTCONN as i16, b"")));
+        assert!(!socket_listens(&socket(
+            SOCKINFO_TCP,
+            4,
+            libc::SO_ACCEPTCONN as i16,
+            b""
+        )));
     }
 
     #[test]
     fn should_report_a_listener_when_a_unix_socket_accepts_on_a_path() {
-        assert!(socket_listens(&socket(SOCKINFO_UN, 0, libc::SO_ACCEPTCONN as i16, b"/x/s.sock")));
+        assert!(socket_listens(&socket(
+            SOCKINFO_UN,
+            0,
+            libc::SO_ACCEPTCONN as i16,
+            b"/x/s.sock"
+        )));
     }
 
     #[test]
     fn should_not_report_a_listener_when_a_unix_socket_has_no_path_or_does_not_accept() {
-        assert!(!socket_listens(&socket(SOCKINFO_UN, 0, libc::SO_ACCEPTCONN as i16, b"")));
+        assert!(!socket_listens(&socket(
+            SOCKINFO_UN,
+            0,
+            libc::SO_ACCEPTCONN as i16,
+            b""
+        )));
         assert!(!socket_listens(&socket(SOCKINFO_UN, 0, 0, b"/x/s.sock")));
     }
 
     #[test]
     fn should_not_report_a_listener_when_the_record_is_short_or_another_kind() {
         assert!(!socket_listens(&[0u8; 10]));
-        assert!(!socket_listens(&socket(0, TSI_S_LISTEN, libc::SO_ACCEPTCONN as i16, b"/x")));
+        assert!(!socket_listens(&socket(
+            0,
+            TSI_S_LISTEN,
+            libc::SO_ACCEPTCONN as i16,
+            b"/x"
+        )));
     }
 
     #[test]

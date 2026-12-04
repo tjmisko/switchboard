@@ -30,23 +30,22 @@ What it adds:
 
 ## Readers
 
-A reader is a window that shows an agent's response, such as limpid. limpid does
-not know switchboard: it sends its own binary lifecycle datagrams, described in
-limpid's `EVENTS.md`, to every socket in its `[events] sockets` list. Add
-`providers.sock` there. Switchboard keeps a limpid adapter, as it does for Claude and
-Codex hooks; datagrams that start with `LMPD` go to it, and JSON datagrams are
-provider sessions.
+A reader is a window that shows an agent's response, such as [limpid](https://github.com/tjmisko/limpid). A reader
+sends binary lifecycle datagrams, described in [readers.md](readers.md), to
+`events.sock`. In limpid, add that socket to the `[events] sockets` list.
+Datagrams that start with `SBRD` are reader messages, and JSON datagrams are
+reported sessions.
 
-The adapter tracks each limpid window: its page, title and the session named in the
-page's `.meta.json`. A window counts as reading only while it is focused and its page
+Switchboard tracks each reader window: its page, title and the session the page
+names. A window counts as reading only while it is focused and its page
 names a session; other pages give no attention credit. Closing or blurring that
 window, `exit`, the process dying, or three missed 60 s heartbeats ends the reading.
 
 On Linux the kernel's socket credentials must match the pid in the header, or the
 datagram is dropped. On macOS the header pid is used.
 
-A reader attached to session S counts as attention to S. To list silent readers
-too, add a line to the config file:
+A reader attached to session S counts as attention to S. To name a reader's rows,
+and to list it while it is silent, add a line to the config file:
 
 ```
 reader limpid limpid limpid    # name, process comm, window class

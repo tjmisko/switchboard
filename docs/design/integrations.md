@@ -5,7 +5,7 @@ behind it.
 
 ## 1. Inventory
 
-### Providers (status evidence)
+### Harnesses (status evidence)
 
 | Integration | Status |
 |---|---|
@@ -16,12 +16,13 @@ behind it.
 | Codex transcript poll / usage | rollout tail for run start, end and usage limit; usage comes from the app-server |
 | Pi extension (lifecycle, dialogs) | yes |
 | Pi usage and session-file naming | usage yes; names from `session_name` |
-| herdr status (agents with no adapter: OpenCode, Cursor, …) | yes for tracked agents' panes; no sessions for agents without an adapter |
+| OpenCode TUI plugin (lifecycle, dialogs) | yes, installed by hand; no usage, children, summaries or tool processes |
+| herdr status (agents with no adapter: Cursor, …) | yes for tracked agents' panes; no sessions for agents without an adapter |
 | Usage-limit status (StopFailure classification) | yes |
 
 Codex run ends and usage limits have two sources besides the hooks. The
 app-server observer (`src/codex.rs`) and the rollout tail (`codex_limits` in
-`src/scan.rs`) both emit `RunEnd` and `RunLimited` for the same root. The
+`src/codex/rollout.rs`) both emit `RunEnd` and `RunLimited` for the same root. The
 observer emits each turn's outcome once. The rollout tail emits only the
 newest event in the bytes it has not read. The second report of a limit does
 not open a second span: a limit span opens only when none is open, and a late
@@ -41,8 +42,8 @@ both cases.
 | Ghostty | no |
 | Terminal.app (macOS, over AppleScript) | yes |
 
-On macOS only WezTerm and Terminal.app are built. The other terminals are
-Linux only.
+On macOS WezTerm, Terminal.app, kitty and tmux are built. foot, Alacritty and
+herdr are Linux only.
 
 ### Window managers (windows, focus, events)
 
@@ -51,14 +52,14 @@ Linux only.
 | Hyprland (Lua and legacy dispatch) | yes |
 | sway / i3 (i3 IPC) | yes |
 | X11 / EWMH | yes |
-| macOS (Accessibility, app activation) | yes |
+| Accessibility on macOS (with app activation) | yes |
 | none detected | sessions and status only; focus commands answer `no desktop session yet` |
 
 ### Consumers and services
 
 | Integration | Status |
 |---|---|
-| Waybar circles + bottom chips | yes |
+| Waybar circles and chips | `examples/waybar.jsonc` |
 | Polybar | `switchboard bar polybar` |
 | eww / i3blocks | recipes in [bars.md](../bars.md) |
 | Terminal renderer | `switchboard watch`; stdout board when on a tty |
@@ -79,7 +80,7 @@ two enums. There are no traits and no plugin layer.
 
 ### Records
 
-The snippets leave out derives and the `cfg` attributes. See `src/terminal.rs`,
+The snippets leave out derives and the `cfg` attributes. See `src/terminal/mod.rs`,
 `src/route.rs` and `src/wm/`.
 
 ```rust
@@ -95,10 +96,11 @@ pub struct Pane {
 
 pub enum PaneHandle {
     WezTerm { socket: Option<PathBuf>, gui: Option<i64>, window: u64, pane: u64 },
-    Kitty { socket: PathBuf, window: u64 },                  // Linux
+    Kitty { socket: PathBuf, window: u64 },
     Window,                                                  // pty owner: the window is the pane
-    Tmux { socket: PathBuf, pane: String, client: String },  // Linux; pane is "%3"
+    Tmux { socket: PathBuf, pane: String, client: String },  // pane is "%3"
     Herdr { socket: PathBuf, pane: String },                 // Linux
+    HerdrApp { socket: PathBuf, terminal: String, pane: String },  // herdr desktop app
     AppleTerminal { window: u64, tty: String },              // macOS
 }
 
@@ -125,12 +127,12 @@ pub struct Window {
 
 ```rust
 // Linux
-pub enum Terminal { WezTerm, Kitty, Foot, Alacritty, Tmux, Herdr }
+pub enum Terminal { WezTerm, Kitty, Foot, Alacritty, Tmux, Herdr, HerdrApp }
 pub enum Wm { Hyprland, X11, I3 }          // sway speaks the i3 protocol
 
 // macOS
-pub enum Terminal { WezTerm, AppleTerminal }
-pub enum Wm { MacOS }
+pub enum Terminal { WezTerm, Kitty, Tmux, HerdrApp, AppleTerminal }
+pub enum Wm { Accessibility }              // published as "macos"
 ```
 
 `Wm::detect()` returns `Option<Wm>`. `None` means no desktop was found; there
@@ -191,7 +193,7 @@ Terminals compose: tmux inside WezTerm, herdr inside foot. A refresh asks
 every terminal that owns a listed window, and tmux and herdr when installed.
 Only one WM is active. On Linux the order is `HYPRLAND_INSTANCE_SIGNATURE`,
 then `SWAYSOCK`/`I3SOCK`, then a Hyprland instance found on disk, then
-`DISPLAY`, then none. On macOS it is always `MacOS`. The desktop does not
+`DISPLAY`, then none. On macOS it is always `Accessibility`. The desktop does not
 change while the daemon runs. If another one appears, the daemon logs it and
 exits so that the service manager restarts it. The stack is published in
 `live.json` as `capabilities`.

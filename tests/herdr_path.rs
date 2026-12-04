@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 mod common;
 
-use switchboard::{herdr, terminal::Terminal};
 use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,
@@ -12,6 +11,7 @@ use std::{
     },
     time::Duration,
 };
+use switchboard::{mux::herdr, terminal::Terminal};
 
 // Every test here replaces PATH, so they run one at a time. Nothing else
 // lives in this binary, so no other thread spawns processes meanwhile.

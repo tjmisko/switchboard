@@ -1,3 +1,5 @@
+//! Events flowing to the board.
+
 use crate::model::agents::AgentKey;
 use crate::model::tasks::{EndReason, ProcessOrigin, Role, ServiceState, TaskId, TaskKind};
 use crate::process::{Process, ProcessKey};
@@ -47,11 +49,11 @@ pub enum EventKind {
     ToolCallObserved(ToolCall),
     WorkflowObserved {
         key: AgentKey,
-        run: crate::workflows::Run,
+        run: crate::model::workflows::Run,
     },
     WorkerObserved {
         child: ChildObservation,
-        worker: crate::workflows::Worker,
+        worker: crate::model::workflows::Worker,
     },
     Usage(Usage),
     Placement(std::collections::HashMap<crate::model::location::Location, Place>),
@@ -78,7 +80,10 @@ pub enum EventKind {
         tasks: Vec<TaskDeclared>,
     },
     ProcessTreeObserved(TreeDiff),
-    CommodoreTasks(Vec<CommodoreTask>),
+    SourceTasks {
+        source: String,
+        tasks: Vec<SourceTask>,
+    },
     #[cfg(feature = "attention")]
     Window(WindowContext),
     #[cfg(feature = "attention")]
@@ -121,10 +126,12 @@ pub struct TaskDeclared {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct CommodoreTask {
+pub struct SourceTask {
     pub id: String,
     pub name: String,
-    pub session: String,
+    pub session: Option<String>,
+    pub agent_pid: Option<i32>,
+    pub role: Role,
     pub command: Option<String>,
     pub start: i64,
     pub port: Option<u16>,
@@ -272,7 +279,8 @@ pub struct BlockSighting {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusClaims {
     pub source: &'static str,
-    pub claims: std::collections::HashMap<crate::model::location::Location, crate::model::status::Status>,
+    pub claims:
+        std::collections::HashMap<crate::model::location::Location, crate::model::status::Status>,
 }
 
 /// Session snapshot: the harness's own server says an agent runs a session with a status.

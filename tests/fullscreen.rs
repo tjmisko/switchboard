@@ -1,5 +1,5 @@
-use switchboard::wm::{Tiled, parse_hyprland_windows};
 use serde_json::{Value, json};
+use switchboard::wm::{Tiled, parse_hyprland_windows};
 
 fn clients(rows: &[(&str, i64, i64, i64)]) -> Value {
     Value::Array(
@@ -73,7 +73,8 @@ fn should_forget_position_when_window_closes() {
 #[test]
 fn should_treat_missing_fullscreen_field_as_tiled() {
     let mut tiled = Tiled::default();
-    let clients = json!([{"address": "0xa", "pid": 1, "mapped": true, "workspace": {"id": 2}, "at": [5, 6]}]);
+    let clients =
+        json!([{"address": "0xa", "pid": 1, "mapped": true, "workspace": {"id": 2}, "at": [5, 6]}]);
     let mut windows = parse_hyprland_windows(&clients);
     tiled.freeze(&clients, &mut windows);
     assert_eq!(windows[0].at, (5, 6));

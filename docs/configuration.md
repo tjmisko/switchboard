@@ -9,9 +9,9 @@
 | `SWITCHBOARD_LISTEN` | `127.0.0.1:8788`; `off` disables HTTP |
 | `SWITCHBOARD_RECORD` | `dashboard`; `history` or `nothing` keep less |
 | `SWITCHBOARD_SUMMARIZE` | unset; the command that writes session summaries, `off` for none |
+| `SWITCHBOARD_PRICES_URL` | unset; a price file or URL, `off` for no fetch |
 | `SWITCHBOARD_CONFIG` | `$XDG_CONFIG_HOME/switchboard/config`, or `~/.config/switchboard/config` |
-| `SWITCHBOARD_WAYBAR_HIDDEN_FLAG` | unset; a file whose presence hides the bar |
-| `SWITCHBOARD_WAYBAR_COMBINED` | unset; `1` selects the combined Waybar profile |
+| `SWITCHBOARD_BAR_WIDTH` | `1400`; pixels the Waybar slot labels share |
 | `SWITCHBOARD_KITTY_SOCKET` | unset; a kitty socket path with `{pid}` |
 | `SWITCHBOARD_CLAUDE_PROJECTS` | `~/.claude/projects` |
 | `SWITCHBOARD_PROJECTS` | `$XDG_CONFIG_HOME/switchboard/projects.json`, or `~/.config/switchboard/projects.json` |
@@ -30,6 +30,14 @@ history and starts from an empty board; `history` keeps the SQLite history;
 `dashboard` also serves it over HTTP on the `listen` address. With no file the
 value is `dashboard`. `SWITCHBOARD_RECORD` and `SWITCHBOARD_LISTEN` win over the file.
 `switchboard config record history` rewrites the line; restart the daemon after.
+
+A `wrapper` line names a command prefix that runs another command after `--`,
+such as a build queue. The command it wraps is then categorized, not the wrapper.
+The line may repeat:
+
+```
+wrapper queue run    # queue run -- cargo test counts as cargo test
+```
 
 ## Session summaries
 
@@ -66,11 +74,53 @@ dashboard shows them on a session's hover and pinned card.
 `switchboard summarize SESSION` runs the command for one session now. Sessions
 that end while the daemon is stopped are not summarized until then.
 
+## Plan usage
+
+With `record dashboard` the daemon keeps readings of each plan limit. A `plan`
+line names a usage service's file to read them from, once a minute:
+
+```
+plan /home/user/.cache/usage/current.json
+```
+
+The path is used as written; `~` is not expanded. The file is JSON with
+`connections.NAME.{kind, fetched_at, windows}`, where `kind` is `claude` or
+`codex`. Only the first connection of each kind is read. The daemon warns once
+when the file is unreadable or lists no windows.
+
+With no `plan` line the daemon polls instead: it asks Anthropic's usage endpoint
+every five minutes with the Claude Code login, and reads Codex limits from the
+newest rollout files. Restart the daemon after changing the line.
+
+## Prices
+
+Costs that a harness does not report are estimated from list prices. A `prices`
+line names where they come from, a file or a URL:
+
+```
+prices /home/user/.config/switchboard/prices.json
+```
+
+The path is used as written; `~` is not expanded. The file is JSON in the shape
+of OpenRouter's model list: `data[].{id, pricing}`, where `pricing` holds
+`prompt` and `completion` as dollars per token in strings, and optionally
+`input_cache_read` and `input_cache_write`. A file is read in place and nothing
+is fetched. `prices off` fetches nothing: a copy fetched earlier is still used,
+and without one the costs no harness reported are unknown.
+
+With no `prices` line, and only with `record dashboard`, the daemon fetches the
+public model list at `https://openrouter.ai/api/v1/models` with `curl`. It does
+so when the dashboard asks for usage and the copy in `STATE/openrouter-models.json`
+is over six hours old, and after a failure it waits ten minutes. The request
+carries no account, key or session data. `SWITCHBOARD_PRICES_URL` takes the same
+values and wins over the line. A changed line is picked up at the next refresh.
+
 ## Cargo features
 
 `history` and `dashboard` are on by default; a build without them has no SQLite
 code or no HTTP server. `attention` is off by default; see
-[attention.md](attention.md). `scripts/check-features` checks each combination.
+[attention.md](attention.md). `bar` is off by default and adds `switchboard ui`
+on Wayland; see [bars.md](bars.md). `scripts/check-features` checks each combination.
 
 ## Project names
 
@@ -82,7 +132,7 @@ the bar renders.
 
 ## Files and storage
 
-The runtime directory contains `commands.sock`, `hooks.sock`, `providers.sock`,
+The runtime directory contains `commands.sock`, `hooks.sock`, `events.sock`,
 `live.json`, and the daemon lock. Runtime and state directories are private.
 Only one daemon can own a runtime or state directory. HTTP accepts loopback
 addresses only.
@@ -108,7 +158,8 @@ site cannot read it through a rebound DNS name.
 
 `GET /api/timeline?day=YYYY-MM-DD` clips maintained status spans to a local day.
 Times are millisecond offsets from `t0`; null durations remain open. Responses
-support gzip and ETags. `/api/live` returns the compact live view.
+support gzip and ETags. `/api/live` returns the contents of
+[live.json](live.md).
 
 `switchboard query` and `/api/query/` answer questions about a session from the
 history store; the contract is in [query.md](query.md).

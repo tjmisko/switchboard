@@ -1,7 +1,11 @@
 mod common;
 
+use std::{
+    fs::File,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 use switchboard::names::{self, Name, Names};
-use std::{fs::File, path::Path, time::{Duration, SystemTime}};
 
 fn fixture() -> Names {
     Names::parse(include_bytes!("fixtures/names/projects.json"))
@@ -61,7 +65,10 @@ fn should_resolve_nothing_when_the_file_is_not_an_object() {
 fn should_strip_control_characters_and_cap_length_when_names_are_long() {
     let long = "x".repeat(500);
     let doc = format!("{{\"/a\": {{\"short\": \"a\\u001b[31mb\", \"full\": \"{long}\"}}}}");
-    let name = Names::parse(doc.as_bytes()).resolve(Path::new("/a")).cloned().unwrap();
+    let name = Names::parse(doc.as_bytes())
+        .resolve(Path::new("/a"))
+        .cloned()
+        .unwrap();
     assert_eq!(name.short.as_deref(), Some("a[31mb"));
     assert_eq!(name.full.unwrap().chars().count(), 128);
 }
@@ -79,11 +86,21 @@ fn should_reload_when_the_file_changes_and_resolve_nothing_when_it_is_missing() 
     let cwd = Path::new("/z/project");
     assert_eq!(names::lookup_in(&file, cwd), None);
     std::fs::write(&file, br#"{"/z": {"short": "one"}}"#).unwrap();
-    assert_eq!(names::lookup_in(&file, cwd).unwrap().short.as_deref(), Some("one"));
+    assert_eq!(
+        names::lookup_in(&file, cwd).unwrap().short.as_deref(),
+        Some("one")
+    );
     std::fs::write(&file, br#"{"/z": {"short": "two"}}"#).unwrap();
-    File::options().write(true).open(&file).unwrap()
-        .set_modified(SystemTime::now() + Duration::from_secs(5)).unwrap();
-    assert_eq!(names::lookup_in(&file, cwd).unwrap().short.as_deref(), Some("two"));
+    File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(
+        names::lookup_in(&file, cwd).unwrap().short.as_deref(),
+        Some("two")
+    );
     std::fs::remove_file(&file).unwrap();
     assert_eq!(names::lookup_in(&file, cwd), None);
 }
@@ -99,7 +116,9 @@ fn short_of(names: &Names, cwd: &str) -> Option<String> {
 #[test]
 fn should_resolve_canonical_and_full_from_the_projects_wrapper_when_the_file_is_wrapped() {
     let names = Names::parse(include_bytes!("fixtures/names/switchboard-projects.json"));
-    let name = names.resolve(Path::new("/home/user/Projects/acme-data/src")).unwrap();
+    let name = names
+        .resolve(Path::new("/home/user/Projects/acme-data/src"))
+        .unwrap();
     assert_eq!(name.short.as_deref(), Some("acme"));
     assert_eq!(name.full.as_deref(), Some("Acme data webapp"));
     assert_eq!(names.resolve(Path::new("/bare-name")), None);
@@ -140,7 +159,9 @@ fn should_skip_wrapped_entries_when_the_key_is_relative_or_the_value_is_malforme
 #[test]
 fn should_still_parse_flat_entries_when_projects_is_not_an_object() {
     for junk in [r#""x""#, "[1]", "null", "5"] {
-        let names = parse(&format!(r#"{{"/a": {{"short": "s"}}, "projects": {junk}}}"#));
+        let names = parse(&format!(
+            r#"{{"/a": {{"short": "s"}}, "projects": {junk}}}"#
+        ));
         assert_eq!(short_of(&names, "/a").as_deref(), Some("s"));
     }
 }

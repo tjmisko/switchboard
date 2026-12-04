@@ -1,9 +1,11 @@
 use serde_json::json;
 use std::{collections::HashMap, path::Path};
 use switchboard::{
-    herdr_app::{self, AppTerminal},
     route::WindowHint,
-    terminal::{PaneHandle, Terminal},
+    terminal::{
+        PaneHandle, Terminal,
+        herdr_app::{self, AppTerminal},
+    },
 };
 
 fn ls() -> serde_json::Value {
@@ -31,9 +33,27 @@ fn parse_ls_skips_remote_and_numbers_tabs() {
     assert_eq!(
         terms,
         vec![
-            AppTerminal { terminal: "t2".into(), pane: "pa".into(), tab: 1, status: "working".into(), title: "pi".into() },
-            AppTerminal { terminal: "t3".into(), pane: "pb".into(), tab: 2, status: "done".into(), title: "logs".into() },
-            AppTerminal { terminal: "t4".into(), pane: "pc".into(), tab: 2, status: "idle".into(), title: "2".into() },
+            AppTerminal {
+                terminal: "t2".into(),
+                pane: "pa".into(),
+                tab: 1,
+                status: "working".into(),
+                title: "pi".into()
+            },
+            AppTerminal {
+                terminal: "t3".into(),
+                pane: "pb".into(),
+                tab: 2,
+                status: "done".into(),
+                title: "logs".into()
+            },
+            AppTerminal {
+                terminal: "t4".into(),
+                pane: "pc".into(),
+                tab: 2,
+                status: "idle".into(),
+                title: "2".into()
+            },
         ]
     );
 }
@@ -70,7 +90,11 @@ fn build_scan_keeps_terminals_with_a_tty() {
     assert!(scan.panes[1].focused);
     assert_eq!(
         pane.handle,
-        PaneHandle::HerdrApp { socket: "/s.sock".into(), terminal: "t2".into(), pane: "pa".into() }
+        PaneHandle::HerdrApp {
+            socket: "/s.sock".into(),
+            terminal: "t2".into(),
+            pane: "pa".into()
+        }
     );
     assert_eq!(scan.status.get(&34821), Some(&herdr_app::WORKING));
     assert_eq!(scan.status.get(&34822), Some(&herdr_app::IDLE));

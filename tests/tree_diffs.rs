@@ -12,15 +12,33 @@ const BOOT: u128 = 9;
 const AT: i64 = 2_000;
 
 fn key(pid: i32) -> ProcessKey {
-    ProcessKey { pid, starttime: 7, boot: BOOT }
+    ProcessKey {
+        pid,
+        starttime: 7,
+        boot: BOOT,
+    }
 }
 
 fn descendant(pid: i32, command: Option<&str>) -> Descendant {
-    Descendant { key: key(pid), ppid: 42, start: 1_500, command: command.map(str::to_owned), origin: ProcessOrigin::Tool, listening: false }
+    Descendant {
+        key: key(pid),
+        ppid: 42,
+        start: 1_500,
+        command: command.map(str::to_owned),
+        origin: ProcessOrigin::Tool,
+        listening: false,
+    }
 }
 
 fn diff(started: Vec<Descendant>, ended: Vec<ProcessKey>, listening: Vec<ProcessKey>) -> TreeDiff {
-    TreeDiff { harness: key(42), full: false, more: false, started, ended, listening }
+    TreeDiff {
+        harness: key(42),
+        full: false,
+        more: false,
+        started,
+        ended,
+        listening,
+    }
 }
 
 fn push_key(out: &mut Vec<u8>, k: ProcessKey) {
@@ -72,7 +90,11 @@ fn legacy(diff: &TreeDiff) -> Vec<u8> {
 }
 
 fn encode(diff: &TreeDiff) -> Vec<u8> {
-    wire::encode(&Event { at: AT, kind: EventKind::ProcessTreeObserved(diff.clone()) }).unwrap()
+    wire::encode(&Event {
+        at: AT,
+        kind: EventKind::ProcessTreeObserved(diff.clone()),
+    })
+    .unwrap()
 }
 
 fn decode(bytes: &[u8]) -> TreeDiff {
@@ -94,7 +116,16 @@ fn replay(diffs: &[TreeDiff]) -> BTreeMap<(i32, u64), Row> {
             tree.remove(&(k.pid, k.starttime));
         }
         for d in &diff.started {
-            tree.insert((d.key.pid, d.key.starttime), (d.ppid, d.start, d.command.clone(), d.listening, d.origin == ProcessOrigin::Tool));
+            tree.insert(
+                (d.key.pid, d.key.starttime),
+                (
+                    d.ppid,
+                    d.start,
+                    d.command.clone(),
+                    d.listening,
+                    d.origin == ProcessOrigin::Tool,
+                ),
+            );
         }
         for k in &diff.listening {
             if let Some(row) = tree.get_mut(&(k.pid, k.starttime)) {
@@ -108,8 +139,27 @@ fn replay(diffs: &[TreeDiff]) -> BTreeMap<(i32, u64), Row> {
 fn sequence() -> Vec<TreeDiff> {
     let long = "/opt/google/chrome/chrome --type=renderer --crashpad-handler-pid=0 --enable-crash-reporter";
     vec![
-        TreeDiff { full: true, ..diff(vec![descendant(50, Some(long)), descendant(51, Some(long)), descendant(52, None)], vec![], vec![]) },
-        diff(vec![descendant(53, Some(long)), descendant(54, Some("x")), descendant(55, Some("x"))], vec![key(50)], vec![key(51)]),
+        TreeDiff {
+            full: true,
+            ..diff(
+                vec![
+                    descendant(50, Some(long)),
+                    descendant(51, Some(long)),
+                    descendant(52, None),
+                ],
+                vec![],
+                vec![],
+            )
+        },
+        diff(
+            vec![
+                descendant(53, Some(long)),
+                descendant(54, Some("x")),
+                descendant(55, Some("x")),
+            ],
+            vec![key(50)],
+            vec![key(51)],
+        ),
         diff(vec![], vec![key(52), key(53)], vec![]),
         diff(vec![descendant(56, Some(""))], vec![key(54)], vec![]),
     ]
@@ -139,14 +189,34 @@ fn should_encode_smaller_than_legacy_when_siblings_share_a_boot_and_a_command() 
 
 #[test]
 fn should_keep_every_command_when_equal_commands_are_not_adjacent() {
-    let d = diff(vec![descendant(50, Some("a")), descendant(51, Some("b")), descendant(52, Some("a")), descendant(53, None), descendant(54, Some("a"))], vec![], vec![]);
+    let d = diff(
+        vec![
+            descendant(50, Some("a")),
+            descendant(51, Some("b")),
+            descendant(52, Some("a")),
+            descendant(53, None),
+            descendant(54, Some("a")),
+        ],
+        vec![],
+        vec![],
+    );
     assert_eq!(decode(&encode(&d)), d);
 }
 
 #[test]
 fn should_round_trip_when_a_key_has_a_different_boot_than_the_harness() {
-    let other = ProcessKey { boot: BOOT + 1, ..key(60) };
-    let d = diff(vec![Descendant { key: other, ..descendant(60, Some("a")) }], vec![other], vec![other]);
+    let other = ProcessKey {
+        boot: BOOT + 1,
+        ..key(60)
+    };
+    let d = diff(
+        vec![Descendant {
+            key: other,
+            ..descendant(60, Some("a"))
+        }],
+        vec![other],
+        vec![other],
+    );
     assert_eq!(decode(&encode(&d)), d);
     assert_eq!(encode(&d), legacy(&d));
 }
@@ -155,7 +225,13 @@ fn should_round_trip_when_a_key_has_a_different_boot_than_the_harness() {
 fn should_round_trip_when_a_chunk_is_empty_or_full() {
     let empty = diff(vec![], vec![], vec![]);
     assert_eq!(decode(&encode(&empty)), empty);
-    let full = diff((0..wire::TREE_CHUNK as i32).map(|n| descendant(100 + n, Some("same"))).collect(), (1..=wire::TREE_CHUNK as i32).map(key).collect(), vec![]);
+    let full = diff(
+        (0..wire::TREE_CHUNK as i32)
+            .map(|n| descendant(100 + n, Some("same")))
+            .collect(),
+        (1..=wire::TREE_CHUNK as i32).map(key).collect(),
+        vec![],
+    );
     let bytes = encode(&full);
     assert!(bytes.len() <= wire::MAX_RECORD);
     assert_eq!(decode(&bytes), full);
@@ -171,7 +247,11 @@ fn should_reject_a_compact_record_when_it_is_truncated() {
 
 #[test]
 fn should_reject_a_compact_record_when_the_first_entry_repeats_a_previous_command() {
-    let mut bytes = encode(&diff(vec![descendant(50, Some("a")), descendant(51, Some("a"))], vec![], vec![]));
+    let mut bytes = encode(&diff(
+        vec![descendant(50, Some("a")), descendant(51, Some("a"))],
+        vec![],
+        vec![],
+    ));
     let at = bytes.windows(3).position(|w| w == [1, 0, 2]).unwrap();
     bytes[at + 2] = 3;
     assert!(wire::decode(&bytes).is_err());
@@ -189,11 +269,28 @@ fn should_reject_a_compact_record_when_a_pid_is_not_positive() {
 }
 
 fn stat(pid: i32, ppid: i32, starttime: u64, comm: &str) -> Stat {
-    Stat { pid, ppid, tty: 0, starttime, state: ProcState::Sleeping, comm: comm.to_owned() }
+    Stat {
+        pid,
+        ppid,
+        tty: 0,
+        starttime,
+        state: ProcState::Sleeping,
+        comm: comm.to_owned(),
+    }
 }
 
 fn harness() -> Process {
-    Process { pid: 100, ppid: 1, tty: 34816, harness: Harness::Claude, cwd: None, state: ProcState::Sleeping, starttime: 10, boot: BOOT, parent: None }
+    Process {
+        pid: 100,
+        ppid: 1,
+        tty: 34816,
+        harness: Harness::Claude,
+        cwd: None,
+        state: ProcState::Sleeping,
+        starttime: 10,
+        boot: BOOT,
+        parent: None,
+    }
 }
 
 fn observe(trees: &mut Trees, stats: &[Stat], now: i64) -> Vec<TreeDiff> {
@@ -202,7 +299,13 @@ fn observe(trees: &mut Trees, stats: &[Stat], now: i64) -> Vec<TreeDiff> {
         &[harness()],
         stats,
         BOOT,
-        |pid| Some(if pid == 100 { vec!["claude".into()] } else { vec!["/usr/bin/node".into(), "--flag".into(), "server.js".into()] }),
+        |pid| {
+            Some(if pid == 100 {
+                vec!["claude".into()]
+            } else {
+                vec!["/usr/bin/node".into(), "--flag".into(), "server.js".into()]
+            })
+        },
         |_| HashSet::new(),
         |starttime| Some(starttime as i64),
         now,
@@ -211,18 +314,44 @@ fn observe(trees: &mut Trees, stats: &[Stat], now: i64) -> Vec<TreeDiff> {
 }
 
 fn stats(child_start: u64) -> Vec<Stat> {
-    vec![Stat { tty: 34816, ..stat(100, 1, 10, "claude") }, stat(101, 100, child_start, "node")]
+    vec![
+        Stat {
+            tty: 34816,
+            ..stat(100, 1, 10, "claude")
+        },
+        stat(101, 100, child_start, "node"),
+    ]
 }
 
 #[test]
 fn should_send_the_command_again_when_a_pid_is_reused_with_a_new_starttime() {
     let mut trees = Trees::default();
     let first = observe(&mut trees, &stats(20), 1_000);
-    assert_eq!(first[0].started[0].command.as_deref(), Some("/usr/bin/node --flag server.js"));
+    assert_eq!(
+        first[0].started[0].command.as_deref(),
+        Some("/usr/bin/node --flag server.js")
+    );
     let reused = observe(&mut trees, &stats(90), 1_500);
-    assert_eq!(reused[0].ended, vec![ProcessKey { pid: 101, starttime: 20, boot: BOOT }]);
-    assert_eq!(reused[0].started[0].key, ProcessKey { pid: 101, starttime: 90, boot: BOOT });
-    assert_eq!(reused[0].started[0].command.as_deref(), Some("/usr/bin/node --flag server.js"));
+    assert_eq!(
+        reused[0].ended,
+        vec![ProcessKey {
+            pid: 101,
+            starttime: 20,
+            boot: BOOT
+        }]
+    );
+    assert_eq!(
+        reused[0].started[0].key,
+        ProcessKey {
+            pid: 101,
+            starttime: 90,
+            boot: BOOT
+        }
+    );
+    assert_eq!(
+        reused[0].started[0].command.as_deref(),
+        Some("/usr/bin/node --flag server.js")
+    );
 }
 
 #[test]
@@ -238,11 +367,23 @@ fn should_send_full_commands_again_when_the_daemon_restarts_with_no_prior_state(
 #[test]
 #[ignore]
 fn should_replay_a_real_journal_day_to_the_same_tree_when_re_encoded() {
-    let path = std::env::var("SWITCHBOARD_P3_DB")
-        .unwrap_or_else(|_| format!("{}/.cache/switchboard-p3/h.sqlite", std::env::var("HOME").unwrap()));
-    let conn = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    let mut stmt = conn.prepare("select bytes from events where kind = 19 order by seq").unwrap();
-    let rows: Vec<Vec<u8>> = stmt.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+    let path = std::env::var("SWITCHBOARD_P3_DB").unwrap_or_else(|_| {
+        format!(
+            "{}/.cache/switchboard-p3/h.sqlite",
+            std::env::var("HOME").unwrap()
+        )
+    });
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let mut stmt = conn
+        .prepare("select bytes from events where kind = 19 order by seq")
+        .unwrap();
+    let rows: Vec<Vec<u8>> = stmt
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
     let (mut old_bytes, mut new_bytes) = (0, 0);
     let mut old = Vec::new();
     let mut new = Vec::new();
@@ -256,5 +397,8 @@ fn should_replay_a_real_journal_day_to_the_same_tree_when_re_encoded() {
         new.push(decode(&encoded));
     }
     assert_eq!(replay(&new), replay(&old));
-    eprintln!("kind 19: {} records, {old_bytes} -> {new_bytes} bytes", rows.len());
+    eprintln!(
+        "kind 19: {} records, {old_bytes} -> {new_bytes} bytes",
+        rows.len()
+    );
 }

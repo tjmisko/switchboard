@@ -7,7 +7,7 @@ Since we're already recording status, you can optionally turn on a status record
 which presents a timeline of every session served over a local dashboard. Your status
 data never leaves your machine.
 
-Switchboard integrates with Claude Code, Codex and Pi terminal harnesses currently,
+Switchboard integrates with Claude Code, Codex, Pi and OpenCode terminal harnesses currently,
 with more integrations on the way. It also supports parsing status datagrams
 from any harness or tool over a socket.
 
@@ -25,7 +25,7 @@ details.
 | Platform | Window managers | Terminals |
 |---|---|---|
 | Linux x86_64 and aarch64, glibc 2.17+ | Hyprland, sway, i3, X11 | Alacritty, WezTerm, kitty, tmux |
-| macOS 11+, Apple silicon and Intel | Quartz Compositor (built in) | Terminal.app, WezTerm |
+| macOS 11+, Apple silicon and Intel | Accessibility (built in) | Terminal.app, WezTerm |
 
 ## Use
 
@@ -63,9 +63,11 @@ them a session is listed with unknown status.
 | [macOS](docs/macos.md) | Accessibility, Terminal.app, hotkeys |
 | [live.json](docs/live.md) | the published feed, for your own consumers |
 | [Query API](docs/query.md) | ask about a session from a script or an agent |
-| [Providers](docs/providers.md) | report sessions from another tool |
+| [Reported sessions](docs/reports.md) | report sessions from another tool |
+| [Task sources](docs/tasks.md) | list services that run for agent sessions |
 | [Federation](docs/federation.md) | show and navigate to sessions from other hosts over ssh |
 | [Operator attention](docs/attention.md) | optional record of which window you focus |
+| [Readers](docs/readers.md) | the datagrams a reader window sends |
 | [Architecture](docs/design/architecture.md) | how the daemon is put together |
 
 ## License

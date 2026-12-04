@@ -1,22 +1,6 @@
 #![cfg(target_os = "linux")]
 mod common;
 
-use switchboard::model::location::Location;
-use switchboard::model::status::Status;
-use switchboard::{
-    route::WindowHint,
-    Harness, Switchboard,
-    model::events::{Action, Event, EventKind, Hook},
-    herdr::{
-        self, HerdrPane, HerdrProc, Scan, Server, authority, build_scan, parse_panes, parse_ss,
-        topology, tty_from_info,
-    },
-    route::{Route, join},
-    process::Process,
-    terminal::{Pane, PaneHandle, Terminal, parse_wezterm_panes},
-    wire,
-    wm::parse_hyprland_windows,
-};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -25,6 +9,22 @@ use std::{
         atomic::{AtomicU32, Ordering},
     },
     time::{Duration, Instant},
+};
+use switchboard::model::location::Location;
+use switchboard::model::status::Status;
+use switchboard::{
+    Harness, Switchboard,
+    model::events::{Action, Event, EventKind, Hook},
+    mux::herdr::{
+        self, HerdrPane, HerdrProc, Scan, Server, authority, build_scan, parse_panes, parse_ss,
+        topology, tty_from_info,
+    },
+    process::Process,
+    route::WindowHint,
+    route::{Route, join},
+    terminal::{Pane, PaneHandle, Terminal, parse_wezterm_panes},
+    wire,
+    wm::parse_hyprland_windows,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -400,7 +400,9 @@ fn should_report_focused_only_when_every_pane_in_the_chain_is_focused() {
         let mut inner = inner.clone();
         host.focused = host_focused;
         inner.focused = inner_focused;
-        let mut route: Route = join(&[host, inner], &windows()).remove(&Location::Tty(900)).unwrap();
+        let mut route: Route = join(&[host, inner], &windows())
+            .remove(&Location::Tty(900))
+            .unwrap();
         route.window.focused = true;
         route.focused()
     };
@@ -437,7 +439,8 @@ fn should_send_pane_focus_when_activating_a_herdr_pane() {
 fn should_return_an_error_when_herdr_replies_with_an_error() {
     let rt = runtime();
     rt.block_on(async {
-        let reply = json!({"id": "switchboard", "error": {"code": "pane_not_found", "message": "gone"}});
+        let reply =
+            json!({"id": "switchboard", "error": {"code": "pane_not_found", "message": "gone"}});
         let fake = serve(Some(reply.to_string()));
         let err = Terminal::Herdr
             .activate(&herdr_handle(&fake.path))
@@ -540,12 +543,13 @@ fn detect(board: &mut Switchboard, pid: i32, tty: i32, at: i64) {
 fn herdr_event(at: i64, entries: &[(i32, u8)]) -> Event {
     Event {
         at,
-        kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims { source: "herdr", claims: 
-            entries
+        kind: EventKind::StatusClaims(switchboard::model::events::StatusClaims {
+            source: "herdr",
+            claims: entries
                 .iter()
                 .map(|(tty, status)| (Location::Tty(*tty), Status::from_u8(*status)))
                 .collect(),
-         }),
+        }),
     }
 }
 

@@ -34,7 +34,7 @@ from it, so a release and a checkout install the same way.
 Prefix defaults to `~/.local`. The base name is the `name=` line at the top of the script.
 
 ```
-$prefix/share/switchboard/releases/<ver>/{switchboard,switchboard-hook,libswitchboard-waybar.so,switchboard.lua,switchboard.ts}
+$prefix/share/switchboard/releases/<ver>/{switchboard,switchboard-hook,switchboard.lua,switchboard.ts}
 $prefix/share/switchboard/releases/<ver>/scripts/{install,install-hooks.sh}
 $prefix/share/switchboard/releases/<ver>/examples/{claude-hooks.json,codex-hooks.json}
 $prefix/share/switchboard/current -> releases/<ver>
@@ -44,8 +44,7 @@ $prefix/bin/{switchboard,switchboard-hook} -> $prefix/share/switchboard/current/
 Linux adds:
 
 ```
-$prefix/lib/switchboard/libswitchboard-waybar.so -> $prefix/share/switchboard/current/libswitchboard-waybar.so
-$prefix/share/systemd/user/{switchboard.service,switchboard-waybar.service}
+$prefix/share/systemd/user/switchboard.service
 ```
 
 macOS adds `scripts/install-launchd.sh`, `scripts/switchboard-launch.c` and
@@ -70,9 +69,12 @@ no `systemctl`, no user session, or the prefix is not `~/.local`.
 
 The daemon unit is wanted by default.target. Run `systemctl --user reenable switchboard.service` once after upgrading from a graphical-session install. On a headless host, also run `loginctl enable-linger`.
 
+The Waybar publisher is gone. If an older install left `switchboard-waybar.service`
+or `$prefix/lib/switchboard/libswitchboard-waybar.so`, the installer warns; run
+`systemctl --user disable --now switchboard-waybar.service` and remove both.
+
 Options: `--dry-run`, `--prefix DIR`, `--from DIR`, `--revision R`, `--allow-dirty`,
-`--keep N` (default 3), `--no-module`, `--no-next`, `--restart`, `--rollback`, `--status`.
+`--keep N` (default 3), `--no-next`, `--restart`, `--rollback`, `--status`.
 Tracked changes are refused without `--allow-dirty`.
-The waybar module is built only on Linux, when `waybar` is on PATH.
 
 Run from the main checkout, the script rebuilds `target/release`.

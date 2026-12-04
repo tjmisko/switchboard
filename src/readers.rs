@@ -1,12 +1,14 @@
+//! Reader windows and reader sessions.
+
 use crate::{
     config,
     harness::Source,
-    limpid::Kind,
     model::{
         events::{Event, EventKind},
         live::Target,
     },
     process::{self, ProcessKey},
+    reader_wire::Kind,
     sys::{self, ProcState, Stat},
 };
 use serde_json::{Value, json};
@@ -21,7 +23,7 @@ use tokio::sync::{mpsc, watch};
 pub const HEARTBEAT_MS: i64 = 60_000;
 pub const MISSED_HEARTBEATS: i64 = 3;
 
-const READER: &str = "limpid";
+const UNNAMED: &str = "reader";
 const PREFIXED_MAX: usize = 256;
 const COMM_MAX: usize = 15;
 
@@ -84,7 +86,7 @@ pub struct Report {
     pub kind: Kind,
 }
 
-// Built-in harnesses keep their own session ids; provider sessions are keyed `source:id`.
+// Built-in harnesses keep their own session ids; reported sessions are keyed `source:id`.
 pub fn session_for(agent: &str, id: &str) -> Option<Session> {
     if id.is_empty() || id.chars().any(char::is_control) {
         return None;
@@ -331,10 +333,14 @@ impl Snapshot {
             .map
             .iter()
             .flat_map(|(pid, entry)| {
-                entry.windows.iter().map(|(window, shown)| Row {
+                let name = found
+                    .iter()
+                    .find(|f| f.pid == *pid)
+                    .map_or(UNNAMED, |f| &f.name);
+                entry.windows.iter().map(move |(window, shown)| Row {
                     pid: *pid,
                     window: *window,
-                    name: READER.into(),
+                    name: name.into(),
                     resource: shown.page.clone(),
                     title: shown.title.clone(),
                     session: shown.session.as_ref().map(|session| session.id.clone()),

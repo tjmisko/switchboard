@@ -2,13 +2,13 @@
 mod common;
 
 use rusqlite::Connection;
-use switchboard::{
-    children::Closed,
-    history::{self, Message},
-};
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
+};
+use switchboard::{
+    children::Closed,
+    history::{self, Message},
 };
 
 fn db_path(name: &str) -> PathBuf {
@@ -74,7 +74,10 @@ fn should_keep_children_separate_when_two_sessions_use_the_same_child_id() {
     let mut conn = history::open(&db_path("sessions")).unwrap();
     history::write(
         &mut conn,
-        &[child("one", "c", "a", 100, 200), child("two", "c", "b", 150, 250)],
+        &[
+            child("one", "c", "a", 100, 200),
+            child("two", "c", "b", 150, 250),
+        ],
     )
     .unwrap();
     let rows = history::read(&conn, 0, 1000).unwrap();
@@ -96,7 +99,10 @@ fn should_leave_out_a_child_that_ends_exactly_when_the_window_starts() {
     let mut conn = history::open(&db_path("edge")).unwrap();
     history::write(
         &mut conn,
-        &[child("s", "before", "a", 0, 1000), child("s", "after", "a", 2000, 3000)],
+        &[
+            child("s", "before", "a", 0, 1000),
+            child("s", "after", "a", 2000, 3000),
+        ],
     )
     .unwrap();
     assert!(history::read(&conn, 1000, 2000).unwrap().is_empty());
@@ -145,12 +151,20 @@ fn should_accept_records_without_waiting_when_the_writer_is_stalled() {
         .transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)
         .unwrap();
     let (sender, _writer) = history::spawn(path.clone(), RETRY).unwrap();
-    sender.send(Message::Closed(vec![child("s", "first", "a", 0, 10)])).unwrap();
+    sender
+        .send(Message::Closed(vec![child("s", "first", "a", 0, 10)]))
+        .unwrap();
     std::thread::sleep(Duration::from_millis(50));
     let started = Instant::now();
     for i in 0..1000 {
         sender
-            .send(Message::Closed(vec![child("s", &i.to_string(), "a", i, i + 10)]))
+            .send(Message::Closed(vec![child(
+                "s",
+                &i.to_string(),
+                "a",
+                i,
+                i + 10,
+            )]))
             .unwrap();
     }
     assert!(started.elapsed() < Duration::from_secs(1));
@@ -166,9 +180,13 @@ fn should_retry_a_failed_batch_and_write_it_when_the_database_can_be_written_aga
     std::fs::write(&blocker, "").unwrap();
     let path = blocker.join("history.sqlite");
     let (sender, _writer) = history::spawn(path.clone(), RETRY).unwrap();
-    sender.send(Message::Closed(vec![child("s", "c", "first", 100, 200)])).unwrap();
+    sender
+        .send(Message::Closed(vec![child("s", "c", "first", 100, 200)]))
+        .unwrap();
     std::thread::sleep(Duration::from_millis(50));
-    sender.send(Message::Closed(vec![child("s", "c", "", 50, 300)])).unwrap();
+    sender
+        .send(Message::Closed(vec![child("s", "c", "", 50, 300)]))
+        .unwrap();
     std::thread::sleep(Duration::from_millis(50));
     std::fs::remove_file(&blocker).unwrap();
     assert_eq!(
@@ -181,7 +199,9 @@ fn should_retry_a_failed_batch_and_write_it_when_the_database_can_be_written_aga
 fn should_write_what_is_queued_and_exit_when_the_channel_closes() {
     let path = db_path("close");
     let (sender, writer) = history::spawn(path.clone(), RETRY).unwrap();
-    sender.send(Message::Closed(vec![child("s", "c", "a", 100, 200)])).unwrap();
+    sender
+        .send(Message::Closed(vec![child("s", "c", "a", 100, 200)]))
+        .unwrap();
     drop(sender);
     writer.join().unwrap();
     let conn = history::open(&path).unwrap();
@@ -245,8 +265,20 @@ fn should_include_children_in_the_repeated_hour_of_a_25_hour_daylight_saving_day
     history::write(
         &mut conn,
         &[
-            child("s", "repeat", "a", start + 2 * hour + 1_800_000, start + 2 * hour + 2_400_000),
-            child("s", "late", "a", start + 24 * hour + 1_800_000, start + 25 * hour - 1),
+            child(
+                "s",
+                "repeat",
+                "a",
+                start + 2 * hour + 1_800_000,
+                start + 2 * hour + 2_400_000,
+            ),
+            child(
+                "s",
+                "late",
+                "a",
+                start + 24 * hour + 1_800_000,
+                start + 25 * hour - 1,
+            ),
             child("s", "next", "a", end, end + hour),
         ],
     )
@@ -270,7 +302,10 @@ fn should_reject_a_window_that_is_empty_reversed_or_too_long() {
         "start=5",
         "",
     ] {
-        assert!(switchboard::view::Window::from_query(query).is_err(), "{query}");
+        assert!(
+            switchboard::view::Window::from_query(query).is_err(),
+            "{query}"
+        );
     }
 }
 
@@ -324,7 +359,8 @@ fn v5_path(name: &str) -> PathBuf {
 }
 
 fn version(conn: &Connection) -> i64 {
-    conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap()
+    conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap()
 }
 
 fn suspect_columns(conn: &Connection) -> i64 {
@@ -357,17 +393,30 @@ fn should_change_nothing_when_a_migrated_database_is_opened_again() {
     assert_eq!(suspect_columns(&conn), 1);
     assert_eq!(version(&conn), 11);
     assert_eq!(history::read(&conn, 0, 1000).unwrap().len(), 2);
-    history::write(&mut conn, &[Closed { suspect: true, ..child("s", "e", "x", 1, 2) }]).unwrap();
+    history::write(
+        &mut conn,
+        &[Closed {
+            suspect: true,
+            ..child("s", "e", "x", 1, 2)
+        }],
+    )
+    .unwrap();
     drop(conn);
     let conn = history::open(&path).unwrap();
-    assert!(history::read(&conn, 0, 1000).unwrap().iter().any(|row| row.id == "e" && row.suspect));
+    assert!(
+        history::read(&conn, 0, 1000)
+            .unwrap()
+            .iter()
+            .any(|row| row.id == "e" && row.suspect)
+    );
 }
 
 #[test]
 fn should_finish_the_migration_when_the_column_exists_but_the_version_is_still_5() {
     let path = v5_path("migrate-half");
     let old = Connection::open(&path).unwrap();
-    old.execute_batch("ALTER TABLE children ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0").unwrap();
+    old.execute_batch("ALTER TABLE children ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0")
+        .unwrap();
     drop(old);
     let conn = history::open(&path).unwrap();
     assert_eq!(suspect_columns(&conn), 1);
@@ -386,14 +435,24 @@ fn should_read_children_without_changing_the_file_when_a_version_5_database_is_r
 }
 
 fn span(start: i64, end: i64, suspect: bool) -> Closed {
-    Closed { suspect, ..child("s", "c", "a", start, end) }
+    Closed {
+        suspect,
+        ..child("s", "c", "a", start, end)
+    }
 }
 
 #[test]
 fn should_keep_the_existing_label_when_the_incoming_label_is_empty_on_a_suspect_merge() {
     let mut conn = history::open(&db_path("label-suspect")).unwrap();
     history::write(&mut conn, &[span(100, 200, true)]).unwrap();
-    history::write(&mut conn, &[Closed { label: "".into(), ..span(100, 200, false) }]).unwrap();
+    history::write(
+        &mut conn,
+        &[Closed {
+            label: "".into(),
+            ..span(100, 200, false)
+        }],
+    )
+    .unwrap();
     assert_eq!(history::read(&conn, 0, 1000).unwrap()[0].label, "a");
 }
 
@@ -449,14 +508,27 @@ fn should_mark_merged_subagent_rows_as_legacy_when_a_version_8_database_is_opene
 #[test]
 fn should_replace_a_legacy_row_with_bursts_when_rebuilt_bursts_overlap_it() {
     let mut conn = history::open(&v8_path("legacy-replace")).unwrap();
-    history::write(&mut conn, &[child("s", "kid", "", 100, 600), child("s", "kid", "", 15000, 20000)]).unwrap();
+    history::write(
+        &mut conn,
+        &[
+            child("s", "kid", "", 100, 600),
+            child("s", "kid", "", 15000, 20000),
+        ],
+    )
+    .unwrap();
     let rows: Vec<_> = history::read(&conn, 0, 100_000)
         .unwrap()
         .into_iter()
         .filter(|row| row.id == "kid")
         .map(|row| (row.start, row.end, row.label))
         .collect();
-    assert_eq!(rows, [(100, 600, "implementer".to_string()), (15000, 20000, "implementer".to_string())]);
+    assert_eq!(
+        rows,
+        [
+            (100, 600, "implementer".to_string()),
+            (15000, 20000, "implementer".to_string())
+        ]
+    );
     assert_eq!(legacy(&conn, "kid"), [false, false]);
 }
 
@@ -464,7 +536,11 @@ fn should_replace_a_legacy_row_with_bursts_when_rebuilt_bursts_overlap_it() {
 fn should_keep_a_legacy_row_when_no_burst_is_written_for_it() {
     let mut conn = history::open(&v8_path("legacy-keep")).unwrap();
     history::write(&mut conn, &[child("s", "kid", "x", 100, 600)]).unwrap();
-    let old: Vec<_> = history::read(&conn, 0, 100_000).unwrap().into_iter().filter(|row| row.id == "old").collect();
+    let old: Vec<_> = history::read(&conn, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.id == "old")
+        .collect();
     assert_eq!(old, [child("gone", "old", "reviewer", 100, 20000)]);
     assert_eq!(legacy(&conn, "old"), [true]);
 }
@@ -476,43 +552,92 @@ fn should_keep_bursts_apart_when_they_do_not_overlap() {
     history::write(&mut conn, &[child("s", "c", "a", 500, 900)]).unwrap();
     history::write(&mut conn, &[child("s", "c", "a", 150, 250)]).unwrap();
     let rows = history::read(&conn, 0, 1000).unwrap();
-    assert_eq!(rows, vec![child("s", "c", "a", 100, 250), child("s", "c", "a", 500, 900)]);
+    assert_eq!(
+        rows,
+        vec![
+            child("s", "c", "a", 100, 250),
+            child("s", "c", "a", 500, 900)
+        ]
+    );
 }
 
 #[test]
 fn should_join_bursts_into_one_row_when_a_later_span_bridges_them() {
     let mut conn = history::open(&db_path("bridge")).unwrap();
-    history::write(&mut conn, &[child("s", "c", "a", 100, 200), child("s", "c", "a", 500, 900)]).unwrap();
+    history::write(
+        &mut conn,
+        &[
+            child("s", "c", "a", 100, 200),
+            child("s", "c", "a", 500, 900),
+        ],
+    )
+    .unwrap();
     history::write(&mut conn, &[child("s", "c", "a", 150, 600)]).unwrap();
-    assert_eq!(history::read(&conn, 0, 1000).unwrap(), vec![child("s", "c", "a", 100, 900)]);
+    assert_eq!(
+        history::read(&conn, 0, 1000).unwrap(),
+        vec![child("s", "c", "a", 100, 900)]
+    );
 }
 
 fn wait(writer: &str, start: i64, end: i64) -> switchboard::settled::ClosedWait {
-    switchboard::settled::ClosedWait { session: "s".into(), writer: writer.into(), start, end }
+    switchboard::settled::ClosedWait {
+        session: "s".into(),
+        writer: writer.into(),
+        start,
+        end,
+    }
 }
 
 #[test]
 fn should_store_and_read_tool_waits_merged_when_they_overlap() {
     let path = db_path("waits");
     let mut conn = history::open(&path).unwrap();
-    let settled = |waits| switchboard::settled::Settled { tool_waits: waits, ..Default::default() };
-    history::write_settled(&mut conn, &settled(vec![wait("", 100, 200), wait("kid", 100, 200)])).unwrap();
-    history::write_settled(&mut conn, &settled(vec![wait("", 150, 300), wait("", 500, 600)])).unwrap();
+    let settled = |waits| switchboard::settled::Settled {
+        tool_waits: waits,
+        ..Default::default()
+    };
+    history::write_settled(
+        &mut conn,
+        &settled(vec![wait("", 100, 200), wait("kid", 100, 200)]),
+    )
+    .unwrap();
+    history::write_settled(
+        &mut conn,
+        &settled(vec![wait("", 150, 300), wait("", 500, 600)]),
+    )
+    .unwrap();
     let stored = history::read_stored(&conn, 0, 1000).unwrap();
-    assert_eq!(stored.tool_waits, vec![wait("", 100, 300), wait("kid", 100, 200), wait("", 500, 600)]);
+    assert_eq!(
+        stored.tool_waits,
+        vec![
+            wait("", 100, 300),
+            wait("kid", 100, 200),
+            wait("", 500, 600)
+        ]
+    );
 }
 
 #[test]
 fn should_read_no_tool_waits_when_the_window_misses_them() {
     let mut conn = history::open(&db_path("waits-window")).unwrap();
-    let settled = switchboard::settled::Settled { tool_waits: vec![wait("", 100, 200)], ..Default::default() };
+    let settled = switchboard::settled::Settled {
+        tool_waits: vec![wait("", 100, 200)],
+        ..Default::default()
+    };
     history::write_settled(&mut conn, &settled).unwrap();
-    assert!(history::read_stored(&conn, 200, 1000).unwrap().tool_waits.is_empty());
+    assert!(
+        history::read_stored(&conn, 200, 1000)
+            .unwrap()
+            .tool_waits
+            .is_empty()
+    );
 }
 
 fn jsonl(rows: &[(&str, &str, &str)]) -> String {
     rows.iter()
-        .map(|(kind, time, message)| format!("{{\"type\":\"{kind}\",\"timestamp\":\"{time}\",\"message\":{message}}}\n"))
+        .map(|(kind, time, message)| {
+            format!("{{\"type\":\"{kind}\",\"timestamp\":\"{time}\",\"message\":{message}}}\n")
+        })
         .collect()
 }
 
@@ -530,12 +655,16 @@ fn should_replace_legacy_rows_with_bursts_and_add_waits_when_rebuilding_from_tra
         ("user", "2026-11-05T12:06:00Z", "{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_a\",\"content\":\"ok\"}]}"),
         ("assistant", "2026-11-05T12:07:00Z", end_turn),
     ])).unwrap();
-    std::fs::write(project.join("s/subagents/agent-kid.jsonl"), jsonl(&[
-        ("user", "2026-11-05T12:00:00Z", go),
-        ("assistant", "2026-11-05T12:05:00Z", end_turn),
-        ("user", "2026-11-05T15:00:00Z", go),
-        ("assistant", "2026-11-05T15:04:00Z", end_turn),
-    ])).unwrap();
+    std::fs::write(
+        project.join("s/subagents/agent-kid.jsonl"),
+        jsonl(&[
+            ("user", "2026-11-05T12:00:00Z", go),
+            ("assistant", "2026-11-05T12:05:00Z", end_turn),
+            ("user", "2026-11-05T15:00:00Z", go),
+            ("assistant", "2026-11-05T15:04:00Z", end_turn),
+        ]),
+    )
+    .unwrap();
     let t = 1_793_880_000_000;
     {
         let old = Connection::open(&path).unwrap();
@@ -553,18 +682,40 @@ fn should_replace_legacy_rows_with_bursts_and_add_waits_when_rebuilding_from_tra
     }
     let mut conn = history::open(&path).unwrap();
     let report = history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
-    assert_eq!((report.sessions, report.children, report.bursts, report.waits, report.missing), (1, 1, 2, 1, 1));
+    assert_eq!(
+        (
+            report.sessions,
+            report.children,
+            report.bursts,
+            report.waits,
+            report.missing
+        ),
+        (1, 1, 2, 1, 1)
+    );
     let kid: Vec<_> = history::read(&conn, 0, i64::MAX)
         .unwrap()
         .into_iter()
         .filter(|row| row.id == "kid")
         .map(|row| ((row.start - t) / 60_000, (row.end - t) / 60_000, row.label))
         .collect();
-    assert_eq!(kid, [(0, 5, "implementer".to_string()), (180, 184, "implementer".to_string())]);
+    assert_eq!(
+        kid,
+        [
+            (0, 5, "implementer".to_string()),
+            (180, 184, "implementer".to_string())
+        ]
+    );
     assert_eq!(legacy(&conn, "gone"), [true]);
     let waits = history::read_stored(&conn, 0, i64::MAX).unwrap().tool_waits;
     assert_eq!(waits.len(), 1);
-    assert_eq!((waits[0].writer.as_str(), (waits[0].start - t) / 60_000, (waits[0].end - t) / 60_000), ("", 1, 6));
+    assert_eq!(
+        (
+            waits[0].writer.as_str(),
+            (waits[0].start - t) / 60_000,
+            (waits[0].end - t) / 60_000
+        ),
+        ("", 1, 6)
+    );
 }
 
 #[test]
@@ -575,7 +726,11 @@ fn should_change_nothing_when_rebuilding_twice() {
     std::fs::create_dir_all(project.join("s/subagents")).unwrap();
     let rows = jsonl(&[
         ("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}"),
-        ("assistant", "2026-11-05T12:05:00Z", "{\"stop_reason\":\"end_turn\",\"content\":[]}"),
+        (
+            "assistant",
+            "2026-11-05T12:05:00Z",
+            "{\"stop_reason\":\"end_turn\",\"content\":[]}",
+        ),
     ]);
     std::fs::write(project.join("s.jsonl"), &rows).unwrap();
     std::fs::write(project.join("s/subagents/agent-kid.jsonl"), &rows).unwrap();
@@ -619,12 +774,19 @@ fn should_clear_legacy_without_rewriting_when_the_transcript_is_a_workflow_worke
     let run = projects.join("-tmp-project/s/subagents/workflows/wf_1");
     std::fs::create_dir_all(&run).unwrap();
     std::fs::write(projects.join("-tmp-project/s.jsonl"), "").unwrap();
-    std::fs::write(run.join("agent-worker.jsonl"), jsonl(&[("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")])).unwrap();
+    std::fs::write(
+        run.join("agent-worker.jsonl"),
+        jsonl(&[("user", "2026-11-05T12:00:00Z", "{\"content\":\"go\"}")]),
+    )
+    .unwrap();
     let mut conn = history::open(&path).unwrap();
     conn.execute("INSERT INTO subagents (session, id, type, start, end, legacy) VALUES ('s', 'worker', 'w', 100, 9000, 1)", []).unwrap();
     let report = history::rebuild::rebuild(&mut conn, &projects, 10_000).unwrap();
     assert_eq!((report.workers, report.missing), (1, 0));
-    assert_eq!(history::read(&conn, 0, i64::MAX).unwrap(), vec![child("s", "worker", "w", 100, 9000)]);
+    assert_eq!(
+        history::read(&conn, 0, i64::MAX).unwrap(),
+        vec![child("s", "worker", "w", 100, 9000)]
+    );
     assert_eq!(legacy(&conn, "worker"), [false]);
 }
 
@@ -649,11 +811,20 @@ fn should_replace_stored_tool_waits_and_purge_journaled_ones_when_rebuilding() {
     let t = 1_793_880_000_000;
     let mut conn = history::open(&path).unwrap();
     let stale = switchboard::settled::Settled {
-        tool_waits: vec![switchboard::settled::ClosedWait { session: "s".into(), writer: "".into(), start: t + 60_000, end: t + 1_560_000 }],
+        tool_waits: vec![switchboard::settled::ClosedWait {
+            session: "s".into(),
+            writer: "".into(),
+            start: t + 60_000,
+            end: t + 1_560_000,
+        }],
         ..Default::default()
     };
     history::write_settled(&mut conn, &stale).unwrap();
-    conn.execute("INSERT INTO events (at, kind, key, bytes) VALUES (1, 14, NULL, x'00')", []).unwrap();
+    conn.execute(
+        "INSERT INTO events (at, kind, key, bytes) VALUES (1, 14, NULL, x'00')",
+        [],
+    )
+    .unwrap();
     history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     let waits: Vec<_> = history::read_stored(&conn, 0, i64::MAX)
         .unwrap()
@@ -662,11 +833,21 @@ fn should_replace_stored_tool_waits_and_purge_journaled_ones_when_rebuilding() {
         .map(|w| (w.writer, (w.start - t) / 60_000, (w.end - t) / 60_000))
         .collect();
     assert_eq!(waits, [("kid".to_string(), 1, 9)]);
-    let journaled: i64 = conn.query_row("SELECT count(*) FROM events WHERE kind = 14", [], |row| row.get(0)).unwrap();
+    let journaled: i64 = conn
+        .query_row("SELECT count(*) FROM events WHERE kind = 14", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
     assert_eq!(journaled, 0);
 }
 
-fn tool_call(writer: &str, id: &str, start: i64, end: i64, command: &str) -> switchboard::model::events::ToolCall {
+fn tool_call(
+    writer: &str,
+    id: &str,
+    start: i64,
+    end: i64,
+    command: &str,
+) -> switchboard::model::events::ToolCall {
     switchboard::model::events::ToolCall {
         session: "s".into(),
         writer: writer.into(),
@@ -682,7 +863,15 @@ fn tool_call(writer: &str, id: &str, start: i64, end: i64, command: &str) -> swi
 fn stored_calls(conn: &Connection) -> Vec<(String, String, i64, i64, String)> {
     conn.prepare("SELECT writer, id, start, end, command FROM tool_calls ORDER BY writer, id")
         .unwrap()
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap()
@@ -691,11 +880,33 @@ fn stored_calls(conn: &Connection) -> Vec<(String, String, i64, i64, String)> {
 #[test]
 fn should_store_one_row_per_call_when_calls_are_written() {
     let mut conn = history::open(&db_path("calls")).unwrap();
-    history::write_calls(&mut conn, &[tool_call("", "a", 100, 200, "cargo test"), tool_call("kid", "a", 100, 300, "ls")]).unwrap();
-    assert_eq!(stored_calls(&conn), vec![
-        ("".to_string(), "a".to_string(), 100, 200, "cargo test".to_string()),
-        ("kid".to_string(), "a".to_string(), 100, 300, "ls".to_string()),
-    ]);
+    history::write_calls(
+        &mut conn,
+        &[
+            tool_call("", "a", 100, 200, "cargo test"),
+            tool_call("kid", "a", 100, 300, "ls"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        stored_calls(&conn),
+        vec![
+            (
+                "".to_string(),
+                "a".to_string(),
+                100,
+                200,
+                "cargo test".to_string()
+            ),
+            (
+                "kid".to_string(),
+                "a".to_string(),
+                100,
+                300,
+                "ls".to_string()
+            ),
+        ]
+    );
     let indexes: i64 = conn
         .query_row("SELECT count(*) FROM pragma_index_list('tool_calls') WHERE name IN ('tool_calls_start', 'tool_calls_category')", [], |row| row.get(0))
         .unwrap();
@@ -725,9 +936,15 @@ fn should_write_nothing_when_given_no_calls() {
 fn should_store_calls_sent_through_the_writer_and_keep_the_latest_end_when_the_channel_closes() {
     let path = db_path("calls-writer");
     let (sender, writer) = history::spawn(path.clone(), RETRY).unwrap();
-    sender.send(Message::ToolCall(tool_call("", "a", 100, 500, "x"))).unwrap();
-    sender.send(Message::ToolCall(tool_call("", "a", 100, 300, "y"))).unwrap();
-    sender.send(Message::ToolCall(tool_call("kid", "b", 100, 300, "z"))).unwrap();
+    sender
+        .send(Message::ToolCall(tool_call("", "a", 100, 500, "x")))
+        .unwrap();
+    sender
+        .send(Message::ToolCall(tool_call("", "a", 100, 300, "y")))
+        .unwrap();
+    sender
+        .send(Message::ToolCall(tool_call("kid", "b", 100, 300, "z")))
+        .unwrap();
     drop(sender);
     writer.join().unwrap();
     let conn = history::open(&path).unwrap();
@@ -761,7 +978,9 @@ fn bash_use(minute: &str, id: &str, command: &str) -> (&'static str, String, Str
     (
         "assistant",
         format!("2026-11-05T{minute}Z"),
-        format!("{{\"stop_reason\":\"tool_use\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"Bash\",\"input\":{{\"command\":\"{command}\",\"description\":\"desc\"}}}}]}}"),
+        format!(
+            "{{\"stop_reason\":\"tool_use\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"Bash\",\"input\":{{\"command\":\"{command}\",\"description\":\"desc\"}}}}]}}"
+        ),
     )
 }
 
@@ -769,7 +988,9 @@ fn tool_result_row(minute: &str, id: &str) -> (&'static str, String, String) {
     (
         "user",
         format!("2026-11-05T{minute}Z"),
-        format!("{{\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"ok\"}}]}}"),
+        format!(
+            "{{\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"ok\"}}]}}"
+        ),
     )
 }
 
@@ -778,43 +999,68 @@ fn plain(kind: &'static str, minute: &str, message: &str) -> (&'static str, Stri
 }
 
 fn write_jsonl(path: &Path, rows: &[(&'static str, String, String)]) {
-    let borrowed: Vec<(&str, &str, &str)> = rows.iter().map(|(a, b, c)| (*a, b.as_str(), c.as_str())).collect();
+    let borrowed: Vec<(&str, &str, &str)> = rows
+        .iter()
+        .map(|(a, b, c)| (*a, b.as_str(), c.as_str()))
+        .collect();
     std::fs::write(path, jsonl(&borrowed)).unwrap();
 }
 
 #[test]
-fn should_replace_stored_tool_calls_with_those_from_root_and_subagent_transcripts_when_rebuilding() {
+fn should_replace_stored_tool_calls_with_those_from_root_and_subagent_transcripts_when_rebuilding()
+{
     let path = db_path("rebuild-calls");
     let projects = path.parent().unwrap().join("projects");
     let project = projects.join("-tmp-project");
     std::fs::create_dir_all(project.join("s/subagents")).unwrap();
     let go = "{\"content\":\"go\"}";
     let end_turn = "{\"stop_reason\":\"end_turn\",\"content\":[]}";
-    write_jsonl(&project.join("s.jsonl"), &[
-        plain("user", "12:00:00", go),
-        bash_use("12:01:00", "toolu_a", "cd x && cargo test"),
-        tool_result_row("12:06:00", "toolu_a"),
-        bash_use("12:06:10", "toolu_quick", "ls"),
-        tool_result_row("12:06:12", "toolu_quick"),
-        plain("assistant", "12:07:00", end_turn),
-    ]);
-    write_jsonl(&project.join("s/subagents/agent-kid.jsonl"), &[
-        plain("user", "12:00:00", go),
-        bash_use("12:01:00", "toolu_b", "npm run build"),
-        tool_result_row("12:03:00", "toolu_b"),
-        plain("assistant", "12:04:00", end_turn),
-    ]);
+    write_jsonl(
+        &project.join("s.jsonl"),
+        &[
+            plain("user", "12:00:00", go),
+            bash_use("12:01:00", "toolu_a", "cd x && cargo test"),
+            tool_result_row("12:06:00", "toolu_a"),
+            bash_use("12:06:10", "toolu_quick", "ls"),
+            tool_result_row("12:06:12", "toolu_quick"),
+            plain("assistant", "12:07:00", end_turn),
+        ],
+    );
+    write_jsonl(
+        &project.join("s/subagents/agent-kid.jsonl"),
+        &[
+            plain("user", "12:00:00", go),
+            bash_use("12:01:00", "toolu_b", "npm run build"),
+            tool_result_row("12:03:00", "toolu_b"),
+            plain("assistant", "12:04:00", end_turn),
+        ],
+    );
     let t = 1_793_880_000_000;
     let mut conn = history::open(&path).unwrap();
-    history::write_calls(&mut conn, &[tool_call("", "stale", t, t + 1_000_000, "old")]).unwrap();
+    history::write_calls(
+        &mut conn,
+        &[tool_call("", "stale", t, t + 1_000_000, "old")],
+    )
+    .unwrap();
     let report = history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     assert_eq!(report.calls, 2);
     let rows = stored_calls(&conn);
-    assert_eq!(rows.iter().map(|r| (r.0.as_str(), r.1.as_str(), r.4.as_str())).collect::<Vec<_>>(), vec![
-        ("", "toolu_a", "cd x && cargo test"),
-        ("kid", "toolu_b", "npm run build"),
-    ]);
-    let category: String = conn.query_row("SELECT category FROM tool_calls WHERE id = 'toolu_a'", [], |row| row.get(0)).unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.0.as_str(), r.1.as_str(), r.4.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("", "toolu_a", "cd x && cargo test"),
+            ("kid", "toolu_b", "npm run build"),
+        ]
+    );
+    let category: String = conn
+        .query_row(
+            "SELECT category FROM tool_calls WHERE id = 'toolu_a'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(category, "cargo test");
     history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     assert_eq!(stored_calls(&conn), rows);
@@ -823,20 +1069,34 @@ fn should_replace_stored_tool_calls_with_those_from_root_and_subagent_transcript
 #[test]
 fn should_read_tool_calls_overlapping_the_window_when_reading_stored() {
     let mut conn = history::open(&db_path("stored-calls")).unwrap();
-    history::write_calls(&mut conn, &[
-        tool_call("", "a", 100, 200, "before"),
-        tool_call("", "b", 150, 300, "inside"),
-        tool_call("kid", "c", 250, 900, "straddles"),
-        tool_call("", "d", 400, 500, "after"),
-    ]).unwrap();
-    let commands: Vec<_> = history::read_stored(&conn, 200, 400).unwrap().tool_calls.into_iter().map(|c| c.command).collect();
+    history::write_calls(
+        &mut conn,
+        &[
+            tool_call("", "a", 100, 200, "before"),
+            tool_call("", "b", 150, 300, "inside"),
+            tool_call("kid", "c", 250, 900, "straddles"),
+            tool_call("", "d", 400, 500, "after"),
+        ],
+    )
+    .unwrap();
+    let commands: Vec<_> = history::read_stored(&conn, 200, 400)
+        .unwrap()
+        .tool_calls
+        .into_iter()
+        .map(|c| c.command)
+        .collect();
     assert_eq!(commands, ["inside", "straddles"]);
 }
 
 #[test]
 fn should_read_wait_inputs_with_permission_projects_and_attention_when_history_has_them() {
     let mut conn = history::open(&db_path("wait-inputs")).unwrap();
-    let key: switchboard::model::agents::AgentKey = switchboard::process::ProcessKey { pid: 7, starttime: 1, boot: 1 }.into();
+    let key: switchboard::model::agents::AgentKey = switchboard::process::ProcessKey {
+        pid: 7,
+        starttime: 1,
+        boot: 1,
+    }
+    .into();
     let settled = switchboard::settled::Settled {
         agents: vec![switchboard::settled::AgentRow {
             key,
@@ -850,11 +1110,28 @@ fn should_read_wait_inputs_with_permission_projects_and_attention_when_history_h
             parent: None,
         }],
         runs: vec![
-            switchboard::settled::RunRow { key, session: "s".into(), start: 100, end: 200, status: 1 },
-            switchboard::settled::RunRow { key, session: "s".into(), start: 200, end: 300, status: 3 },
+            switchboard::settled::RunRow {
+                key,
+                session: "s".into(),
+                start: 100,
+                end: 200,
+                status: 1,
+            },
+            switchboard::settled::RunRow {
+                key,
+                session: "s".into(),
+                start: 200,
+                end: 300,
+                status: 3,
+            },
         ],
         attention: vec![switchboard::settled::ClosedAttention {
-            session: "s".into(), id: "kid".into(), start: 250, end: 280, user_input: false, placeholder: false,
+            session: "s".into(),
+            id: "kid".into(),
+            start: 250,
+            end: 280,
+            user_input: false,
+            placeholder: false,
         }],
         ..Default::default()
     };
@@ -862,7 +1139,13 @@ fn should_read_wait_inputs_with_permission_projects_and_attention_when_history_h
     history::write_calls(&mut conn, &[tool_call("", "a", 150, 260, "x")]).unwrap();
     let inputs = history::read_wait_inputs(&conn, 0, 1000).unwrap();
     assert_eq!(inputs.calls.len(), 1);
-    assert_eq!(inputs.permission, [("s".to_string(), "".to_string(), 200, 300), ("s".to_string(), "kid".to_string(), 250, 280)]);
+    assert_eq!(
+        inputs.permission,
+        [
+            ("s".to_string(), "".to_string(), 200, 300),
+            ("s".to_string(), "kid".to_string(), 250, 280)
+        ]
+    );
     assert_eq!(inputs.projects.get("s").map(String::as_str), Some("alpha"));
     let empty = history::read_wait_inputs(&conn, 5000, 6000).unwrap();
     assert!(empty.calls.is_empty() && empty.permission.is_empty());

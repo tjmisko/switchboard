@@ -1,10 +1,10 @@
+use serde_json::{Value, json};
+use std::path::Path;
 use switchboard::{
     route::join,
     terminal::{PaneHandle, parse_wezterm_panes},
     wm::parse_hyprland_windows,
 };
-use serde_json::{Value, json};
-use std::path::Path;
 
 fn fixture(path: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
