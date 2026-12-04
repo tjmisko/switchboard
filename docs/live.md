@@ -23,6 +23,7 @@ Each target:
 | Field | Meaning |
 |---|---|
 | `pid`, `starttime`, `boot` | Process identity. Together they make the selector `boot:BOOT:pid:PID:start:STARTTIME`. Absent on a row reported over `providers.sock` without a process. |
+| `selector` | `boot:BOOT:pid:PID:start:STARTTIME`. Use it with `switchboard focus`. Absent on a row without a process. |
 | `serial` | Only on a row reported over `providers.sock` without a process: the daemon's number for it. The row has no `pid`, `starttime` or `boot`, and is not navigable. |
 | `tty` | Controlling tty number. `0` when the row has no terminal. |
 | `title`, `project`, `session`, `cwd`, `agent` | Names. `session` and `cwd` may be null. |
