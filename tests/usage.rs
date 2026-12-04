@@ -1,17 +1,17 @@
 #![cfg(feature = "history")]
 mod common;
 
-use switchboard::model::status::Status;
-use switchboard::{
-    Harness, Process, Switchboard,
-    model::events::{Action, Event, EventKind, Hook, Usage},
-    history::{self, Message},
-    process::ProcessKey,
-    view::{History, Window},
-};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
+};
+use switchboard::model::status::Status;
+use switchboard::{
+    Harness, Process, Switchboard,
+    history::{self, Message},
+    model::events::{Action, Event, EventKind, Hook, Usage},
+    process::ProcessKey,
+    view::{History, Window},
 };
 
 fn temp(name: &str) -> PathBuf {
@@ -42,7 +42,8 @@ fn report(session: &str, message: &str, at: i64, output: u64) -> Usage {
             pid: 42,
             starttime: 1,
             boot: 1,
-        }.into(),
+        }
+        .into(),
         session: session.into(),
         message: message.into(),
         model: "test".into(),
@@ -72,7 +73,10 @@ fn should_keep_the_latest_revision_of_a_message_s_usage_when_it_is_reported_seve
     history::write_usage(&mut conn, &[(20, first.clone())]).unwrap();
     history::write_usage(&mut conn, &[(21, first.clone())]).unwrap();
     let held = first.key.process().unwrap();
-    first.key = switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey { pid: 43, ..held });
+    first.key = switchboard::model::agents::AgentKey::Process(switchboard::process::ProcessKey {
+        pid: 43,
+        ..held
+    });
     first.tokens[1] = 5;
     history::write_usage(&mut conn, &[(22, first.clone())]).unwrap();
     first.tokens[1] = 3;
@@ -156,7 +160,10 @@ async fn should_not_grow_the_log_or_the_board_when_usage_events_arrive() {
     }
     let (reply, answer) = tokio::sync::oneshot::channel();
     let window = Window::utc(0, 1000).unwrap();
-    queries.send(switchboard::model::ingest::Query::new(window, reply)).await.unwrap();
+    queries
+        .send(switchboard::model::ingest::Query::new(window, reply))
+        .await
+        .unwrap();
     assert!(answer.await.unwrap().usage.is_empty());
     drop(events);
     task.await.unwrap().unwrap();
@@ -173,7 +180,10 @@ fn should_hold_no_usage_in_the_board_and_leave_the_agent_unchanged_when_usage_is
         kind: EventKind::ProcessDetect(process()),
     });
     assert!(!board.apply(usage_event(5, report("s", "m", 5, 1))));
-    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Unknown);
+    assert_eq!(
+        board.agents().next().unwrap().spans.status(),
+        Status::Unknown
+    );
 }
 
 fn lane_board(session: &str, at: i64) -> Switchboard {
@@ -184,7 +194,10 @@ fn lane_board_as(session: &str, at: i64, harness: Harness) -> Switchboard {
     let mut board = Switchboard::new();
     board.apply(Event {
         at,
-        kind: EventKind::ProcessDetect(Process { harness, ..process() }),
+        kind: EventKind::ProcessDetect(Process {
+            harness,
+            ..process()
+        }),
     });
     board.apply(Event {
         at: at + 1,
@@ -279,7 +292,9 @@ fn should_not_drop_the_writer_s_records_when_usage_and_children_arrive_together(
 fn should_read_back_a_reported_agent_s_key_when_its_usage_round_trips_through_sqlite() {
     let (_, mut conn) = store("reported-key");
     let mut reported = report("s", "m", 10, 2);
-    reported.key = switchboard::model::agents::AgentKey::Reported { serial: 1_800_000_000_000 };
+    reported.key = switchboard::model::agents::AgentKey::Reported {
+        serial: 1_800_000_000_000,
+    };
     history::write_usage(&mut conn, &[(10, reported.clone())]).unwrap();
     assert_eq!(history::read_usage(&conn, 0, 1000).unwrap(), vec![reported]);
 }
@@ -291,7 +306,10 @@ fn priced(window: &Window, harness: Option<Harness>, usage: Vec<Usage>) -> serde
     )
     .unwrap();
     let agents = match harness {
-        Some(harness) => lane_board_as("s", window.start, harness).agents().cloned().collect(),
+        Some(harness) => lane_board_as("s", window.start, harness)
+            .agents()
+            .cloned()
+            .collect(),
         None => Vec::new(),
     };
     let history = History {
@@ -306,7 +324,10 @@ fn priced(window: &Window, harness: Option<Harness>, usage: Vec<Usage>) -> serde
 }
 
 fn opus(message: &str, at: i64, output: u64) -> Usage {
-    Usage { model: "claude-opus-5-5".into(), ..report("s", message, at, output) }
+    Usage {
+        model: "claude-opus-5-5".into(),
+        ..report("s", message, at, output)
+    }
 }
 
 fn window() -> Window {
@@ -315,7 +336,11 @@ fn window() -> Window {
 
 #[test]
 fn should_count_claude_code_usage_as_plan_usage_at_list_price_and_bill_nothing() {
-    let data = priced(&window(), Some(Harness::Claude), vec![opus("a", 1_500_000, 100_000), opus("b", 1_500_001, 50_000)]);
+    let data = priced(
+        &window(),
+        Some(Harness::Claude),
+        vec![opus("a", 1_500_000, 100_000), opus("b", 1_500_001, 50_000)],
+    );
     // 20 input tokens at $4/M plus 150k output at $20/M
     assert_eq!(data["totals"]["plan_usd"], 3.00008);
     assert_eq!(data["totals"]["spend_usd"], 0.0);
@@ -328,32 +353,53 @@ fn should_count_claude_code_usage_as_plan_usage_at_list_price_and_bill_nothing()
 
 #[test]
 fn should_count_codex_usage_as_plan_usage() {
-    let data = priced(&window(), Some(Harness::Codex), vec![opus("a", 1_500_000, 50_000)]);
+    let data = priced(
+        &window(),
+        Some(Harness::Codex),
+        vec![opus("a", 1_500_000, 50_000)],
+    );
     assert_eq!(data["totals"]["plan_usd"], 1.00004);
     assert_eq!(data["totals"]["spend_usd"], 0.0);
 }
 
 #[test]
 fn should_bill_pi_usage_at_the_cost_pi_reported() {
-    let reported = Usage { cost_micros: Some(1_234), ..opus("a", 1_500_000, 100_000) };
+    let reported = Usage {
+        cost_micros: Some(1_234),
+        ..opus("a", 1_500_000, 100_000)
+    };
     let data = priced(&window(), Some(Harness::Pi), vec![reported]);
     assert_eq!(data["totals"]["spend_usd"], 0.001234);
     assert_eq!(data["totals"]["plan_usd"], 0.0);
     assert_eq!(data["totals"]["cost_usd"], 0.001234);
-    assert_eq!(data["detail"]["sessions"]["s"]["usage"][0]["route"], "metered");
+    assert_eq!(
+        data["detail"]["sessions"]["s"]["usage"][0]["route"],
+        "metered"
+    );
 }
 
 #[test]
 fn should_bill_pi_usage_at_list_price_when_pi_reported_no_cost() {
-    let data = priced(&window(), Some(Harness::Pi), vec![opus("a", 1_500_000, 50_000)]);
+    let data = priced(
+        &window(),
+        Some(Harness::Pi),
+        vec![opus("a", 1_500_000, 50_000)],
+    );
     assert_eq!(data["totals"]["spend_usd"], 1.00004);
     assert_eq!(data["totals"]["plan_usd"], 0.0);
 }
 
 #[test]
 fn should_route_by_reported_cost_when_the_session_has_no_known_agent() {
-    let reported = Usage { session: "gone".into(), cost_micros: Some(500), ..opus("a", 1_500_000, 10) };
-    let silent = Usage { session: "gone2".into(), ..opus("b", 1_500_000, 50_000) };
+    let reported = Usage {
+        session: "gone".into(),
+        cost_micros: Some(500),
+        ..opus("a", 1_500_000, 10)
+    };
+    let silent = Usage {
+        session: "gone2".into(),
+        ..opus("b", 1_500_000, 50_000)
+    };
     let data = priced(&window(), None, vec![reported, silent]);
     assert_eq!(data["totals"]["spend_usd"], 0.0005);
     assert_eq!(data["totals"]["plan_usd"], 1.00004);
@@ -361,9 +407,16 @@ fn should_route_by_reported_cost_when_the_session_has_no_known_agent() {
 
 #[test]
 fn should_name_unpriced_models_per_route_and_sum_the_rest() {
-    let data = priced(&window(), Some(Harness::Claude), vec![opus("a", 1_500_000, 50_000), report("s", "b", 1_500_001, 7)]);
+    let data = priced(
+        &window(),
+        Some(Harness::Claude),
+        vec![opus("a", 1_500_000, 50_000), report("s", "b", 1_500_001, 7)],
+    );
     assert_eq!(data["totals"]["plan_usd"], 1.00004);
-    assert_eq!(data["totals"]["unpriced_models"], serde_json::json!({"plan": ["test"], "metered": []}));
+    assert_eq!(
+        data["totals"]["unpriced_models"],
+        serde_json::json!({"plan": ["test"], "metered": []})
+    );
     let models = data["detail"]["sessions"]["s"]["usage"].as_array().unwrap();
     let unpriced = models.iter().find(|m| m["model"] == "test").unwrap();
     assert!(unpriced["estimated_usd"].is_null());
@@ -378,15 +431,23 @@ fn should_leave_a_route_empty_when_none_of_its_usage_has_a_price() {
     assert!(data["totals"]["plan_usd"].is_null());
     assert_eq!(data["totals"]["spend_usd"], 0.0);
     assert!(data["totals"]["prices_fetched_at"].is_null());
-    assert_eq!(data["totals"]["unpriced_models"]["plan"], serde_json::json!(["test"]));
+    assert_eq!(
+        data["totals"]["unpriced_models"]["plan"],
+        serde_json::json!(["test"])
+    );
 }
 
 #[test]
 fn should_give_each_session_its_share_of_a_plan_limit_and_list_the_latest_limits() {
     let window = window();
     let plan = |at: i64, percent: f64| switchboard::plan::Sample {
-        provider: "claude".into(), limit: "weekly_all".into(), label: "Weekly".into(), model: None,
-        at, percent, resets_at: Some(9),
+        provider: "claude".into(),
+        limit: "weekly_all".into(),
+        label: "Weekly".into(),
+        model: None,
+        at,
+        percent,
+        resets_at: Some(9),
     };
     let samples = [plan(1_400_000, 50.0), plan(1_600_000, 52.0)];
     let history = History {
@@ -397,9 +458,13 @@ fn should_give_each_session_its_share_of_a_plan_limit_and_list_the_latest_limits
         activity: Vec::new(),
         focus: Vec::new(),
     };
-    let data = switchboard::view::envelope_priced(history, &window, &Default::default(), None, &samples);
+    let data =
+        switchboard::view::envelope_priced(history, &window, &Default::default(), None, &samples);
     assert!(data["detail"]["sessions"]["s"]["plan_share"].is_null());
-    assert_eq!(data["totals"]["plan"]["unattributed"]["claude:weekly_all"], 2.0);
+    assert_eq!(
+        data["totals"]["plan"]["unattributed"]["claude:weekly_all"],
+        2.0
+    );
     let prices = switchboard::pricing::Catalog::parse(
         &serde_json::json!({"data": [{"id": "anthropic/claude-opus-5.5", "pricing": {"prompt": "0.000004", "completion": "0.00002"}}]}), 1).unwrap();
     let history = History {
@@ -410,8 +475,17 @@ fn should_give_each_session_its_share_of_a_plan_limit_and_list_the_latest_limits
         activity: Vec::new(),
         focus: Vec::new(),
     };
-    let data = switchboard::view::envelope_priced(history, &window, &Default::default(), Some(&prices), &samples);
-    assert_eq!(data["detail"]["sessions"]["s"]["plan_share"]["claude:weekly_all"], 2.0);
+    let data = switchboard::view::envelope_priced(
+        history,
+        &window,
+        &Default::default(),
+        Some(&prices),
+        &samples,
+    );
+    assert_eq!(
+        data["detail"]["sessions"]["s"]["plan_share"]["claude:weekly_all"],
+        2.0
+    );
     let limits = &data["totals"]["plan"]["limits"];
     assert_eq!(limits.as_array().unwrap().len(), 1);
     assert_eq!(limits[0]["percent"], 52.0);

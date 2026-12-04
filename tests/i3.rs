@@ -1,12 +1,6 @@
 #![cfg(target_os = "linux")]
 mod common;
 
-use switchboard::{
-    route::WindowHint,
-    route::join,
-    terminal::{parse_wezterm_panes},
-    wm::{Wm, parse_i3_windows},
-};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -15,6 +9,12 @@ use std::{
         atomic::{AtomicU32, Ordering},
     },
     time::{Duration, Instant},
+};
+use switchboard::{
+    route::WindowHint,
+    route::join,
+    terminal::parse_wezterm_panes,
+    wm::{Wm, parse_i3_windows},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -244,7 +244,10 @@ fn should_route_by_title_marker_when_an_i3_window_has_no_pid() {
         None,
         None,
     );
-    panes[0].window = WindowHint::Marker(switchboard::route::Marker { gui: Some(2448536), window: Some(0) });
+    panes[0].window = WindowHint::Marker(switchboard::route::Marker {
+        gui: Some(2448536),
+        window: Some(0),
+    });
     let routes = join(&panes, &windows);
     assert_eq!(routes.values().next().unwrap().window.address, "10");
 }

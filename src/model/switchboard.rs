@@ -442,7 +442,10 @@ impl Switchboard {
                 agent.spans.tasks.snapshot(&tasks, event.at);
                 before != agent.spans.status_underlying()
             }
-            EventKind::SourceTasks { source, tasks: listed } => {
+            EventKind::SourceTasks {
+                source,
+                tasks: listed,
+            } => {
                 let mut changed = false;
                 for agent in self.agents.iter_mut().filter(|a| a.ended_at.is_none()) {
                     let pid = agent.process().map(|process| process.pid);
@@ -671,9 +674,16 @@ impl Switchboard {
             Evidence::Snapshot { .. } => "codex_recovery",
             Evidence::Link => {
                 let external = self.index.get(&key).is_some_and(|i| {
-                    matches!(self.agents[*i].harness, crate::harness::Harness::External(_))
+                    matches!(
+                        self.agents[*i].harness,
+                        crate::harness::Harness::External(_)
+                    )
                 });
-                if external { "report_claim" } else { "session_file" }
+                if external {
+                    "report_claim"
+                } else {
+                    "session_file"
+                }
             }
         };
         let binds = match evidence {

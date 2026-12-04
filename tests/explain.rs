@@ -1,10 +1,9 @@
-use switchboard::model::tasks::Classifier;
 use switchboard::model::status::Status;
+use switchboard::model::tasks::Classifier;
 use switchboard::{
-    Harness, Process,
+    Harness, Process, explain,
     model::agents::Agent,
     model::events::{Action, Hook},
-    explain,
     model::ingest::Query,
     model::spans::Spans,
     view::History,
@@ -63,7 +62,10 @@ fn should_decide_by_the_root_run_when_only_it_is_open() {
     spans.apply(&hook("", Action::RunStart, None), 1000);
     let e = spans.explain();
     let deciding = e.deciding.unwrap();
-    assert_eq!((deciding.kind, deciding.status, deciding.start), ("activity", Status::Working, 1000));
+    assert_eq!(
+        (deciding.kind, deciding.status, deciding.start),
+        ("activity", Status::Working, 1000)
+    );
     agreed(&spans);
 }
 
@@ -122,28 +124,46 @@ fn should_report_limited_and_idle_in_order_when_a_run_hit_the_cap() {
 fn should_print_the_deciding_evidence_age_and_losers_when_reporting() {
     let mut agent = agent(42, 1, 0);
     agent.spans.apply(&hook("", Action::RunStart, None), 1000);
-    agent.spans.apply(&hook("", Action::AttentionRaise, Some("c1")), 61_000);
+    agent
+        .spans
+        .apply(&hook("", Action::AttentionRaise, Some("c1")), 61_000);
     let text = explain::report(&agent, 181_000);
     assert!(text.starts_with("pid 42 claude demo claude\n"), "{text}");
     assert!(text.contains("status: permission for 2m\n"), "{text}");
-    assert!(text.contains("decided by: attention writer=root call=c1 votes permission opened 2m ago\n"), "{text}");
-    assert!(text.contains("lost:\n  activity writer=root votes working opened 3m ago\n"), "{text}");
+    assert!(
+        text.contains("decided by: attention writer=root call=c1 votes permission opened 2m ago\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("lost:\n  activity writer=root votes working opened 3m ago\n"),
+        "{text}"
+    );
 }
 
 #[test]
 fn should_list_agreeing_evidence_apart_from_losers() {
     let mut agent = agent(42, 1, 0);
-    agent.spans.apply(&hook("", Action::AttentionRaise, Some("a")), 1000);
-    agent.spans.apply(&hook("", Action::AttentionRaise, Some("b")), 2000);
+    agent
+        .spans
+        .apply(&hook("", Action::AttentionRaise, Some("a")), 1000);
+    agent
+        .spans
+        .apply(&hook("", Action::AttentionRaise, Some("b")), 2000);
     let text = explain::report(&agent, 10_000);
-    assert!(text.contains("agrees:\n  attention writer=root call=b"), "{text}");
+    assert!(
+        text.contains("agrees:\n  attention writer=root call=b"),
+        "{text}"
+    );
     assert!(!text.contains("lost:"), "{text}");
 }
 
 #[test]
 fn should_say_no_open_evidence_when_the_session_is_quiet() {
     let text = explain::report(&agent(42, 1, 0), 10);
-    assert!(text.contains("status: unknown\ndecided by: no open evidence\n"), "{text}");
+    assert!(
+        text.contains("status: unknown\ndecided by: no open evidence\n"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -152,7 +172,10 @@ fn should_strip_control_characters_when_a_title_is_hostile() {
     agent.title = "a\u{1b}[31mred\nline".into();
     let text = explain::report(&agent, 10);
     assert!(!text.contains('\u{1b}'));
-    assert_eq!(text.lines().next().unwrap(), "pid 42 claude demo a [31mred line");
+    assert_eq!(
+        text.lines().next().unwrap(),
+        "pid 42 claude demo a [31mred line"
+    );
 }
 
 #[test]
@@ -168,7 +191,14 @@ fn should_pick_the_live_session_when_a_pid_was_reused() {
         activity: Vec::new(),
         focus: Vec::new(),
     };
-    assert_eq!(explain::pick(&history, 42).unwrap().process().unwrap().starttime, 2);
+    assert_eq!(
+        explain::pick(&history, 42)
+            .unwrap()
+            .process()
+            .unwrap()
+            .starttime,
+        2
+    );
     assert!(explain::pick(&history, 99).is_none());
 }
 
@@ -202,26 +232,48 @@ async fn should_answer_through_the_store_when_the_pid_exists() {
         focus: Vec::new(),
     };
     let tx = store(Some(history)).await;
-    assert!(explain::run(&tx, "42", &Classifier::default()).await.starts_with("pid 42 "));
-    assert_eq!(explain::run(&tx, " 42 ", &Classifier::default()).await.lines().count(), 4);
-    assert_eq!(explain::run(&tx, "7", &Classifier::default()).await, "error: no session with pid 7\n");
+    assert!(
+        explain::run(&tx, "42", &Classifier::default())
+            .await
+            .starts_with("pid 42 ")
+    );
+    assert_eq!(
+        explain::run(&tx, " 42 ", &Classifier::default())
+            .await
+            .lines()
+            .count(),
+        4
+    );
+    assert_eq!(
+        explain::run(&tx, "7", &Classifier::default()).await,
+        "error: no session with pid 7\n"
+    );
 }
 
 #[tokio::test]
 async fn should_reject_the_request_when_the_pid_is_not_a_number() {
     let tx = store(None).await;
     for bad in ["", "abc", "-", "1 2", "99999999999999"] {
-        assert_eq!(explain::run(&tx, bad, &Classifier::default()).await, "error: usage: explain [--tasks] PID\n");
+        assert_eq!(
+            explain::run(&tx, bad, &Classifier::default()).await,
+            "error: usage: explain [--tasks] PID\n"
+        );
     }
 }
 
 #[tokio::test]
 async fn should_fail_cleanly_when_the_store_is_gone() {
     let tx = store(None).await;
-    assert_eq!(explain::run(&tx, "1", &Classifier::default()).await, "error: store unavailable\n");
+    assert_eq!(
+        explain::run(&tx, "1", &Classifier::default()).await,
+        "error: store unavailable\n"
+    );
     let (closed, rx) = tokio::sync::mpsc::channel::<Query>(1);
     drop(rx);
-    assert_eq!(explain::run(&closed, "1", &Classifier::default()).await, "error: store unavailable\n");
+    assert_eq!(
+        explain::run(&closed, "1", &Classifier::default()).await,
+        "error: store unavailable\n"
+    );
 }
 
 #[test]

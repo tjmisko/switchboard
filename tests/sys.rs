@@ -1,18 +1,22 @@
 mod common;
-use switchboard::sys;
-use std::os::unix::fs::MetadataExt;
-use switchboard::process;
 use std::io::{BufRead, BufReader};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::Duration;
+use switchboard::process;
+use switchboard::sys;
 
 fn me() -> i32 {
     std::process::id() as i32
 }
 
 fn sleeper() -> std::process::Child {
-    Command::new("sleep").arg("30").stdin(Stdio::null()).spawn().unwrap()
+    Command::new("sleep")
+        .arg("30")
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap()
 }
 
 #[test]
@@ -20,7 +24,10 @@ fn should_report_the_parent_and_a_stable_start_when_reading_own_stat() {
     let first = sys::stat(me()).unwrap().unwrap();
     let second = sys::stat(me()).unwrap().unwrap();
     assert_eq!(first.pid, me());
-    assert_eq!(first.ppid, rustix::process::getppid().unwrap().as_raw_nonzero().get());
+    assert_eq!(
+        first.ppid,
+        rustix::process::getppid().unwrap().as_raw_nonzero().get()
+    );
     assert_ne!(first.starttime, 0);
     assert_eq!(first.starttime, second.starttime);
     assert!(!first.comm.is_empty());
@@ -47,7 +54,9 @@ fn should_match_the_slave_device_when_the_child_has_a_controlling_pty() {
         .spawn()
         .unwrap();
     let mut line = String::new();
-    BufReader::new(holder.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    BufReader::new(holder.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
     let (pid, slave) = line.trim().split_once(' ').unwrap();
     let stat = sys::stat(pid.parse().unwrap()).unwrap().unwrap();
     let expected = std::fs::metadata(slave).unwrap().rdev() as i32;
@@ -55,7 +64,10 @@ fn should_match_the_slave_device_when_the_child_has_a_controlling_pty() {
     holder.wait().unwrap();
     assert_ne!(stat.tty, 0);
     assert_eq!(stat.tty, expected);
-    assert_eq!(sys::tty_path(stat.tty).as_deref(), Some(std::path::Path::new(slave)));
+    assert_eq!(
+        sys::tty_path(stat.tty).as_deref(),
+        Some(std::path::Path::new(slave))
+    );
 }
 
 #[test]
@@ -78,9 +90,16 @@ fn should_report_a_dead_lifetime_when_the_child_is_an_unreaped_zombie() {
     let mut child = Command::new("true").spawn().unwrap();
     let pid = child.id() as i32;
     let first = sys::stat(pid).unwrap().unwrap();
-    let key = process::ProcessKey { pid, starttime: first.starttime, boot: sys::boot_id() };
+    let key = process::ProcessKey {
+        pid,
+        starttime: first.starttime,
+        boot: sys::boot_id(),
+    };
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while sys::stat(pid).unwrap().is_some_and(|stat| stat.state != sys::ProcState::Zombie) {
+    while sys::stat(pid)
+        .unwrap()
+        .is_some_and(|stat| stat.state != sys::ProcState::Zombie)
+    {
         assert!(std::time::Instant::now() < deadline, "child never exited");
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -123,13 +142,20 @@ fn should_contain_the_test_binary_when_reading_own_cmdline() {
 #[test]
 fn should_match_the_working_directory_when_reading_own_cwd() {
     let cwd = sys::cwd(me()).unwrap().canonicalize().unwrap();
-    assert_eq!(cwd, std::env::current_dir().unwrap().canonicalize().unwrap());
+    assert_eq!(
+        cwd,
+        std::env::current_dir().unwrap().canonicalize().unwrap()
+    );
 }
 
 #[test]
 fn should_contain_path_when_reading_own_environ() {
     let environ = sys::environ(me()).unwrap();
-    assert!(environ.split(|b| *b == 0).any(|entry| entry.starts_with(b"PATH=")));
+    assert!(
+        environ
+            .split(|b| *b == 0)
+            .any(|entry| entry.starts_with(b"PATH="))
+    );
 }
 
 #[test]
@@ -208,11 +234,17 @@ fn should_lower_only_the_calling_thread_when_lowering_priority() {
         {
             // SAFETY: this matches the declaration in <pthread/qos.h>.
             unsafe extern "C" {
-                fn pthread_get_qos_class_np(thread: libc::pthread_t, class: *mut u32, relative: *mut i32) -> i32;
+                fn pthread_get_qos_class_np(
+                    thread: libc::pthread_t,
+                    class: *mut u32,
+                    relative: *mut i32,
+                ) -> i32;
             }
             let (mut class, mut relative) = (0u32, 0i32);
             // SAFETY: `pthread_self` is the live calling thread and both out-pointers are local integers.
-            let result = unsafe { pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut relative) };
+            let result = unsafe {
+                pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut relative)
+            };
             assert_eq!((result, class), (0, 0x11));
         }
     })
@@ -233,14 +265,30 @@ fn should_round_trip_every_state_through_its_letter() {
 fn should_match_the_start_time_ps_reports_when_reading_a_child_stat() {
     let mut child = sleeper();
     let stat = sys::stat(child.id() as i32).unwrap().unwrap();
-    let lstart = Command::new("/bin/ps").args(["-o", "lstart=", "-p", &child.id().to_string()]).env("TZ", "UTC").env("LC_ALL", "C").output().unwrap();
+    let lstart = Command::new("/bin/ps")
+        .args(["-o", "lstart=", "-p", &child.id().to_string()])
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
     let lstart = String::from_utf8_lossy(&lstart.stdout).trim().to_owned();
-    let date = Command::new("/bin/date").args(["-j", "-f", "%a %b %e %T %Y", &lstart, "+%s"]).env("TZ", "UTC").env("LC_ALL", "C").output().unwrap();
-    let ps_seconds: u64 = String::from_utf8_lossy(&date.stdout).trim().parse().unwrap();
+    let date = Command::new("/bin/date")
+        .args(["-j", "-f", "%a %b %e %T %Y", &lstart, "+%s"])
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    let ps_seconds: u64 = String::from_utf8_lossy(&date.stdout)
+        .trim()
+        .parse()
+        .unwrap();
     let ours = stat.starttime / 1_000_000;
     child.kill().unwrap();
     child.wait().unwrap();
-    assert!(ours.abs_diff(ps_seconds) <= 1, "ours {ours} ps {ps_seconds} from {lstart}");
+    assert!(
+        ours.abs_diff(ps_seconds) <= 1,
+        "ours {ours} ps {ps_seconds} from {lstart}"
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -275,10 +323,16 @@ fn should_not_report_the_pid_when_a_tcp_socket_is_connected_but_not_listening() 
         .spawn();
     let mut child = child.unwrap();
     let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
-    let client = std::net::TcpStream::connect(("127.0.0.1", line.trim().parse::<u16>().unwrap())).unwrap();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let client =
+        std::net::TcpStream::connect(("127.0.0.1", line.trim().parse::<u16>().unwrap())).unwrap();
     assert!(sys::listening(&[me()]).is_empty());
-    assert_eq!(sys::listening(&[child.id() as i32]), pids(&[child.id() as i32]));
+    assert_eq!(
+        sys::listening(&[child.id() as i32]),
+        pids(&[child.id() as i32])
+    );
     drop(client);
     child.kill().unwrap();
     child.wait().unwrap();
@@ -292,7 +346,10 @@ fn should_return_an_empty_set_when_the_pid_does_not_exist() {
 
 #[cfg(target_os = "linux")]
 fn unix_fixture() -> String {
-    std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tmux/unix.txt")).unwrap()
+    std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tmux/unix.txt"),
+    )
+    .unwrap()
 }
 
 #[cfg(target_os = "linux")]
@@ -300,8 +357,14 @@ fn unix_fixture() -> String {
 fn should_find_only_listening_filesystem_sockets_when_parsing_the_unix_table() {
     let listeners = sys::linux::parse_unix_listeners(&unix_fixture());
     assert_eq!(listeners.len(), 3);
-    assert_eq!(listeners[&33036928], std::path::Path::new("/tmp/scrubbed/t.sock"));
-    assert_eq!(listeners[&33037001], std::path::Path::new("/tmp/with space/s.sock"));
+    assert_eq!(
+        listeners[&33036928],
+        std::path::Path::new("/tmp/scrubbed/t.sock")
+    );
+    assert_eq!(
+        listeners[&33037001],
+        std::path::Path::new("/tmp/with space/s.sock")
+    );
     assert!(!listeners.contains_key(&33036999));
     assert!(!listeners.contains_key(&33037000));
 }

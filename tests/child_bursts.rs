@@ -4,7 +4,11 @@ use switchboard::{
     process::ProcessKey,
 };
 
-const KEY: ProcessKey = ProcessKey { pid: 42, starttime: 7, boot: 0 };
+const KEY: ProcessKey = ProcessKey {
+    pid: 42,
+    starttime: 7,
+    boot: 0,
+};
 const MIN: i64 = 60_000;
 
 fn burst(start: i64, last: i64, end: Option<i64>) -> ChildObservation {
@@ -15,7 +19,9 @@ fn burst(start: i64, last: i64, end: Option<i64>) -> ChildObservation {
         label: "implementer".into(),
         start: start * MIN,
         last_activity: last * MIN,
-        end: end.map(|end| end * MIN), blocking: false, in_flight: false,
+        end: end.map(|end| end * MIN),
+        blocking: false,
+        in_flight: false,
     }
 }
 
@@ -60,7 +66,11 @@ fn should_record_each_burst_as_its_own_closed_span_when_both_finish() {
     let mut spans = Spans::default();
     spans.observe(burst(0, 12, Some(12)));
     spans.observe(burst(195, 201, Some(201)));
-    let closed: Vec<_> = spans.closed.iter().map(|(_, _, start, end)| (start / MIN, end / MIN)).collect();
+    let closed: Vec<_> = spans
+        .closed
+        .iter()
+        .map(|(_, _, start, end)| (start / MIN, end / MIN))
+        .collect();
     assert_eq!(closed, vec![(0, 12), (195, 201)]);
 }
 

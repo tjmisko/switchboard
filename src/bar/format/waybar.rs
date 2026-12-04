@@ -1,8 +1,8 @@
 //! Waybar slots, chips and circles.
 
 use crate::bar::palette;
-use crate::present::{Cell, fit};
 use crate::model::status::Status;
+use crate::present::{Cell, fit};
 use serde_json::json;
 
 pub fn escape(text: &str) -> String {

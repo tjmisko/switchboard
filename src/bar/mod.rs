@@ -47,7 +47,11 @@ impl Bar {
     pub fn show(self, feed: &Feed, up: bool) -> String {
         let empty = Feed::default();
         let feed = if up { feed } else { &empty };
-        let cells = present::cells(feed, &Projects::load(), chrono::Utc::now().timestamp_millis());
+        let cells = present::cells(
+            feed,
+            &Projects::load(),
+            chrono::Utc::now().timestamp_millis(),
+        );
         self.draw(feed, &cells, up, &present::mode().unwrap_or_default())
     }
 
@@ -56,7 +60,8 @@ impl Bar {
             return match self.format {
                 Format::Json => json::board(cells, up, mode),
                 Format::Waybar => {
-                    let mut line: serde_json::Value = serde_json::from_str(&summary::bar(feed)).unwrap_or_default();
+                    let mut line: serde_json::Value =
+                        serde_json::from_str(&summary::bar(feed)).unwrap_or_default();
                     line["up"] = up.into();
                     line.to_string()
                 }
@@ -66,8 +71,13 @@ impl Bar {
         };
         let cell = cells.get(index);
         match self.format {
-            Format::Json => cell.map_or_else(|| "{}".to_owned(), |cell| json::cell(cell).to_string()),
-            Format::Waybar => waybar::slots(cells, waybar::slot_width()).into_iter().nth(index).unwrap_or_default(),
+            Format::Json => {
+                cell.map_or_else(|| "{}".to_owned(), |cell| json::cell(cell).to_string())
+            }
+            Format::Waybar => waybar::slots(cells, waybar::slot_width())
+                .into_iter()
+                .nth(index)
+                .unwrap_or_default(),
             Format::Polybar => cell.map(polybar::cell).unwrap_or_default(),
             Format::Text => cell.map(text::cell).unwrap_or_default(),
         }

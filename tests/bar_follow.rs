@@ -10,7 +10,10 @@ use std::{
     },
     time::Duration,
 };
-use switchboard::{bar::{Bar, Format, follow}, config, present, process};
+use switchboard::{
+    bar::{Bar, Format, follow},
+    config, present, process,
+};
 use tokio::sync::mpsc;
 
 const SOON: Duration = Duration::from_secs(2);
@@ -50,7 +53,10 @@ impl Follower {
                 count.fetch_add(1, Relaxed);
                 present::read(path)
             };
-            follow::run(&path, Bar::default(), read, |line| tx.send(line.to_owned()).map_err(io::Error::other)).await
+            follow::run(&path, Bar::default(), read, |line| {
+                tx.send(line.to_owned()).map_err(io::Error::other)
+            })
+            .await
         });
         Follower { lines, reads }
     }
@@ -58,15 +64,26 @@ impl Follower {
     fn start_slot(path: &Path, slot: usize) -> Follower {
         let (tx, lines) = mpsc::unbounded_channel();
         let path = path.to_owned();
-        let bar = Bar { format: Format::Json, slot: Some(slot) };
+        let bar = Bar {
+            format: Format::Json,
+            slot: Some(slot),
+        };
         tokio::spawn(async move {
-            follow::run(&path, bar, present::read, |line| tx.send(line.to_owned()).map_err(io::Error::other)).await
+            follow::run(&path, bar, present::read, |line| {
+                tx.send(line.to_owned()).map_err(io::Error::other)
+            })
+            .await
         });
-        Follower { lines, reads: Arc::default() }
+        Follower {
+            lines,
+            reads: Arc::default(),
+        }
     }
 
     async fn line(&mut self, within: Duration) -> Option<Value> {
-        let line = tokio::time::timeout(within, self.lines.recv()).await.ok()??;
+        let line = tokio::time::timeout(within, self.lines.recv())
+            .await
+            .ok()??;
         Some(serde_json::from_str(&line).expect("one JSON object per line"))
     }
 }
@@ -78,12 +95,21 @@ async fn should_print_one_line_when_live_json_is_rewritten() {
     let mut follower = Follower::start(&path);
     let first = follower.line(SOON).await.expect("line at start");
     assert_eq!(first["up"], true);
-    assert!(first["text"].as_str().unwrap().starts_with("1 agents"), "{first}");
+    assert!(
+        first["text"].as_str().unwrap().starts_with("1 agents"),
+        "{first}"
+    );
 
     write_view(&path, 2, std::process::id(), &["one", "two"]);
     let second = follower.line(SOON).await.expect("line after the rewrite");
-    assert!(second["text"].as_str().unwrap().starts_with("2 agents"), "{second}");
-    assert!(follower.line(QUIET).await.is_none(), "one rewrite printed twice");
+    assert!(
+        second["text"].as_str().unwrap().starts_with("2 agents"),
+        "{second}"
+    );
+    assert!(
+        follower.line(QUIET).await.is_none(),
+        "one rewrite printed twice"
+    );
     assert_eq!(follower.reads.load(Relaxed), 2);
 }
 
@@ -101,26 +127,47 @@ async fn should_print_nothing_when_a_rewrite_draws_the_same_line() {
 #[tokio::test]
 async fn should_print_up_false_within_two_seconds_when_the_publisher_dies() {
     let path = scratch("dies");
-    let mut publisher = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+    let mut publisher = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
     write_view(&path, 1, publisher.id(), &["one"]);
     let mut follower = Follower::start(&path);
-    assert_eq!(follower.line(SOON).await.expect("line at start")["up"], true);
+    assert_eq!(
+        follower.line(SOON).await.expect("line at start")["up"],
+        true
+    );
 
     publisher.kill().unwrap();
     publisher.wait().unwrap();
-    let down = follower.line(SOON).await.expect("line after the publisher died");
+    let down = follower
+        .line(SOON)
+        .await
+        .expect("line after the publisher died");
     assert_eq!(down["up"], false);
-    assert!(down["text"].as_str().unwrap().starts_with("0 agents"), "{down}");
-    assert!(follower.line(QUIET).await.is_none(), "a dead publisher printed twice");
+    assert!(
+        down["text"].as_str().unwrap().starts_with("0 agents"),
+        "{down}"
+    );
+    assert!(
+        follower.line(QUIET).await.is_none(),
+        "a dead publisher printed twice"
+    );
 }
 
 #[tokio::test]
 async fn should_print_up_false_when_live_json_is_missing_then_up_when_it_appears() {
     let path = scratch("missing");
     let mut follower = Follower::start(&path);
-    assert_eq!(follower.line(SOON).await.expect("line without a file")["up"], false);
+    assert_eq!(
+        follower.line(SOON).await.expect("line without a file")["up"],
+        false
+    );
     write_view(&path, 1, std::process::id(), &["one"]);
-    assert_eq!(follower.line(SOON).await.expect("line once published")["up"], true);
+    assert_eq!(
+        follower.line(SOON).await.expect("line once published")["up"],
+        true
+    );
 }
 
 #[tokio::test]
@@ -141,7 +188,10 @@ async fn should_skip_a_half_written_file_when_the_rest_follows() {
     let mut follower = Follower::start(&path);
     follower.line(SOON).await.expect("line at start");
     config::atomic(&path, b"{\"version\":").unwrap();
-    assert!(follower.line(QUIET).await.is_none(), "a half-written file printed a line");
+    assert!(
+        follower.line(QUIET).await.is_none(),
+        "a half-written file printed a line"
+    );
     write_view(&path, 3, std::process::id(), &["one", "two"]);
     let whole = follower.line(SOON).await.expect("line once whole");
     assert_eq!(whole["up"], true);
@@ -152,7 +202,10 @@ async fn should_print_only_its_own_cell_when_following_one_slot() {
     let path = scratch("slot");
     write_view(&path, 1, std::process::id(), &["one"]);
     let mut follower = Follower::start_slot(&path, 1);
-    assert_eq!(follower.line(SOON).await.expect("empty slot at start"), json!({}));
+    assert_eq!(
+        follower.line(SOON).await.expect("empty slot at start"),
+        json!({})
+    );
 
     write_view(&path, 2, std::process::id(), &["one", "two"]);
     let second = follower.line(SOON).await.expect("line once the slot fills");
@@ -160,5 +213,8 @@ async fn should_print_only_its_own_cell_when_following_one_slot() {
     assert_eq!(second["tone"], "idle");
 
     write_view(&path, 3, std::process::id(), &["three", "two"]);
-    assert!(follower.line(QUIET).await.is_none(), "a change to another slot printed a line");
+    assert!(
+        follower.line(QUIET).await.is_none(),
+        "a change to another slot printed a line"
+    );
 }

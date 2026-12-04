@@ -1,9 +1,9 @@
+use serde_json::{Value, json};
 use switchboard::{
     bar::palette,
-    present::Feed,
     model::status::{Status, Tone},
+    present::Feed,
 };
-use serde_json::{Value, json};
 
 fn view(rows: &[(u8, bool)]) -> Value {
     let targets: Vec<Value> = rows
@@ -14,7 +14,10 @@ fn view(rows: &[(u8, bool)]) -> Value {
 }
 
 fn bar(view: &Value) -> Value {
-    serde_json::from_str(&switchboard::bar::format::summary::bar(&Feed::from_json(view))).unwrap()
+    serde_json::from_str(&switchboard::bar::format::summary::bar(&Feed::from_json(
+        view,
+    )))
+    .unwrap()
 }
 
 #[test]
@@ -73,7 +76,10 @@ fn should_count_waiting_but_not_scheduled_as_working_when_summarising_the_bar() 
 
 #[test]
 fn should_map_every_status_to_its_tone_when_presenting() {
-    let tones: Vec<(Status, Tone)> = Status::ALL.iter().map(|status| (*status, status.tone())).collect();
+    let tones: Vec<(Status, Tone)> = Status::ALL
+        .iter()
+        .map(|status| (*status, status.tone()))
+        .collect();
     assert_eq!(
         tones,
         [
@@ -93,20 +99,41 @@ fn should_map_every_status_to_its_tone_when_presenting() {
 #[test]
 fn should_count_exactly_the_working_tone_as_working_when_converting() {
     for status in Status::ALL {
-        assert_eq!(status.is_working(), status.tone() == Tone::Working, "{status:?}");
+        assert_eq!(
+            status.is_working(),
+            status.tone() == Tone::Working,
+            "{status:?}"
+        );
     }
 }
 
 #[test]
 fn should_take_the_colour_from_the_tone_when_presenting() {
-    let colours: Vec<&str> = [Status::Working, Status::Idle, Status::Permission, Status::Unknown].into_iter().map(palette::colour).collect();
+    let colours: Vec<&str> = [
+        Status::Working,
+        Status::Idle,
+        Status::Permission,
+        Status::Unknown,
+    ]
+    .into_iter()
+    .map(palette::colour)
+    .collect();
     assert_eq!(colours, ["#a6e3a1", "#f9e2af", "#f38ba8", "#9399b2"]);
-    assert_eq!(palette::colour(Status::Waiting), palette::colour(Status::Working));
-    assert_eq!(palette::colour(Status::Scheduled), palette::colour(Status::Idle));
+    assert_eq!(
+        palette::colour(Status::Waiting),
+        palette::colour(Status::Working)
+    );
+    assert_eq!(
+        palette::colour(Status::Scheduled),
+        palette::colour(Status::Idle)
+    );
 }
 
 #[test]
 fn should_keep_the_existing_css_class_names_when_naming_tones() {
-    let classes: Vec<&str> = [Tone::Working, Tone::Idle, Tone::Attention, Tone::Muted].iter().map(|tone| tone.class()).collect();
+    let classes: Vec<&str> = [Tone::Working, Tone::Idle, Tone::Attention, Tone::Muted]
+        .iter()
+        .map(|tone| tone.class())
+        .collect();
     assert_eq!(classes, ["working", "idle", "permission", "unknown"]);
 }

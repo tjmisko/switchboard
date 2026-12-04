@@ -74,7 +74,11 @@ fn dead_process() -> ProcessKey {
     let pid = child.id() as i32;
     let key = key_for_pid(pid);
     child.wait().unwrap();
-    key.unwrap_or(ProcessKey { pid, starttime: 1, boot: switchboard::process::boot_id() })
+    key.unwrap_or(ProcessKey {
+        pid,
+        starttime: 1,
+        boot: switchboard::process::boot_id(),
+    })
 }
 
 fn stdout(output: &Output) -> String {
@@ -82,7 +86,8 @@ fn stdout(output: &Output) -> String {
 }
 
 fn json_of(output: &Output) -> Value {
-    serde_json::from_str(&stdout(output)).unwrap_or_else(|e| panic!("stdout is not json ({e}): {}", stdout(output)))
+    serde_json::from_str(&stdout(output))
+        .unwrap_or_else(|e| panic!("stdout is not json ({e}): {}", stdout(output)))
 }
 
 struct Nest {
@@ -102,7 +107,11 @@ impl Nest {
         let mut lines = BufReader::new(shell.stdout.take().unwrap()).lines();
         let shell_pid = lines.next().unwrap().unwrap().parse().unwrap();
         let sleeper = lines.next().unwrap().unwrap().parse().unwrap();
-        Nest { shell, sleeper, shell_pid }
+        Nest {
+            shell,
+            sleeper,
+            shell_pid,
+        }
     }
 }
 
@@ -110,7 +119,10 @@ impl Drop for Nest {
     fn drop(&mut self) {
         let _ = self.shell.kill();
         let _ = self.shell.wait();
-        let _ = Command::new("kill").arg(self.sleeper.to_string()).stderr(Stdio::null()).status();
+        let _ = Command::new("kill")
+            .arg(self.sleeper.to_string())
+            .stderr(Stdio::null())
+            .status();
     }
 }
 
@@ -126,7 +138,12 @@ fn should_reject_an_unknown_argument_when_asking_whoami() {
 #[test]
 fn should_reject_a_pid_that_is_missing_or_not_a_number_when_asking_whoami() {
     let home = Home::new("q-whoami-pid");
-    for args in [&["whoami", "--pid"][..], &["whoami", "--pid", "abc"], &["whoami", "--pid", "0"], &["whoami", "--pid", "-5"]] {
+    for args in [
+        &["whoami", "--pid"][..],
+        &["whoami", "--pid", "abc"],
+        &["whoami", "--pid", "0"],
+        &["whoami", "--pid", "-5"],
+    ] {
         let out = home.run(args, &[]);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(json_of(&out)["error"].is_string());
@@ -155,7 +172,14 @@ fn should_exit_3_with_empty_stdout_when_whoami_finds_nothing() {
 fn should_exit_3_when_env_names_a_session_that_is_not_live() {
     let home = Home::new("q-whoami-env-miss");
     home.write_live(vec![row(dead_process(), "someone-else")]);
-    let out = home.run(&["whoami"], &[("CLAUDE_CODE_SESSION_ID", "unknown"), ("CODEX_THREAD_ID", ""), ("PI_SESSION_ID", "")]);
+    let out = home.run(
+        &["whoami"],
+        &[
+            ("CLAUDE_CODE_SESSION_ID", "unknown"),
+            ("CODEX_THREAD_ID", ""),
+            ("PI_SESSION_ID", ""),
+        ],
+    );
     assert_eq!(out.status.code(), Some(3));
     assert_eq!(stdout(&out), "");
 }
@@ -202,19 +226,36 @@ fn should_exit_4_when_the_publisher_booted_before_this_boot() {
 #[test]
 fn should_exit_4_without_panicking_when_live_json_is_malformed() {
     let home = Home::new("q-whoami-malformed");
-    for text in ["", "{", "[]", "null", "{\"v\":2}", "{\"v\":2,\"targets\":5}", "\u{0}\u{1}garbage", "{\"v\":1,\"targets\":[]}"] {
+    for text in [
+        "",
+        "{",
+        "[]",
+        "null",
+        "{\"v\":2}",
+        "{\"v\":2,\"targets\":5}",
+        "\u{0}\u{1}garbage",
+        "{\"v\":1,\"targets\":[]}",
+    ] {
         std::fs::write(home.feed_path(), text).unwrap();
         let out = home.run(&["whoami"], &[]);
         assert_eq!(out.status.code(), Some(4), "{text:?}");
         assert_eq!(stdout(&out), "", "{text:?}");
-        assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"), "{text:?}");
+        assert!(
+            !String::from_utf8_lossy(&out.stderr).contains("panicked"),
+            "{text:?}"
+        );
     }
 }
 
 #[test]
 fn should_skip_malformed_rows_when_the_rest_of_live_json_is_sound() {
     let home = Home::new("q-whoami-bad-rows");
-    home.write_live(vec![json!(5), json!({"pid": "x"}), json!({"pid": me().pid}), row(me(), "good")]);
+    home.write_live(vec![
+        json!(5),
+        json!({"pid": "x"}),
+        json!({"pid": me().pid}),
+        row(me(), "good"),
+    ]);
     let out = home.run(&["whoami"], &[]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(json_of(&out)["session"], "good");
@@ -260,7 +301,10 @@ fn should_pick_the_nearest_ancestor_when_several_match() {
     let nest = Nest::spawn();
     let shell = key_for_pid(nest.shell_pid).unwrap();
     home.write_live(vec![row(me(), "outer"), row(shell, "middle")]);
-    let out = home.run(&["whoami", "--pid", &nest.sleeper.to_string()], &[("CLAUDE_CODE_SESSION_ID", "outer")]);
+    let out = home.run(
+        &["whoami", "--pid", &nest.sleeper.to_string()],
+        &[("CLAUDE_CODE_SESSION_ID", "outer")],
+    );
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(json_of(&out)["session"], "middle");
 }
@@ -287,7 +331,10 @@ fn should_fall_back_to_the_environment_when_no_ancestor_matches() {
 #[test]
 fn should_read_codex_and_pi_ids_when_claudes_is_absent() {
     let home = Home::new("q-whoami-env-others");
-    home.write_live(vec![row(dead_process(), "codex-1"), row(dead_process(), "pi-1")]);
+    home.write_live(vec![
+        row(dead_process(), "codex-1"),
+        row(dead_process(), "pi-1"),
+    ]);
     let out = home.run(&["whoami"], &[("CODEX_THREAD_ID", "codex-1")]);
     assert_eq!(json_of(&out)["session"], "codex-1");
     let out = home.run(&["whoami"], &[("PI_SESSION_ID", "pi-1")]);
@@ -299,7 +346,10 @@ fn should_exit_3_when_the_pid_is_dead_even_if_the_environment_matches() {
     let home = Home::new("q-whoami-dead-pid");
     let gone = dead_process();
     home.write_live(vec![row(me(), "from-env"), row(gone, "ghost")]);
-    let out = home.run(&["whoami", "--pid", &gone.pid.to_string()], &[("CLAUDE_CODE_SESSION_ID", "from-env")]);
+    let out = home.run(
+        &["whoami", "--pid", &gone.pid.to_string()],
+        &[("CLAUDE_CODE_SESSION_ID", "from-env")],
+    );
     assert_eq!(out.status.code(), Some(3));
     assert_eq!(stdout(&out), "");
 }
@@ -340,7 +390,10 @@ fn should_answer_whoami_within_five_milliseconds_when_live_json_matches() {
     times.sort();
     let median = times[times.len() / 2];
     eprintln!("whoami median {median:?}, max {:?}", times.last().unwrap());
-    assert!(median < std::time::Duration::from_millis(5), "median {median:?}");
+    assert!(
+        median < std::time::Duration::from_millis(5),
+        "median {median:?}"
+    );
 }
 
 #[cfg(feature = "history")]
@@ -391,7 +444,12 @@ mod stored {
         let home = Home::new("q-session-nodb");
         let out = home.run(&["session", "abc", "--json"], &[]);
         assert_eq!(out.status.code(), Some(1));
-        assert!(json_of(&out)["error"].as_str().unwrap().contains("not found"));
+        assert!(
+            json_of(&out)["error"]
+                .as_str()
+                .unwrap()
+                .contains("not found")
+        );
         let out = home.run(&["list"], &[]);
         assert_eq!(out.status.code(), Some(1));
         assert_eq!(stdout(&out), "");
@@ -433,7 +491,10 @@ mod stored {
         let out = home.run(&["list", "--json"], &[]);
         assert_eq!(out.status.code(), Some(0));
         assert_eq!(json_of(&out)["sessions"][0]["session"], "sess-db");
-        let out = home.run(&["list", "--harness", "claude", "--since", "1970-01-01"], &[]);
+        let out = home.run(
+            &["list", "--harness", "claude", "--since", "1970-01-01"],
+            &[],
+        );
         assert!(stdout(&out).contains("sess-db"));
         let out = home.run(&["list", "--harness", "codex"], &[]);
         assert_eq!(out.status.code(), Some(0));
@@ -464,7 +525,9 @@ mod stored {
         let home = Home::new("q-whoami-db-locked");
         seed(&home);
         let holder = rusqlite::Connection::open(home.history_path()).unwrap();
-        holder.pragma_update(None, "journal_mode", "DELETE").unwrap();
+        holder
+            .pragma_update(None, "journal_mode", "DELETE")
+            .unwrap();
         holder.execute_batch("BEGIN EXCLUSIVE").unwrap();
         home.write_live(vec![row(dead_process(), "someone-else")]);
         let started = std::time::Instant::now();
@@ -472,7 +535,10 @@ mod stored {
         let elapsed = started.elapsed();
         assert_eq!(out.status.code(), Some(3));
         assert_eq!(stdout(&out), "");
-        assert!(elapsed < std::time::Duration::from_millis(100), "took {elapsed:?}");
+        assert!(
+            elapsed < std::time::Duration::from_millis(100),
+            "took {elapsed:?}"
+        );
     }
 
     #[test]
@@ -480,14 +546,25 @@ mod stored {
         let home = Home::new("q-busy-budget");
         seed(&home);
         let holder = rusqlite::Connection::open(home.history_path()).unwrap();
-        holder.pragma_update(None, "journal_mode", "DELETE").unwrap();
+        holder
+            .pragma_update(None, "journal_mode", "DELETE")
+            .unwrap();
         holder.execute_batch("BEGIN EXCLUSIVE").unwrap();
         let started = std::time::Instant::now();
-        let opened = switchboard::history::query::open_read_only_within(&home.history_path(), std::time::Duration::from_millis(50));
+        let opened = switchboard::history::query::open_read_only_within(
+            &home.history_path(),
+            std::time::Duration::from_millis(50),
+        );
         let elapsed = started.elapsed();
         assert!(opened.is_err());
-        assert!(elapsed >= std::time::Duration::from_millis(50), "took {elapsed:?}");
-        assert!(elapsed < std::time::Duration::from_millis(100), "took {elapsed:?}");
+        assert!(
+            elapsed >= std::time::Duration::from_millis(50),
+            "took {elapsed:?}"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_millis(100),
+            "took {elapsed:?}"
+        );
     }
 
     #[test]
@@ -495,13 +572,18 @@ mod stored {
         let home = Home::new("q-busy-clears");
         seed(&home);
         let holder = rusqlite::Connection::open(home.history_path()).unwrap();
-        holder.pragma_update(None, "journal_mode", "DELETE").unwrap();
+        holder
+            .pragma_update(None, "journal_mode", "DELETE")
+            .unwrap();
         holder.execute_batch("BEGIN EXCLUSIVE").unwrap();
         let release = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(30));
             holder.execute_batch("COMMIT").unwrap();
         });
-        let opened = switchboard::history::query::open_read_only_within(&home.history_path(), std::time::Duration::from_secs(2));
+        let opened = switchboard::history::query::open_read_only_within(
+            &home.history_path(),
+            std::time::Duration::from_secs(2),
+        );
         release.join().unwrap();
         assert!(opened.is_ok(), "{:?}", opened.err());
     }
@@ -511,7 +593,10 @@ mod stored {
         let home = Home::new("q-whoami-db-pid");
         seed(&home);
         home.write_live(vec![row(dead_process(), "someone-else")]);
-        let out = home.run(&["whoami", "--pid", &std::process::id().to_string()], &[("CLAUDE_CODE_SESSION_ID", "sess-db")]);
+        let out = home.run(
+            &["whoami", "--pid", &std::process::id().to_string()],
+            &[("CLAUDE_CODE_SESSION_ID", "sess-db")],
+        );
         assert_eq!(out.status.code(), Some(3));
     }
 }

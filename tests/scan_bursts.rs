@@ -17,7 +17,10 @@ struct Fixture {
 }
 
 fn fixture(tag: &str) -> Fixture {
-    let dir = common::scratch(format!("switchboard-scan-bursts-{tag}-{}", std::process::id()));
+    let dir = common::scratch(format!(
+        "switchboard-scan-bursts-{tag}-{}",
+        std::process::id()
+    ));
     let project = dir.join("-tmp-project");
     let children = project.join("session/subagents");
     std::fs::create_dir_all(&children).unwrap();
@@ -34,7 +37,10 @@ fn fixture(tag: &str) -> Fixture {
     };
     let key = process.process_key();
     let mut board = Switchboard::new();
-    board.apply(Event { at: 1, kind: EventKind::ProcessDetect(process) });
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(process),
+    });
     board.apply(Event {
         at: 2,
         kind: EventKind::Hook(Hook {
@@ -56,9 +62,18 @@ fn fixture(tag: &str) -> Fixture {
     let child = children.join("agent-kid.jsonl");
     std::fs::write(&root, "").unwrap();
     std::fs::write(&child, "").unwrap();
-    std::fs::write(children.join("agent-kid.meta.json"), "{\"agentType\":\"implementer\"}").unwrap();
+    std::fs::write(
+        children.join("agent-kid.meta.json"),
+        "{\"agentType\":\"implementer\"}",
+    )
+    .unwrap();
     let view = LiveView::new(&board, 1, 2);
-    Fixture { dir, root, child, view }
+    Fixture {
+        dir,
+        root,
+        child,
+        view,
+    }
 }
 
 fn append(path: &std::path::Path, rows: &[serde_json::Value]) {
@@ -69,7 +84,9 @@ fn append(path: &std::path::Path, rows: &[serde_json::Value]) {
 }
 
 fn stamp(minutes: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(1_794_909_600_000 + minutes * 60_000).unwrap().to_rfc3339()
+    chrono::DateTime::from_timestamp_millis(1_794_909_600_000 + minutes * 60_000)
+        .unwrap()
+        .to_rfc3339()
 }
 
 fn ms(minutes: i64) -> i64 {
@@ -112,7 +129,9 @@ fn waits(events: &[Event]) -> Vec<(String, i64, Option<i64>)> {
     events
         .iter()
         .filter_map(|event| match &event.kind {
-            EventKind::ToolWaitObserved(ToolWait { writer, start, end, .. }) => Some((writer.clone(), *start, *end)),
+            EventKind::ToolWaitObserved(ToolWait {
+                writer, start, end, ..
+            }) => Some((writer.clone(), *start, *end)),
             _ => None,
         })
         .collect()
@@ -153,9 +172,20 @@ fn should_attribute_a_subagent_tool_wait_to_the_subagent_when_it_runs_bash() {
     let f = fixture("child-wait");
     let mut scanner = Scanner::default();
     assert!(scanner.scan(&f.dir, &f.view.targets, ms(0)).is_empty());
-    append(&f.child, &[inbound(0), bash(1, "toolu_b"), result(4, "toolu_b"), end_turn(5)]);
+    append(
+        &f.child,
+        &[
+            inbound(0),
+            bash(1, "toolu_b"),
+            result(4, "toolu_b"),
+            end_turn(5),
+        ],
+    );
     let events = scanner.scan(&f.dir, &f.view.targets, ms(5));
-    assert_eq!(waits(&events), vec![("kid".to_string(), ms(1), Some(ms(4)))]);
+    assert_eq!(
+        waits(&events),
+        vec![("kid".to_string(), ms(1), Some(ms(4)))]
+    );
 }
 
 fn backgrounded(minutes: i64, id: &str, task: &str) -> serde_json::Value {
@@ -165,11 +195,17 @@ fn backgrounded(minutes: i64, id: &str, task: &str) -> serde_json::Value {
 }
 
 fn closed_children(events: &[Event]) -> Vec<(i64, i64)> {
-    children(events).into_iter().filter_map(|(start, end)| Some((start, end?))).collect()
+    children(events)
+        .into_iter()
+        .filter_map(|(start, end)| Some((start, end?)))
+        .collect()
 }
 
 fn closed_waits(events: &[Event]) -> Vec<(i64, i64)> {
-    waits(events).into_iter().filter_map(|(_, start, end)| Some((start, end?))).collect()
+    waits(events)
+        .into_iter()
+        .filter_map(|(_, start, end)| Some((start, end?)))
+        .collect()
 }
 
 #[test]
@@ -187,14 +223,26 @@ fn should_give_the_same_events_when_entries_are_compacted_between_passes_as_when
         .collect();
     let compacted = fixture("compacted");
     let mut scanner = Scanner::default();
-    assert!(scanner.scan(&compacted.dir, &compacted.view.targets, ms(0)).is_empty());
+    assert!(
+        scanner
+            .scan(&compacted.dir, &compacted.view.targets, ms(0))
+            .is_empty()
+    );
     let mut events = Vec::new();
     for (n, chunk) in rows.iter().enumerate() {
         for row in chunk {
             append(&compacted.child, std::slice::from_ref(row));
-            events.extend(scanner.scan(&compacted.dir, &compacted.view.targets, ms(n as i64 * 40 + 6)));
+            events.extend(scanner.scan(
+                &compacted.dir,
+                &compacted.view.targets,
+                ms(n as i64 * 40 + 6),
+            ));
         }
-        events.extend(scanner.scan(&compacted.dir, &compacted.view.targets, ms(n as i64 * 40 + 30)));
+        events.extend(scanner.scan(
+            &compacted.dir,
+            &compacted.view.targets,
+            ms(n as i64 * 40 + 30),
+        ));
     }
     events.extend(scanner.scan(&compacted.dir, &compacted.view.targets, ms(400)));
 
@@ -225,7 +273,15 @@ fn should_close_a_background_wait_when_a_late_task_done_arrives_after_compaction
     let f = fixture("late-done");
     let mut scanner = Scanner::default();
     assert!(scanner.scan(&f.dir, &f.view.targets, ms(0)).is_empty());
-    append(&f.child, &[inbound(0), bash(1, "toolu_a"), backgrounded(2, "toolu_a", "bg1"), end_turn(3)]);
+    append(
+        &f.child,
+        &[
+            inbound(0),
+            bash(1, "toolu_a"),
+            backgrounded(2, "toolu_a", "bg1"),
+            end_turn(3),
+        ],
+    );
     scanner.scan(&f.dir, &f.view.targets, ms(3));
     append(&f.child, &[inbound(30), model(31), end_turn(32)]);
     scanner.scan(&f.dir, &f.view.targets, ms(32));
@@ -235,7 +291,11 @@ fn should_close_a_background_wait_when_a_late_task_done_arrives_after_compaction
         "<task-notification><task-id>bg1</task-id><status>completed</status></task-notification>"}});
     append(&f.child, &[done]);
     let events = scanner.scan(&f.dir, &f.view.targets, ms(70));
-    assert!(closed_waits(&events).contains(&(ms(1), ms(50))), "{:?}", waits(&events));
+    assert!(
+        closed_waits(&events).contains(&(ms(1), ms(50))),
+        "{:?}",
+        waits(&events)
+    );
 }
 
 fn bash_with(minutes: i64, id: &str, command: &str) -> serde_json::Value {
@@ -258,14 +318,27 @@ fn should_emit_a_call_once_when_it_closes_and_not_while_it_runs() {
     let f = fixture("call-once");
     let mut scanner = Scanner::default();
     assert!(scanner.scan(&f.dir, &f.view.targets, ms(0)).is_empty());
-    append(&f.root, &[inbound(0), bash_with(1, "toolu_a", "cd x && cargo test")]);
+    append(
+        &f.root,
+        &[inbound(0), bash_with(1, "toolu_a", "cd x && cargo test")],
+    );
     assert!(calls(&scanner.scan(&f.dir, &f.view.targets, ms(3))).is_empty());
     append(&f.root, &[result(9, "toolu_a"), end_turn(10)]);
     let closed = calls(&scanner.scan(&f.dir, &f.view.targets, ms(10)));
     assert_eq!(closed.len(), 1);
-    assert_eq!((closed[0].writer.as_str(), closed[0].id.as_str()), ("", "toolu_a"));
+    assert_eq!(
+        (closed[0].writer.as_str(), closed[0].id.as_str()),
+        ("", "toolu_a")
+    );
     assert_eq!((closed[0].start, closed[0].end), (ms(1), ms(9)));
-    assert_eq!((closed[0].command.as_str(), closed[0].description.as_str(), closed[0].category.as_str()), ("cd x && cargo test", "why", "cargo test"));
+    assert_eq!(
+        (
+            closed[0].command.as_str(),
+            closed[0].description.as_str(),
+            closed[0].category.as_str()
+        ),
+        ("cd x && cargo test", "why", "cargo test")
+    );
     assert!(calls(&scanner.scan(&f.dir, &f.view.targets, ms(11))).is_empty());
     assert!(calls(&scanner.scan(&f.dir, &f.view.targets, ms(200))).is_empty());
 }
@@ -275,10 +348,21 @@ fn should_attribute_a_call_to_the_subagent_when_it_runs_bash() {
     let f = fixture("call-child");
     let mut scanner = Scanner::default();
     assert!(scanner.scan(&f.dir, &f.view.targets, ms(0)).is_empty());
-    append(&f.child, &[inbound(0), bash_with(1, "toolu_b", "npm run build"), result(4, "toolu_b"), end_turn(5)]);
+    append(
+        &f.child,
+        &[
+            inbound(0),
+            bash_with(1, "toolu_b", "npm run build"),
+            result(4, "toolu_b"),
+            end_turn(5),
+        ],
+    );
     let got = calls(&scanner.scan(&f.dir, &f.view.targets, ms(5)));
     assert_eq!(got.len(), 1);
-    assert_eq!((got[0].writer.as_str(), got[0].category.as_str()), ("kid", "npm run"));
+    assert_eq!(
+        (got[0].writer.as_str(), got[0].category.as_str()),
+        ("kid", "npm run")
+    );
 }
 
 #[test]
@@ -286,7 +370,15 @@ fn should_not_emit_a_call_when_the_bash_call_is_short() {
     let f = fixture("call-short");
     let mut scanner = Scanner::default();
     assert!(scanner.scan(&f.dir, &f.view.targets, ms(0)).is_empty());
-    append(&f.root, &[inbound(0), bash_with(1, "toolu_a", "ls"), json!({"type": "user", "timestamp": stamp(1), "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_a", "content": "ok"}]}}), end_turn(2)]);
+    append(
+        &f.root,
+        &[
+            inbound(0),
+            bash_with(1, "toolu_a", "ls"),
+            json!({"type": "user", "timestamp": stamp(1), "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_a", "content": "ok"}]}}),
+            end_turn(2),
+        ],
+    );
     assert!(calls(&scanner.scan(&f.dir, &f.view.targets, ms(3))).is_empty());
 }
 
@@ -295,9 +387,23 @@ fn should_emit_a_background_call_once_when_its_task_finishes() {
     let f = fixture("call-background");
     let mut scanner = Scanner::default();
     assert!(scanner.scan(&f.dir, &f.view.targets, ms(0)).is_empty());
-    append(&f.root, &[inbound(0), bash_with(1, "toolu_a", "cargo build"), backgrounded(1, "toolu_a", "bg1"), end_turn(2)]);
+    append(
+        &f.root,
+        &[
+            inbound(0),
+            bash_with(1, "toolu_a", "cargo build"),
+            backgrounded(1, "toolu_a", "bg1"),
+            end_turn(2),
+        ],
+    );
     assert!(calls(&scanner.scan(&f.dir, &f.view.targets, ms(5))).is_empty());
-    append(&f.root, &[json!({"type": "user", "timestamp": stamp(20), "message": {"content": "<task-notification><task-id>bg1</task-id></task-notification>"}}), end_turn(21)]);
+    append(
+        &f.root,
+        &[
+            json!({"type": "user", "timestamp": stamp(20), "message": {"content": "<task-notification><task-id>bg1</task-id></task-notification>"}}),
+            end_turn(21),
+        ],
+    );
     let got = calls(&scanner.scan(&f.dir, &f.view.targets, ms(21)));
     assert_eq!(got.len(), 1);
     assert_eq!((got[0].start, got[0].end), (ms(1), ms(20)));

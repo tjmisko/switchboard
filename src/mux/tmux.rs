@@ -67,7 +67,9 @@ pub(crate) async fn tmux_panes() -> io::Result<Vec<Pane>> {
 fn tmux_socket_dir() -> Option<std::path::PathBuf> {
     let uid = crate::sys::uid(std::process::id() as i32)?;
     let base = std::env::var_os("TMUX_TMPDIR").filter(|dir| !dir.is_empty());
-    Some(std::path::PathBuf::from(base.unwrap_or_else(|| "/tmp".into())).join(format!("tmux-{uid}")))
+    Some(
+        std::path::PathBuf::from(base.unwrap_or_else(|| "/tmp".into())).join(format!("tmux-{uid}")),
+    )
 }
 
 pub fn tmux_sockets(

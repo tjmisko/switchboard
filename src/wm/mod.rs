@@ -1,8 +1,8 @@
 //! Window managers. One `match` arm per backend.
 
-use {crate::nav::focus::FocusStrategy, std::io};
 #[cfg(target_os = "linux")]
 use serde_json::Value;
+use {crate::nav::focus::FocusStrategy, std::io};
 
 #[cfg(target_os = "macos")]
 mod accessibility;
@@ -16,13 +16,16 @@ mod session;
 #[cfg(target_os = "linux")]
 pub mod x11;
 
+#[cfg(target_os = "macos")]
+pub use accessibility::*;
 pub use ax::*;
 #[cfg(target_os = "linux")]
 pub use {hyprland::*, i3::*, session::*};
 #[cfg(not(target_os = "linux"))]
-pub use {hyprland::{Tiled, parse_hyprland_windows}, i3::parse_i3_windows};
-#[cfg(target_os = "macos")]
-pub use accessibility::*;
+pub use {
+    hyprland::{Tiled, parse_hyprland_windows},
+    i3::parse_i3_windows,
+};
 
 /// Placeholder for the window-manager event source. For now it parks forever
 /// so the spawned task neither panics nor busy-loops while the real
@@ -32,7 +35,11 @@ pub async fn poll_window_manager(_tx: tokio::sync::mpsc::Sender<crate::model::ev
 }
 
 // Two polls in a row must agree, so a session restarting is not taken for a new desktop.
-pub async fn desktop_changed<F>(started: Wm, mut detect: impl FnMut() -> F, every: std::time::Duration) -> String
+pub async fn desktop_changed<F>(
+    started: Wm,
+    mut detect: impl FnMut() -> F,
+    every: std::time::Duration,
+) -> String
 where
     F: std::future::Future<Output = Option<Wm>>,
 {

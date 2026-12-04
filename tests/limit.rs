@@ -1,11 +1,11 @@
+use serde_json::json;
 use switchboard::model::status::Status;
 use switchboard::{
-    model::events::{Action, EventKind, Hook},
     claude, codex, hook, limit,
+    model::events::{Action, EventKind, Hook},
     model::spans::Spans,
     wire,
 };
-use serde_json::json;
 
 fn top(action: Action) -> Hook {
     Hook {
@@ -44,10 +44,19 @@ fn should_classify_claude_limit_when_rate_limit_names_a_subscription_limit() {
 
 #[test]
 fn should_not_classify_claude_limit_when_failure_is_transient() {
-    assert!(!claude::limit("rate_limit", "Too many requests, retry shortly"));
+    assert!(!claude::limit(
+        "rate_limit",
+        "Too many requests, retry shortly"
+    ));
     assert!(!claude::limit("rate_limit", ""));
-    assert!(!claude::limit("server_error", "You've hit your session limit"));
-    assert!(!claude::limit("unknown", "API Error: Connection lost mid-response"));
+    assert!(!claude::limit(
+        "server_error",
+        "You've hit your session limit"
+    ));
+    assert!(!claude::limit(
+        "unknown",
+        "API Error: Connection lost mid-response"
+    ));
 }
 
 #[test]
@@ -80,7 +89,10 @@ fn should_emit_run_limited_when_stop_failure_is_a_usage_limit() {
     assert_eq!(action(plain, "StopFailure"), Action::RunFailed);
     let pi = json!({"session_id":"s","error_message":"You have hit your ChatGPT usage limit"});
     assert_eq!(action(pi, "StopFailure"), Action::RunLimited);
-    assert_eq!(action(json!({"session_id":"s"}), "RunFailed"), Action::RunFailed);
+    assert_eq!(
+        action(json!({"session_id":"s"}), "RunFailed"),
+        Action::RunFailed
+    );
 }
 
 #[test]
@@ -171,6 +183,11 @@ fn should_project_a_limited_segment_when_history_is_replayed() {
     spans.apply(&top(Action::RunLimited), 20);
     spans.apply(&top(Action::RunStart), 30);
     spans.project(0, Some(40), 0);
-    let all: Vec<_> = spans.settled.iter().chain(&spans.hot).map(|s| (s.start, s.status as u8)).collect();
+    let all: Vec<_> = spans
+        .settled
+        .iter()
+        .chain(&spans.hot)
+        .map(|s| (s.start, s.status as u8))
+        .collect();
     assert_eq!(all, vec![(0, 0), (10, 1), (20, 6), (30, 1)]);
 }

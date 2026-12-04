@@ -1,4 +1,3 @@
-use switchboard::stream::{self, MAX_LINE};
 use serde_json::{Value, json};
 use std::{
     sync::{
@@ -7,6 +6,7 @@ use std::{
     },
     time::Duration,
 };
+use switchboard::stream::{self, MAX_LINE};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     sync::Notify,
@@ -29,7 +29,10 @@ struct Shared {
 
 impl Shared {
     fn new(view: Option<Value>) -> Arc<Shared> {
-        Arc::new(Shared { view: Mutex::new(view), ..Shared::default() })
+        Arc::new(Shared {
+            view: Mutex::new(view),
+            ..Shared::default()
+        })
     }
 
     fn publish(&self, view: Option<Value>) {
@@ -53,7 +56,13 @@ fn start(shared: &Arc<Shared>) -> tokio::io::Lines<BufReader<tokio::io::DuplexSt
             Ok(shared.view.lock().unwrap().clone())
         }
     };
-    tokio::spawn(stream::stream(source, "alpha", true, writer, Duration::from_secs(10)));
+    tokio::spawn(stream::stream(
+        source,
+        "alpha",
+        true,
+        writer,
+        Duration::from_secs(10),
+    ));
     BufReader::new(reader).lines()
 }
 
@@ -143,7 +152,12 @@ async fn should_send_the_latest_snapshot_when_changes_are_coalesced() {
     assert_eq!(next(&mut lines).await["version"], 4);
 }
 
-async fn spawn_stream(dir: &std::path::Path) -> (tokio::process::Child, tokio::io::Lines<BufReader<tokio::process::ChildStdout>>) {
+async fn spawn_stream(
+    dir: &std::path::Path,
+) -> (
+    tokio::process::Child,
+    tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+) {
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_switchboard"))
         .arg("stream")
         .env("SWITCHBOARD_RUNTIME_DIR", dir)
@@ -169,7 +183,9 @@ fn publish(dir: &std::path::Path, version: u64, publisher: i32) {
 }
 
 async fn within<T>(seconds: u64, future: impl Future<Output = T>) -> T {
-    tokio::time::timeout(Duration::from_secs(seconds), future).await.expect("timed out")
+    tokio::time::timeout(Duration::from_secs(seconds), future)
+        .await
+        .expect("timed out")
 }
 
 #[tokio::test]
@@ -201,7 +217,10 @@ async fn should_send_the_latest_snapshot_when_live_json_is_replaced() {
 async fn should_stop_heartbeats_when_the_publisher_exits() {
     let dir = common::scratch(format!("switchboard-stream-exit-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut publisher = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+    let mut publisher = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
     publish(&dir, 1, publisher.id() as i32);
     let (_child, mut lines) = spawn_stream(&dir).await;
     assert_eq!(within(5, next_line(&mut lines)).await["version"], 1);
@@ -218,7 +237,10 @@ async fn next_line(lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildS
 #[test]
 fn should_leave_remote_rows_out_when_building_a_snapshot_line() {
     let mut v = view(1);
-    v["targets"].as_array_mut().unwrap().push(json!({"pid": 9, "remote": true, "host": "beta"}));
+    v["targets"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"pid": 9, "remote": true, "host": "beta"}));
     let line: Value = serde_json::from_str(&stream::snapshot_line(&v, "alpha", true)).unwrap();
     assert_eq!(line["targets"].as_array().unwrap().len(), 1);
 }
@@ -258,8 +280,22 @@ fn should_mark_only_local_rows_that_are_reattachable_when_marking_a_view() {
         pid == 1
     });
     assert_eq!(asked, [(1, 10), (2, 20)]);
-    let marks: Vec<Value> = view["targets"].as_array().unwrap().iter().map(|t| t["reattach"].clone()).collect();
-    assert_eq!(marks, [json!(true), Value::Null, Value::Null, Value::Null, Value::Null]);
+    let marks: Vec<Value> = view["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["reattach"].clone())
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            json!(true),
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null
+        ]
+    );
 }
 
 #[test]

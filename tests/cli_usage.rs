@@ -50,11 +50,22 @@ fn verbs(source: &str) -> Vec<String> {
 #[test]
 fn should_list_every_cli_verb_in_help_when_help_is_printed() {
     let verbs = verbs(include_str!("../src/cli.rs"));
-    for expected in ["display mode", "rebuild operator --since", "focus-reader", "setup"] {
-        assert!(verbs.iter().any(|verb| verb == expected), "{expected} not parsed from cli.rs");
+    for expected in [
+        "display mode",
+        "rebuild operator --since",
+        "focus-reader",
+        "setup",
+    ] {
+        assert!(
+            verbs.iter().any(|verb| verb == expected),
+            "{expected} not parsed from cli.rs"
+        );
     }
     let help = USAGE.replace(['[', ']'], "");
-    let missing: Vec<&String> = verbs.iter().filter(|verb| !help.contains(verb.as_str())).collect();
+    let missing: Vec<&String> = verbs
+        .iter()
+        .filter(|verb| !help.contains(verb.as_str()))
+        .collect();
     assert!(missing.is_empty(), "verbs missing from --help: {missing:?}");
     assert!(USAGE.contains(switchboard::setup::USAGE));
 }

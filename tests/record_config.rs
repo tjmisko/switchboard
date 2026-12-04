@@ -1,9 +1,9 @@
 mod common;
 
-use switchboard::config::{Record, resolve_record, rewrite_record};
 #[cfg(feature = "dashboard")]
 use std::net::SocketAddr;
 use std::{path::PathBuf, process::Command};
+use switchboard::config::{Record, resolve_record, rewrite_record};
 
 #[cfg(feature = "dashboard")]
 fn default_address() -> SocketAddr {
@@ -42,12 +42,18 @@ fn should_record_history_and_serve_the_dashboard_when_no_config_file_exists() {
 #[test]
 fn should_record_history_and_open_no_listener_when_the_config_says_history() {
     let file = "record history\nlisten 127.0.0.1:9000\n";
-    assert_eq!(resolve_record(Some(file), None, None).unwrap(), Record::History);
+    assert_eq!(
+        resolve_record(Some(file), None, None).unwrap(),
+        Record::History
+    );
 }
 
 #[test]
 fn should_record_nothing_when_the_config_says_nothing() {
-    assert_eq!(resolve_record(Some("record nothing\n"), None, None).unwrap(), Record::Nothing);
+    assert_eq!(
+        resolve_record(Some("record nothing\n"), None, None).unwrap(),
+        Record::Nothing
+    );
 }
 
 #[cfg(feature = "dashboard")]
@@ -65,7 +71,10 @@ fn should_reject_a_config_line_whose_record_value_is_not_nothing_history_or_dash
     let error = resolve_record(Some("# top\nrecord everything\n"), None, None).unwrap_err();
     let message = error.to_string();
     assert!(message.contains("line 2"), "{message}");
-    assert!(message.contains("nothing, history or dashboard"), "{message}");
+    assert!(
+        message.contains("nothing, history or dashboard"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -84,10 +93,17 @@ fn should_reject_a_listen_address_when_it_is_not_loopback() {
 #[test]
 fn should_let_an_environment_variable_override_the_config_file() {
     let file = "record nothing\nlisten 127.0.0.1:9000\n";
-    assert_eq!(resolve_record(Some(file), Some("history"), None).unwrap(), Record::History);
     assert_eq!(
-        resolve_record(Some("record dashboard\nlisten 127.0.0.1:9000\n"), None, Some("127.0.0.1:9001"))
-            .unwrap(),
+        resolve_record(Some(file), Some("history"), None).unwrap(),
+        Record::History
+    );
+    assert_eq!(
+        resolve_record(
+            Some("record dashboard\nlisten 127.0.0.1:9000\n"),
+            None,
+            Some("127.0.0.1:9001")
+        )
+        .unwrap(),
         Record::Dashboard("127.0.0.1:9001".parse().unwrap())
     );
 }
@@ -95,8 +111,14 @@ fn should_let_an_environment_variable_override_the_config_file() {
 #[cfg(feature = "dashboard")]
 #[test]
 fn should_keep_history_without_a_listener_when_listen_is_off_in_the_environment() {
-    assert_eq!(resolve_record(None, None, Some("off")).unwrap(), Record::History);
-    assert_eq!(resolve_record(Some("record nothing\n"), None, Some("off")).unwrap(), Record::Nothing);
+    assert_eq!(
+        resolve_record(None, None, Some("off")).unwrap(),
+        Record::History
+    );
+    assert_eq!(
+        resolve_record(Some("record nothing\n"), None, Some("off")).unwrap(),
+        Record::Nothing
+    );
 }
 
 #[test]
@@ -106,7 +128,8 @@ fn should_reject_an_environment_record_when_its_value_is_not_a_record_value() {
 
 #[test]
 fn should_rewrite_only_the_record_line_when_switchboard_config_record_is_run() {
-    let before = "# mine\n\nrecord dashboard   # nothing | history | dashboard\nlisten 127.0.0.1:8788\n";
+    let before =
+        "# mine\n\nrecord dashboard   # nothing | history | dashboard\nlisten 127.0.0.1:8788\n";
     assert_eq!(
         rewrite_record(before, "history"),
         "# mine\n\nrecord history # nothing | history | dashboard\nlisten 127.0.0.1:8788\n"
@@ -115,13 +138,19 @@ fn should_rewrite_only_the_record_line_when_switchboard_config_record_is_run() {
 
 #[test]
 fn should_append_the_record_line_when_the_config_has_none() {
-    assert_eq!(rewrite_record("listen 127.0.0.1:9000\n", "nothing"), "listen 127.0.0.1:9000\nrecord nothing\n");
+    assert_eq!(
+        rewrite_record("listen 127.0.0.1:9000\n", "nothing"),
+        "listen 127.0.0.1:9000\nrecord nothing\n"
+    );
     assert_eq!(rewrite_record("", "history"), "record history\n");
 }
 
 #[test]
 fn should_not_touch_a_comment_when_it_mentions_record() {
-    assert_eq!(rewrite_record("# record dashboard\n", "nothing"), "# record dashboard\nrecord nothing\n");
+    assert_eq!(
+        rewrite_record("# record dashboard\n", "nothing"),
+        "# record dashboard\nrecord nothing\n"
+    );
 }
 
 #[cfg(feature = "history")]
@@ -134,7 +163,10 @@ fn should_write_the_config_file_and_ask_for_a_restart_when_the_command_runs() {
     let output = switchboard(&config, &["config", "record", "history"]);
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("restart"));
-    assert_eq!(std::fs::read_to_string(&config).unwrap(), "record history\nlisten 127.0.0.1:9000\n");
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        "record history\nlisten 127.0.0.1:9000\n"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -144,7 +176,10 @@ fn should_create_the_config_file_when_the_command_runs_without_one() {
     let config = dir.join("nested/config");
     let output = switchboard(&config, &["config", "record", "nothing"]);
     assert!(output.status.success());
-    assert_eq!(std::fs::read_to_string(&config).unwrap(), "record nothing\n");
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        "record nothing\n"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -155,7 +190,10 @@ fn should_leave_the_config_file_alone_when_the_command_gets_a_bad_value() {
     std::fs::write(&config, "record history\n").unwrap();
     let output = switchboard(&config, &["config", "record", "everything"]);
     assert!(!output.status.success());
-    assert_eq!(std::fs::read_to_string(&config).unwrap(), "record history\n");
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        "record history\n"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -1,5 +1,5 @@
-use switchboard::nav::{Confirmations, Pending};
 use std::time::{Duration, Instant};
+use switchboard::nav::{Confirmations, Pending};
 
 #[test]
 fn should_confirm_only_the_dispatch_that_was_verified() {
@@ -43,7 +43,9 @@ fn should_count_a_failure_when_the_check_reports_the_focus_did_not_land() {
     let mut confirmations = Confirmations::default();
     let now = Instant::now();
     confirmations.begin(Pending::new("pid:5".into(), 5, 10, now), None, now);
-    let failed = confirmations.fail_verified(now).expect("the pending focus fails");
+    let failed = confirmations
+        .fail_verified(now)
+        .expect("the pending focus fails");
     assert_eq!(failed.pid, 5);
     assert_eq!(confirmations.failures, 1);
     assert!(confirmations.deadline().is_none());

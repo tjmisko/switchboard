@@ -46,7 +46,10 @@ pub async fn run(
     customs: &'static [crate::harness::Custom],
 ) -> io::Result<()> {
     let still_live = crate::harness::Harness::still_live;
-    run_with(board, rx, views, queries, rescan, history, customs, still_live).await
+    run_with(
+        board, rx, views, queries, rescan, history, customs, still_live,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -477,8 +480,13 @@ mod tests {
         run(board, batch, history, START + 1);
     }
 
-    async fn session_after_a_snapshot(still_live: fn(Harness, process::ProcessKey) -> bool) -> Option<String> {
-        let agent = Process { harness: Harness::Codex, ..process(10) };
+    async fn session_after_a_snapshot(
+        still_live: fn(Harness, process::ProcessKey) -> bool,
+    ) -> Option<String> {
+        let agent = Process {
+            harness: Harness::Codex,
+            ..process(10)
+        };
         let key = AgentKey::Process(agent.process_key());
         let (events, inbox) = mpsc::channel(8);
         let (views, mut live) = watch::channel(Default::default());
@@ -501,9 +509,23 @@ mod tests {
             status: crate::model::status::Status::Idle,
             user_input: false,
         };
-        events.send(Event { at: START, kind: EventKind::ProcessDetect(agent) }).await.unwrap();
-        live.wait_for(|view: &Arc<LiveView>| !view.targets.is_empty()).await.unwrap();
-        events.send(Event { at: START + 1, kind: EventKind::SessionSnapshot(snapshot) }).await.unwrap();
+        events
+            .send(Event {
+                at: START,
+                kind: EventKind::ProcessDetect(agent),
+            })
+            .await
+            .unwrap();
+        live.wait_for(|view: &Arc<LiveView>| !view.targets.is_empty())
+            .await
+            .unwrap();
+        events
+            .send(Event {
+                at: START + 1,
+                kind: EventKind::SessionSnapshot(snapshot),
+            })
+            .await
+            .unwrap();
         drop(events);
         task.await.unwrap().unwrap();
         let view = live.borrow();
@@ -512,7 +534,10 @@ mod tests {
 
     #[tokio::test]
     async fn should_keep_or_drop_a_snapshot_when_the_given_liveness_check_decides() {
-        assert_eq!(session_after_a_snapshot(|_, _| true).await.as_deref(), Some("s"));
+        assert_eq!(
+            session_after_a_snapshot(|_, _| true).await.as_deref(),
+            Some("s")
+        );
         assert_eq!(session_after_a_snapshot(|_, _| false).await, None);
     }
 

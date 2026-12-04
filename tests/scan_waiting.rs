@@ -53,7 +53,10 @@ async fn first_clear_after(env: &mut common::env::Env, waiting: bool) -> Duratio
     unsafe {
         env.set("SWITCHBOARD_CLAUDE_PROJECTS", dir.join("projects"));
         env.set("SWITCHBOARD_CLAUDE_SESSIONS", dir.join("sessions"));
-        env.set("SWITCHBOARD_CODEX_INDEX", dir.join("codex/session_index.jsonl"));
+        env.set(
+            "SWITCHBOARD_CODEX_INDEX",
+            dir.join("codex/session_index.jsonl"),
+        );
     }
     let process = Process {
         pid: 42,
@@ -77,7 +80,11 @@ async fn first_clear_after(env: &mut common::env::Env, waiting: bool) -> Duratio
         board.apply(hook(key, Action::AttentionRaise, 3));
     }
     let view = LiveView::new(&board, 1, 4);
-    let expected = if waiting { Status::Permission } else { Status::Working };
+    let expected = if waiting {
+        Status::Permission
+    } else {
+        Status::Working
+    };
     assert_eq!(view.targets[0].status, expected);
     let (_views_tx, views) = watch::channel(Arc::new(view));
     let (tx, mut rx) = mpsc::channel(256);
@@ -93,7 +100,10 @@ async fn first_clear_after(env: &mut common::env::Env, waiting: bool) -> Duratio
         "timestamp": chrono::Utc::now().timestamp_millis() - 1,
         "message":{"content":[{"type":"tool_result", "tool_use_id":"call"}]}});
     writeln!(
-        std::fs::OpenOptions::new().append(true).open(&transcript).unwrap(),
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&transcript)
+            .unwrap(),
         "{record}"
     )
     .unwrap();
@@ -115,7 +125,13 @@ async fn first_clear_after(env: &mut common::env::Env, waiting: bool) -> Duratio
 async fn should_scan_transcripts_on_the_next_poll_when_a_claude_session_is_waiting() {
     let mut env = common::env::lock();
     let waiting = first_clear_after(&mut env, true).await;
-    assert!(waiting <= Duration::from_secs(6), "waiting session cleared after {waiting:?}");
+    assert!(
+        waiting <= Duration::from_secs(6),
+        "waiting session cleared after {waiting:?}"
+    );
     let working = first_clear_after(&mut env, false).await;
-    assert!(working >= Duration::from_secs(15), "working session cleared after {working:?}");
+    assert!(
+        working >= Duration::from_secs(15),
+        "working session cleared after {working:?}"
+    );
 }

@@ -1,10 +1,10 @@
 mod common;
 
+use serde_json::json;
 use switchboard::{
     board::{self, Board, Mode},
     present, process,
 };
-use serde_json::json;
 
 fn chars(text: &str) -> f64 {
     text.chars().count() as f64 * 6.
@@ -34,7 +34,9 @@ fn should_pick_up_the_mode_file_when_it_changes() {
 
     present::set_mode("chips").unwrap();
     assert_eq!(board::current_mode(), Mode::Chips);
-    let chips = board.poll(board::current_mode()).expect("frame after the mode changed");
+    let chips = board
+        .poll(board::current_mode())
+        .expect("frame after the mode changed");
     assert_eq!(chips.labels.len(), 1);
 
     assert_eq!(present::set_mode("toggle").unwrap(), "circles");

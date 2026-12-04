@@ -1,9 +1,13 @@
-use switchboard::present::{self, Feed, Projects};
 use serde_json::{Value, json};
+use switchboard::present::{self, Feed, Projects};
 
 fn render(view: &Value, projects: Projects, connected: bool, now: i64) -> Vec<Value> {
     let feed = Feed::from_json(view);
-    let cells = if connected { present::cells(&feed, &projects, now) } else { Vec::new() };
+    let cells = if connected {
+        present::cells(&feed, &projects, now)
+    } else {
+        Vec::new()
+    };
     switchboard::bar::format::waybar::slots(&cells, 1400.)
         .iter()
         .map(|slot| serde_json::from_str(slot).unwrap())
@@ -19,9 +23,14 @@ fn should_keep_the_selector_status_focus_and_escaping_when_drawing_slots() {
     let view = json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
         "title":"task <&>\n[display]", "project":"pro <&>\n[display]", "agent":"claude", "cwd":"/tmp/elsewhere",
         "status":3, "focused":true, "tty":1, "observed_at":0, "children":2}]});
-    let projects = Projects::from_json(json!({"projects":{"/tmp/project":{"canonical":"pr","full":"Project"}}}));
+    let projects = Projects::from_json(
+        json!({"projects":{"/tmp/project":{"canonical":"pr","full":"Project"}}}),
+    );
     let slots = render(&view, projects, true, 120000);
-    assert_eq!(slots[0]["selector"], "boot:00000000000000000000000000000001:pid:42:start:100");
+    assert_eq!(
+        slots[0]["selector"],
+        "boot:00000000000000000000000000000001:pid:42:start:100"
+    );
     assert_eq!(slots[0]["class"], json!(["permission", "focused"]));
     assert!(tooltip(&slots[0]).contains("&lt;&amp;&gt;"), "{}", slots[0]);
     assert!(!slots[0].to_string().contains("<&>"), "{}", slots[0]);
@@ -48,7 +57,11 @@ fn fitting_is_stable_unicode_safe_and_keeps_short_labels() {
 
 #[test]
 fn should_pluralize_children_only_when_count_is_not_one() {
-    for (n, text) in [(0, "· 0 children<"), (1, "· 1 child<"), (2, "· 2 children<")] {
+    for (n, text) in [
+        (0, "· 0 children<"),
+        (1, "· 1 child<"),
+        (2, "· 2 children<"),
+    ] {
         let view = json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
             "title":"t", "project":"p", "agent":"claude", "cwd":"/tmp/p", "status":1, "tty":1,
             "observed_at":0, "children":n}]});
@@ -64,7 +77,11 @@ fn should_render_the_suspended_class_and_grey_tooltip_when_a_live_row_has_status
         "status":5, "tty":1, "observed_at":0, "children":0}]});
     let slots = render(&view, Projects::default(), true, 120000);
     assert_eq!(slots[0]["class"], json!(["unknown", "suspended"]));
-    assert!(tooltip(&slots[0]).contains("#9399b2'>● suspended"), "{}", slots[0]);
+    assert!(
+        tooltip(&slots[0]).contains("#9399b2'>● suspended"),
+        "{}",
+        slots[0]
+    );
 }
 
 fn suspended_row(status: u64, extra: Value) -> Value {
@@ -83,7 +100,10 @@ fn should_keep_the_status_colour_and_hide_the_age_when_a_permission_row_is_suspe
     let slots = render(&view, Projects::default(), true, 120000);
     assert_eq!(slots[0]["class"], json!(["permission", "suspended"]));
     let markup = tooltip(&slots[0]);
-    assert!(markup.contains("#f38ba8'>● permission · suspended"), "{markup}");
+    assert!(
+        markup.contains("#f38ba8'>● permission · suspended"),
+        "{markup}"
+    );
     assert!(!markup.contains("permission · 2m"), "{markup}");
 }
 
@@ -91,7 +111,10 @@ fn should_keep_the_status_colour_and_hide_the_age_when_a_permission_row_is_suspe
 fn should_list_every_class_in_order_when_a_delegating_focused_row_is_suspended() {
     let view = json!({"targets":[suspended_row(4, json!({"focused":true}))]});
     let slots = render(&view, Projects::default(), true, 0);
-    assert_eq!(slots[0]["class"], json!(["working", "delegating", "focused", "suspended"]));
+    assert_eq!(
+        slots[0]["class"],
+        json!(["working", "delegating", "focused", "suspended"])
+    );
 }
 
 #[test]
@@ -128,10 +151,21 @@ fn should_publish_the_tone_class_then_the_status_when_they_differ() {
         (0, json!(["unknown"]), "#9399b2"),
         (6, json!(["idle", "limited"]), "#f9e2af"),
     ] {
-        let slots = render(&json!({"targets":[row(status)]}), Projects::default(), true, 0);
+        let slots = render(
+            &json!({"targets":[row(status)]}),
+            Projects::default(),
+            true,
+            0,
+        );
         assert_eq!(slots[0]["class"], classes, "{status}");
         assert_eq!(slots[0]["alt"], classes[0], "{status}");
-        let name = classes.as_array().unwrap().last().unwrap().as_str().unwrap();
+        let name = classes
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_str()
+            .unwrap();
         let markup = tooltip(&slots[0]);
         assert!(markup.contains(&format!("{colour}'>● {name}")), "{markup}");
     }
@@ -140,7 +174,16 @@ fn should_publish_the_tone_class_then_the_status_when_they_differ() {
 #[test]
 fn should_name_the_detailed_status_in_the_tooltip_when_a_row_is_waiting_or_scheduled() {
     for (status, name) in [(7, "waiting"), (8, "scheduled")] {
-        let slots = render(&json!({"targets":[row(status)]}), Projects::default(), true, 0);
-        assert!(tooltip(&slots[0]).contains(&format!("● {name}")), "{}", slots[0]);
+        let slots = render(
+            &json!({"targets":[row(status)]}),
+            Projects::default(),
+            true,
+            0,
+        );
+        assert!(
+            tooltip(&slots[0]).contains(&format!("● {name}")),
+            "{}",
+            slots[0]
+        );
     }
 }

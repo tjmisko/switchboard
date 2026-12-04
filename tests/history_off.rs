@@ -1,12 +1,12 @@
 mod common;
 
+use std::{path::PathBuf, time::Duration};
 use switchboard::{
     Harness, Process, Switchboard,
     config::Record,
-    model::events::{Event, EventKind, Focus},
     history::{Edge, History},
+    model::events::{Event, EventKind, Focus},
 };
-use std::{path::PathBuf, time::Duration};
 
 fn temp(name: &str) -> PathBuf {
     let dir = common::scratch(format!("switchboard-off-{}-{name}", std::process::id()));
@@ -30,7 +30,10 @@ fn process(pid: i32) -> Process {
 }
 
 fn detect(pid: i32, at: i64) -> Event {
-    Event { at, kind: EventKind::ProcessDetect(process(pid)) }
+    Event {
+        at,
+        kind: EventKind::ProcessDetect(process(pid)),
+    }
 }
 
 #[test]
@@ -49,22 +52,25 @@ fn should_not_create_the_database_file_when_history_is_off() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-
 #[test]
 fn should_keep_applying_events_to_the_board_when_history_is_off() {
-    let (mut history, _) = History::open_at(&Record::Nothing, PathBuf::from("/nonexistent/history.sqlite"));
+    let (mut history, _) = History::open_at(
+        &Record::Nothing,
+        PathBuf::from("/nonexistent/history.sqlite"),
+    );
     let mut board = Switchboard::new();
     assert!(history.apply(&mut board, detect(1, 1_000)));
     assert_eq!(board.agents().count(), 1);
 }
 
-
 #[test]
 fn should_serve_no_edges_when_history_is_off() {
-    let (mut history, _) = History::open_at(&Record::Nothing, PathBuf::from("/nonexistent/history.sqlite"));
+    let (mut history, _) = History::open_at(
+        &Record::Nothing,
+        PathBuf::from("/nonexistent/history.sqlite"),
+    );
     history.edge(10, Edge::Activity(true));
     history.edge(20, Edge::Focus(Focus::None));
     let edges = history.edges_around(0, 100);
     assert!(edges.activity.is_empty() && edges.focus.is_empty());
 }
-

@@ -43,7 +43,10 @@ impl FeedWatch {
     }
 
     pub fn new(path: &Path) -> io::Result<FeedWatch> {
-        Ok(FeedWatch { path: path.to_owned(), stamp: Self::stamp(path) })
+        Ok(FeedWatch {
+            path: path.to_owned(),
+            stamp: Self::stamp(path),
+        })
     }
 
     pub async fn changed(&mut self) -> io::Result<()> {

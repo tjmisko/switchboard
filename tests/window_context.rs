@@ -166,10 +166,21 @@ fn should_take_the_terminal_classes_from_the_terminal_table_when_none_are_config
     tree.foot(100, 101, 34816, 101, &repo);
     let observe = |class: &str| {
         Resolver::new(tree.proc.clone(), None)
-            .observe(&active("0xa", class, 100), &none(), Instant::now(), &tree.project())
+            .observe(
+                &active("0xa", class, 100),
+                &none(),
+                Instant::now(),
+                &tree.project(),
+            )
             .and_then(|context| context.project)
     };
-    for class in ["foot", "footclient", "org.wezfurlong.wezterm", "kitty", "Alacritty"] {
+    for class in [
+        "foot",
+        "footclient",
+        "org.wezfurlong.wezterm",
+        "kitty",
+        "Alacritty",
+    ] {
         assert_eq!(observe(class), Some(repo.clone()), "{class}");
     }
     assert_eq!(observe("org.mozilla.firefox"), None);

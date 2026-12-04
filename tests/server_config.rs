@@ -16,7 +16,9 @@ fn should_give_no_patterns_when_there_is_no_config_file() {
 
 #[test]
 fn should_collect_every_server_and_work_line_when_the_keys_repeat() {
-    let got = parsed("server zola serve\nwork npm run start  # keep\nserver  make   watch\nwork tail -f\nserver zola serve\n");
+    let got = parsed(
+        "server zola serve\nwork npm run start  # keep\nserver  make   watch\nwork tail -f\nserver zola serve\n",
+    );
     assert_eq!(got.server, ["zola serve", "make watch", "zola serve"]);
     assert_eq!(got.work, ["npm run start", "tail -f"]);
 }
@@ -30,7 +32,8 @@ fn should_reject_a_server_or_work_line_when_its_value_is_empty() {
 
 #[test]
 fn should_collect_every_wrapper_line_when_the_key_repeats() {
-    let got = parsed("wrapper queue   run  # unwrap\nserver zola serve\nwrapper ./scripts/remote\n");
+    let got =
+        parsed("wrapper queue   run  # unwrap\nserver zola serve\nwrapper ./scripts/remote\n");
     assert_eq!(got.wrapper, ["queue run", "./scripts/remote"]);
     assert_eq!(got.server, ["zola serve"]);
     assert!(got.work.is_empty());

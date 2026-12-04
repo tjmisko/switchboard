@@ -1,7 +1,7 @@
 mod common;
 
-use switchboard::{config, names};
 use std::fs;
+use switchboard::{config, names};
 
 #[test]
 fn should_derive_every_config_path_from_one_directory_when_no_override_is_set() {

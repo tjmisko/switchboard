@@ -9,7 +9,11 @@ use switchboard::{
 };
 
 fn key() -> ProcessKey {
-    ProcessKey { pid: 42, starttime: 7, boot: 1 }
+    ProcessKey {
+        pid: 42,
+        starttime: 7,
+        boot: 1,
+    }
 }
 
 fn parse_all(payload: &Value, event: &str) -> Vec<Event> {
@@ -17,7 +21,10 @@ fn parse_all(payload: &Value, event: &str) -> Vec<Event> {
     let events = switchboard::claude::tasks::parse_all(payload, event, Some(key()), 1000);
     for event in &events {
         let bytes = switchboard::wire::encode(event).unwrap();
-        assert_eq!(format!("{event:?}"), format!("{:?}", switchboard::wire::decode(&bytes).unwrap()));
+        assert_eq!(
+            format!("{event:?}"),
+            format!("{:?}", switchboard::wire::decode(&bytes).unwrap())
+        );
     }
     events
 }
@@ -50,7 +57,8 @@ fn post(tool: &str, input: Value, response: Value) -> Vec<Event> {
 }
 
 #[test]
-fn should_emit_task_started_with_id_and_normalized_command_when_post_tool_use_tool_response_carries_background_task_id() {
+fn should_emit_task_started_with_id_and_normalized_command_when_post_tool_use_tool_response_carries_background_task_id()
+ {
     let events = post(
         "Bash",
         json!({"command":"  TOKEN=abc123 cargo test  ", "run_in_background":true}),
@@ -62,7 +70,10 @@ fn should_emit_task_started_with_id_and_normalized_command_when_post_tool_use_to
     let task = &tasks[0];
     assert_eq!(task.id, TaskId::Harness("bg1".into()));
     assert_eq!(task.kind, TaskKind::Process);
-    assert_eq!(task.command.as_deref(), Some(switchboard::transcript::task_command("TOKEN=abc123 cargo test").as_str()));
+    assert_eq!(
+        task.command.as_deref(),
+        Some(switchboard::transcript::task_command("TOKEN=abc123 cargo test").as_str())
+    );
     assert!(!task.command.as_deref().unwrap().contains("abc123"));
     assert_eq!(task.role, None);
     assert_eq!(task.key, Some(key().into()));
@@ -71,38 +82,82 @@ fn should_emit_task_started_with_id_and_normalized_command_when_post_tool_use_to
 
 #[test]
 fn should_emit_an_agent_task_started_when_tool_response_has_agent_id_with_status_async_launched() {
-    let tasks = started(&post("Agent", json!({"prompt":"x"}), json!({"status":"async_launched", "agentId":"a1"})));
+    let tasks = started(&post(
+        "Agent",
+        json!({"prompt":"x"}),
+        json!({"status":"async_launched", "agentId":"a1"}),
+    ));
     assert_eq!(tasks.len(), 1);
-    assert_eq!((tasks[0].id.clone(), tasks[0].kind, tasks[0].command.clone()), (TaskId::Harness("a1".into()), TaskKind::Agent, None));
+    assert_eq!(
+        (tasks[0].id.clone(), tasks[0].kind, tasks[0].command.clone()),
+        (TaskId::Harness("a1".into()), TaskKind::Agent, None)
+    );
 }
 
 #[test]
 fn should_emit_no_task_started_when_an_agent_id_finished_synchronously() {
-    assert!(started(&post("Agent", json!({}), json!({"status":"completed", "agentId":"a1"}))).is_empty());
+    assert!(
+        started(&post(
+            "Agent",
+            json!({}),
+            json!({"status":"completed", "agentId":"a1"})
+        ))
+        .is_empty()
+    );
 }
 
 #[test]
 fn should_emit_an_agent_task_started_when_tool_response_is_a_local_workflow_task_id() {
-    let tasks = started(&post("Workflow", json!({}), json!({"taskId":"wf1", "taskType":"local_workflow"})));
+    let tasks = started(&post(
+        "Workflow",
+        json!({}),
+        json!({"taskId":"wf1", "taskType":"local_workflow"}),
+    ));
     assert_eq!(tasks.len(), 1);
-    assert_eq!((tasks[0].id.clone(), tasks[0].kind), (TaskId::Harness("wf1".into()), TaskKind::Agent));
-    let tasks = started(&post("Task", json!({}), json!({"taskId":"t1", "status":"async_launched"})));
+    assert_eq!(
+        (tasks[0].id.clone(), tasks[0].kind),
+        (TaskId::Harness("wf1".into()), TaskKind::Agent)
+    );
+    let tasks = started(&post(
+        "Task",
+        json!({}),
+        json!({"taskId":"t1", "status":"async_launched"}),
+    ));
     assert_eq!(tasks[0].kind, TaskKind::Agent);
 }
 
 #[test]
 fn should_declare_no_role_when_the_backgrounded_tool_is_monitor() {
-    let tasks = started(&post("Monitor", json!({"command":"tail -f log"}), json!({"backgroundTaskId":"m1"})));
+    let tasks = started(&post(
+        "Monitor",
+        json!({"command":"tail -f log"}),
+        json!({"backgroundTaskId":"m1"}),
+    ));
     assert_eq!(tasks[0].role, None);
     assert_eq!(tasks[0].kind, TaskKind::Process);
 }
 
 #[test]
 fn should_emit_no_task_started_when_tool_response_has_no_task_id() {
-    for response in [json!({"stdout":"ok"}), json!("text"), json!(null), json!({"backgroundTaskId":"bad id/.."}), json!({"backgroundTaskId":7})] {
-        assert!(started(&post("Bash", json!({"command":"ls"}), response.clone())).is_empty(), "{response}");
+    for response in [
+        json!({"stdout":"ok"}),
+        json!("text"),
+        json!(null),
+        json!({"backgroundTaskId":"bad id/.."}),
+        json!({"backgroundTaskId":7}),
+    ] {
+        assert!(
+            started(&post("Bash", json!({"command":"ls"}), response.clone())).is_empty(),
+            "{response}"
+        );
     }
-    assert!(started(&parse_all(&json!({"session_id":"s", "tool_name":"Bash"}), "PostToolUse")).is_empty());
+    assert!(
+        started(&parse_all(
+            &json!({"session_id":"s", "tool_name":"Bash"}),
+            "PostToolUse"
+        ))
+        .is_empty()
+    );
 }
 
 #[test]
@@ -125,7 +180,8 @@ fn stop(tasks: Value) -> Vec<Event> {
 }
 
 #[test]
-fn should_emit_a_task_snapshot_of_only_running_and_pending_entries_when_stop_carries_background_tasks() {
+fn should_emit_a_task_snapshot_of_only_running_and_pending_entries_when_stop_carries_background_tasks()
+ {
     let events = stop(json!([
         {"id":"b1", "type":"shell", "status":"running", "command":" sleep 30 "},
         {"id":"b2", "type":"shell", "status":"completed", "command":"ls"},
@@ -150,7 +206,12 @@ fn should_emit_a_task_snapshot_of_only_running_and_pending_entries_when_stop_car
     assert_eq!(
         listed,
         vec![
-            (harness("b1"), TaskKind::Process, Some("sleep 30".into()), None),
+            (
+                harness("b1"),
+                TaskKind::Process,
+                Some("sleep 30".into()),
+                None
+            ),
             (harness("a1"), TaskKind::Agent, None, None),
             (harness("w1"), TaskKind::Agent, None, None),
             (harness("t1"), TaskKind::Agent, None, None),
@@ -159,7 +220,11 @@ fn should_emit_a_task_snapshot_of_only_running_and_pending_entries_when_stop_car
             (harness("p1"), TaskKind::External, None, None),
         ]
     );
-    assert!(snapshots[0].iter().all(|t| t.session == "s" && t.key == Some(key().into()) && t.start == 1000));
+    assert!(
+        snapshots[0]
+            .iter()
+            .all(|t| t.session == "s" && t.key == Some(key().into()) && t.start == 1000)
+    );
 }
 
 #[test]
@@ -175,7 +240,9 @@ fn should_not_emit_a_task_snapshot_when_the_run_end_comes_from_a_subagent() {
 
 #[test]
 fn should_cap_the_task_snapshot_when_stop_lists_more_tasks_than_the_wire_allows() {
-    let tasks: Vec<Value> = (0..200).map(|i| json!({"id":format!("b{i}"), "type":"shell", "status":"running"})).collect();
+    let tasks: Vec<Value> = (0..200)
+        .map(|i| json!({"id":format!("b{i}"), "type":"shell", "status":"running"}))
+        .collect();
     let snapshots = snapshots(&stop(Value::Array(tasks)));
     assert_eq!(snapshots[0].len(), switchboard::wire::SNAPSHOT_CAP);
 }
@@ -197,7 +264,12 @@ fn should_emit_no_task_snapshot_when_stop_has_no_background_tasks_field() {
 #[test]
 fn should_emit_no_task_snapshot_when_the_event_is_not_a_run_end() {
     let payload = json!({"session_id":"s", "background_tasks":[{"id":"b1", "type":"shell", "status":"running"}]});
-    for event in ["UserPromptSubmit", "SubagentStop", "PermissionRequest", "PostToolUse"] {
+    for event in [
+        "UserPromptSubmit",
+        "SubagentStop",
+        "PermissionRequest",
+        "PostToolUse",
+    ] {
         assert!(snapshots(&parse_all(&payload, event)).is_empty(), "{event}");
     }
 }
@@ -207,7 +279,13 @@ fn should_emit_the_hook_first_when_a_task_snapshot_is_also_emitted() {
     let tasks = json!([{"id":"b1", "type":"shell", "status":"running", "command":"cargo test"}]);
     let events = stop(tasks.clone());
     assert_eq!(events.len(), 2);
-    let alone = hook::parse(&json!({"session_id":"s", "background_tasks":tasks}), "Stop", Some(key()), 1000).unwrap();
+    let alone = hook::parse(
+        &json!({"session_id":"s", "background_tasks":tasks}),
+        "Stop",
+        Some(key()),
+        1000,
+    )
+    .unwrap();
     assert_eq!(format!("{:?}", events[0]), format!("{alone:?}"));
     assert!(matches!(events[0].kind, EventKind::Hook(_)));
     assert!(matches!(events[1].kind, EventKind::TaskSnapshot { .. }));

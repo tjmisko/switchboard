@@ -1,10 +1,10 @@
 //! Codex rollout files: finding and scanning them.
 
 use crate::{
-    model::events::{Action, Event, EventKind, Hook},
     harness::Harness,
-    model::live::Target,
     model::agents::AgentKey,
+    model::events::{Action, Event, EventKind, Hook},
+    model::live::Target,
     scan::Scanner,
     transcript::{epoch, raw_lines, safe_id},
 };

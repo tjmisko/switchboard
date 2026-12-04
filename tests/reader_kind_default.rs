@@ -11,10 +11,7 @@ fn should_ignore_a_limpid_datagram_when_attention_is_off() {
         kind: switchboard::reader_wire::Kind::Focus,
     };
     let bytes = switchboard::reader_wire::encode(&message);
-    assert!(matches!(
-        report::dispatch(&bytes, 0),
-        Ok(Datagram::Ignored)
-    ));
+    assert!(matches!(report::dispatch(&bytes, 0), Ok(Datagram::Ignored)));
 }
 
 #[test]

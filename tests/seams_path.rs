@@ -1,9 +1,5 @@
 mod common;
 
-use switchboard::{
-    terminal::{PaneHandle, Terminal},
-    wm::Window,
-};
 use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,
@@ -12,6 +8,10 @@ use std::{
         atomic::{AtomicU32, Ordering},
     },
     time::{Duration, Instant},
+};
+use switchboard::{
+    terminal::{PaneHandle, Terminal},
+    wm::Window,
 };
 
 // Every test here replaces PATH, so they run one at a time. Nothing else

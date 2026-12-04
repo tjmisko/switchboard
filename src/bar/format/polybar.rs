@@ -1,11 +1,15 @@
 //! Polybar status line.
 
 use crate::bar::palette;
-use crate::present::Cell;
 use crate::model::status::Status;
+use crate::present::Cell;
 
 pub fn cell(cell: &Cell) -> String {
-    let colour = palette::colour(if cell.dim { Status::Unknown } else { cell.status });
+    let colour = palette::colour(if cell.dim {
+        Status::Unknown
+    } else {
+        cell.status
+    });
     let label: String = cell
         .label
         .chars()

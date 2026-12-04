@@ -162,10 +162,20 @@ fn should_declare_a_service_when_tasks_json_lists_one_for_a_live_session() {
 #[test]
 fn should_keep_one_sources_services_when_another_source_lists_none() {
     let mut board = idle_board();
-    listed_by(&mut board, "queue", vec![entry("t-1", "s", ServiceState::Ready)], 30);
+    listed_by(
+        &mut board,
+        "queue",
+        vec![entry("t-1", "s", ServiceState::Ready)],
+        30,
+    );
     assert!(!listed_by(&mut board, "compose", vec![], 40));
     assert_eq!(sources(&board), ["queue"]);
-    listed_by(&mut board, "compose", vec![entry("t-1", "s", ServiceState::Ready)], 50);
+    listed_by(
+        &mut board,
+        "compose",
+        vec![entry("t-1", "s", ServiceState::Ready)],
+        50,
+    );
     assert_eq!(sources(&board), ["queue", "compose"]);
     assert!(listed_by(&mut board, "queue", vec![], 60));
     assert_eq!(sources(&board), ["compose"]);
@@ -305,14 +315,18 @@ fn should_read_role_and_agent_pid_when_an_entry_gives_them() {
     let shipped = json_entry("t-1", r#""s""#, "ready");
     let work = shipped.replace(r#""state""#, r#""role":"work","state""#);
     let bad = shipped.replace(r#""state""#, r#""role":"job","state""#);
-    let by_pid = json_entry("t-2", "null", "ready").replace(r#""agent_pid":1"#, r#""agent_pid":42"#);
+    let by_pid =
+        json_entry("t-2", "null", "ready").replace(r#""agent_pid":1"#, r#""agent_pid":42"#);
     let text = file(&format!("{shipped},{work},{bad},{by_pid}"));
     let tasks = task_source::parse(text.as_bytes()).unwrap();
     assert_eq!(tasks.len(), 3);
     assert_eq!(tasks[0].role, Role::Service);
     assert_eq!(tasks[0].session.as_deref(), Some("s"));
     assert_eq!(tasks[1].role, Role::Work);
-    assert_eq!((tasks[2].session.as_deref(), tasks[2].agent_pid), (None, Some(42)));
+    assert_eq!(
+        (tasks[2].session.as_deref(), tasks[2].agent_pid),
+        (None, Some(42))
+    );
 }
 
 #[test]
@@ -473,7 +487,12 @@ async fn should_withdraw_a_sources_tasks_when_its_file_is_missing() {
     let path = fresh("withdrawn");
     std::fs::write(&path, file(&json_entry("t-1", r#""s""#, "ready"))).unwrap();
     let mut board = idle_board();
-    listed_by(&mut board, "compose", vec![entry("t-1", "s", ServiceState::Ready)], 30);
+    listed_by(
+        &mut board,
+        "compose",
+        vec![entry("t-1", "s", ServiceState::Ready)],
+        30,
+    );
     let (events, mut inbox) = tokio::sync::mpsc::channel(8);
     let watcher = tokio::spawn(task_source::run(
         "queue".into(),
@@ -493,17 +512,31 @@ async fn should_withdraw_a_sources_tasks_when_its_file_is_missing() {
 fn should_read_each_tasks_line_when_the_config_names_sources() {
     let text = "tasks queue /run/user/1000/queue/tasks.json\ntasks compose  /srv/my stack/tasks.json # two\n";
     let got = switchboard::config::resolve_task_sources(Some(text)).unwrap();
-    let want = [("queue", "/run/user/1000/queue/tasks.json"), ("compose", "/srv/my stack/tasks.json")];
+    let want = [
+        ("queue", "/run/user/1000/queue/tasks.json"),
+        ("compose", "/srv/my stack/tasks.json"),
+    ];
     assert_eq!(got.len(), want.len());
     for ((name, path), (want_name, want_path)) in got.iter().zip(want) {
-        assert_eq!((name.as_str(), path.to_str().unwrap()), (want_name, want_path));
+        assert_eq!(
+            (name.as_str(), path.to_str().unwrap()),
+            (want_name, want_path)
+        );
     }
 }
 
 #[test]
 fn should_read_no_sources_when_the_config_has_no_tasks_line() {
-    assert!(switchboard::config::resolve_task_sources(None).unwrap().is_empty());
-    assert!(switchboard::config::resolve_task_sources(Some("record nothing\n")).unwrap().is_empty());
+    assert!(
+        switchboard::config::resolve_task_sources(None)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        switchboard::config::resolve_task_sources(Some("record nothing\n"))
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -517,12 +550,22 @@ fn should_reject_a_tasks_line_when_the_name_or_path_is_bad() {
         "tasks claude /t.json\n",
         "tasks /t.json\n",
     ] {
-        let error = switchboard::config::resolve_task_sources(Some(text)).unwrap_err().to_string();
-        assert!(error.contains("line 1: tasks needs a source name and an absolute path"), "{text}: {error}");
+        let error = switchboard::config::resolve_task_sources(Some(text))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("line 1: tasks needs a source name and an absolute path"),
+            "{text}: {error}"
+        );
     }
     let twice = "tasks queue /a.json\ntasks queue /b.json\n";
-    let error = switchboard::config::resolve_task_sources(Some(twice)).unwrap_err().to_string();
-    assert!(error.contains("line 2: tasks queue is set twice"), "{error}");
+    let error = switchboard::config::resolve_task_sources(Some(twice))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("line 2: tasks queue is set twice"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

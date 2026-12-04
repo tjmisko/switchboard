@@ -347,9 +347,7 @@ pub fn stale(board: &Switchboard, heard: &mut Heard, now: i64) -> Vec<Event> {
 fn reject(reason: &str) {
     REJECTED.fetch_add(1, Ordering::Relaxed);
     if !LOGGED.swap(true, Ordering::Relaxed) {
-        eprintln!(
-            "switchboard: report datagram rejected:{reason} (later ones are only counted)"
-        );
+        eprintln!("switchboard: report datagram rejected:{reason} (later ones are only counted)");
     }
 }
 

@@ -36,7 +36,10 @@ fn wildcard_arms(source: &str) -> Vec<usize> {
                 Some((start + at + 2, pattern.trim()))
             })
             .collect();
-        if arms.iter().any(|(_, pattern)| pattern.contains("Harness::")) {
+        if arms
+            .iter()
+            .any(|(_, pattern)| pattern.contains("Harness::"))
+        {
             found.extend(arms.iter().filter(|(_, p)| catch_all(p)).map(|(n, _)| *n));
         }
     }
@@ -46,7 +49,10 @@ fn wildcard_arms(source: &str) -> Vec<usize> {
 #[test]
 fn should_find_no_wildcard_arm_when_scanning_matches_on_harness() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    rust_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
     assert!(!files.is_empty());
     let mut found = Vec::new();
     for file in files {
@@ -116,7 +122,14 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 rescans_on_run_end: false,
                 wakes: false,
                 batch_verbs: &[
-                    "exec", "review", "login", "logout", "mcp", "mcp-server", "doctor", "app-server",
+                    "exec",
+                    "review",
+                    "login",
+                    "logout",
+                    "mcp",
+                    "mcp-server",
+                    "doctor",
+                    "app-server",
                 ],
                 tool_runner: None,
                 session_env: Some("CODEX_THREAD_ID"),
@@ -136,8 +149,23 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 rescans_on_run_end: false,
                 wakes: false,
                 batch_verbs: &[
-                    "upgrade", "update", "uninstall", "acp", "api", "debug", "auth", "mcp", "plugin",
-                    "models", "stats", "run", "session", "service", "reload", "machine", "pair",
+                    "upgrade",
+                    "update",
+                    "uninstall",
+                    "acp",
+                    "api",
+                    "debug",
+                    "auth",
+                    "mcp",
+                    "plugin",
+                    "models",
+                    "stats",
+                    "run",
+                    "session",
+                    "service",
+                    "reload",
+                    "machine",
+                    "pair",
                     "serve",
                 ],
                 tool_runner: None,

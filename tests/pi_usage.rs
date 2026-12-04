@@ -1,15 +1,14 @@
 #![cfg(feature = "history")]
 mod common;
 
+use serde_json::{Value, json};
 use switchboard::model::status::Status;
 use switchboard::{
-    Harness, Switchboard,
+    Harness, Switchboard, hook,
     model::events::{Event, EventKind},
-    hook,
     process::{Process, ProcessKey},
     wire,
 };
-use serde_json::{Value, json};
 
 fn fixture() -> Value {
     serde_json::from_str(include_str!("fixtures/pi/usage-hook.json")).unwrap()
@@ -23,7 +22,11 @@ fn key() -> ProcessKey {
     }
 }
 
-fn usage_of(payload: &Value, key: Option<ProcessKey>, at: i64) -> Option<switchboard::model::events::Usage> {
+fn usage_of(
+    payload: &Value,
+    key: Option<ProcessKey>,
+    at: i64,
+) -> Option<switchboard::model::events::Usage> {
     match hook::parse(payload, "Usage", key, at)?.kind {
         EventKind::Usage(u) => Some(u),
         _ => None,
@@ -110,14 +113,21 @@ fn should_keep_the_agent_unchanged_when_only_usage_arrives() {
         kind: EventKind::ProcessDetect(process),
     });
     assert!(!board.apply(hook::parse(&fixture(), "Usage", Some(key()), 100).unwrap()));
-    assert_eq!(board.agents().next().unwrap().spans.status(), Status::Unknown);
+    assert_eq!(
+        board.agents().next().unwrap().spans.status(),
+        Status::Unknown
+    );
 }
 
 #[tokio::test]
 async fn should_forward_usage_when_the_collector_receives_it() {
     let (tx, rx) = tokio::net::UnixDatagram::pair().unwrap();
     let (events, mut inbox) = tokio::sync::mpsc::channel(4);
-    tokio::spawn(switchboard::collector::run(rx, events, tokio::sync::mpsc::channel(16).0));
+    tokio::spawn(switchboard::collector::run(
+        rx,
+        events,
+        tokio::sync::mpsc::channel(16).0,
+    ));
     let record = hook::parse(&fixture(), "Usage", Some(key()), 100).unwrap();
     tx.send(&wire::encode(&record).unwrap()).await.unwrap();
     let event = tokio::time::timeout(std::time::Duration::from_secs(2), inbox.recv())
@@ -127,9 +137,15 @@ async fn should_forward_usage_when_the_collector_receives_it() {
     assert!(matches!(event.kind, EventKind::Usage(_)));
 }
 
-fn stored_usage(reports: Vec<(i64, switchboard::model::events::Usage)>) -> Vec<switchboard::model::events::Usage> {
-    let path = common::scratch(format!("switchboard-usage-{}-{}", std::process::id(), reports.len()))
-        .join(format!("{:?}.sqlite", std::thread::current().id()));
+fn stored_usage(
+    reports: Vec<(i64, switchboard::model::events::Usage)>,
+) -> Vec<switchboard::model::events::Usage> {
+    let path = common::scratch(format!(
+        "switchboard-usage-{}-{}",
+        std::process::id(),
+        reports.len()
+    ))
+    .join(format!("{:?}.sqlite", std::thread::current().id()));
     let _ = std::fs::remove_file(&path);
     let mut conn = switchboard::history::open(&path).unwrap();
     switchboard::history::write_usage(&mut conn, &reports).unwrap();

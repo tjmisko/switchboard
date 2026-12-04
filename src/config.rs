@@ -368,7 +368,10 @@ pub fn terminal() -> io::Result<Vec<String>> {
 
 pub fn resolve_plan(file: Option<&str>) -> io::Result<Option<PathBuf>> {
     let lines = parse_lines(file.unwrap_or_default())?;
-    Ok(lines.plan.filter(|path| !path.is_empty()).map(PathBuf::from))
+    Ok(lines
+        .plan
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from))
 }
 
 pub fn plan() -> io::Result<Option<PathBuf>> {

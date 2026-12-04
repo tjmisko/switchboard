@@ -2,8 +2,8 @@
 //! suffix. Needs the Accessibility grant; without it every request answers
 //! `PermissionDenied`.
 
-use super::cf::{self, CfRef, Owned};
 use super::AxWindow;
+use super::cf::{self, CfRef, Owned};
 use std::io;
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -50,7 +50,9 @@ fn ax_application(pid: i32) -> io::Result<Owned> {
     // SAFETY: Create rule; `Owned` releases it.
     let app = Owned(unsafe { AXUIElementCreateApplication(pid) });
     if app.0.is_null() {
-        return Err(io::Error::other(format!("no accessibility element for pid {pid}")));
+        return Err(io::Error::other(format!(
+            "no accessibility element for pid {pid}"
+        )));
     }
     Ok(app)
 }
@@ -78,7 +80,9 @@ fn ax_bool(element: CfRef, name: &str) -> bool {
 
 fn ax_error(attribute: &str, status: i32) -> io::Error {
     match status {
-        AX_API_DISABLED => io::Error::new(io::ErrorKind::PermissionDenied, "Accessibility not granted"),
+        AX_API_DISABLED => {
+            io::Error::new(io::ErrorKind::PermissionDenied, "Accessibility not granted")
+        }
         status => io::Error::other(format!("{attribute} status {status}")),
     }
 }
@@ -128,13 +132,18 @@ pub fn ax_raise(pid: i32, title_suffix: &str) -> io::Result<()> {
     let app = ax_application(pid)?;
     let list = ax_windows_of(&app)?;
     for window in cf::items(&list) {
-        if !ax_string(window, "AXTitle").is_some_and(|title| title_has_marker(&title, title_suffix)) {
+        if !ax_string(window, "AXTitle").is_some_and(|title| title_has_marker(&title, title_suffix))
+        {
             continue;
         }
         // SAFETY: `window` is live; the attribute and action names are owned for the calls.
         unsafe {
             if ax_bool(window, "AXMinimized") {
-                AXUIElementSetAttributeValue(window, cf::string("AXMinimized").0, cf::kCFBooleanFalse);
+                AXUIElementSetAttributeValue(
+                    window,
+                    cf::string("AXMinimized").0,
+                    cf::kCFBooleanFalse,
+                );
             }
             let status = AXUIElementPerformAction(window, cf::string("AXRaise").0);
             if status != 0 {
@@ -144,7 +153,10 @@ pub fn ax_raise(pid: i32, title_suffix: &str) -> io::Result<()> {
         }
         return Ok(());
     }
-    Err(io::Error::new(io::ErrorKind::NotFound, format!("no window of pid {pid} titled ...{title_suffix}")))
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("no window of pid {pid} titled ...{title_suffix}"),
+    ))
 }
 
 /// Children of an Accessibility element, as owned array.
@@ -158,7 +170,10 @@ const WINDOW_MENU_SEARCH: usize = 3;
 /// Walk the window list of the app's Window menu: `visit` sees each entry and its
 /// title, and returns `Some` to stop. Accessibility lists only the current Space's
 /// windows, but the Window menu holds every window on every Space.
-fn with_window_menu<T>(pid: i32, mut visit: impl FnMut(CfRef, &str) -> Option<T>) -> io::Result<Option<T>> {
+fn with_window_menu<T>(
+    pid: i32,
+    mut visit: impl FnMut(CfRef, &str) -> Option<T>,
+) -> io::Result<Option<T>> {
     let app = ax_application(pid)?;
     let bar = ax_attribute(app.0, "AXMenuBar").map_err(|status| ax_error("AXMenuBar", status))?;
     let Some(bar_children) = ax_children(bar.0) else {
@@ -209,7 +224,10 @@ pub fn ax_press_menu_window(pid: i32, title_suffix: &str) -> io::Result<()> {
     match pressed {
         Some(0) => Ok(()),
         Some(status) => Err(io::Error::other(format!("AXPress status {status}"))),
-        None => Err(io::Error::new(io::ErrorKind::NotFound, format!("no Window menu entry of pid {pid} titled ...{title_suffix}"))),
+        None => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no Window menu entry of pid {pid} titled ...{title_suffix}"),
+        )),
     }
 }
 
@@ -222,7 +240,9 @@ mod tests {
         // Fine either way: a session with no grant refuses, one with it answers.
         match ax_windows(std::process::id() as i32, true) {
             Ok(_) => assert!(ax_trusted(false)),
-            Err(error) => assert!(!ax_trusted(false) || error.kind() != io::ErrorKind::PermissionDenied),
+            Err(error) => {
+                assert!(!ax_trusted(false) || error.kind() != io::ErrorKind::PermissionDenied)
+            }
         }
     }
 

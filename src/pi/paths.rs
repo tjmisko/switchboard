@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 fn agent_dir() -> PathBuf {
     std::env::var_os("PI_CODING_AGENT_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".pi/agent"))
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".pi/agent")
+        })
 }
 
 pub fn sessions() -> PathBuf {

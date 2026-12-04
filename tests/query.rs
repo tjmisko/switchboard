@@ -14,7 +14,14 @@ fn db(name: &str) -> (Connection, PathBuf) {
     (switchboard::history::open(&path).unwrap(), path)
 }
 
-fn agent(conn: &Connection, pid: i64, starttime: i64, harness: &str, project: &str, session: Option<&str>) {
+fn agent(
+    conn: &Connection,
+    pid: i64,
+    starttime: i64,
+    harness: &str,
+    project: &str,
+    session: Option<&str>,
+) {
     conn.execute(
         "INSERT INTO harness_processes (pid, starttime, boot, harness, project, title, session, observed_at) VALUES (?1, ?2, x'0a0b', ?3, ?4, 't', ?5, 1000)",
         rusqlite::params![pid, starttime, harness, project, session],
@@ -22,7 +29,15 @@ fn agent(conn: &Connection, pid: i64, starttime: i64, harness: &str, project: &s
     .unwrap();
 }
 
-fn run(conn: &Connection, pid: i64, starttime: i64, session: &str, start: i64, end: i64, status: i64) {
+fn run(
+    conn: &Connection,
+    pid: i64,
+    starttime: i64,
+    session: &str,
+    start: i64,
+    end: i64,
+    status: i64,
+) {
     conn.execute(
         "INSERT INTO runs (pid, starttime, boot, session, start, end, status) VALUES (?1, ?2, x'0a0b', ?3, ?4, ?5, ?6)",
         rusqlite::params![pid, starttime, session, start, end, status],
@@ -30,7 +45,14 @@ fn run(conn: &Connection, pid: i64, starttime: i64, session: &str, start: i64, e
     .unwrap();
 }
 
-fn usage(conn: &Connection, session: &str, message: &str, model: &str, tokens: [i64; 4], cost: Option<i64>) {
+fn usage(
+    conn: &Connection,
+    session: &str,
+    message: &str,
+    model: &str,
+    tokens: [i64; 4],
+    cost: Option<i64>,
+) {
     conn.execute(
         "INSERT INTO usage (session, message, event_at, at, pid, starttime, boot, model, input, output, cache_read, cache_create, cost_micros)
          VALUES (?1, ?2, 1, 1, 1, 1, x'00', ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -45,7 +67,12 @@ fn catalog() -> Catalog {
 }
 
 fn sessions(value: &Value) -> Vec<String> {
-    value["sessions"].as_array().unwrap().iter().map(|s| s["session"].as_str().unwrap().to_string()).collect()
+    value["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["session"].as_str().unwrap().to_string())
+        .collect()
 }
 
 #[test]
@@ -94,8 +121,22 @@ fn should_sum_tokens_and_estimated_cost_by_model() {
     let (conn, _) = db("query-cost");
     agent(&conn, 10, 20, "claude", "proj", Some("s"));
     run(&conn, 10, 20, "s", 0, 10, 1);
-    usage(&conn, "s", "m1", "claude-opus-5-5", [1_000_000, 5, 0, 0], None);
-    usage(&conn, "s", "m2", "claude-opus-5-5", [500_000, 7, 3, 2], None);
+    usage(
+        &conn,
+        "s",
+        "m1",
+        "claude-opus-5-5",
+        [1_000_000, 5, 0, 0],
+        None,
+    );
+    usage(
+        &conn,
+        "s",
+        "m2",
+        "claude-opus-5-5",
+        [500_000, 7, 3, 2],
+        None,
+    );
     let stats = query::session_stats(&conn, "s", Some(&catalog()));
     let models = stats["usage"]["models"].as_array().unwrap();
     assert_eq!(models.len(), 1);
@@ -144,7 +185,11 @@ fn should_break_status_time_down_by_status() {
     run(&conn, 10, 20, "s", 130, 200, 1);
     let stats = query::session_stats(&conn, "s", None);
     let by = stats["runs"]["by_status"].as_array().unwrap();
-    let ms = |name: &str| by.iter().find(|s| s["status"] == name).unwrap()["ms"].as_i64().unwrap();
+    let ms = |name: &str| {
+        by.iter().find(|s| s["status"] == name).unwrap()["ms"]
+            .as_i64()
+            .unwrap()
+    };
     assert_eq!(ms("working"), 170);
     assert_eq!(ms("idle"), 30);
     assert_eq!(stats["runs"]["first_seen"], 0);
@@ -165,7 +210,10 @@ fn should_count_tool_calls_waits_and_children_when_a_session_has_them() {
     let stats = query::session_stats(&conn, "s", None);
     assert_eq!(stats["tools"]["calls"]["count"], 2);
     assert_eq!(stats["tools"]["calls"]["ms"], 60);
-    assert_eq!(stats["tools"]["calls"]["by_category"][0]["category"], "read");
+    assert_eq!(
+        stats["tools"]["calls"]["by_category"][0]["category"],
+        "read"
+    );
     assert_eq!(stats["tools"]["waits"]["count"], 1);
     assert_eq!(stats["tools"]["waits"]["by_writer"][0]["ms"], 30);
     assert_eq!(stats["children"]["count"], 1);
@@ -177,7 +225,15 @@ fn seeded_list(name: &str, count: i64) -> Connection {
     agent(&conn, 1, 1, "claude", "proj", None);
     for n in 0..count {
         // Pairs of sessions share a last_seen so the tie-break on session matters.
-        run(&conn, 1, 1, &format!("s{n:02}"), n * 10, 1000 + (n / 2) * 10, 1);
+        run(
+            &conn,
+            1,
+            1,
+            &format!("s{n:02}"),
+            n * 10,
+            1000 + (n / 2) * 10,
+            1,
+        );
     }
     conn
 }
@@ -186,7 +242,14 @@ fn drain(conn: &Connection, limit: usize) -> Vec<String> {
     let mut seen = Vec::new();
     let mut after = None;
     loop {
-        let page = query::list(conn, &ListQuery { limit: Some(limit), after: after.clone(), ..Default::default() });
+        let page = query::list(
+            conn,
+            &ListQuery {
+                limit: Some(limit),
+                after: after.clone(),
+                ..Default::default()
+            },
+        );
         assert!(!query::is_error(&page), "{page}");
         seen.extend(sessions(&page));
         match page["next"].as_str() {
@@ -209,11 +272,25 @@ fn should_page_a_list_by_last_seen_without_repeats_or_gaps() {
 #[test]
 fn should_continue_a_list_when_the_cursor_names_a_deleted_row() {
     let conn = seeded_list("query-cursor-deleted", 10);
-    let first = query::list(&conn, &ListQuery { limit: Some(3), ..Default::default() });
+    let first = query::list(
+        &conn,
+        &ListQuery {
+            limit: Some(3),
+            ..Default::default()
+        },
+    );
     let cursor = first["next"].as_str().unwrap().to_string();
     let last = sessions(&first).pop().unwrap();
-    conn.execute("DELETE FROM runs WHERE session = ?1", [&last]).unwrap();
-    let next = query::list(&conn, &ListQuery { after: Some(cursor), limit: Some(100), ..Default::default() });
+    conn.execute("DELETE FROM runs WHERE session = ?1", [&last])
+        .unwrap();
+    let next = query::list(
+        &conn,
+        &ListQuery {
+            after: Some(cursor),
+            limit: Some(100),
+            ..Default::default()
+        },
+    );
     assert!(!query::is_error(&next), "{next}");
     assert_eq!(sessions(&next).len(), 7);
     assert!(!sessions(&next).contains(&last));
@@ -223,7 +300,13 @@ fn should_continue_a_list_when_the_cursor_names_a_deleted_row() {
 fn should_reject_a_malformed_cursor() {
     let (conn, _) = db("query-bad-cursor");
     for bad in ["", "nope", "x:y", ":s"] {
-        let value = query::list(&conn, &ListQuery { after: Some(bad.into()), ..Default::default() });
+        let value = query::list(
+            &conn,
+            &ListQuery {
+                after: Some(bad.into()),
+                ..Default::default()
+            },
+        );
         assert!(query::is_error(&value), "{bad}: {value}");
     }
 }
@@ -231,9 +314,21 @@ fn should_reject_a_malformed_cursor() {
 #[test]
 fn should_refuse_a_limit_of_zero_and_clamp_a_huge_limit() {
     let conn = seeded_list("query-limit", 5);
-    let zero = query::list(&conn, &ListQuery { limit: Some(0), ..Default::default() });
+    let zero = query::list(
+        &conn,
+        &ListQuery {
+            limit: Some(0),
+            ..Default::default()
+        },
+    );
     assert!(query::is_error(&zero));
-    let huge = query::list(&conn, &ListQuery { limit: Some(usize::MAX), ..Default::default() });
+    let huge = query::list(
+        &conn,
+        &ListQuery {
+            limit: Some(usize::MAX),
+            ..Default::default()
+        },
+    );
     assert_eq!(huge["limit"], query::MAX_LIMIT);
     assert_eq!(huge["sessions"].as_array().unwrap().len(), 5);
     assert_eq!(huge["next"], Value::Null);
@@ -247,12 +342,48 @@ fn should_filter_a_list_by_project_harness_status_and_time() {
     run(&conn, 1, 1, "a", 0, 100, 1);
     run(&conn, 2, 2, "b", 200, 300, 2);
     let ids = |q: ListQuery| sessions(&query::list(&conn, &q));
-    assert_eq!(ids(ListQuery { project: Some("beta".into()), ..Default::default() }), ["b"]);
-    assert_eq!(ids(ListQuery { harness: Some("claude".into()), ..Default::default() }), ["a"]);
-    assert_eq!(ids(ListQuery { status: Some("idle".into()), ..Default::default() }), ["b"]);
-    assert_eq!(ids(ListQuery { since: Some(150), ..Default::default() }), ["b"]);
-    assert_eq!(ids(ListQuery { until: Some(150), ..Default::default() }), ["a"]);
-    let bad = query::list(&conn, &ListQuery { status: Some("bogus".into()), ..Default::default() });
+    assert_eq!(
+        ids(ListQuery {
+            project: Some("beta".into()),
+            ..Default::default()
+        }),
+        ["b"]
+    );
+    assert_eq!(
+        ids(ListQuery {
+            harness: Some("claude".into()),
+            ..Default::default()
+        }),
+        ["a"]
+    );
+    assert_eq!(
+        ids(ListQuery {
+            status: Some("idle".into()),
+            ..Default::default()
+        }),
+        ["b"]
+    );
+    assert_eq!(
+        ids(ListQuery {
+            since: Some(150),
+            ..Default::default()
+        }),
+        ["b"]
+    );
+    assert_eq!(
+        ids(ListQuery {
+            until: Some(150),
+            ..Default::default()
+        }),
+        ["a"]
+    );
+    let bad = query::list(
+        &conn,
+        &ListQuery {
+            status: Some("bogus".into()),
+            ..Default::default()
+        },
+    );
     assert!(query::is_error(&bad));
 }
 
@@ -272,7 +403,14 @@ fn should_return_not_found_without_an_error_when_the_session_is_unknown() {
 #[test]
 fn should_return_an_error_when_the_process_argument_is_malformed() {
     let (conn, _) = db("query-malformed");
-    for bad in ["12:", "12:abc", "12:3:4", "99999999999999999999:1", "12:-1", ""] {
+    for bad in [
+        "12:",
+        "12:abc",
+        "12:3:4",
+        "99999999999999999999:1",
+        "12:-1",
+        "",
+    ] {
         let value = query::lookup(&conn, bad);
         assert!(query::is_error(&value), "{bad}: {value}");
         assert_eq!(value["v"], 2);
@@ -347,7 +485,8 @@ fn should_identify_the_caller_from_the_session_environment_when_the_database_kno
 }
 
 #[test]
-fn should_pick_the_latest_runs_process_status_harness_and_project_when_a_session_has_several_runs() {
+fn should_pick_the_latest_runs_process_status_harness_and_project_when_a_session_has_several_runs()
+{
     let (conn, _) = db("query-list-latest");
     agent(&conn, 1, 1, "claude", "old-project", None);
     agent(&conn, 2, 2, "codex", "new-project", None);
@@ -432,10 +571,16 @@ fn should_report_harness_provider_model_parent_and_cwd_when_the_session_is_found
     assert_eq!(found["harness"], "claude");
     assert_eq!(found["provider"], "anthropic");
     assert_eq!(found["model"], "claude-opus-5-5");
-    assert_eq!(found["parent"], json!({"session": "sess-a", "kind": "resume"}));
+    assert_eq!(
+        found["parent"],
+        json!({"session": "sess-a", "kind": "resume"})
+    );
     assert_eq!(found["cwd"], "/work/a");
     assert_eq!(found["process"]["cwd"], "/work/a");
-    assert_eq!(found["process"]["parent"], json!({"pid": 5, "starttime": 6, "boot": "0c"}));
+    assert_eq!(
+        found["process"]["parent"],
+        json!({"pid": 5, "starttime": 6, "boot": "0c"})
+    );
     let root = query::lookup(&conn, "sess-a");
     assert_eq!(root["parent"], Value::Null);
 }
@@ -513,7 +658,14 @@ fn should_price_usage_with_the_session_provider_when_the_usage_row_has_none() {
     let (conn, _) = db("query-v2-session-provider");
     identity_fixture(&conn);
     conn.execute("INSERT INTO harness_sessions (session, harness, provider, model, project, title, first_seen, last_seen) VALUES ('sess-bed', 'claude', 'bedrock', 'm', 'p', 't', 1, 2)", []).unwrap();
-    usage(&conn, "sess-bed", "m1", "claude-opus-5-5", [1_000_000, 0, 0, 0], None);
+    usage(
+        &conn,
+        "sess-bed",
+        "m1",
+        "claude-opus-5-5",
+        [1_000_000, 0, 0, 0],
+        None,
+    );
     let stats = query::session_stats(&conn, "sess-bed", Some(&two_vendor_catalog()));
     assert_eq!(stats["usage"]["cost_micros"], 8_000_000);
 }
@@ -525,27 +677,76 @@ fn should_list_provider_model_parent_and_cwd_and_filter_by_provider_and_harness(
     let all = query::list(&conn, &ListQuery::default());
     assert_eq!(all["v"], 2);
     assert_eq!(sessions(&all), ["sess-b", "sess-x", "sess-a"]);
-    assert_eq!(all["sessions"][0]["parent"], json!({"session": "sess-a", "kind": "resume"}));
+    assert_eq!(
+        all["sessions"][0]["parent"],
+        json!({"session": "sess-a", "kind": "resume"})
+    );
     assert_eq!(all["sessions"][0]["provider"], "anthropic");
     assert_eq!(all["sessions"][0]["cwd"], "/work/a");
     assert_eq!(all["sessions"][1]["model"], "gpt-x");
     assert_eq!(all["sessions"][1]["parent"], Value::Null);
     let ids = |q: ListQuery| sessions(&query::list(&conn, &q));
-    assert_eq!(ids(ListQuery { provider: Some("openai".into()), ..Default::default() }), ["sess-x"]);
-    assert_eq!(ids(ListQuery { provider: Some("anthropic".into()), ..Default::default() }), ["sess-b", "sess-a"]);
-    assert_eq!(ids(ListQuery { harness: Some("codex".into()), ..Default::default() }), ["sess-x"]);
-    assert_eq!(ids(ListQuery { provider: Some("anthropic".into()), harness: Some("codex".into()), ..Default::default() }), Vec::<String>::new());
-    assert_eq!(ids(ListQuery { provider: Some("nobody".into()), ..Default::default() }), Vec::<String>::new());
+    assert_eq!(
+        ids(ListQuery {
+            provider: Some("openai".into()),
+            ..Default::default()
+        }),
+        ["sess-x"]
+    );
+    assert_eq!(
+        ids(ListQuery {
+            provider: Some("anthropic".into()),
+            ..Default::default()
+        }),
+        ["sess-b", "sess-a"]
+    );
+    assert_eq!(
+        ids(ListQuery {
+            harness: Some("codex".into()),
+            ..Default::default()
+        }),
+        ["sess-x"]
+    );
+    assert_eq!(
+        ids(ListQuery {
+            provider: Some("anthropic".into()),
+            harness: Some("codex".into()),
+            ..Default::default()
+        }),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        ids(ListQuery {
+            provider: Some("nobody".into()),
+            ..Default::default()
+        }),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
 fn should_page_a_provider_filtered_list_without_repeats_when_following_next() {
     let (conn, _) = db("query-v2-list-page");
     identity_fixture(&conn);
-    let first = query::list(&conn, &ListQuery { provider: Some("anthropic".into()), limit: Some(1), ..Default::default() });
+    let first = query::list(
+        &conn,
+        &ListQuery {
+            provider: Some("anthropic".into()),
+            limit: Some(1),
+            ..Default::default()
+        },
+    );
     assert_eq!(sessions(&first), ["sess-b"]);
     let cursor = first["next"].as_str().unwrap().to_string();
-    let second = query::list(&conn, &ListQuery { provider: Some("anthropic".into()), limit: Some(1), after: Some(cursor), ..Default::default() });
+    let second = query::list(
+        &conn,
+        &ListQuery {
+            provider: Some("anthropic".into()),
+            limit: Some(1),
+            after: Some(cursor),
+            ..Default::default()
+        },
+    );
     assert_eq!(sessions(&second), ["sess-a"]);
     assert_eq!(second["next"], Value::Null);
 }
@@ -555,7 +756,17 @@ fn should_stamp_errors_with_the_requested_version() {
     let (conn, _) = db("query-v2-errors");
     assert_eq!(query::lookup(&conn, "12:")["v"], 2);
     assert_eq!(query::lookup_as(&conn, "12:", 1)["v"], 1);
-    assert_eq!(query::list_as(&conn, &ListQuery { limit: Some(0), ..Default::default() }, 1)["v"], 1);
+    assert_eq!(
+        query::list_as(
+            &conn,
+            &ListQuery {
+                limit: Some(0),
+                ..Default::default()
+            },
+            1
+        )["v"],
+        1
+    );
     assert_eq!(query::session_stats_as(&conn, "", None, 1)["v"], 1);
 }
 
@@ -566,14 +777,21 @@ fn should_keep_the_v1_output_unchanged_when_asked_for_v1() {
     let catalog = two_vendor_catalog();
     let process = r#"{"boot":"0a0b","ended_at":null,"harness":"claude","observed_at":1000,"pid":10,"project":"proj","starttime":20,"title":"title"}"#;
     let both = r#"[{"first_start":100,"last_end":200,"session":"sess-a"},{"first_start":300,"last_end":400,"session":"sess-b"}]"#;
-    let lookup_session = parsed(&format!(r#"{{"found":true,"process":{process},"session":"sess-a","sessions":{both},"v":1}}"#));
-    let lookup_process = parsed(&format!(r#"{{"found":true,"process":{process},"session":"sess-b","sessions":{both},"v":1}}"#));
+    let lookup_session = parsed(&format!(
+        r#"{{"found":true,"process":{process},"session":"sess-a","sessions":{both},"v":1}}"#
+    ));
+    let lookup_process = parsed(&format!(
+        r#"{{"found":true,"process":{process},"session":"sess-b","sessions":{both},"v":1}}"#
+    ));
     assert_eq!(query::lookup_as(&conn, "sess-a", 1), lookup_session);
     assert_eq!(query::lookup_as(&conn, "10:20", 1), lookup_process);
     let stats = parsed(&format!(
         r#"{{"children":{{"count":0,"items":[]}},"found":true,"process":{process},"runs":{{"by_status":[{{"count":1,"ms":100,"status":"working"}}],"count":1,"first_seen":100,"last_seen":200}},"session":"sess-a","sessions":{both},"tools":{{"calls":{{"by_category":[],"by_writer":[],"count":0,"ms":0}},"waits":{{"by_writer":[],"count":0,"ms":0}}}},"usage":{{"cache_create":0,"cache_read":0,"cost_complete":true,"cost_micros":8000000,"input":2000000,"models":[{{"cache_create":0,"cache_read":0,"cost_complete":true,"cost_micros":8000000,"input":2000000,"messages":2,"model":"claude-opus-5-5","output":10,"reported_messages":0}}],"output":10}},"v":1}}"#
     ));
-    assert_eq!(query::session_stats_as(&conn, "sess-a", Some(&catalog), 1), stats);
+    assert_eq!(
+        query::session_stats_as(&conn, "sess-a", Some(&catalog), 1),
+        stats
+    );
     let list = parsed(
         r#"{"limit":50,"next":null,"sessions":[{"first_seen":300,"harness":"claude","last_seen":400,"process":"10:20:0A0B","project":"proj","session":"sess-b","status":"idle"},{"first_seen":150,"harness":"codex","last_seen":250,"process":"11:21:0A0B","project":"other","session":"sess-x","status":"working"},{"first_seen":100,"harness":"claude","last_seen":200,"process":"10:20:0A0B","project":"proj","session":"sess-a","status":"working"}],"v":1}"#,
     );

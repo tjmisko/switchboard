@@ -1,6 +1,8 @@
 //! Hosts file and identity of board sessions from other hosts.
 
-use crate::{model::agents::AgentKey, model::events::Place, model::live::Target, model::live::hidden};
+use crate::{
+    model::agents::AgentKey, model::events::Place, model::live::Target, model::live::hidden,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
@@ -186,7 +188,9 @@ fn subagents(value: &Value) -> Value {
 fn parent(value: &Value) -> Option<Value> {
     let pid = value["pid"].as_i64().filter(|pid| *pid > 0)?;
     let boot = value["boot"].as_str().filter(|b| valid_boot(b))?;
-    Some(json!({"pid": pid, "starttime": value["starttime"].as_u64()?, "boot": boot.to_lowercase()}))
+    Some(
+        json!({"pid": pid, "starttime": value["starttime"].as_u64()?, "boot": boot.to_lowercase()}),
+    )
 }
 
 fn parse_row(row: &Value) -> Option<Row> {

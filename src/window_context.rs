@@ -297,12 +297,15 @@ pub async fn run_with(
             if active.changed().await.is_err() {
                 return;
             }
-            let wanted = active.borrow_and_update().as_deref().is_some_and(|address| {
-                resolver
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .wants(address)
-            });
+            let wanted = active
+                .borrow_and_update()
+                .as_deref()
+                .is_some_and(|address| {
+                    resolver
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .wants(address)
+                });
             if wanted {
                 break;
             }

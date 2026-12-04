@@ -1,11 +1,7 @@
 //! Joins panes to windows.
 
-use crate::{
-    model::location::Location,
-    terminal::Pane,
-    wm::Window,
-};
 pub use crate::terminal::Marker;
+use crate::{model::location::Location, terminal::Pane, wm::Window};
 use std::collections::HashMap;
 
 /// `Route` maps Terminal Panes to Window Manager windows.

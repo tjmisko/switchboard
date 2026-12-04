@@ -3,13 +3,13 @@
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
 mod common;
 
+use serde_json::{Value, json};
 use switchboard::model::status::Status;
 use switchboard::{
     Event,
     model::events::{Action, EventKind, Provided},
     report, wire,
 };
-use serde_json::{Value, json};
 
 const NOW: i64 = 1_730_900_000_000;
 
@@ -51,7 +51,14 @@ fn should_map_heartbeat_to_no_action_when_event_is_heartbeat() {
 
 #[test]
 fn should_reject_datagram_when_v_is_2_missing_a_string_or_a_float() {
-    for v in [json!(2), json!("1"), json!(1.0), json!(null), json!(true), json!(-1)] {
+    for v in [
+        json!(2),
+        json!("1"),
+        json!(1.0),
+        json!(null),
+        json!(true),
+        json!(-1),
+    ] {
         assert!(send(with("v", v.clone())).is_err(), "{v}");
     }
     let mut missing = base();
@@ -66,7 +73,10 @@ fn should_reject_datagram_when_larger_than_the_cap_even_if_valid_json() {
     assert!(send(big).is_err());
     let mut exact = base().to_string();
     exact.truncate(exact.len() - 1);
-    exact.push_str(&format!(",\"pad\":\"{}\"}}", "x".repeat(report::REPORT_MAX - exact.len() - 10)));
+    exact.push_str(&format!(
+        ",\"pad\":\"{}\"}}",
+        "x".repeat(report::REPORT_MAX - exact.len() - 10)
+    ));
     assert_eq!(exact.len(), report::REPORT_MAX);
     assert!(report::parse(exact.as_bytes(), NOW).is_ok());
     exact.insert(1, ' ');
@@ -98,7 +108,18 @@ fn should_reject_datagram_when_not_utf8_not_json_an_array_or_a_bare_string() {
 fn should_reject_source_when_uppercase_empty_too_long_or_holding_forbidden_characters() {
     let long = "a".repeat(33);
     for source in [
-        "Aider", "", long.as_str(), "a:b", "a/b", "a b", "a\0b", "claude", "codex", "pi", "é", "a.b",
+        "Aider",
+        "",
+        long.as_str(),
+        "a:b",
+        "a/b",
+        "a b",
+        "a\0b",
+        "claude",
+        "codex",
+        "pi",
+        "é",
+        "a.b",
         "opencode",
     ] {
         assert!(send(with("source", json!(source))).is_err(), "{source:?}");
@@ -115,7 +136,15 @@ fn should_reject_source_when_uppercase_empty_too_long_or_holding_forbidden_chara
 #[test]
 fn should_reject_session_id_when_empty_too_long_holding_control_characters_or_not_a_string() {
     let long = "a".repeat(201);
-    for id in [json!(""), json!(long), json!("a\nb"), json!("a\u{0}b"), json!("a\u{7f}b"), json!(7), json!(null)] {
+    for id in [
+        json!(""),
+        json!(long),
+        json!("a\nb"),
+        json!("a\u{0}b"),
+        json!("a\u{7f}b"),
+        json!(7),
+        json!(null),
+    ] {
         assert!(send(with("session_id", id.clone())).is_err(), "{id}");
     }
     assert!(send(with("session_id", json!("a".repeat(200)))).is_ok());
@@ -127,8 +156,19 @@ fn should_reject_session_id_when_empty_too_long_holding_control_characters_or_no
 #[test]
 fn should_reject_event_when_it_is_internal_unknown_or_miscased() {
     for event in [
-        "PreToolUse", "ToolStart", "Usage", "ChildSpawn", "ProcessDetect", "ProcessDeath", "Rescan",
-        "RunLimited", "Tick", "runstart", "RUNSTART", "", " RunStart",
+        "PreToolUse",
+        "ToolStart",
+        "Usage",
+        "ChildSpawn",
+        "ProcessDetect",
+        "ProcessDeath",
+        "Rescan",
+        "RunLimited",
+        "Tick",
+        "runstart",
+        "RUNSTART",
+        "",
+        " RunStart",
     ] {
         assert!(send(with("event", json!(event))).is_err(), "{event:?}");
     }
@@ -141,8 +181,14 @@ fn should_reject_event_when_it_is_internal_unknown_or_miscased() {
 #[test]
 fn should_accept_every_report_event_name_when_spelled_exactly() {
     for event in [
-        "SessionStart", "RunStart", "RunEnd", "RunFailed", "AttentionRaise", "AttentionClear",
-        "SessionEnd", "Heartbeat",
+        "SessionStart",
+        "RunStart",
+        "RunEnd",
+        "RunFailed",
+        "AttentionRaise",
+        "AttentionClear",
+        "SessionEnd",
+        "Heartbeat",
     ] {
         assert!(send(with("event", json!(event))).is_ok(), "{event}");
     }
@@ -161,20 +207,40 @@ fn should_ignore_unknown_fields_when_a_datagram_carries_extras() {
 #[test]
 fn should_stamp_now_when_at_is_absent_negative_a_string_or_two_minutes_off() {
     assert_eq!(send(base()).unwrap().at, NOW);
-    for at in [json!(-5), json!("1730900000000"), json!(NOW + 120_000), json!(NOW - 120_000), json!(1.5), json!(null), json!(i64::MIN)] {
+    for at in [
+        json!(-5),
+        json!("1730900000000"),
+        json!(NOW + 120_000),
+        json!(NOW - 120_000),
+        json!(1.5),
+        json!(null),
+        json!(i64::MIN),
+    ] {
         assert_eq!(send(with("at", at.clone())).unwrap().at, NOW, "{at}");
     }
 }
 
 #[test]
 fn should_keep_at_when_it_is_within_the_skew() {
-    assert_eq!(send(with("at", json!(NOW - 30_000))).unwrap().at, NOW - 30_000);
-    assert_eq!(send(with("at", json!(NOW + 60_000))).unwrap().at, NOW + 60_000);
+    assert_eq!(
+        send(with("at", json!(NOW - 30_000))).unwrap().at,
+        NOW - 30_000
+    );
+    assert_eq!(
+        send(with("at", json!(NOW + 60_000))).unwrap().at,
+        NOW + 60_000
+    );
 }
 
 #[test]
 fn should_drop_cwd_when_relative_or_over_1024_bytes() {
-    for cwd in ["relative/path", "", "./x", &format!("/{}", "a".repeat(1024)), "/a\0b"] {
+    for cwd in [
+        "relative/path",
+        "",
+        "./x",
+        &format!("/{}", "a".repeat(1024)),
+        "/a\0b",
+    ] {
         let p = provided(send(with("cwd", json!(cwd))).unwrap());
         assert!(p.cwd.is_none(), "{cwd:?}");
     }
@@ -190,7 +256,11 @@ fn should_truncate_label_and_strip_control_characters_when_label_is_long_or_dirt
     let p = provided(send(with("label", json!("a\nb\u{1b}[31mc"))).unwrap());
     assert_eq!(p.label.as_deref(), Some("ab[31mc"));
     for empty in [json!(""), json!("\n\t")] {
-        assert!(provided(send(with("label", empty)).unwrap()).label.is_none());
+        assert!(
+            provided(send(with("label", empty)).unwrap())
+                .label
+                .is_none()
+        );
     }
     assert!(send(with("label", json!(["x"]))).is_err());
 }
@@ -251,7 +321,10 @@ fn should_accept_the_old_kind_when_a_datagram_says_provider() {
     for kind in ["session", "provider"] {
         let bytes = with("kind", json!(kind)).to_string();
         assert!(
-            matches!(report::dispatch(bytes.as_bytes(), NOW), Ok(report::Datagram::Session(_))),
+            matches!(
+                report::dispatch(bytes.as_bytes(), NOW),
+                Ok(report::Datagram::Session(_))
+            ),
             "{kind}"
         );
     }
@@ -259,12 +332,19 @@ fn should_accept_the_old_kind_when_a_datagram_says_provider() {
 
 #[test]
 fn should_reject_a_datagram_when_its_kind_is_unknown_or_not_a_string() {
-    for kind in [json!("reader"), json!("Provider"), json!(""), json!(1), Value::Null] {
+    for kind in [
+        json!("reader"),
+        json!("Provider"),
+        json!(""),
+        json!(1),
+        Value::Null,
+    ] {
         let bytes = with("kind", kind).to_string();
         assert!(report::dispatch(bytes.as_bytes(), NOW).is_err(), "{bytes}");
     }
 }
 
+use std::{sync::Arc, time::Duration};
 use switchboard::{
     Harness, Process, Switchboard,
     history::Message,
@@ -272,7 +352,6 @@ use switchboard::{
     model::live::{LiveView, Target},
     view::Window,
 };
-use std::{sync::Arc, time::Duration};
 use tokio::sync::{mpsc, oneshot, watch};
 
 struct Rig {
@@ -322,7 +401,10 @@ impl Rig {
     async fn tick(&self, offset: i64) {
         let at = self.now + offset;
         self.events
-            .send(Event { at, kind: EventKind::Tick })
+            .send(Event {
+                at,
+                kind: EventKind::Tick,
+            })
             .await
             .unwrap();
     }
@@ -342,12 +424,19 @@ impl Rig {
             parent: None,
         };
         self.events
-            .send(Event { at: self.now, kind: EventKind::ProcessDetect(process) })
+            .send(Event {
+                at: self.now,
+                kind: EventKind::ProcessDetect(process),
+            })
             .await
             .unwrap();
         tokio::time::timeout(
             Duration::from_secs(5),
-            self.live.wait_for(|view| view.targets.iter().any(|t| t.key.process().is_some_and(|k| k.pid == pid))),
+            self.live.wait_for(|view| {
+                view.targets
+                    .iter()
+                    .any(|t| t.key.process().is_some_and(|k| k.pid == pid))
+            }),
         )
         .await
         .unwrap()
@@ -369,7 +458,10 @@ impl Rig {
         self.barrier().await;
         let (reply, answer) = oneshot::channel();
         let window = Window::utc(self.now - 1000, self.now + 600_000).unwrap();
-        self.queries.send(ingest::Query::new(window, reply)).await.unwrap();
+        self.queries
+            .send(ingest::Query::new(window, reply))
+            .await
+            .unwrap();
         let mut agents: Vec<_> = answer
             .await
             .unwrap()
@@ -401,7 +493,8 @@ fn start(rig: &Rig, source: &str, id: &str, event: &str, offset: i64) -> Value {
 }
 
 #[tokio::test]
-async fn should_mint_one_working_row_named_for_its_source_when_run_start_arrives_for_a_new_session() {
+async fn should_mint_one_working_row_named_for_its_source_when_run_start_arrives_for_a_new_session()
+{
     let mut rig = Rig::new(Switchboard::new());
     rig.send(start(&rig, "aider", "a", "RunStart", 0)).await;
     let rows = rig.rows().await;
@@ -427,7 +520,8 @@ async fn should_mint_an_idle_row_when_heartbeat_arrives_for_a_new_session() {
 async fn should_mint_a_row_when_session_start_or_attention_raise_arrives_for_a_new_session() {
     let mut rig = Rig::new(Switchboard::new());
     rig.send(start(&rig, "aider", "a", "SessionStart", 0)).await;
-    rig.send(start(&rig, "aider", "b", "AttentionRaise", 0)).await;
+    rig.send(start(&rig, "aider", "b", "AttentionRaise", 0))
+        .await;
     assert_eq!(rig.rows().await.len(), 2);
 }
 
@@ -467,20 +561,26 @@ async fn should_keep_sessions_apart_when_two_sources_use_the_same_session_id() {
 async fn should_go_to_permission_then_back_to_working_when_attention_raise_then_clear_arrive() {
     let mut rig = Rig::new(Switchboard::new());
     rig.send(start(&rig, "aider", "a", "RunStart", 0)).await;
-    rig.send(start(&rig, "aider", "a", "AttentionRaise", 10)).await;
+    rig.send(start(&rig, "aider", "a", "AttentionRaise", 10))
+        .await;
     assert_eq!(rig.rows().await[0].status, Status::Permission);
-    rig.send(start(&rig, "aider", "a", "AttentionClear", 20)).await;
+    rig.send(start(&rig, "aider", "a", "AttentionClear", 20))
+        .await;
     assert_eq!(rig.rows().await[0].status, Status::Working);
 }
 
 #[tokio::test]
-async fn should_end_the_row_when_a_keyless_session_end_arrives_and_mint_a_fresh_row_when_the_id_starts_again() {
+async fn should_end_the_row_when_a_keyless_session_end_arrives_and_mint_a_fresh_row_when_the_id_starts_again()
+ {
     let mut rig = Rig::new(Switchboard::new());
     rig.send(start(&rig, "aider", "a", "RunStart", 0)).await;
     let first = rig.rows().await[0].key;
     rig.send(start(&rig, "aider", "a", "SessionEnd", 100)).await;
     assert!(rig.rows().await.is_empty());
-    assert_eq!(rig.ended().await, [("aider:a".to_string(), Some(rig.now + 100))]);
+    assert_eq!(
+        rig.ended().await,
+        [("aider:a".to_string(), Some(rig.now + 100))]
+    );
     rig.send(start(&rig, "aider", "a", "RunStart", 200)).await;
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1);
@@ -512,7 +612,8 @@ async fn should_end_the_row_at_its_last_heard_time_when_silent_past_30s_at_a_tic
 async fn should_keep_the_row_when_a_heartbeat_at_25s_precedes_a_tick_at_40s() {
     let mut rig = Rig::new(Switchboard::new());
     rig.send(start(&rig, "aider", "a", "RunStart", 0)).await;
-    rig.send(start(&rig, "aider", "a", "Heartbeat", 25_000)).await;
+    rig.send(start(&rig, "aider", "a", "Heartbeat", 25_000))
+        .await;
     rig.tick(40_000).await;
     assert_eq!(rig.rows().await.len(), 1);
     rig.tick(56_000).await;
@@ -523,9 +624,14 @@ async fn should_keep_the_row_when_a_heartbeat_at_25s_precedes_a_tick_at_40s() {
 #[tokio::test]
 async fn should_keep_the_row_when_heartbeats_are_stamped_45s_in_the_past() {
     let mut rig = Rig::new(Switchboard::new());
-    rig.send_arriving(start(&rig, "aider", "a", "RunStart", -45_000), rig.now).await;
+    rig.send_arriving(start(&rig, "aider", "a", "RunStart", -45_000), rig.now)
+        .await;
     for beat in [10_000, 20_000, 30_000, 40_000] {
-        rig.send_arriving(start(&rig, "aider", "a", "Heartbeat", beat - 45_000), rig.now + beat).await;
+        rig.send_arriving(
+            start(&rig, "aider", "a", "Heartbeat", beat - 45_000),
+            rig.now + beat,
+        )
+        .await;
         rig.tick(beat + 5_000).await;
         assert_eq!(rig.rows().await.len(), 1, "{beat}");
     }
@@ -535,7 +641,8 @@ async fn should_keep_the_row_when_heartbeats_are_stamped_45s_in_the_past() {
 #[tokio::test]
 async fn should_end_the_row_when_heartbeats_are_stamped_in_the_future_but_stop_arriving() {
     let mut rig = Rig::new(Switchboard::new());
-    rig.send_arriving(start(&rig, "aider", "a", "RunStart", 50_000), rig.now).await;
+    rig.send_arriving(start(&rig, "aider", "a", "RunStart", 50_000), rig.now)
+        .await;
     rig.tick(31_000).await;
     assert!(rig.rows().await.is_empty());
 }
@@ -568,11 +675,22 @@ fn bound(pid: i32, source: &str) -> Process {
 #[tokio::test]
 async fn should_not_end_a_pid_bound_row_by_the_stale_cap_when_it_is_silent() {
     let mut rig = Rig::new(Switchboard::new());
-    let event = report::parse(start(&rig, "aider", "a", "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
-    let EventKind::Provided(mut p) = event.kind else { panic!() };
+    let event = report::parse(
+        start(&rig, "aider", "a", "RunStart", 0)
+            .to_string()
+            .as_bytes(),
+        rig.now,
+    )
+    .unwrap();
+    let EventKind::Provided(mut p) = event.kind else {
+        panic!()
+    };
     p.process = Some(bound(555, "aider"));
     rig.events
-        .send(Event { at: event.at, kind: EventKind::Provided(p) })
+        .send(Event {
+            at: event.at,
+            kind: EventKind::Provided(p),
+        })
         .await
         .unwrap();
     rig.tick(600_000).await;
@@ -586,10 +704,24 @@ async fn should_not_end_a_pid_bound_row_by_the_stale_cap_when_it_is_silent() {
 async fn should_only_close_the_session_when_a_pid_bound_session_end_arrives() {
     let mut rig = Rig::new(Switchboard::new());
     for (event, offset) in [("RunStart", 0), ("SessionEnd", 50)] {
-        let parsed = report::parse(start(&rig, "aider", "a", event, offset).to_string().as_bytes(), rig.now).unwrap();
-        let EventKind::Provided(mut p) = parsed.kind else { panic!() };
+        let parsed = report::parse(
+            start(&rig, "aider", "a", event, offset)
+                .to_string()
+                .as_bytes(),
+            rig.now,
+        )
+        .unwrap();
+        let EventKind::Provided(mut p) = parsed.kind else {
+            panic!()
+        };
         p.process = Some(bound(555, "aider"));
-        rig.events.send(Event { at: parsed.at, kind: EventKind::Provided(p) }).await.unwrap();
+        rig.events
+            .send(Event {
+                at: parsed.at,
+                kind: EventKind::Provided(p),
+            })
+            .await
+            .unwrap();
     }
     assert_eq!(rig.rows().await.len(), 1);
 }
@@ -598,10 +730,24 @@ async fn should_only_close_the_session_when_a_pid_bound_session_end_arrives() {
 async fn should_share_one_row_when_two_sessions_name_the_same_bound_pid() {
     let mut rig = Rig::new(Switchboard::new());
     for id in ["a", "b"] {
-        let parsed = report::parse(start(&rig, "aider", id, "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
-        let EventKind::Provided(mut p) = parsed.kind else { panic!() };
+        let parsed = report::parse(
+            start(&rig, "aider", id, "RunStart", 0)
+                .to_string()
+                .as_bytes(),
+            rig.now,
+        )
+        .unwrap();
+        let EventKind::Provided(mut p) = parsed.kind else {
+            panic!()
+        };
         p.process = Some(bound(555, "aider"));
-        rig.events.send(Event { at: parsed.at, kind: EventKind::Provided(p) }).await.unwrap();
+        rig.events
+            .send(Event {
+                at: parsed.at,
+                kind: EventKind::Provided(p),
+            })
+            .await
+            .unwrap();
     }
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1);
@@ -612,7 +758,8 @@ async fn should_share_one_row_when_two_sessions_name_the_same_bound_pid() {
 async fn should_refuse_the_65th_live_reported_row_when_a_sender_floods_new_sessions() {
     let mut rig = Rig::new(Switchboard::new());
     for n in 0..70 {
-        rig.send(start(&rig, "flood", &format!("s{n}"), "RunStart", 0)).await;
+        rig.send(start(&rig, "flood", &format!("s{n}"), "RunStart", 0))
+            .await;
     }
     assert_eq!(rig.rows().await.len(), 64);
     rig.send(start(&rig, "flood", "s0", "RunEnd", 5)).await;
@@ -638,19 +785,37 @@ fn local_row() -> Switchboard {
         parent: None,
     };
     let key = process.process_key();
-    board.apply(Event { at: 1, kind: EventKind::ProcessDetect(process) });
-    board.apply(Event { at: 2, kind: EventKind::SessionStart { key: key.into(), session: "x".into() } });
+    board.apply(Event {
+        at: 1,
+        kind: EventKind::ProcessDetect(process),
+    });
+    board.apply(Event {
+        at: 2,
+        kind: EventKind::SessionStart {
+            key: key.into(),
+            session: "x".into(),
+        },
+    });
     board
 }
 
 #[tokio::test]
-async fn should_leave_the_local_row_untouched_when_a_report_names_a_session_held_by_a_local_agent() {
+async fn should_leave_the_local_row_untouched_when_a_report_names_a_session_held_by_a_local_agent()
+{
     let mut rig = Rig::new(local_row());
     rig.send(start(&rig, "aider", "x", "RunStart", 0)).await;
     rig.send(start(&rig, "aider", "x", "SessionEnd", 10)).await;
     rig.rows().await;
     let view = rig.live.borrow().clone();
-    let local = view.targets.iter().find(|t| t.key.process().is_some_and(|k| k.pid == std::process::id() as i32)).unwrap();
+    let local = view
+        .targets
+        .iter()
+        .find(|t| {
+            t.key
+                .process()
+                .is_some_and(|k| k.pid == std::process::id() as i32)
+        })
+        .unwrap();
     assert_eq!(local.session.as_deref(), Some("x"));
     assert_eq!(local.status, Status::Unknown);
 }
@@ -668,16 +833,40 @@ fn replayed(events: Vec<Event>) -> Switchboard {
 async fn should_survive_journal_replay_when_events_are_written_then_replayed() {
     let mut rig = Rig::new(Switchboard::new());
     rig.send(start(&rig, "aider", "a", "RunStart", 0)).await;
-    rig.send(start(&rig, "goose", "b", "AttentionRaise", 0)).await;
+    rig.send(start(&rig, "goose", "b", "AttentionRaise", 0))
+        .await;
     rig.send(start(&rig, "aider", "c", "RunStart", 0)).await;
     rig.send(start(&rig, "aider", "c", "SessionEnd", 5)).await;
     let before = rig.rows().await;
     assert_eq!(before.len(), 2);
     let board = replayed(rig.journal());
     let mut after = LiveView::new(&board, 1, rig.now);
-    after.targets.retain(|t| matches!(t.harness, Harness::External(_)));
-    let mut want: Vec<_> = before.iter().map(|t| (t.key, t.harness.name().to_string(), t.session.clone(), t.status)).collect();
-    let mut got: Vec<_> = after.targets.iter().map(|t| (t.key, t.harness.name().to_string(), t.session.clone(), t.status)).collect();
+    after
+        .targets
+        .retain(|t| matches!(t.harness, Harness::External(_)));
+    let mut want: Vec<_> = before
+        .iter()
+        .map(|t| {
+            (
+                t.key,
+                t.harness.name().to_string(),
+                t.session.clone(),
+                t.status,
+            )
+        })
+        .collect();
+    let mut got: Vec<_> = after
+        .targets
+        .iter()
+        .map(|t| {
+            (
+                t.key,
+                t.harness.name().to_string(),
+                t.session.clone(),
+                t.status,
+            )
+        })
+        .collect();
     want.sort_by_key(|t| t.2.clone());
     got.sort_by_key(|t| t.2.clone());
     assert_eq!(got, want);
@@ -692,7 +881,9 @@ async fn should_keep_restored_rows_live_when_startup_reconciliation_runs() {
     let mut restarted = Rig::new(board);
     tokio::time::timeout(
         Duration::from_secs(5),
-        restarted.live.wait_for(|view| view.targets.iter().any(|t| t.key.reported())),
+        restarted
+            .live
+            .wait_for(|view| view.targets.iter().any(|t| t.key.reported())),
     )
     .await
     .unwrap()
@@ -710,7 +901,9 @@ async fn should_give_restored_rows_a_full_timeout_when_the_daemon_restarts() {
     let mut restarted = Rig::new(board);
     restarted.tick(20_000).await;
     assert_eq!(restarted.rows().await.len(), 2);
-    restarted.send(start(&restarted, "aider", "a", "Heartbeat", 25_000)).await;
+    restarted
+        .send(start(&restarted, "aider", "a", "Heartbeat", 25_000))
+        .await;
     restarted.tick(31_000).await;
     let rows = restarted.rows().await;
     assert_eq!(rows.len(), 1);
@@ -720,7 +913,10 @@ async fn should_give_restored_rows_a_full_timeout_when_the_daemon_restarts() {
 use switchboard::{harness::Source, process};
 
 fn spawn_sleep() -> std::process::Child {
-    std::process::Command::new("sleep").arg("30").spawn().unwrap()
+    std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap()
 }
 
 fn aider() -> Source {
@@ -787,7 +983,10 @@ fn should_not_bind_when_the_comm_is_a_builtin_harness() {
     std::fs::create_dir_all(&dir).unwrap();
     let fake = dir.join("claude");
     std::os::unix::fs::symlink("/bin/sleep", &fake).unwrap();
-    let spawned = std::process::Command::new("setsid").arg(&fake).arg("30").spawn();
+    let spawned = std::process::Command::new("setsid")
+        .arg(&fake)
+        .arg("30")
+        .spawn();
     let mut child = match spawned {
         Ok(child) => child,
         Err(e) => {
@@ -817,18 +1016,43 @@ async fn should_end_a_bound_row_when_its_process_dies() {
     let pid = child.id() as i32;
     let bound = process::bind(aider(), pid, starttime(pid), None, &[]).unwrap();
     let mut rig = Rig::new(Switchboard::new());
-    let parsed = report::parse(start(&rig, "aider", "a", "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
-    let EventKind::Provided(mut p) = parsed.kind else { panic!() };
+    let parsed = report::parse(
+        start(&rig, "aider", "a", "RunStart", 0)
+            .to_string()
+            .as_bytes(),
+        rig.now,
+    )
+    .unwrap();
+    let EventKind::Provided(mut p) = parsed.kind else {
+        panic!()
+    };
     p.process = Some(bound);
-    rig.events.send(Event { at: parsed.at, kind: EventKind::Provided(p) }).await.unwrap();
+    rig.events
+        .send(Event {
+            at: parsed.at,
+            kind: EventKind::Provided(p),
+        })
+        .await
+        .unwrap();
     assert_eq!(rig.rows().await.len(), 1);
-    tokio::spawn(process::poll_processes(rig.events.clone(), Vec::new(), rig.live.clone(), &[], tokio::sync::mpsc::channel(16).1));
+    tokio::spawn(process::poll_processes(
+        rig.events.clone(),
+        Vec::new(),
+        rig.live.clone(),
+        &[],
+        tokio::sync::mpsc::channel(16).1,
+    ));
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(rig.rows().await.len(), 1);
     child.kill().unwrap();
     tokio::time::timeout(
         Duration::from_secs(3),
-        rig.live.wait_for(|view| !view.targets.iter().any(|t| t.key.process().is_some_and(|k| k.pid == pid))),
+        rig.live.wait_for(|view| {
+            !view
+                .targets
+                .iter()
+                .any(|t| t.key.process().is_some_and(|k| k.pid == pid))
+        }),
     )
     .await
     .unwrap()
@@ -838,14 +1062,20 @@ async fn should_end_a_bound_row_when_its_process_dies() {
 }
 
 fn discovered(pid: i32, source: &str) -> Process {
-    Process { tty: 40 + pid, ..bound(pid, source) }
+    Process {
+        tty: 40 + pid,
+        ..bound(pid, source)
+    }
 }
 
 #[tokio::test]
 async fn should_leave_a_discovered_custom_row_alive_when_stale_runs_ten_minutes_later() {
     let mut rig = Rig::new(Switchboard::new());
     rig.events
-        .send(Event { at: rig.now, kind: EventKind::ProcessDetect(discovered(556, "aider")) })
+        .send(Event {
+            at: rig.now,
+            kind: EventKind::ProcessDetect(discovered(556, "aider")),
+        })
         .await
         .unwrap();
     rig.tick(600_000).await;
@@ -856,18 +1086,38 @@ async fn should_leave_a_discovered_custom_row_alive_when_stale_runs_ten_minutes_
 }
 
 fn provided_with(rig: &Rig, id: &str, process: Option<Process>) -> Event {
-    let parsed = report::parse(start(rig, "aider", id, "RunStart", 0).to_string().as_bytes(), rig.now).unwrap();
-    let EventKind::Provided(mut p) = parsed.kind else { panic!() };
+    let parsed = report::parse(
+        start(rig, "aider", id, "RunStart", 0)
+            .to_string()
+            .as_bytes(),
+        rig.now,
+    )
+    .unwrap();
+    let EventKind::Provided(mut p) = parsed.kind else {
+        panic!()
+    };
     p.process = process;
-    Event { at: parsed.at, kind: EventKind::Provided(p) }
+    Event {
+        at: parsed.at,
+        kind: EventKind::Provided(p),
+    }
 }
 
 #[tokio::test]
 async fn should_join_a_discovered_custom_row_when_a_datagram_binds_its_pid() {
     let mut rig = Rig::new(Switchboard::new());
     let row = discovered(556, "aider");
-    rig.events.send(Event { at: rig.now, kind: EventKind::ProcessDetect(row.clone()) }).await.unwrap();
-    rig.events.send(provided_with(&rig, "abc", Some(row))).await.unwrap();
+    rig.events
+        .send(Event {
+            at: rig.now,
+            kind: EventKind::ProcessDetect(row.clone()),
+        })
+        .await
+        .unwrap();
+    rig.events
+        .send(provided_with(&rig, "abc", Some(row)))
+        .await
+        .unwrap();
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].key.process().unwrap().pid, 556);
@@ -881,7 +1131,13 @@ async fn should_land_a_pidless_datagram_on_the_hook_bound_row_when_the_session_i
     let mut rig = Rig::new(Switchboard::new());
     let row = discovered(556, "aider");
     let key = row.process_key();
-    rig.events.send(Event { at: rig.now, kind: EventKind::ProcessDetect(row) }).await.unwrap();
+    rig.events
+        .send(Event {
+            at: rig.now,
+            kind: EventKind::ProcessDetect(row),
+        })
+        .await
+        .unwrap();
     let hook = |action| Event {
         at: rig.now - 100,
         kind: EventKind::Hook(switchboard::model::events::Hook {
@@ -902,7 +1158,10 @@ async fn should_land_a_pidless_datagram_on_the_hook_bound_row_when_the_session_i
     rig.events.send(hook(Action::SessionStart)).await.unwrap();
     rig.events.send(hook(Action::RunEnd)).await.unwrap();
     assert_eq!(rig.rows().await[0].status, Status::Idle);
-    rig.events.send(provided_with(&rig, "abc", None)).await.unwrap();
+    rig.events
+        .send(provided_with(&rig, "abc", None))
+        .await
+        .unwrap();
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].key, key.into());
@@ -913,11 +1172,15 @@ async fn should_land_a_pidless_datagram_on_the_hook_bound_row_when_the_session_i
 async fn should_not_count_discovered_custom_rows_against_the_socket_row_cap() {
     let mut rig = Rig::new(Switchboard::new());
     rig.events
-        .send(Event { at: rig.now, kind: EventKind::ProcessDetect(discovered(556, "aider")) })
+        .send(Event {
+            at: rig.now,
+            kind: EventKind::ProcessDetect(discovered(556, "aider")),
+        })
         .await
         .unwrap();
     for i in 0..report::REPORT_SESSIONS {
-        rig.send(start(&rig, "aider", &format!("s{i}"), "RunStart", 0)).await;
+        rig.send(start(&rig, "aider", &format!("s{i}"), "RunStart", 0))
+            .await;
     }
     assert_eq!(rig.rows().await.len(), report::REPORT_SESSIONS + 1);
     rig.send(start(&rig, "aider", "over", "RunStart", 0)).await;
@@ -928,10 +1191,14 @@ async fn should_not_count_discovered_custom_rows_against_the_socket_row_cap() {
 async fn should_not_count_tty_bound_rows_when_many_custom_processes_are_discovered() {
     let mut rig = Rig::new(Switchboard::new());
     for pid in 0..(report::REPORT_SESSIONS as i32 + 8) {
-        let event = Event { at: rig.now, kind: EventKind::ProcessDetect(discovered(600 + pid, "aider")) };
+        let event = Event {
+            at: rig.now,
+            kind: EventKind::ProcessDetect(discovered(600 + pid, "aider")),
+        };
         rig.events.send(event).await.unwrap();
     }
-    rig.send(start(&rig, "aider", "socket", "RunStart", 0)).await;
+    rig.send(start(&rig, "aider", "socket", "RunStart", 0))
+        .await;
     assert_eq!(rig.rows().await.len(), report::REPORT_SESSIONS + 9);
 }
 

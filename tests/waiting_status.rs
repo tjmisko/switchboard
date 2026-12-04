@@ -286,7 +286,13 @@ fn should_withdraw_an_agent_declared_by_agent_id_when_the_stop_lists_only_anothe
     ));
     assert_eq!(status(&board), Status::Idle);
     let tasks = board.agents().next().unwrap().spans.tasks.tasks().to_vec();
-    let end = |id: &str| tasks.iter().find(|t| t.id == TaskId::Harness(id.into())).unwrap().end;
+    let end = |id: &str| {
+        tasks
+            .iter()
+            .find(|t| t.id == TaskId::Harness(id.into()))
+            .unwrap()
+            .end
+    };
     assert_eq!(end("a1"), Some((22, EndReason::Withdrawn)));
     assert_eq!(end("t9"), None);
 }
@@ -415,8 +421,21 @@ fn should_draw_scheduled_then_waiting_then_idle_on_the_timeline_when_tasks_come_
     board.apply(started("b1", TaskKind::Process, Some("cargo test"), 30));
     board.apply(ended("b1", 40));
     board.apply(ended("t", 50));
-    let runs: Vec<(i64, Status)> = timeline(&board).into_iter().filter(|run| run.start >= 10).map(|run| (run.start, run.status)).collect();
-    assert_eq!(runs, [(10, Status::Working), (20, Status::Scheduled), (30, Status::Waiting), (40, Status::Scheduled), (50, Status::Idle)]);
+    let runs: Vec<(i64, Status)> = timeline(&board)
+        .into_iter()
+        .filter(|run| run.start >= 10)
+        .map(|run| (run.start, run.status))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            (10, Status::Working),
+            (20, Status::Scheduled),
+            (30, Status::Waiting),
+            (40, Status::Scheduled),
+            (50, Status::Idle)
+        ]
+    );
 }
 
 #[test]

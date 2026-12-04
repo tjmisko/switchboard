@@ -31,8 +31,17 @@ pub struct SessionRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BindingChange {
-    Open { session: String, key: AgentKey, start: i64, source: &'static str },
-    Close { session: String, key: AgentKey, end: i64 },
+    Open {
+        session: String,
+        key: AgentKey,
+        start: i64,
+        source: &'static str,
+    },
+    Close {
+        session: String,
+        key: AgentKey,
+        end: i64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

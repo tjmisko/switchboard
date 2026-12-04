@@ -35,7 +35,11 @@ fn index(projects: &Path) -> HashMap<String, PathBuf> {
             continue;
         };
         for file in files.filter_map(Result::ok).map(|entry| entry.path()) {
-            let Some(session) = file.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".jsonl")) else {
+            let Some(session) = file
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(".jsonl"))
+            else {
                 continue;
             };
             out.insert(session.to_owned(), project.clone());
@@ -75,14 +79,22 @@ fn closed_calls(
     session: &str,
     writer: &str,
 ) -> Vec<crate::model::events::ToolCall> {
-    tool_calls(&segment(found, now), details, &HashSet::new(), session, writer)
+    tool_calls(
+        &segment(found, now),
+        details,
+        &HashSet::new(),
+        session,
+        writer,
+    )
 }
 
 pub fn rebuild(conn: &mut Connection, projects: &Path, now: i64) -> rusqlite::Result<Report> {
     let mut legacy: HashMap<String, Vec<String>> = HashMap::new();
     let rows = conn
         .prepare("SELECT DISTINCT session, id FROM subagents WHERE legacy = 1")?
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (session, id) in rows {
         legacy.entry(session).or_default().push(id);
@@ -104,7 +116,10 @@ pub fn rebuild(conn: &mut Connection, projects: &Path, now: i64) -> rusqlite::Re
     sessions.extend(called);
     let found = index(projects);
     let mut report = Report::default();
-    conn.execute("DELETE FROM events WHERE kind = ?1", params![TOOL_WAIT_KIND])?;
+    conn.execute(
+        "DELETE FROM events WHERE kind = ?1",
+        params![TOOL_WAIT_KIND],
+    )?;
     let mut sessions: Vec<_> = sessions.into_iter().collect();
     sessions.sort();
     for session in sessions {
@@ -112,8 +127,14 @@ pub fn rebuild(conn: &mut Connection, projects: &Path, now: i64) -> rusqlite::Re
             continue;
         };
         report.sessions += 1;
-        conn.execute("DELETE FROM tool_waits WHERE session = ?1", params![session])?;
-        conn.execute("DELETE FROM tool_calls WHERE session = ?1", params![session])?;
+        conn.execute(
+            "DELETE FROM tool_waits WHERE session = ?1",
+            params![session],
+        )?;
+        conn.execute(
+            "DELETE FROM tool_calls WHERE session = ?1",
+            params![session],
+        )?;
         let (root, root_details) = read_with_details(&project.join(format!("{session}.jsonl")));
         let mut tool_waits = closed_waits(&root, now, &session, "");
         let subagents = project.join(&session).join("subagents");
@@ -126,12 +147,21 @@ pub fn rebuild(conn: &mut Connection, projects: &Path, now: i64) -> rusqlite::Re
         super::write_calls(conn, &calls)?;
         report.calls += calls.len();
         report.waits += tool_waits.len();
-        super::write_settled(conn, &Settled { tool_waits, ..Settled::default() })?;
+        super::write_settled(
+            conn,
+            &Settled {
+                tool_waits,
+                ..Settled::default()
+            },
+        )?;
         let in_workflows = workers(&subagents);
         for id in legacy.get(&session).into_iter().flatten() {
             let path = subagents.join(format!("agent-{id}.jsonl"));
             if !path.exists() && in_workflows.contains(id) {
-                conn.execute("UPDATE subagents SET legacy = 0 WHERE session = ?1 AND id = ?2", params![session, id])?;
+                conn.execute(
+                    "UPDATE subagents SET legacy = 0 WHERE session = ?1 AND id = ?2",
+                    params![session, id],
+                )?;
                 report.workers += 1;
                 continue;
             }
@@ -158,11 +188,18 @@ pub fn rebuild(conn: &mut Connection, projects: &Path, now: i64) -> rusqlite::Re
             report.bursts += bursts.len();
             super::write(conn, &bursts)?;
             if !bursts.is_empty() {
-                conn.execute("DELETE FROM subagents WHERE session = ?1 AND id = ?2 AND legacy = 1", params![session, id])?;
+                conn.execute(
+                    "DELETE FROM subagents WHERE session = ?1 AND id = ?2 AND legacy = 1",
+                    params![session, id],
+                )?;
             }
         }
     }
-    let left: i64 = conn.query_row("SELECT count(*) FROM subagents WHERE legacy = 1", params![], |row| row.get(0))?;
+    let left: i64 = conn.query_row(
+        "SELECT count(*) FROM subagents WHERE legacy = 1",
+        params![],
+        |row| row.get(0),
+    )?;
     report.missing = usize::try_from(left).unwrap_or(0);
     Ok(report)
 }
@@ -172,7 +209,12 @@ fn closed_waits(found: &[Entry], now: i64, session: &str, writer: &str) -> Vec<C
         .waits
         .into_iter()
         .filter_map(|wait| {
-            Some(ClosedWait { session: session.into(), writer: writer.into(), start: wait.start, end: wait.end? })
+            Some(ClosedWait {
+                session: session.into(),
+                writer: writer.into(),
+                start: wait.start,
+                end: wait.end?,
+            })
         })
         .collect()
 }

@@ -13,11 +13,18 @@ fn start(room: usize) -> (UnixDatagram, mpsc::Receiver<Event>) {
 }
 
 async fn send(client: &UnixDatagram, kind: EventKind) {
-    client.send(&wire::encode(&Event { at: 10, kind }).unwrap()).await.unwrap();
+    client
+        .send(&wire::encode(&Event { at: 10, kind }).unwrap())
+        .await
+        .unwrap();
 }
 
 async fn receive(rx: &mut mpsc::Receiver<Event>) -> EventKind {
-    tokio::time::timeout(Duration::from_secs(1), rx.recv()).await.unwrap().unwrap().kind
+    tokio::time::timeout(Duration::from_secs(1), rx.recv())
+        .await
+        .unwrap()
+        .unwrap()
+        .kind
 }
 
 fn hook(session: &str) -> EventKind {
@@ -40,7 +47,12 @@ fn hook(session: &str) -> EventKind {
 fn usage(message: &str) -> EventKind {
     EventKind::Usage(Usage {
         at: 10,
-        key: ProcessKey { pid: 42, starttime: 7, boot: 9 }.into(),
+        key: ProcessKey {
+            pid: 42,
+            starttime: 7,
+            boot: 9,
+        }
+        .into(),
         session: "s".into(),
         message: message.into(),
         model: String::new(),

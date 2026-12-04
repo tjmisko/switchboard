@@ -3,8 +3,8 @@ use switchboard::model::status::Status;
 use switchboard::{
     Harness, Switchboard,
     model::events::{Action, Event, EventKind, Hook},
-    process::{Process, ProcessKey},
     model::spans::Spans,
+    process::{Process, ProcessKey},
 };
 
 fn process(pid: i32, starttime: u64) -> Process {
@@ -61,7 +61,10 @@ fn duplicate_lifecycle_and_pid_reuse() {
     }));
     assert_eq!(board.agents().count(), 2);
     assert_eq!(board.agents().next().unwrap().ended_at, Some(20));
-    assert_eq!(board.agents().last().unwrap().spans.status(), Status::Unknown);
+    assert_eq!(
+        board.agents().last().unwrap().spans.status(),
+        Status::Unknown
+    );
 }
 
 #[test]
@@ -133,13 +136,16 @@ fn inferred_child_expiry_keeps_observed_attention() {
             pid: 42,
             starttime: 1,
             boot: 1,
-        }.into(),
+        }
+        .into(),
         session: "s".into(),
         id: "child".into(),
         label: "test".into(),
         start: 10,
         last_activity: 20,
-        end: None, blocking: false, in_flight: false,
+        end: None,
+        blocking: false,
+        in_flight: false,
     });
     spans.apply(&hook("child", Action::AttentionRaise, Some("call")), 30);
     spans.expire(200_000);
@@ -293,7 +299,10 @@ fn on(tty: i32, workspace: i64, x: i64, col: u64) -> (Location, switchboard::mod
     )
 }
 
-fn order_of(places: Vec<(Location, switchboard::model::events::Place)>, agents: &[(i32, i32)]) -> Vec<i32> {
+fn order_of(
+    places: Vec<(Location, switchboard::model::events::Place)>,
+    agents: &[(i32, i32)],
+) -> Vec<i32> {
     let mut board = Switchboard::new();
     for (n, (pid, tty)) in agents.iter().enumerate() {
         let p = Process {
@@ -357,8 +366,12 @@ fn should_publish_the_hidden_workspace_number_unchanged_when_a_session_is_in_the
         kind: EventKind::Placement([on(1, -99, 0, 0), on(2, 4, 0, 0)].into_iter().collect()),
     });
     let view = switchboard::model::live::LiveView::new(&board, 1, 100);
-    assert!(switchboard::model::live::hidden(&view.targets[1].place.unwrap()));
-    assert!(!switchboard::model::live::hidden(&view.targets[0].place.unwrap()));
+    assert!(switchboard::model::live::hidden(
+        &view.targets[1].place.unwrap()
+    ));
+    assert!(!switchboard::model::live::hidden(
+        &view.targets[0].place.unwrap()
+    ));
     let json = view.json();
     assert_eq!(json["targets"][0]["workspace"], 4);
     assert_eq!(json["targets"][1]["workspace"], -99);
@@ -483,7 +496,12 @@ fn should_still_reject_a_tool_event_under_a_foreign_id() {
 fn should_delegate_while_a_blocking_child_runs() {
     use switchboard::model::events::ChildObservation;
     let child = |id: &str, blocking: bool, end: Option<i64>| ChildObservation {
-        key: ProcessKey { pid: 42, starttime: 1, boot: 1 }.into(),
+        key: ProcessKey {
+            pid: 42,
+            starttime: 1,
+            boot: 1,
+        }
+        .into(),
         session: "s".into(),
         id: id.into(),
         label: "scout".into(),

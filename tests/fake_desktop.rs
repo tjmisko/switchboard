@@ -56,7 +56,10 @@ async fn should_focus_the_routes_window_when_the_desktop_is_a_fake() {
     let fake = &desktop;
     let windows = fake.windows().await.unwrap();
     // No panes: activating one would reach a real terminal.
-    let route = Route { chain: Vec::new(), window: windows[1].clone() };
+    let route = Route {
+        chain: Vec::new(),
+        window: windows[1].clone(),
+    };
     fake.strategy().dispatch(fake, &route, false).await.unwrap();
     assert_eq!(fake.active().await.unwrap().as_deref(), Some("0x2"));
     assert_eq!(*desktop.focused.lock().unwrap(), ["0x2"]);
