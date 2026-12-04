@@ -5,7 +5,7 @@ use switchboard::model::events::{
 };
 use switchboard::model::live::LiveView;
 use switchboard::model::status::Status;
-use switchboard::model::tasks::{Classifier, ProcessOrigin, ServiceState, TaskId, TaskKind};
+use switchboard::model::tasks::{Classifier, ProcessOrigin, Role, ServiceState, TaskId, TaskKind};
 use switchboard::view::{History, Window, envelope};
 use switchboard::{Harness, Process, Switchboard, explain, process::ProcessKey, task_source, wire};
 
@@ -70,7 +70,9 @@ fn entry(id: &str, session: &str, state: ServiceState) -> SourceTask {
     SourceTask {
         id: id.into(),
         name: "dev".into(),
-        session: session.into(),
+        session: Some(session.into()),
+        agent_pid: None,
+        role: Role::Service,
         command: Some("npm run dev".into()),
         start: 15,
         port: Some(5173),
@@ -247,6 +249,73 @@ fn should_stay_working_when_a_service_is_listed_during_a_turn() {
 }
 
 #[test]
+fn should_stay_working_when_a_source_lists_a_work_task_during_a_turn() {
+    let work = || SourceTask {
+        role: Role::Work,
+        ..entry("t-1", "s", ServiceState::Ready)
+    };
+    let mut board = board();
+    board.apply(run(Action::RunStart, 10));
+    listed(&mut board, vec![work()], 12);
+    assert_eq!(status(&board), Status::Working);
+    board.apply(run(Action::RunEnd, 20));
+    assert_eq!(status(&board), Status::Waiting);
+    assert_eq!(services(&board), 0);
+    listed(&mut board, vec![entry("t-1", "s", ServiceState::Ready)], 30);
+    assert_eq!(status(&board), Status::Idle);
+    listed(&mut board, vec![work()], 40);
+    assert_eq!(status(&board), Status::Waiting);
+    assert!(listed(&mut board, vec![], 50));
+    assert_eq!(status(&board), Status::Idle);
+}
+
+#[test]
+fn should_join_a_task_by_agent_pid_when_it_has_no_session() {
+    let by_pid = |pid| SourceTask {
+        session: None,
+        agent_pid: Some(pid),
+        ..entry("t-1", "s", ServiceState::Ready)
+    };
+    let mut board = board();
+    assert!(board.agents().next().unwrap().session.is_none());
+    assert!(!listed(&mut board, vec![by_pid(AGENT + 1)], 5));
+    assert_eq!(services(&board), 0);
+    assert!(listed(&mut board, vec![by_pid(AGENT)], 6));
+    assert_eq!(services(&board), 1);
+    board.apply(run(Action::RunStart, 10));
+    board.apply(run(Action::RunEnd, 20));
+    listed(&mut board, vec![by_pid(AGENT)], 30);
+    assert_eq!(services(&board), 1);
+    let neither = SourceTask {
+        agent_pid: None,
+        ..by_pid(AGENT)
+    };
+    assert!(listed(&mut board, vec![neither], 40));
+    assert_eq!(services(&board), 0);
+    let other_session = SourceTask {
+        session: Some("other".into()),
+        ..by_pid(AGENT)
+    };
+    assert!(!listed(&mut board, vec![other_session], 50));
+    assert_eq!(services(&board), 0);
+}
+
+#[test]
+fn should_read_role_and_agent_pid_when_an_entry_gives_them() {
+    let shipped = json_entry("t-1", r#""s""#, "ready");
+    let work = shipped.replace(r#""state""#, r#""role":"work","state""#);
+    let bad = shipped.replace(r#""state""#, r#""role":"job","state""#);
+    let by_pid = json_entry("t-2", "null", "ready").replace(r#""agent_pid":1"#, r#""agent_pid":42"#);
+    let text = file(&format!("{shipped},{work},{bad},{by_pid}"));
+    let tasks = task_source::parse(text.as_bytes()).unwrap();
+    assert_eq!(tasks.len(), 3);
+    assert_eq!(tasks[0].role, Role::Service);
+    assert_eq!(tasks[0].session.as_deref(), Some("s"));
+    assert_eq!(tasks[1].role, Role::Work);
+    assert_eq!((tasks[2].session.as_deref(), tasks[2].agent_pid), (None, Some(42)));
+}
+
+#[test]
 fn should_drop_declared_services_when_the_source_reports_unavailable() {
     let mut board = idle_board();
     board.apply(Event {
@@ -305,17 +374,18 @@ fn should_parse_a_file_in_the_shipped_shape() {
     let tasks = task_source::parse(text.as_bytes()).unwrap();
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].id, "t-1");
-    assert_eq!(tasks[0].session, "s");
+    assert_eq!(tasks[0].session.as_deref(), Some("s"));
     assert_eq!(tasks[0].port, Some(5173));
     assert_eq!(tasks[0].start, 15);
     assert_eq!(tasks[0].state, ServiceState::Ready);
 }
 
 #[test]
-fn should_ignore_an_entry_when_the_session_is_null() {
+fn should_ignore_an_entry_when_it_has_no_session_and_no_agent_pid() {
     let text = file(&format!(
-        "{},{}",
-        json_entry("t-1", "null", "ready"),
+        "{},{},{}",
+        json_entry("t-1", "null", "ready").replace(r#""agent_pid":1,"#, ""),
+        json_entry("t-3", r#""a b""#, "ready"),
         json_entry("t-2", r#""s""#, "ready")
     ));
     let tasks = task_source::parse(text.as_bytes()).unwrap();
