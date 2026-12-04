@@ -7,6 +7,7 @@ pub const VERSION: u64 = 1;
 pub const EXIT_USAGE: i32 = 2;
 pub const EXIT_NOT_FOUND: i32 = 3;
 pub const EXIT_UNAVAILABLE: i32 = 4;
+#[cfg(feature = "history")]
 const DB_BUSY: std::time::Duration = std::time::Duration::from_millis(50);
 const MAX_DEPTH: usize = 64;
 
@@ -115,6 +116,7 @@ fn error(message: &str) -> Value {
     json!({"v": VERSION, "error": message})
 }
 
+#[cfg(feature = "history")]
 fn fail_as(v: u32, json: bool, code: i32, message: &str) -> i32 {
     if json {
         println!("{}", json!({"v": v, "error": message}));
