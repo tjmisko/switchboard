@@ -124,21 +124,29 @@ pub fn codex_samples(line: &Value) -> Vec<Sample> {
 // the publisher's `limits[]` keep switchboard's ids, so history stays one series.
 pub fn feed_samples(body: &Value) -> Vec<Sample> {
     let mut samples = Vec::new();
-    if let Some(at) = body["claude"]["fetched_at"].as_i64() {
-        let windows = body["claude"]["windows"].as_object();
-        let has_limits = windows.is_some_and(|w| w.keys().any(|key| key.starts_with("limit:")));
-        for (key, window) in windows.into_iter().flatten() {
+    let mut kinds = Vec::new();
+    // A connection's `kind` is the provider. A second connection of a kind is skipped:
+    // its readings would land in the first one's series.
+    for connection in body["connections"].as_object().into_iter().flat_map(|c| c.values()) {
+        let (Some(kind), Some(at), Some(windows)) = (
+            connection["kind"].as_str(),
+            connection["fetched_at"].as_i64(),
+            connection["windows"].as_object(),
+        ) else {
+            continue;
+        };
+        if kinds.contains(&kind) {
+            continue;
+        }
+        kinds.push(kind);
+        let has_limits = windows.keys().any(|key| key.starts_with("limit:"));
+        for (key, window) in windows {
             let limit = match key.strip_prefix("limit:") {
                 Some(limit) => limit,
                 None if has_limits => continue,
                 None => key.as_str(),
             };
-            samples.extend(feed_sample("claude", limit, window, at));
-        }
-    }
-    if let Some(at) = body["codex"]["fetched_at"].as_i64() {
-        for (key, window) in body["codex"]["windows"].as_object().into_iter().flatten() {
-            samples.extend(feed_sample("codex", key, window, at));
+            samples.extend(feed_sample(kind, limit, window, at));
         }
     }
     samples
@@ -258,7 +266,7 @@ pub fn latest(samples: &[Sample], before: i64) -> Vec<&Sample> {
 }
 
 #[cfg(feature = "dashboard")]
-pub use poll::{backoff, limited, poll};
+pub use poll::{backoff, limited, poll, read_feed};
 
 #[cfg(feature = "dashboard")]
 mod poll {
@@ -302,11 +310,9 @@ mod poll {
         })
     }
 
-    pub async fn poll(history: PathBuf) {
-        if let Some(feed) =
-            std::env::var_os("SWITCHBOARD_PLAN_FEED").filter(|path| !path.is_empty())
-        {
-            return follow(PathBuf::from(feed), history).await;
+    pub async fn poll(history: PathBuf, feed: Option<PathBuf>) {
+        if let Some(feed) = feed {
+            return follow(feed, history).await;
         }
         let mut tick = tokio::time::interval(EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -341,28 +347,35 @@ mod poll {
     async fn follow(feed: PathBuf, history: PathBuf) {
         let mut tick = tokio::time::interval(FEED_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut warned = false;
+        let mut warned = String::new();
         loop {
             tick.tick().await;
             let path = feed.clone();
-            let bytes = tokio::task::spawn_blocking(move || std::fs::read(path))
-                .await
-                .ok()
-                .and_then(Result::ok);
-            let body = bytes.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-            let Some(body) = body else {
-                if !warned {
-                    eprintln!(
-                        "switchboard: plan feed {} unreadable; waiting for it",
-                        feed.display()
-                    );
-                    warned = true;
+            match tokio::task::spawn_blocking(move || read_feed(&path)).await {
+                Ok(Ok(samples)) => {
+                    warned.clear();
+                    save(&history, samples).await;
                 }
-                continue;
-            };
-            warned = false;
-            save(&history, feed_samples(&body)).await;
+                Ok(Err(warning)) if warning != warned => {
+                    eprintln!("switchboard: {warning}");
+                    warned = warning;
+                }
+                _ => {}
+            }
         }
+    }
+
+    // The samples in the feed file, or the warning to log once.
+    pub fn read_feed(feed: &Path) -> Result<Vec<Sample>, String> {
+        let body = std::fs::read(feed)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .ok_or_else(|| format!("plan feed {} unreadable; waiting for it", feed.display()))?;
+        let samples = feed_samples(&body);
+        if samples.is_empty() {
+            return Err(format!("plan feed {} lists no windows", feed.display()));
+        }
+        Ok(samples)
     }
 
     async fn save(history: &Path, samples: Vec<Sample>) {
