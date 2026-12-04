@@ -1,13 +1,13 @@
 //! The `switchboard` subcommands (not in the daemon).
 
 use crate::bar::{Bar, Format};
-use crate::{config, names, nav, present, utils, waybar};
+use crate::{config, names, nav, present, utils};
 use std::io;
 
 #[cfg(target_os = "linux")]
-pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | waybar refresh | waybar slot INDEX | waybar focus INDEX | waybar serve]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN]]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 #[cfg(target_os = "macos")]
-pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | waybar refresh | waybar slot INDEX | waybar focus INDEX | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 
 pub async fn run(args: &[String]) -> io::Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -77,13 +77,6 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             println!("{}", names::path().display());
             Ok(())
         }
-        ["waybar", "refresh"] => refresh(),
-        #[cfg(target_os = "linux")]
-        ["waybar", "serve"] => waybar::run()
-            .await
-            .map_err(|error| io::Error::other(format!("Waybar publisher: {error}"))),
-        ["waybar", "slot", index] => slot(index),
-        ["waybar", "focus", index] => focus(index).await,
         command => send(&command.join(" ")).await,
     }
 }
@@ -144,29 +137,6 @@ async fn bar(args: &[&str]) -> io::Result<()> {
     Ok(())
 }
 
-fn refresh() -> io::Result<()> {
-    let stamp = chrono::Utc::now().timestamp_millis().to_string();
-    config::atomic(
-        &config::runtime_dir().join("waybar.refresh"),
-        stamp.as_bytes(),
-    )
-}
-
-fn slot(index: &str) -> io::Result<()> {
-    print!("{}", waybar::slot(parse_index(index)?)?);
-    Ok(())
-}
-
-async fn focus(index: &str) -> io::Result<()> {
-    let selector = waybar::slot_selector(parse_index(index)?)?;
-    let response = nav::client(&config::commands_socket(), &format!("focus {selector}")).await?;
-    if response != "ok\n" {
-        return Err(io::Error::other(response.trim_end().to_owned()));
-    }
-    print!("{response}");
-    Ok(())
-}
-
 async fn send(command: &str) -> io::Result<()> {
     let response = nav::client(&config::commands_socket(), command).await?;
     if response.starts_with("error:") {
@@ -174,10 +144,6 @@ async fn send(command: &str) -> io::Result<()> {
     }
     print!("{response}");
     Ok(())
-}
-
-fn parse_index(index: &str) -> io::Result<usize> {
-    index.parse().map_err(io::Error::other)
 }
 
 #[cfg(feature = "history")]

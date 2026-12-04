@@ -70,10 +70,7 @@ fn switchboard(dir: &Path, args: &[&str]) -> Command {
         .env("SWITCHBOARD_RUNTIME_DIR", dir.join("run"))
         .env("SWITCHBOARD_STATE_DIR", dir.join("state"))
         .env("SWITCHBOARD_PROJECTS", dir.join("projects.json"))
-        .env("SWITCHBOARD_WAYBAR_NO_LAUNCH", "1")
-        .env_remove("SWITCHBOARD_WAYBAR_WIDTH")
-        .env_remove("SWITCHBOARD_WAYBAR_HIDDEN_FLAG")
-        .env_remove("SWITCHBOARD_WAYBAR_COMBINED");
+        .env_remove("SWITCHBOARD_BAR_WIDTH");
     command
 }
 
@@ -92,27 +89,15 @@ fn write_feed(dir: &Path, sessions: usize) {
     switchboard::config::atomic(&dir.join("run/live.json"), view.to_string().as_bytes()).unwrap();
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn should_equal_the_publishers_slot_file_when_the_format_is_waybar_with_slot_3() {
-    struct Killed(std::process::Child);
-    impl Drop for Killed {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
+fn should_print_the_fourth_session_when_the_format_is_waybar_with_slot_3() {
     let dir = common::scratch_dir(format!("switchboard-bar-slot-{}", std::process::id()));
     write_feed(&dir, 5);
-    let _publisher = Killed(switchboard(&dir, &["waybar", "serve"]).spawn().unwrap());
-    let file = dir.join("run/slot-3.json");
-    common::within(std::time::Duration::from_secs(10), || file.exists());
-
     let out = switchboard(&dir, &["bar", "--format", "waybar", "--slot", "3"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let published = std::fs::read_to_string(&file).unwrap();
-    assert!(published.contains("focused"), "{published}");
-    assert_eq!(String::from_utf8(out.stdout).unwrap(), published);
+    let slot: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(slot["selector"], "boot:01:pid:43:start:100");
+    assert_eq!(slot["class"], serde_json::json!(["working", "focused"]));
 }
 
 #[test]

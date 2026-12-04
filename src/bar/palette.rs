@@ -14,7 +14,7 @@ pub fn colour(status: Status) -> &'static str {
 /// Fill and border colors. Working and idle follow the switchboard.nexus chip:
 /// the status hue (#3fb950, #d29922) as the border, 42% of it over #0d1117 as
 /// the fill, and 60% of it over white when focused. The rest are from
-/// `waybar/circles/style.css`.
+/// `examples/waybar.css`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Style {
     pub fill: [u8; 3],
