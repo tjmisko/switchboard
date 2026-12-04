@@ -507,3 +507,11 @@ fn should_time_the_call_from_the_later_use_when_a_tool_use_id_repeats() {
     assert_eq!(out.waits, vec![closed(5, 6)]);
     assert_eq!(out.calls, vec![call("a", 5, Some(6))]);
 }
+
+#[test]
+fn should_keep_the_burst_open_when_a_non_bash_call_is_pending_past_the_quiet_cutoff() {
+    let entries = [at(0, Mark::Inbound), at(1, read("a")), at(25, result("a")), at(26, Mark::TurnEnd)];
+    let out = segment(&entries, 60 * MIN);
+    assert_eq!(out.bursts, vec![closed(0, 26)]);
+    assert!(out.waits.is_empty());
+}
