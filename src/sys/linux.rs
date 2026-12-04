@@ -146,11 +146,6 @@ pub fn runtime_base() -> Option<PathBuf> {
     None
 }
 
-/// Where WezTerm keeps its `gui-sock-PID` sockets when `WEZTERM_UNIX_SOCKET` is unset.
-pub fn wezterm_socket_dir() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("wezterm"))
-}
-
 /// Root of the procfs tree, where per-process fd tables can be scanned.
 pub fn proc_root() -> Option<&'static Path> {
     Some(Path::new("/proc"))
