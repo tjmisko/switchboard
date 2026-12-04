@@ -28,7 +28,7 @@ pub fn epoch(value: &Value) -> Option<i64> {
     })
 }
 
-fn slim(value: Value) -> Value {
+pub(crate) fn slim(value: Value) -> Value {
     if value["type"] == "ai-title" {
         return serde_json::json!({"aiTitle": value["aiTitle"], "sessionId": value["sessionId"]});
     }

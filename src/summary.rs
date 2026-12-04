@@ -122,7 +122,8 @@ pub fn digest(harness: Harness, transcript: &Path) -> Option<String> {
     let turn = match harness {
         Harness::Claude => claude_turn,
         Harness::Codex => codex_turn,
-        Harness::Pi | Harness::Opencode | Harness::External(_) => return None,
+        Harness::Pi => |value: &Value| claude_turn(&crate::pi::claude_line(value)?),
+        Harness::Opencode | Harness::External(_) => return None,
     };
     let mut text = String::new();
     let mut prompts = 0;
@@ -297,11 +298,18 @@ pub fn locate(
             crate::codex::rollout::codex_rollout(&crate::codex::paths::sessions(), session)?,
         ))
     };
+    let pi = || {
+        Some((
+            Harness::Pi,
+            crate::pi::paths::transcript(&crate::pi::paths::sessions(), session, cwd)?,
+        ))
+    };
     match harness {
         Some(Harness::Claude) => claude(),
         Some(Harness::Codex) => codex(),
-        Some(Harness::Pi | Harness::Opencode | Harness::External(_)) => None,
-        None => claude().or_else(codex),
+        Some(Harness::Pi) => pi(),
+        Some(Harness::Opencode | Harness::External(_)) => None,
+        None => claude().or_else(codex).or_else(pi),
     }
 }
 
@@ -482,7 +490,7 @@ pub async fn cli(session: &str) -> io::Result<()> {
         Some((harness, _)) => Ended { harness, ..job },
         None => {
             return Err(io::Error::other(format!(
-                "no Claude or Codex transcript for session {session}"
+                "no Claude, Codex or Pi transcript for session {session}"
             )));
         }
     };
