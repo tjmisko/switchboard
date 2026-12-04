@@ -668,10 +668,12 @@ impl Switchboard {
         let source = match &evidence {
             Evidence::Hook(_) => "hook",
             Evidence::Snapshot { .. } => "codex_recovery",
-            Evidence::Link => match self.index.get(&key).map(|i| self.agents[*i].harness) {
-                Some(crate::harness::Harness::External(_)) => "provider_claim",
-                _ => "session_file",
-            },
+            Evidence::Link => {
+                let external = self.index.get(&key).is_some_and(|i| {
+                    matches!(self.agents[*i].harness, crate::harness::Harness::External(_))
+                });
+                if external { "provider_claim" } else { "session_file" }
+            }
         };
         let binds = match evidence {
             Evidence::Link => true,

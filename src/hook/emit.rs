@@ -110,7 +110,7 @@ pub fn main() {
         payload["provider"] = claude_provider(|name| std::env::var(name).ok()).into();
     }
     let key = root(harness, &customs).or_else(|| {
-        if harness == Harness::Codex {
+        if !harness.rules().roots_by_cwd {
             return None;
         }
         let cwd = payload.get("cwd")?.as_str()?;

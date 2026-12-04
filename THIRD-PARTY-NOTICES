@@ -26,3 +26,31 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Crates in a build with the `bar` feature
+
+A build with the `bar` cargo feature, which is off by default, links these
+crates from crates.io. Each crate's source carries its license text.
+
+smithay-client-toolkit 0.21.1, MIT, https://github.com/smithay/client-toolkit
+fontdue 0.9.5, MIT OR Apache-2.0 OR Zlib, https://github.com/mooman219/fontdue
+allocator-api2 0.2.22, MIT OR Apache-2.0, https://github.com/zakarumych/allocator-api2
+core_maths 0.1.1, MIT, https://github.com/robertbastian/core_maths
+cursor-icon 1.2.0, MIT OR Apache-2.0 OR Zlib, https://github.com/rust-windowing/cursor-icon
+equivalent 1.0.3, Apache-2.0 OR MIT, https://github.com/indexmap-rs/equivalent
+foldhash 0.1.5, Zlib, https://github.com/orlp/foldhash
+hashbrown 0.15.5, MIT OR Apache-2.0, https://github.com/rust-lang/hashbrown
+libm 0.2.16, MIT, https://github.com/rust-lang/compiler-builtins
+memmap2 0.9.12, MIT OR Apache-2.0, https://github.com/RazrFalcon/memmap2-rs
+ttf-parser 0.25.1, MIT OR Apache-2.0, https://github.com/harfbuzz/ttf-parser
+wayland-csd-frame 0.3.0, MIT, https://github.com/rust-windowing/wayland-csd-frame
+wayland-cursor 0.31.14, MIT, https://github.com/smithay/wayland-rs
+wayland-protocols-experimental 20251230.0.3, MIT, https://github.com/smithay/wayland-rs
+wayland-protocols-misc 0.3.12, MIT, https://github.com/smithay/wayland-rs
+wayland-protocols-wlr 0.3.12, MIT, https://github.com/smithay/wayland-rs
+xcursor 0.3.12, MIT, https://github.com/esposm03/xcursor-rs
+xkeysym 0.2.1, MIT OR Apache-2.0 OR Zlib, https://github.com/notgull/xkeysym
+
+It also links the Wayland crates the `attention` feature already uses:
+wayland-client, wayland-backend, wayland-protocols, wayland-scanner,
+wayland-sys, downcast-rs and quick-xml.
