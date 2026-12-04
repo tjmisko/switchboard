@@ -22,7 +22,7 @@ behind it.
 
 Codex run ends and usage limits have two sources besides the hooks. The
 app-server observer (`src/codex.rs`) and the rollout tail (`codex_limits` in
-`src/scan.rs`) both emit `RunEnd` and `RunLimited` for the same root. The
+`src/codex/rollout.rs`) both emit `RunEnd` and `RunLimited` for the same root. The
 observer emits each turn's outcome once. The rollout tail emits only the
 newest event in the bytes it has not read. The second report of a limit does
 not open a second span: a limit span opens only when none is open, and a late
@@ -80,7 +80,7 @@ two enums. There are no traits and no plugin layer.
 
 ### Records
 
-The snippets leave out derives and the `cfg` attributes. See `src/terminal.rs`,
+The snippets leave out derives and the `cfg` attributes. See `src/terminal/mod.rs`,
 `src/route.rs` and `src/wm/`.
 
 ```rust
