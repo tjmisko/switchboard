@@ -24,16 +24,113 @@ least built in.
 
 ## A command your bar runs
 
-Any bar that can run a command on an interval can show the board.
+Any bar that can run a command can show the board.
 
 ```sh
-switchboard bar              # one JSON object: text, class, tooltip
-switchboard bar polybar      # one Polybar line, each cell clickable
+switchboard bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9]
 ```
 
-`switchboard bar` prints the shape Waybar's `custom` module reads.
-`examples/waybar.json` and `examples/polybar.ini` are
-complete modules. Both commands read `live.json` and never wait on the daemon.
+`switchboard bar` prints one line and exits. With `--follow` it prints a line
+each time the line would change, for bars that read a command's output as it
+comes. It reads `live.json` and never waits on the daemon. When the daemon is
+down it prints an empty board.
+
+| Format | Prints |
+| --- | --- |
+| `waybar` (default) | The object Waybar's `custom` module reads: `text`, `class`, `tooltip`, plus `up`. |
+| `polybar` | A Polybar line, each session clickable. `bar polybar` is the older spelling. |
+| `text` | `label (status)` for each session, two spaces apart. |
+| `json` | The board as JSON, below. |
+
+`--slot N` prints session `N` alone, counting from 0, so each session can be its
+own module with its own click. With no session there it prints an empty line,
+`{}` for json, or an empty module for waybar. `--format waybar --slot N` prints
+the object `switchboard waybar serve` writes to `slot-N.json`.
+
+### json
+
+`--format json` is the contract for bars with no format of their own, such as
+eww, Quickshell or sketchybar.
+
+| Field | Meaning |
+| --- | --- |
+| `up` | `true` while the daemon publishing `live.json` is alive. |
+| `count` | Sessions shown. |
+| `attention` | Sessions waiting on a permission prompt, not counting suspended ones. |
+| `mode` | The display mode, `chips` or `circles`. |
+| `sessions` | One object per session, in board order. |
+
+Each session, and the object `--slot N` prints:
+
+| Field | Meaning |
+| --- | --- |
+| `selector` | Pass it to `switchboard focus`. |
+| `label` | Project and task, as the board shows them. Not escaped. |
+| `status` | The status name, as in [live.md](live.md). |
+| `tone` | `working`, `idle`, `permission` or `unknown`: the colour to draw. |
+| `focused` | The session's window has focus. |
+| `dim` | Suspended or stale; draw it muted. |
+| `tooltip` | Label and status on two lines. |
+
+### Waybar
+
+One module for the whole board:
+
+```jsonc
+"custom/switchboard": {
+    "exec": "switchboard bar --follow",
+    "return-type": "json",
+    "on-click": "switchboard attention"
+}
+```
+
+Or one module per session, repeated for slots 0 to 9:
+
+```jsonc
+"custom/switchboard-0": {
+    "exec": "switchboard bar --follow --format waybar --slot 0",
+    "return-type": "json",
+    "on-click": "switchboard focus \"$(switchboard bar --format json --slot 0 | jq -r .selector)\""
+}
+```
+
+The click needs `jq`. The class is the tone, then the status and `focused`,
+`stale`, `suspended` or `remote`, so CSS can style
+`#custom-switchboard-0.permission` and so on.
+
+### Polybar
+
+```ini
+[module/switchboard]
+type = custom/script
+exec = switchboard bar --follow --format polybar
+tail = true
+```
+
+### i3blocks
+
+```ini
+[switchboard]
+command=switchboard bar --follow --format text
+interval=persist
+```
+
+### eww
+
+```
+(deflisten board :initial '{"sessions":[]}'
+  "switchboard bar --follow --format json")
+
+(defwidget switchboard []
+  (box :space-evenly false :spacing 8
+    (for session in {board.sessions}
+      (button :class "${session.tone} ${session.focused ? 'focused' : ''} ${session.dim ? 'dim' : ''}"
+              :tooltip {session.tooltip}
+              :onclick "switchboard focus ${session.selector}"
+        {session.label}))))
+```
+
+`examples/waybar.json` and `examples/polybar.ini` are complete modules.
 
 ## Reading live.json yourself
 
@@ -47,21 +144,6 @@ jq -r '.targets[] | "\(.status_name)\t\(.project)"' "$XDG_RUNTIME_DIR/switchboar
 
 # how many need you
 jq '.targets | map(select(.status_name == "permission")) | length' "$XDG_RUNTIME_DIR/switchboard/live.json"
-```
-
-i3blocks:
-
-```ini
-[switchboard]
-command=jq -r '"\(.targets|length) agents, \([.targets[]|select(.status_name=="permission")]|length) need you"' "$XDG_RUNTIME_DIR/switchboard/live.json" 2>/dev/null || echo "switchboard down"
-interval=2
-```
-
-eww:
-
-```
-(deflisten agents :initial "[]"
-  "while true; do jq -c '[.targets[] | {project, status: .status_name, workspace, focused}]' \"$XDG_RUNTIME_DIR/switchboard/live.json\"; sleep 1; done")
 ```
 
 ## Pickers

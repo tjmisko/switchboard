@@ -1,12 +1,13 @@
 //! The `switchboard` subcommands (not in the daemon).
 
+use crate::bar::{Bar, Format};
 use crate::{config, names, nav, present, utils, waybar};
 use std::io;
 
 #[cfg(target_os = "linux")]
-pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [polybar] | bar --follow | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | waybar refresh | waybar slot INDEX | waybar focus INDEX | waybar serve]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | waybar refresh | waybar slot INDEX | waybar focus INDEX | waybar serve]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 #[cfg(target_os = "macos")]
-pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [polybar] | bar --follow | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | waybar refresh | waybar slot INDEX | waybar focus INDEX | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | waybar refresh | waybar slot INDEX | waybar focus INDEX | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 
 pub async fn run(args: &[String]) -> io::Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -23,22 +24,7 @@ pub async fn run(args: &[String]) -> io::Result<()> {
             Ok(())
         }
         ["backfill", ..] => crate::backfill::run(&args[1..]),
-        ["bar"] => bar(),
-        ["bar", "--follow"] => {
-            use io::Write;
-            crate::bar::follow::run(&config::feed_path(), present::read, |line| {
-                writeln!(io::stdout(), "{line}")
-            })
-            .await
-        }
-        ["bar", "polybar"] => {
-            let feed = read_feed()?;
-            println!(
-                "{}",
-                crate::bar::format::polybar::line(&present::cells(&feed, &present::Projects::load(), now()))
-            );
-            Ok(())
-        }
+        ["bar", rest @ ..] => bar(rest).await,
         #[cfg(all(target_os = "linux", feature = "bar"))]
         ["ui"] => crate::board::run(),
         ["activity", state] => activity(state),
@@ -125,8 +111,36 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn bar() -> io::Result<()> {
-    println!("{}", crate::bar::format::summary::bar(&read_feed()?));
+const BAR_USAGE: &str = "bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9]";
+
+fn parse_bar(args: &[&str]) -> io::Result<(Bar, bool)> {
+    let mut bar = Bar::default();
+    let mut follow = false;
+    let mut args = args.iter().copied();
+    while let Some(arg) = args.next() {
+        match arg {
+            "--follow" => follow = true,
+            // The older spelling of `--format polybar`.
+            "polybar" => bar.format = Format::Polybar,
+            "--format" => bar.format = args.next().and_then(Format::parse).ok_or_else(|| io::Error::other(BAR_USAGE))?,
+            "--slot" => {
+                let slot = args.next().and_then(|n| n.parse().ok()).filter(|n| *n < 10);
+                bar.slot = Some(slot.ok_or_else(|| io::Error::other(BAR_USAGE))?);
+            }
+            _ => return Err(io::Error::other(BAR_USAGE)),
+        }
+    }
+    Ok((bar, follow))
+}
+
+async fn bar(args: &[&str]) -> io::Result<()> {
+    use io::Write;
+    let (bar, follow) = parse_bar(args)?;
+    if follow {
+        return crate::bar::follow::run(&config::feed_path(), bar, present::read, |line| writeln!(io::stdout(), "{line}")).await;
+    }
+    let feed = read_feed()?;
+    println!("{}", bar.show(&feed, present::live_owner(&feed).is_some()));
     Ok(())
 }
 
