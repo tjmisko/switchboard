@@ -24,6 +24,7 @@ use tokio::{
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
 pub mod recovery;
+pub mod rollout;
 pub mod titles;
 
 const MAX_LINE: u64 = 1024 * 1024;
