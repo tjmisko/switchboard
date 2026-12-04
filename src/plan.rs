@@ -424,16 +424,7 @@ mod poll {
     }
 
     fn token() -> Option<String> {
-        let path = std::env::var_os("SWITCHBOARD_CLAUDE_CREDENTIALS")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("CLAUDE_CONFIG_DIR")
-                    .map(|dir| PathBuf::from(dir).join(".credentials.json"))
-            })
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                    .join(".claude/.credentials.json")
-            });
+        let path = crate::claude::paths::credentials();
         let text = std::fs::read(path).ok().or_else(keychain)?;
         let oauth = serde_json::from_slice::<Value>(&text).ok()?["claudeAiOauth"].take();
         let expired = oauth["expiresAt"]
@@ -468,12 +459,7 @@ mod poll {
     }
 
     fn codex() -> Vec<Sample> {
-        let home = std::env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex")
-            });
-        newest_rollouts(&home.join("sessions"), 8)
+        newest_rollouts(&crate::codex::paths::home().join("sessions"), 8)
             .iter()
             .find_map(|path| last_rate_limits(path))
             .unwrap_or_default()

@@ -1,5 +1,6 @@
 use crate::{
     backfill::{self, BackfillRequest},
+    claude::paths::project_dir,
     model::events::{ChildObservation, Event, EventKind},
     harness::Harness,
     model::live::Target,
@@ -40,28 +41,6 @@ fn millis(time: SystemTime) -> i64 {
 
 fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::symlink_metadata(path).ok()?.modified().ok()
-}
-
-fn project_dir(base: &Path, root: &Target, session: &str) -> Option<PathBuf> {
-    let cwd = root.cwd.as_ref()?;
-    let encoded: String = cwd
-        .to_string_lossy()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    let project = base.join(encoded);
-    if project.join(format!("{session}.jsonl")).exists() || project.join(session).exists() {
-        return Some(project);
-    }
-    let dirs = std::fs::read_dir(base).ok()?;
-    dirs.take(512)
-        .filter_map(Result::ok)
-        .find(|d| {
-            d.file_type().is_ok_and(|t| t.is_dir())
-                && (d.path().join(format!("{session}.jsonl")).is_file()
-                    || d.path().join(session).is_dir())
-        })
-        .map(|d| d.path())
 }
 
 fn workflow_label(scripts: &Path, run: &str) -> String {
