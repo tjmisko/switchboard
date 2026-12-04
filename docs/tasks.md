@@ -10,7 +10,7 @@ tasks compose /run/user/1000/compose/tasks.json
 ```
 
 A line is `tasks <name> <path>`. `name` follows the `source` rules in
-[providers.md](providers.md) and may appear once. `path` is absolute. There may
+[reports.md](reports.md) and may appear once. `path` is absolute. There may
 be several lines, one per source, and there is no default. Restart the daemon
 after editing.
 

@@ -108,7 +108,7 @@ the bar renders.
 
 ## Files and storage
 
-The runtime directory contains `commands.sock`, `hooks.sock`, `providers.sock`,
+The runtime directory contains `commands.sock`, `hooks.sock`, `events.sock`,
 `live.json`, and the daemon lock. Runtime and state directories are private.
 Only one daemon can own a runtime or state directory. HTTP accepts loopback
 addresses only.

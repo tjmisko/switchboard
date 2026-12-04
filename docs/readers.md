@@ -2,7 +2,7 @@
 
 A reader is a window that shows an agent's response, such as
 [limpid](https://github.com/tjmisko/limpid). Any tool can be one: it sends the
-binary datagrams below to `providers.sock` in the runtime directory
+binary datagrams below to `events.sock` in the runtime directory
 (`$XDG_RUNTIME_DIR/switchboard`, or `$SWITCHBOARD_RUNTIME_DIR`). The sender gets
 no reply. Switchboard reads them only when built with the `attention` feature
 (see [attention.md](attention.md)); a default build ignores them.
@@ -46,7 +46,7 @@ by that many bytes of UTF-8:
 |---|---|---|
 | page | 1024 bytes | Path of the page shown. |
 | title | 256 bytes | Title of the page. |
-| agent | 64 bytes | `claude`, `codex`, `pi` or a provider `source`. May be empty. |
+| agent | 64 bytes | `claude`, `codex`, `pi` or a reported `source`. May be empty. |
 | session | 256 bytes | The session the page belongs to, as that agent names it. Empty for none. |
 
 A longer string is cut at a character boundary. Every other kind has no body.
@@ -54,7 +54,7 @@ A longer string is cut at a character boundary. Every other kind has no body.
 A datagram is dropped when the magic, version or kind is unknown, the header or
 body is short, a string is not UTF-8, bytes follow the body, or the pid or window
 is out of range. Drops are counted in `switchboard metrics` as
-`provider_rejected`, and the first one is logged.
+`report_rejected`, and the first one is logged.
 
 ## Heartbeat
 

@@ -22,9 +22,9 @@ Each target:
 
 | Field | Meaning |
 |---|---|
-| `pid`, `starttime`, `boot` | Process identity. Together they make the selector `boot:BOOT:pid:PID:start:STARTTIME`. Absent on a row reported over `providers.sock` without a process. |
+| `pid`, `starttime`, `boot` | Process identity. Together they make the selector `boot:BOOT:pid:PID:start:STARTTIME`. Absent on a row reported over `events.sock` without a process. |
 | `selector` | `boot:BOOT:pid:PID:start:STARTTIME`. Use it with `switchboard focus`. Absent on a row without a process. |
-| `serial` | Only on a row reported over `providers.sock` without a process: the daemon's number for it. The row has no `pid`, `starttime` or `boot`, and is not navigable. |
+| `serial` | Only on a row reported over `events.sock` without a process: the daemon's number for it. The row has no `pid`, `starttime` or `boot`, and is not navigable. |
 | `tty` | Controlling tty number. `0` when the row has no terminal. |
 | `title`, `project`, `session`, `cwd`, `agent` | Names. `session` and `cwd` may be null. |
 | `status` | Code: 0 unknown, 1 working, 2 idle, 3 permission, 4 delegating, 5 suspended, 6 limited (usage limit reached), 7 waiting (between turns, background work running), 8 scheduled (between turns, only a timer pending). The daemon does not write 5 here: a stopped session keeps the status it had and sets `suspended`. Readers still accept 5. |

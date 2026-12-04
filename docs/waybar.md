@@ -49,7 +49,7 @@ leave stale circles. Daemon death clears the published sessions.
 
 The active services are `switchboard.service` and `switchboard-waybar.service`.
 
-Provider coverage is that of the daemon. A session without status evidence
+Harness coverage is that of the daemon. A session without status evidence
 is unknown; the display does not manufacture idle or working state.
 
 ## Validation
