@@ -103,9 +103,7 @@ pub fn activate_owner(
     Err(io::Error::other("no app owns the session"))
 }
 
-/// Raise the window, then activate the app, so the app's previous main window does
-/// not flash in front. A raise that fails is logged, not fatal: the pane switch
-/// and the activation still happened, and focus confirmation reports what landed.
+/// Raise the window, then activate the app, so the old main window does not flash; a failed raise is logged.
 pub fn focus_with(
     address: &str,
     activate: impl Fn(i32) -> io::Result<()>,

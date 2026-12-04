@@ -116,8 +116,7 @@ fn codex_turn(value: &Value) -> Option<(&'static str, String)> {
     ))
 }
 
-/// The conversation as plain text: user and assistant prose only, each message clipped, and
-/// the middle dropped when the whole is over the budget. None when there is too little to summarize.
+/// The conversation as clipped plain text; None when there is too little to summarize.
 pub fn digest(harness: Harness, transcript: &Path) -> Option<String> {
     let turn = match harness {
         Harness::Claude => claude_turn,
@@ -417,8 +416,7 @@ pub async fn summarize(
     Ok(Some(record))
 }
 
-/// Sessions that were bound in `seen` and are bound to no live agent in `view`: the agent ended
-/// or moved to another session. `seen` is replaced by the view's sessions.
+/// Sessions in `seen` that no live agent holds now; `seen` becomes the view's sessions.
 pub fn ended(seen: &mut HashMap<String, Ended>, view: &LiveView) -> Vec<Ended> {
     let now: HashMap<String, Ended> = view
         .targets

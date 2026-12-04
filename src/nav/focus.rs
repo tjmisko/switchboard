@@ -10,12 +10,7 @@ pub enum FocusStrategy {
     ExactWindow,
     #[cfg(target_os = "linux")]
     ExactWindowUnreported,
-    /// Some windows stand for whole applications, which changes how navigation works:
-    /// panes join a window by GUI pid as well as by title tag, each pane is activated
-    /// before its app so the app comes up showing it, a focus is confirmed by
-    /// `nav::verify` (front-most app and every pane active) rather than by address,
-    /// and an app-level route of a multi-window GUI also asks the terminal's integration
-    /// to raise the window (`SWITCHBOARD_FOCUS`).
+    /// Some windows stand for a whole app; a focus is confirmed by `nav::verify`, not by address.
     #[cfg(target_os = "macos")]
     AppLevel,
 }

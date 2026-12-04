@@ -567,9 +567,7 @@ impl Nav {
     }
 
     fn begin_verify(&mut self, mut pending: Pending, route: Route, wm: Wm) {
-        // The check's own answer settles it; the deadline only backstops
-        // a check that never answers. Its window starts now, not at
-        // receipt, so a dispatch that queued still gets the full window.
+        // The check settles it; the deadline, counted from now, only catches a check that never answers.
         let received = pending.received;
         let until = Instant::now() + VERIFY_FOR;
         pending.deadline = until + CHECK_SLACK;

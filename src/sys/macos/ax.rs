@@ -38,9 +38,7 @@ pub fn ax_trusted(prompt: bool) -> bool {
     }
 }
 
-/// The application's Accessibility element. The first call sets the request timeout
-/// on the system-wide element, which is the default for every element of the process,
-/// so one hung terminal cannot stall dispatch.
+/// The application's Accessibility element; the first call sets the timeout for the process.
 fn ax_application(pid: i32) -> io::Result<Owned> {
     static TIMEOUT: std::sync::Once = std::sync::Once::new();
     TIMEOUT.call_once(|| {
@@ -89,10 +87,7 @@ fn ax_windows_of(app: &Owned) -> io::Result<Owned> {
     ax_attribute(app.0, "AXWindows").map_err(|status| ax_error("AXWindows", status))
 }
 
-/// Windows of an application on the current Space, minimized ones included, in
-/// front-to-back order. `focused` and `main` are read only when `front`: they cost two
-/// requests a window and only matter for the front-most app. Without the
-/// Accessibility grant the error is `PermissionDenied`.
+/// Windows of an app on the current Space, front to back; `focused` and `main` are read only when `front`.
 pub fn ax_windows(pid: i32, front: bool) -> io::Result<Vec<AxWindow>> {
     let app = ax_application(pid)?;
     let list = ax_windows_of(&app)?;
@@ -157,9 +152,7 @@ fn ax_children(element: CfRef) -> Option<Owned> {
     ax_attribute(element, "AXChildren").ok()
 }
 
-/// How many menu-bar menus are searched for the window list, from the right. The
-/// window list lives in the Window menu, which sits just before Help in every Cocoa
-/// app; searching from the right finds it without knowing the localized name.
+/// Menus searched from the right for the Window menu, which sits before Help.
 const WINDOW_MENU_SEARCH: usize = 3;
 
 /// Walk the window list of the app's Window menu: `visit` sees each entry and its
@@ -193,8 +186,7 @@ fn with_window_menu<T>(pid: i32, mut visit: impl FnMut(CfRef, &str) -> Option<T>
     Ok(None)
 }
 
-/// Titles of the entries in the app's Window menu, which lists its windows on every
-/// Space; the menu's own commands (Minimize, Zoom, ...) are among them.
+/// Titles in the app's Window menu, its own commands included.
 pub fn ax_menu_window_titles(pid: i32) -> io::Result<Vec<String>> {
     let mut titles = Vec::new();
     with_window_menu(pid, |_, title| {

@@ -138,8 +138,7 @@ pub fn load() -> io::Result<Vec<Binding>> {
     parse(&text).map_err(|error| io::Error::other(format!("{}: {error}", config::keys_path().display())))
 }
 
-/// Register every binding and serve presses until killed. Blocks the calling
-/// thread, which must be the process's main thread.
+/// Register every binding and serve presses on the main thread until killed.
 #[cfg(target_os = "macos")]
 pub fn run() -> io::Result<()> {
     let bindings = load()?;
@@ -152,9 +151,7 @@ pub fn run() -> io::Result<()> {
     })
 }
 
-/// Start the worker that sends commands to the daemon socket, so the run loop
-/// never waits on the daemon. At most one command waits behind the one in
-/// flight; others are dropped, not replayed late. `who` prefixes log lines.
+/// Start the worker that sends commands to the daemon; one may wait, later ones are dropped.
 pub fn spawn_dispatch(who: &'static str) -> io::Result<mpsc::SyncSender<String>> {
     let socket = config::commands_socket();
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
