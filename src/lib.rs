@@ -53,7 +53,6 @@ pub mod provider;
 pub mod query_cli;
 #[cfg(feature = "attention")]
 pub mod readers;
-pub mod readme;
 pub mod reattach;
 pub mod remote;
 pub mod route;
