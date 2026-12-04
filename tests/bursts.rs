@@ -464,3 +464,46 @@ fn should_release_a_burst_when_its_bash_call_never_returned_within_an_hour() {
     let entries = [at(0, Mark::Inbound), at(1, bash("lost")), at(100, Mark::Inbound), at(101, Mark::TurnEnd)];
     assert_eq!(switchboard::model::bursts::keep_from(&entries, 200 * MIN), Some(100 * MIN));
 }
+
+#[test]
+fn should_leave_the_call_pending_when_its_result_sorts_before_its_use_at_the_same_millisecond() {
+    let entries = [at(0, Mark::Inbound), at(1, result("a")), at(1, bash("a")), at(2, Mark::TurnEnd)];
+    let out = segment(&entries, 20 * MIN);
+    assert_eq!(out.bursts, vec![open(0)]);
+    assert_eq!(out.waits, vec![open(1)]);
+    assert_eq!(out.calls, vec![call("a", 1, None)]);
+}
+
+#[test]
+fn should_stay_in_flight_when_an_activity_line_follows_a_model_request() {
+    let entries = [at(0, Mark::Inbound), at(1, Mark::Model), at(2, Mark::Activity)];
+    let out = segment(&entries, 3 * MIN);
+    assert_eq!(out.bursts, vec![open(0)]);
+    assert!(out.in_flight);
+    assert_eq!(out.last, Some(2 * MIN));
+}
+
+#[test]
+fn should_open_a_burst_when_a_task_notification_arrives_while_idle() {
+    let entries = [at(0, Mark::Inbound), at(1, Mark::TurnEnd), at(60, done("t1"))];
+    assert_eq!(segment(&entries, 65 * MIN).bursts, vec![closed(0, 1), open(60)]);
+    assert_eq!(segment(&entries, 600 * MIN).bursts, vec![closed(0, 1), closed(60, 60)]);
+}
+
+#[test]
+fn should_report_one_open_wait_and_both_calls_when_an_open_bash_call_overlaps_an_open_background_task() {
+    let entries = [at(0, Mark::Inbound), at(1, bash("a")), at(2, backgrounded("a", "t1")), at(3, bash("b"))];
+    let out = segment(&entries, 10 * MIN);
+    assert_eq!(out.bursts, vec![open(0)]);
+    assert_eq!(out.waits, vec![open(1)]);
+    assert_eq!(out.calls, vec![call("a", 1, None), call("b", 3, None)]);
+}
+
+#[test]
+fn should_time_the_call_from_the_later_use_when_a_tool_use_id_repeats() {
+    let entries = [at(0, Mark::Inbound), at(1, bash("a")), at(5, bash("a")), at(6, result("a")), at(7, Mark::TurnEnd)];
+    let out = segment(&entries, 600 * MIN);
+    assert_eq!(out.bursts, vec![closed(0, 7)]);
+    assert_eq!(out.waits, vec![closed(5, 6)]);
+    assert_eq!(out.calls, vec![call("a", 5, Some(6))]);
+}
