@@ -1,3 +1,5 @@
+//! Where pi keeps its session files.
+
 use std::path::{Path, PathBuf};
 
 fn agent_dir() -> PathBuf {

@@ -1,3 +1,5 @@
+//! Where Codex keeps its files.
+
 use std::path::PathBuf;
 
 fn dot_codex() -> PathBuf {

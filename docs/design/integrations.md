@@ -22,7 +22,7 @@ behind it.
 
 Codex run ends and usage limits have two sources besides the hooks. The
 app-server observer (`src/codex.rs`) and the rollout tail (`codex_limits` in
-`src/scan.rs`) both emit `RunEnd` and `RunLimited` for the same root. The
+`src/codex/rollout.rs`) both emit `RunEnd` and `RunLimited` for the same root. The
 observer emits each turn's outcome once. The rollout tail emits only the
 newest event in the bytes it has not read. The second report of a limit does
 not open a second span: a limit span opens only when none is open, and a late
@@ -80,7 +80,7 @@ two enums. There are no traits and no plugin layer.
 
 ### Records
 
-The snippets leave out derives and the `cfg` attributes. See `src/terminal.rs`,
+The snippets leave out derives and the `cfg` attributes. See `src/terminal/mod.rs`,
 `src/route.rs` and `src/wm/`.
 
 ```rust
@@ -100,6 +100,7 @@ pub enum PaneHandle {
     Window,                                                  // pty owner: the window is the pane
     Tmux { socket: PathBuf, pane: String, client: String },  // pane is "%3"
     Herdr { socket: PathBuf, pane: String },                 // Linux
+    HerdrApp { socket: PathBuf, terminal: String, pane: String },  // herdr desktop app
     AppleTerminal { window: u64, tty: String },              // macOS
 }
 
@@ -126,11 +127,11 @@ pub struct Window {
 
 ```rust
 // Linux
-pub enum Terminal { WezTerm, Kitty, Foot, Alacritty, Tmux, Herdr }
+pub enum Terminal { WezTerm, Kitty, Foot, Alacritty, Tmux, Herdr, HerdrApp }
 pub enum Wm { Hyprland, X11, I3 }          // sway speaks the i3 protocol
 
 // macOS
-pub enum Terminal { WezTerm, AppleTerminal }
+pub enum Terminal { WezTerm, Kitty, Tmux, HerdrApp, AppleTerminal }
 pub enum Wm { Accessibility }              // published as "macos"
 ```
 

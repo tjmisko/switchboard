@@ -1,3 +1,5 @@
+//! kitty panes, over its remote-control socket.
+
 use super::{OnFailure, Pane, PaneHandle, Spec, Terminal, output};
 use crate::route::WindowHint;
 use serde_json::Value;

@@ -1,3 +1,5 @@
+//! Claude transcript scanning.
+
 use crate::{
     backfill::{self, BackfillRequest},
     claude::paths::project_dir,

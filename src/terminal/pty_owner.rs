@@ -1,3 +1,5 @@
+//! foot and Alacritty: panes found from the ptys the terminal holds.
+
 use super::{OnFailure, Pane, PaneHandle, Spec, Terminal};
 use crate::route::WindowHint;
 use std::time::Duration;

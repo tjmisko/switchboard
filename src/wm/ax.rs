@@ -1,3 +1,5 @@
+//! Window addresses and raise order for the Accessibility desktop.
+
 use std::io;
 
 pub fn app_address(pid: i32) -> String {

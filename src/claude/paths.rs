@@ -1,3 +1,5 @@
+//! Where Claude Code keeps its files.
+
 use crate::model::live::Target;
 use std::path::{Path, PathBuf};
 

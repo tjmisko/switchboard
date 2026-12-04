@@ -1,3 +1,5 @@
+//! The daemon and CLI entry point.
+
 use switchboard::{
     backfill, collector, config,
     model::events::{Event, EventKind, Focus},

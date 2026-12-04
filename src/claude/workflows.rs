@@ -1,3 +1,5 @@
+//! Claude workflow workers, read from the session directory.
+
 use crate::{model::workflows::Worker, transcript::safe_id};
 use serde_json::Value;
 

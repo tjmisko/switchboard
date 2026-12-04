@@ -7,7 +7,8 @@ memory peak came from. So the daemon reads only what is new, and a subprocess
 reads the rest.
 
 The code is `src/backfill.rs` (subprocess and supervisor), `src/scan.rs` (the
-live loop and the triggers) and `src/transcript.rs` (the shared line reader).
+live loop), `src/claude/scan.rs` and `src/pi/scan.rs` (the scans and the
+triggers) and `src/transcript.rs` (the shared line reader).
 
 ## Rule
 
@@ -70,7 +71,8 @@ channel and runs one subprocess at a time, under `nice -n 10` when `nice` is
 there, using the daemon's own executable. A run is killed after 10 minutes. A
 failed run is logged and not retried.
 
-Two triggers, both in `src/scan.rs`:
+Two triggers, both in `src/claude/scan.rs`. Pi has the first, in
+`src/pi/scan.rs`:
 
 1. **Session first sight.** When the live loop first tracks a Claude root with
    a session id, it requests a full backfill, unless the marker says it is
@@ -97,7 +99,7 @@ span; `children_seen` is every child the session has had.
 
 ## Not built
 
-- Codex and Pi backfill.
+- Codex backfill.
 
 ## Tests
 
