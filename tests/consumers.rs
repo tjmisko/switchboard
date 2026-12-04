@@ -16,11 +16,11 @@ fn cells_of(view: &Value) -> Vec<Cell> {
 }
 
 fn polybar(view: &Value) -> String {
-    present::polybar::line(&cells_of(view))
+    switchboard::bar::format::polybar::line(&cells_of(view))
 }
 
 fn pick(view: &Value) -> String {
-    present::pick::lines(&cells_of(view))
+    switchboard::bar::format::pick::lines(&cells_of(view))
 }
 
 fn watch_body(view: &Value) -> String {
@@ -28,7 +28,7 @@ fn watch_body(view: &Value) -> String {
 }
 
 fn summary_of(view: &Value) -> Value {
-    serde_json::from_str(&present::summary::bar(&Feed::from_json(view))).unwrap()
+    serde_json::from_str(&switchboard::bar::format::summary::bar(&Feed::from_json(view))).unwrap()
 }
 
 #[test]

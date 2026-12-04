@@ -41,6 +41,6 @@ fn should_render_a_grey_dot_when_a_polybar_row_has_status_5() {
     let view = serde_json::json!({"targets":[{"boot":"00000000000000000000000000000001", "pid":42, "starttime":100,
         "title":"task", "project":"pro", "agent":"claude", "cwd":"/tmp", "status":5, "tty":1, "observed_at":0}]});
     let feed = present::Feed::from_json(&view);
-    let out = present::polybar::line(&present::cells(&feed, &present::Projects::default(), 0));
+    let out = switchboard::bar::format::polybar::line(&present::cells(&feed, &present::Projects::default(), 0));
     assert!(out.contains("%{F#9399b2}\u{25cf}%{F-}"), "{out}");
 }

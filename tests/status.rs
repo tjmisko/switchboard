@@ -1,5 +1,5 @@
 use switchboard::{
-    present::{self, Feed},
+    present::Feed,
     model::status::{Status, Tone},
 };
 use serde_json::{Value, json};
@@ -13,7 +13,7 @@ fn view(rows: &[(u8, bool)]) -> Value {
 }
 
 fn bar(view: &Value) -> Value {
-    serde_json::from_str(&present::summary::bar(&Feed::from_json(view))).unwrap()
+    serde_json::from_str(&switchboard::bar::format::summary::bar(&Feed::from_json(view))).unwrap()
 }
 
 #[test]

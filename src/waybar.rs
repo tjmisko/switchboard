@@ -68,6 +68,7 @@ pub fn slot_selector(index: usize) -> io::Result<String> {
 mod publisher {
     use super::*;
     use crate::{
+        bar::format::waybar::{circles, frame, slot_width, slots},
         present::{self, Projects},
         process::ProcessKey,
     };
@@ -163,14 +164,14 @@ mod publisher {
             let mut outputs = vec![
                 (
                     dir.join("display.json"),
-                    format!("{}\n", present::frame(&cells, &mode, connected, visible, owner)).into_bytes(),
+                    format!("{}\n", frame(&cells, &mode, connected, visible, owner)).into_bytes(),
                 ),
                 (
                     dir.join("waybar-circles.ini"),
-                    present::circles(&cells, &mode, connected, visible, owner).into_bytes(),
+                    circles(&cells, &mode, connected, visible, owner).into_bytes(),
                 ),
             ];
-            for (index, slot) in present::slots(&cells, present::slot_width()).iter().enumerate() {
+            for (index, slot) in slots(&cells, slot_width()).iter().enumerate() {
                 let path = dir.join(format!("slot-{index}.json"));
                 let bytes = format!("{slot}\n").into_bytes();
                 if files.get(&path) != Some(&bytes) {

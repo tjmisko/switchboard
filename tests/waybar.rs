@@ -14,9 +14,9 @@ fn render(view: &Value, projects: Projects, mode: &str, connected: bool, owner: 
     let feed = Feed::from_json(view);
     let cells = if connected { present::cells(&feed, &projects, now) } else { Vec::new() };
     Out {
-        frame: serde_json::from_str(&present::frame(&cells, mode, connected, true, owner)).unwrap(),
-        ini: present::circles(&cells, mode, connected, true, owner),
-        slots: present::slots(&cells, 1400.)
+        frame: serde_json::from_str(&switchboard::bar::format::waybar::frame(&cells, mode, connected, true, owner)).unwrap(),
+        ini: switchboard::bar::format::waybar::circles(&cells, mode, connected, true, owner),
+        slots: switchboard::bar::format::waybar::slots(&cells, 1400.)
             .iter()
             .map(|slot| serde_json::from_str(slot).unwrap())
             .collect(),

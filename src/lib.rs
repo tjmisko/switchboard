@@ -22,6 +22,7 @@ pub mod announce;
 #[cfg(target_os = "macos")]
 pub mod apple_terminal;
 pub mod backfill;
+pub mod bar;
 pub mod board;
 pub mod children;
 pub mod claude;
