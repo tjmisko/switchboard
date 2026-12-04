@@ -97,7 +97,7 @@ span; `children_seen` is every child the session has had.
 
 ## Not built
 
-- Codex and Pi backfill.
+- Codex backfill.
 
 ## Tests
 
