@@ -72,6 +72,8 @@ pub mod waits;
 pub mod waybar;
 #[cfg(feature = "dashboard")]
 pub mod web;
+#[cfg(all(target_os = "linux", feature = "attention"))]
+pub mod window_context;
 pub mod wire;
 pub mod wm;
 #[cfg(target_os = "linux")]

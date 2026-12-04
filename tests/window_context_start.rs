@@ -205,7 +205,7 @@ fn wait(rt: &tokio::runtime::Runtime, ms: u64) {
 fn start(rt: &tokio::runtime::Runtime, env: &Env) -> (mpsc::Sender<Event>, mpsc::Receiver<Event>) {
     let (tx, rx) = mpsc::channel(16);
     let (_live_tx, live) = watch::channel(Arc::new(LiveView::default()));
-    rt.spawn(switchboard::wm::context::run_with(
+    rt.spawn(switchboard::window_context::run_with(
         env.proc.clone(),
         live,
         tx.downgrade(),

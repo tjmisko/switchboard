@@ -2,6 +2,7 @@
 
 use crate::model::events::{Event, EventKind, WindowContext};
 use crate::model::live::LiveView;
+use crate::terminal::Terminal;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -10,7 +11,6 @@ use std::{
 };
 use tokio::sync::{mpsc, watch};
 
-const DEFAULT_CLASSES: [&str; 4] = ["foot", "org.wezfurlong.wezterm", "kitty", "Alacritty"];
 const CLASSES_VAR: &str = "SWITCHBOARD_TERMINAL_CLASSES";
 const CACHE_TTL: Duration = Duration::from_secs(2);
 const RETRY: Duration = Duration::from_secs(2);
@@ -30,14 +30,14 @@ enum Cwd {
 
 pub struct Resolver {
     proc_root: PathBuf,
-    classes: Vec<String>,
+    classes: Option<Vec<String>>,
     scanned: HashMap<(i32, i32), (Instant, PathBuf)>,
     address: Option<String>,
     last: Option<(String, Option<PathBuf>)>,
 }
 
 impl Resolver {
-    pub fn new(proc_root: impl Into<PathBuf>, classes: Vec<String>) -> Resolver {
+    pub fn new(proc_root: impl Into<PathBuf>, classes: Option<Vec<String>>) -> Resolver {
         Resolver {
             proc_root: proc_root.into(),
             classes,
@@ -61,7 +61,10 @@ impl Resolver {
         if !self.wants(&active.address) || active.class.is_empty() {
             return None;
         }
-        let terminal = self.classes.contains(&active.class);
+        let terminal = match &self.classes {
+            Some(classes) => classes.contains(&active.class),
+            None => Terminal::ALL.iter().any(|t| t.owns_window(&active.class)),
+        };
         let project = if terminal {
             match self.terminal_project(active.pid, agents, now, project_of) {
                 Lookup::Agent => {
@@ -246,16 +249,15 @@ pub fn project_root_under(names: &Path, cwd: &Path, home: Option<&Path>) -> Opti
         .map(Path::to_path_buf)
 }
 
-fn terminal_classes() -> Vec<String> {
-    match std::env::var(CLASSES_VAR) {
-        Ok(list) => list
-            .split(',')
+fn terminal_classes() -> Option<Vec<String>> {
+    let list = std::env::var(CLASSES_VAR).ok()?;
+    Some(
+        list.split(',')
             .map(str::trim)
             .filter(|c| !c.is_empty())
             .map(String::from)
             .collect(),
-        Err(_) => DEFAULT_CLASSES.iter().map(|c| c.to_string()).collect(),
-    }
+    )
 }
 
 fn agent_ttys(live: &watch::Receiver<Arc<LiveView>>) -> HashSet<i32> {
@@ -287,7 +289,7 @@ pub async fn run_with(
     use tokio::io::AsyncBufReadExt;
     let resolver = Arc::new(Mutex::new(Resolver::new(proc_root, terminal_classes())));
     loop {
-        if let Some(dir) = super::hyprland_instance()
+        if let Some(dir) = crate::wm::hyprland_instance()
             && let Ok(stream) = tokio::net::UnixStream::connect(dir.join(".socket2.sock")).await
         {
             // The event socket reports only changes, so read the window already focused.
@@ -299,7 +301,7 @@ pub async fn run_with(
                 let Some(("activewindowv2", payload)) = line.split_once(">>") else {
                     continue;
                 };
-                let wanted = super::event_address(payload).is_some_and(|address| {
+                let wanted = crate::wm::event_address(payload).is_some_and(|address| {
                     resolver
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -322,7 +324,7 @@ async fn resolve_active(
     live: &watch::Receiver<Arc<LiveView>>,
     events: &mpsc::WeakSender<Event>,
 ) -> bool {
-    let Ok(reply) = super::hyprland_request("j/activewindow").await else {
+    let Ok(reply) = crate::wm::hyprland_request("j/activewindow").await else {
         return true;
     };
     let Some(active) = parse_active(&reply) else {

@@ -10,7 +10,7 @@ use std::{
 };
 use switchboard::{
     model::events::WindowContext,
-    wm::context::{Active, Resolver, project_root_with},
+    window_context::{Active, Resolver, project_root_with},
 };
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -80,7 +80,7 @@ impl Tree {
     }
 
     fn resolver(&self) -> Resolver {
-        Resolver::new(self.proc.clone(), vec!["foot".into(), "kitty".into()])
+        Resolver::new(self.proc.clone(), Some(vec!["foot".into(), "kitty".into()]))
     }
 
     fn project(&self) -> impl Fn(&Path) -> Option<PathBuf> + use<> {
@@ -157,6 +157,22 @@ fn should_report_no_project_when_the_focused_app_is_a_browser() {
         &tree.project(),
     );
     assert_eq!(got, Some(context("org.mozilla.firefox", 900, None)));
+}
+
+#[test]
+fn should_take_the_terminal_classes_from_the_terminal_table_when_none_are_configured() {
+    let tree = Tree::new();
+    let repo = tree.repo("alpha");
+    tree.foot(100, 101, 34816, 101, &repo);
+    let observe = |class: &str| {
+        Resolver::new(tree.proc.clone(), None)
+            .observe(&active("0xa", class, 100), &none(), Instant::now(), &tree.project())
+            .and_then(|context| context.project)
+    };
+    for class in ["foot", "footclient", "org.wezfurlong.wezterm", "kitty", "Alacritty"] {
+        assert_eq!(observe(class), Some(repo.clone()), "{class}");
+    }
+    assert_eq!(observe("org.mozilla.firefox"), None);
 }
 
 #[test]
@@ -476,7 +492,7 @@ fn should_not_treat_the_home_directory_as_a_project_when_it_holds_a_git_dir() {
     let home = tree.repo("fakehome");
     let sub = home.join("notes");
     std::fs::create_dir_all(&sub).unwrap();
-    let got = switchboard::wm::context::project_root_under(&tree.names, &sub, Some(&home));
+    let got = switchboard::window_context::project_root_under(&tree.names, &sub, Some(&home));
     assert_eq!(got, None);
 }
 
@@ -506,10 +522,10 @@ fn should_resolve_a_live_foot_window_within_a_millisecond_when_one_is_running() 
     let window = active("0xa", "foot", pid);
     let mut times = Vec::new();
     for _ in 0..1000 {
-        let mut resolver = Resolver::new("/proc", vec!["foot".into()]);
+        let mut resolver = Resolver::new("/proc", Some(vec!["foot".into()]));
         let start = Instant::now();
         let got = resolver.observe(&window, &none(), start, &|cwd| {
-            switchboard::wm::context::project_root(cwd)
+            switchboard::window_context::project_root(cwd)
         });
         times.push(start.elapsed());
         assert!(got.is_some());
