@@ -123,7 +123,7 @@ async fn daemon() -> io::Result<()> {
     if let Some(command) = config::summarize()? {
         sources.push(tokio::spawn(switchboard::summary::run(live.clone(), command)).abort_handle());
     }
-    let mut worker = tokio::spawn(ingest::run(
+    let mut worker = tokio::spawn(ingest::run_with(
         board,
         inbox,
         views,
@@ -131,6 +131,7 @@ async fn daemon() -> io::Result<()> {
         rescan,
         history,
         customs,
+        still_live,
     ));
     #[cfg(feature = "attention")]
     let reader_feed = Some(reader_snapshots);
@@ -148,6 +149,13 @@ async fn daemon() -> io::Result<()> {
     drain(worker, sources, events).await?;
     utils::restore_terminal();
     Ok(())
+}
+
+fn still_live(harness: switchboard::Harness, key: process::ProcessKey) -> bool {
+    match harness {
+        switchboard::Harness::Codex => switchboard::codex::recovery::live(key),
+        other => other.still_live(key),
+    }
 }
 
 async fn recover(record: config::Record) -> io::Result<(History, Switchboard)> {

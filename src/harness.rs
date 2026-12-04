@@ -104,10 +104,7 @@ impl Harness {
     }
 
     pub fn still_live(self, key: crate::process::ProcessKey) -> bool {
-        match self {
-            Harness::Codex => crate::codex::recovery::live(key),
-            other => crate::process::snapshot(key, &[]).is_some_and(|p| p.harness == other),
-        }
+        crate::process::snapshot(key, &[]).is_some_and(|p| p.harness == self)
     }
 
     pub fn process_name(self) -> &'static str {
