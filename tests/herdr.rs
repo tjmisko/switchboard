@@ -7,7 +7,7 @@ use switchboard::{
     route::WindowHint,
     Harness, Switchboard,
     model::events::{Action, Event, EventKind, Hook},
-    herdr::{
+    mux::herdr::{
         self, HerdrPane, HerdrProc, Scan, Server, authority, build_scan, parse_panes, parse_ss,
         topology, tty_from_info,
     },
