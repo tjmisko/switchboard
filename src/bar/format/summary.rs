@@ -1,5 +1,6 @@
 //! Single Waybar module that `switchboard bar` prints.
 
+use crate::bar::format::waybar::escape;
 use crate::present::Feed;
 use crate::model::status::Status;
 
@@ -11,6 +12,6 @@ pub fn bar(feed: &Feed) -> String {
     let working = live().filter(|row| row.status.is_working()).count();
     serde_json::json!({"text": format!("{} agents · {} working · {} attention", feed.rows.len(), working, attention),
         "class": if attention > 0 { "attention" } else { "normal" },
-        "tooltip": feed.rows.iter().map(|row| format!("{} · {}", row.title, row.project)).collect::<Vec<_>>().join("\n") })
+        "tooltip": escape(&feed.rows.iter().map(|row| format!("{} · {}", row.title, row.project)).collect::<Vec<_>>().join("\n")) })
     .to_string()
 }

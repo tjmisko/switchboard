@@ -10,7 +10,7 @@ use std::{
     },
     time::Duration,
 };
-use switchboard::{bar::follow, config, present, process};
+use switchboard::{bar::{Bar, Format, follow}, config, present, process};
 use tokio::sync::mpsc;
 
 const SOON: Duration = Duration::from_secs(2);
@@ -50,9 +50,19 @@ impl Follower {
                 count.fetch_add(1, Relaxed);
                 present::read(path)
             };
-            follow::run(&path, read, |line| tx.send(line.to_owned()).map_err(io::Error::other)).await
+            follow::run(&path, Bar::default(), read, |line| tx.send(line.to_owned()).map_err(io::Error::other)).await
         });
         Follower { lines, reads }
+    }
+
+    fn start_slot(path: &Path, slot: usize) -> Follower {
+        let (tx, lines) = mpsc::unbounded_channel();
+        let path = path.to_owned();
+        let bar = Bar { format: Format::Json, slot: Some(slot) };
+        tokio::spawn(async move {
+            follow::run(&path, bar, present::read, |line| tx.send(line.to_owned()).map_err(io::Error::other)).await
+        });
+        Follower { lines, reads: Arc::default() }
     }
 
     async fn line(&mut self, within: Duration) -> Option<Value> {
@@ -135,4 +145,20 @@ async fn should_skip_a_half_written_file_when_the_rest_follows() {
     write_view(&path, 3, std::process::id(), &["one", "two"]);
     let whole = follower.line(SOON).await.expect("line once whole");
     assert_eq!(whole["up"], true);
+}
+
+#[tokio::test]
+async fn should_print_only_its_own_cell_when_following_one_slot() {
+    let path = scratch("slot");
+    write_view(&path, 1, std::process::id(), &["one"]);
+    let mut follower = Follower::start_slot(&path, 1);
+    assert_eq!(follower.line(SOON).await.expect("empty slot at start"), json!({}));
+
+    write_view(&path, 2, std::process::id(), &["one", "two"]);
+    let second = follower.line(SOON).await.expect("line once the slot fills");
+    assert_eq!(second["label"], "proj Two");
+    assert_eq!(second["tone"], "idle");
+
+    write_view(&path, 3, std::process::id(), &["three", "two"]);
+    assert!(follower.line(QUIET).await.is_none(), "a change to another slot printed a line");
 }

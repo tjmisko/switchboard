@@ -1,7 +1,7 @@
 //! `switchboard bar --follow`: one line per change to `live.json`.
 
 use crate::{
-    bar::format::summary,
+    bar::Bar,
     present::{
         self, Feed,
         watch::{self, FeedWatch},
@@ -10,14 +10,9 @@ use crate::{
 };
 use std::{io, os::unix::fs::DirBuilderExt, path::Path};
 
-fn line(feed: &Feed, up: bool) -> String {
-    let mut line: serde_json::Value = serde_json::from_str(&summary::bar(feed)).unwrap_or_default();
-    line["up"] = up.into();
-    line.to_string()
-}
-
 pub async fn run(
     path: &Path,
+    bar: Bar,
     read: impl Fn(&Path) -> io::Result<Feed>,
     mut emit: impl FnMut(&str) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -34,10 +29,7 @@ pub async fn run(
             feed => {
                 let feed = feed.unwrap_or_default();
                 publisher = present::live_owner(&feed).and_then(process::open_watch);
-                let next = match publisher {
-                    Some(_) => line(&feed, true),
-                    None => line(&Feed::default(), false),
-                };
+                let next = bar.show(&feed, publisher.is_some());
                 if shown.as_ref() != Some(&next) {
                     emit(&next)?;
                     shown = Some(next);
