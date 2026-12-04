@@ -927,7 +927,7 @@ fn should_roll_over_to_the_new_session_when_session_file_changes_after_clear() {
 
 #[test]
 fn should_emit_no_link_when_session_file_matches_the_linked_session() {
-    let (dir, board) = named_board("same");
+    let (dir, board) = named_board("linked");
     let record = r#"{"pid":42,"procStart":"7","sessionId":"session","updatedAt":50}"#;
     std::fs::write(dir.join("42.json"), record).unwrap();
     let view = LiveView::new(&board, 1, 2);
