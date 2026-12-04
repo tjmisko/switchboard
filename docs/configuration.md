@@ -74,6 +74,24 @@ dashboard shows them on a session's hover and pinned card.
 `switchboard summarize SESSION` runs the command for one session now. Sessions
 that end while the daemon is stopped are not summarized until then.
 
+## Plan usage
+
+With `record dashboard` the daemon keeps readings of each plan limit. A `plan`
+line names a usage service's file to read them from, once a minute:
+
+```
+plan /home/user/.cache/usage/current.json
+```
+
+The path is used as written; `~` is not expanded. The file is JSON with
+`connections.NAME.{kind, fetched_at, windows}`, where `kind` is `claude` or
+`codex`. Only the first connection of each kind is read. The daemon warns once
+when the file is unreadable or lists no windows.
+
+With no `plan` line the daemon polls instead: it asks Anthropic's usage endpoint
+every five minutes with the Claude Code login, and reads Codex limits from the
+newest rollout files. Restart the daemon after changing the line.
+
 ## Cargo features
 
 `history` and `dashboard` are on by default; a build without them has no SQLite

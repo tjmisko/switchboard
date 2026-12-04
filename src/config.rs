@@ -164,6 +164,7 @@ struct Lines {
     listen: Option<String>,
     summarize: Option<String>,
     terminal: Option<String>,
+    plan: Option<String>,
     server: Vec<String>,
     work: Vec<String>,
     wrapper: Vec<String>,
@@ -231,6 +232,7 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             "listen" => &mut lines.listen,
             "summarize" => &mut lines.summarize,
             "terminal" => &mut lines.terminal,
+            "plan" => &mut lines.plan,
             _ => {
                 return Err(io::Error::other(format!(
                     "config line {number}: unknown key {key}"
@@ -350,6 +352,20 @@ pub fn terminal() -> io::Result<Vec<String>> {
         Err(error) => return Err(error),
     };
     resolve_terminal(file.as_deref())
+}
+
+pub fn resolve_plan(file: Option<&str>) -> io::Result<Option<PathBuf>> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    Ok(lines.plan.filter(|path| !path.is_empty()).map(PathBuf::from))
+}
+
+pub fn plan() -> io::Result<Option<PathBuf>> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_plan(file.as_deref())
 }
 
 pub fn resolve_server_patterns(file: Option<&str>) -> io::Result<ServerPatterns> {

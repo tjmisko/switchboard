@@ -2,7 +2,7 @@
 mod common;
 
 use serde_json::json;
-use switchboard::plan::{Sample, Spend, attribute, claude_samples, codex_samples, feed_samples, last_rate_limits, latest, newest_rollouts};
+use switchboard::plan::{Sample, Spend, attribute, claude_samples, codex_samples, feed_samples, last_rate_limits, latest, newest_rollouts, poll, read_feed};
 
 const RESET: &str = "2026-11-25T04:00:00.296013+00:00";
 const RESET_MS: i64 = 1_795_579_200_296;
@@ -221,27 +221,13 @@ fn should_double_the_wait_after_a_429_within_five_minutes_and_six_hours() {
 }
 
 #[test]
-fn should_take_claude_limits_from_a_feed_with_the_ids_polling_gives() {
-    let feed = json!({"version": 1, "claude": {"fetched_at": 7, "windows": {
-        "limit:weekly_all": {"label": "Weekly", "model": null, "percent": 93.0, "resets_at": RESET_MS},
-        "limit:weekly_scoped:fable": {"label": "Weekly · Fable", "model": "fable", "percent": 28.0, "resets_at": RESET_MS},
-        "seven_day": {"label": "Weekly", "model": null, "percent": 93.0, "resets_at": RESET_MS}}}});
-    let samples = feed_samples(&feed);
-    let ids: Vec<_> = samples.iter().map(Sample::id).collect();
-    assert_eq!(ids, ["claude:weekly_all", "claude:weekly_scoped:fable"]);
-    assert_eq!(samples[1].model.as_deref(), Some("fable"));
-    assert_eq!(samples[1].at, 7);
-    assert_eq!(samples[1].resets_at, Some(RESET_MS));
-}
-
-#[test]
 fn should_take_named_claude_windows_and_codex_windows_from_a_feed() {
-    let feed = json!({
-        "claude": {"fetched_at": 7, "windows": {
+    let feed = json!({"connections": {
+        "personal": {"kind": "claude", "fetched_at": 7, "windows": {
             "five_hour": {"label": "5-hour", "percent": 12.0},
             "seven_day_opus": {"label": "Weekly · Opus", "model": "opus", "percent": 60.0}}},
-        "codex": {"fetched_at": 9, "windows": {
-            "window_43200m": {"label": "30-day", "percent": 0.0, "resets_at": 1_797_882_900_000_i64}}}});
+        "tools": {"kind": "codex", "fetched_at": 9, "windows": {
+            "window_43200m": {"label": "30-day", "percent": 0.0, "resets_at": 1_797_882_900_000_i64}}}}});
     let samples = feed_samples(&feed);
     let ids: Vec<_> = samples.iter().map(Sample::id).collect();
     assert_eq!(ids, ["claude:five_hour", "claude:seven_day_opus", "codex:window_43200m"]);
@@ -251,14 +237,87 @@ fn should_take_named_claude_windows_and_codex_windows_from_a_feed() {
 
 #[test]
 fn should_skip_feed_windows_without_a_reading_time_label_or_usable_percent() {
-    let feed = json!({
-        "claude": {"windows": {"five_hour": {"label": "5-hour", "percent": 12.0}}},
-        "codex": {"fetched_at": 9, "windows": {
+    let feed = json!({"connections": {
+        "personal": {"kind": "claude", "windows": {"five_hour": {"label": "5-hour", "percent": 12.0}}},
+        "unkind": {"fetched_at": 9, "windows": {"five_hour": {"label": "5-hour", "percent": 12.0}}},
+        "tools": {"kind": "codex", "fetched_at": 9, "windows": {
             "window_300m": {"label": "", "percent": 5.0},
             "window_10080m": {"label": "Weekly", "percent": -1.0},
             "window_60m": {"label": "1-hour", "percent": "5"},
-            "": {"label": "x", "percent": 1.0}}}});
+            "": {"label": "x", "percent": 1.0}}}}});
     assert!(feed_samples(&feed).is_empty());
     assert!(feed_samples(&json!(null)).is_empty());
-    assert!(feed_samples(&json!({"claude": {"fetched_at": 1, "windows": []}})).is_empty());
+    assert!(feed_samples(&json!({"connections": {"personal": {"kind": "claude", "fetched_at": 1, "windows": []}}})).is_empty());
+}
+
+fn feed_v2() -> serde_json::Value {
+    json!({"version": 2, "written_at": 12, "connections": {
+        "billing": {"kind": "anthropic-admin", "fetched_at": 8, "today_usd": 0.0},
+        "personal": {"kind": "claude", "fetched_at": 7, "last_outcome": "ok", "windows": {
+            "limit:weekly_all": {"label": "Weekly", "model": null, "percent": 72.0, "resets_at": RESET_MS},
+            "limit:weekly_scoped:fable": {"label": "Weekly · Fable", "model": "fable", "percent": 54.0, "resets_at": RESET_MS},
+            "seven_day": {"label": "Weekly", "model": null, "percent": 72.0, "resets_at": RESET_MS}}},
+        "spare": {"kind": "claude", "fetched_at": 9, "windows": {
+            "limit:weekly_all": {"label": "Weekly", "model": null, "percent": 5.0, "resets_at": RESET_MS}}},
+        "tools": {"kind": "codex", "fetched_at": 9, "windows": {
+            "window_43200m": {"label": "30-day", "model": null, "percent": 0.0, "resets_at": 1_797_882_900_000_i64}}}}})
+}
+
+#[test]
+fn should_read_samples_when_the_feed_lists_connections() {
+    let samples = feed_samples(&feed_v2());
+    let ids: Vec<_> = samples.iter().map(Sample::id).collect();
+    assert_eq!(ids, ["claude:weekly_all", "claude:weekly_scoped:fable", "codex:window_43200m"]);
+    assert_eq!((samples[0].at, samples[0].percent), (7, 72.0));
+    assert_eq!(samples[1].model.as_deref(), Some("fable"));
+    assert_eq!(samples[1].resets_at, Some(RESET_MS));
+    assert_eq!((samples[2].at, samples[2].label.as_str()), (9, "30-day"));
+}
+
+#[test]
+fn should_warn_when_the_feed_yields_no_windows() {
+    let path = common::scratch(format!("switchboard-plan-feed-{}.json", std::process::id()));
+    let old = json!({"version": 1, "claude": {"fetched_at": 7, "windows": {
+        "limit:weekly_all": {"label": "Weekly", "percent": 72.0}}}});
+    std::fs::write(&path, old.to_string()).unwrap();
+    let warning = read_feed(&path).unwrap_err();
+    assert!(warning.ends_with("lists no windows"), "{warning}");
+    std::fs::write(&path, "{").unwrap();
+    assert!(read_feed(&path).unwrap_err().contains("unreadable"));
+    std::fs::write(&path, feed_v2().to_string()).unwrap();
+    assert_eq!(read_feed(&path).unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn should_not_poll_the_provider_when_a_plan_file_is_configured() {
+    use std::time::Duration;
+    let root = common::scratch(format!("switchboard-plan-source-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("credentials.json"), r#"{"claudeAiOauth": {"accessToken": "token"}}"#).unwrap();
+    std::fs::write(root.join("feed.json"), feed_v2().to_string()).unwrap();
+    let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut env = common::env::lock();
+    // SAFETY: this binary reads the environment only through std.
+    unsafe {
+        env.set("SWITCHBOARD_PLAN_URL", format!("http://{}/", provider.local_addr().unwrap()));
+        env.set("SWITCHBOARD_CLAUDE_CREDENTIALS", root.join("credentials.json"));
+        env.set("CODEX_HOME", root.join("codex"));
+    }
+    let history = root.join("history.sqlite");
+    let saved = async {
+        while switchboard::history::read_plan_file(&history, 0, 100).len() < 3 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    tokio::select! {
+        _ = poll(history.clone(), Some(root.join("feed.json"))) => unreachable!(),
+        saved = tokio::time::timeout(Duration::from_secs(10), saved) => saved.expect("the feed is saved"),
+    }
+    assert!(tokio::time::timeout(Duration::ZERO, provider.accept()).await.is_err());
+    // Without a file the same listener is asked, so the check above can fail.
+    tokio::select! {
+        _ = poll(history.clone(), None) => unreachable!(),
+        asked = tokio::time::timeout(Duration::from_secs(10), provider.accept()) => assert!(asked.is_ok()),
+    }
 }

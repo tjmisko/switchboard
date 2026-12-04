@@ -53,3 +53,13 @@ fn should_refuse_the_config_when_the_terminal_is_set_twice() {
     let error = switchboard::config::resolve_terminal(Some("terminal foot\nterminal kitty\n")).unwrap_err();
     assert!(error.to_string().contains("terminal is set twice"), "{error}");
 }
+
+#[test]
+fn should_name_the_plan_file_when_the_config_has_a_plan_line() {
+    let plan = switchboard::config::resolve_plan;
+    assert_eq!(plan(Some("plan /home/user/usage.json  # the feed\n")).unwrap(), Some(PathBuf::from("/home/user/usage.json")));
+    assert_eq!(plan(Some("record nothing\n")).unwrap(), None);
+    assert_eq!(plan(Some("plan\n")).unwrap(), None);
+    assert_eq!(plan(None).unwrap(), None);
+    assert!(plan(Some("plan /a\nplan /b\n")).unwrap_err().to_string().contains("plan is set twice"));
+}

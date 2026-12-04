@@ -348,7 +348,8 @@ async fn spawn_readers(
     if let config::Record::Dashboard(address) = record {
         let http = TcpListener::bind(address).await?;
         tokio::spawn(web::serve(http, queries, live.clone()));
-        tokio::spawn(switchboard::plan::poll(config::history_path()));
+        let feed = config::plan().unwrap_or_default();
+        tokio::spawn(switchboard::plan::poll(config::history_path(), feed));
     }
     tokio::spawn(utils::render(live.clone(), RENDER_TICK));
     Ok(())
