@@ -176,7 +176,7 @@ fn should_count_floating_windows_when_they_sit_under_a_workspace() {
 fn should_mark_the_workspace_special_when_the_window_is_in_the_scratchpad() {
     let windows = parse_i3_windows(&fixture("i3/tree.json"));
     let scratch = windows.iter().find(|w| w.address == "5").unwrap();
-    assert!(scratch.workspace < 0);
+    assert_eq!(scratch.workspace, -99);
 }
 
 #[test]

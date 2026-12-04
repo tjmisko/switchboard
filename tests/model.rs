@@ -341,6 +341,30 @@ fn should_put_special_workspaces_after_regular_ones() {
 }
 
 #[test]
+fn should_publish_the_hidden_workspace_number_unchanged_when_a_session_is_in_the_scratchpad() {
+    let mut board = Switchboard::new();
+    for (pid, tty) in [(10, 1), (20, 2)] {
+        board.apply(Event {
+            at: pid as i64,
+            kind: EventKind::ProcessDetect(Process {
+                tty,
+                ..process(pid, 100)
+            }),
+        });
+    }
+    board.apply(Event {
+        at: 100,
+        kind: EventKind::Placement([on(1, -99, 0, 0), on(2, 4, 0, 0)].into_iter().collect()),
+    });
+    let view = switchboard::model::live::LiveView::new(&board, 1, 100);
+    assert!(switchboard::model::live::hidden(&view.targets[1].place.unwrap()));
+    assert!(!switchboard::model::live::hidden(&view.targets[0].place.unwrap()));
+    let json = view.json();
+    assert_eq!(json["targets"][0]["workspace"], 4);
+    assert_eq!(json["targets"][1]["workspace"], -99);
+}
+
+#[test]
 fn should_put_unplaced_sessions_last_in_discovery_order() {
     let order = order_of(vec![on(3, -98, 0, 0)], &[(10, 1), (20, 2), (30, 3)]);
     assert_eq!(order, [30, 10, 20]);
