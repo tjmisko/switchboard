@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -90,10 +91,23 @@ class InstallHooksTest(unittest.TestCase):
     def test_should_print_the_installed_paths_when_the_provider_is_wezterm(self):
         result = self.run_script("wezterm")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"dofile('{self.home}/.local/share/switchboard/current/switchboard.lua')", result.stdout)
+        self.assertIn(f"pcall(dofile, '{self.home}/.local/share/switchboard/current/switchboard.lua')", result.stdout)
         self.assertIn(f"bin = '{self.home}/.local/bin/switchboard'", result.stdout)
         self.assertNotIn("target/release", result.stdout)
         self.assertNotIn(str(REPO), result.stdout)
+
+    @unittest.skipUnless(shutil.which("lua") or shutil.which("luajit"), "needs lua")
+    def test_should_keep_the_wezterm_config_loading_with_titles_unchanged_when_switchboard_lua_is_gone(self):
+        result = self.run_script("wezterm")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [l for l in result.stdout.splitlines() if l.startswith(("local ", "if "))]
+        self.assertEqual(len(lines), 2, result.stdout)
+        config = self.base / "wezterm.lua"
+        config.write_text("\n".join(lines) + "\nio.write(switchboard.format_window_title('project', { window_id = 1 }))\n")
+        lua = shutil.which("lua") or shutil.which("luajit")
+        run = subprocess.run([lua, str(config)], text=True, capture_output=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout, "project")
 
     def test_should_link_the_extension_through_current_when_the_provider_is_pi(self):
         self.install_hook()
@@ -123,7 +137,7 @@ class InstallHooksTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(all(c.startswith(f"{hook} claude ") for c in self.commands(target)))
         result = self.run_script("wezterm", SWITCHBOARD_PREFIX=str(prefix))
-        self.assertIn(f"dofile('{current}/switchboard.lua')", result.stdout)
+        self.assertIn(f"pcall(dofile, '{current}/switchboard.lua')", result.stdout)
         self.assertIn(f"bin = '{prefix}/bin/switchboard'", result.stdout)
 
     def test_should_exit_1_and_create_no_link_when_pi_has_no_release(self):
