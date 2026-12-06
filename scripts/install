@@ -334,7 +334,7 @@ if [[ ! -d $rel ]]; then
         [[ -f $repo/integrations/$f ]] || die "missing integration: $repo/integrations/$f"
         install -m644 "$repo/integrations/$f" "$stage/${f#*/}"
     done
-    files=(scripts/install scripts/install-hooks.sh examples/claude-hooks.json examples/codex-hooks.json)
+    files=(scripts/install scripts/install-hooks.sh scripts/uninstall examples/claude-hooks.json examples/codex-hooks.json)
     if [[ $os == Darwin ]]; then
         files+=(scripts/install-launchd.sh scripts/switchboard-launch.c examples/switchboard.plist examples/switchboard-ui.plist)
         # A release archive ships a prebuilt launcher; a checkout builds one.

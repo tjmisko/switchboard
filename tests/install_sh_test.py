@@ -85,6 +85,7 @@ class InstallShTest(unittest.TestCase):
         shutil.copy(REPO / "Cargo.toml", root / "Cargo.toml")
         shutil.copytree(REPO / "integrations", root / "integrations")
         shutil.copy(REPO / "scripts/install-hooks.sh", root / "scripts/install-hooks.sh")
+        shutil.copy(REPO / "scripts/uninstall", root / "scripts/uninstall")
         for name in ("claude-hooks.json", "codex-hooks.json"):
             shutil.copy(REPO / "examples" / name, root / "examples" / name)
         if target.endswith("linux-gnu"):

@@ -44,6 +44,7 @@ class InstallTest(unittest.TestCase):
         shutil.copytree(REPO / "systemd", self.repo / "systemd")
         shutil.copytree(REPO / "integrations", self.repo / "integrations")
         shutil.copy(REPO / "scripts/install-hooks.sh", self.repo / "scripts/install-hooks.sh")
+        shutil.copy(REPO / "scripts/uninstall", self.repo / "scripts/uninstall")
         (self.repo / "examples").mkdir()
         for name in ("claude-hooks.json", "codex-hooks.json", "switchboard.plist", "switchboard-ui.plist"):
             shutil.copy(REPO / "examples" / name, self.repo / "examples" / name)
@@ -229,7 +230,7 @@ done
     def test_should_copy_install_hooks_and_its_examples_into_the_release_when_installing(self):
         self.put("aaa")
         rel = self.root / "releases/0.1.0+aaa"
-        for name, mode in (("scripts/install-hooks.sh", 0o755), ("examples/claude-hooks.json", 0o644), ("examples/codex-hooks.json", 0o644)):
+        for name, mode in (("scripts/install-hooks.sh", 0o755), ("scripts/uninstall", 0o755), ("examples/claude-hooks.json", 0o644), ("examples/codex-hooks.json", 0o644)):
             self.assertEqual((rel / name).read_bytes(), (REPO / name).read_bytes())
             self.assertEqual((rel / name).stat().st_mode & 0o777, mode)
 

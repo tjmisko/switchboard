@@ -1,0 +1,342 @@
+#!/usr/bin/env bash
+# Remove switchboard: its services, program, runtime files, logs and agent hooks.
+# Config and history stay unless --purge. Safe to run twice, or with nothing installed.
+set -euo pipefail
+unset CDPATH
+
+name=switchboard
+launcher_id=com.switchboard.launch
+# Every LaunchAgent label a release or a hand install has used.
+labels=(com.switchboard.daemon com.switchboard.ui com.switchboard.keys io.github.tjmisko.switchboard)
+units=(switchboard.service switchboard-waybar.service)
+# switchboard-ctl is the pre-0.1 client; old hooks and links still name it.
+links=(switchboard switchboard-hook switchboard-ctl)
+
+usage() {
+    cat <<USAGE
+usage: scripts/uninstall [options]
+  --dry-run     print what would be removed and change nothing
+  --purge       also remove config, history and the macOS privacy grants
+  --prefix DIR  install prefix (default \$HOME/.local)
+  -h, --help    this text
+USAGE
+}
+
+die() { echo "uninstall: $*" >&2; exit 1; }
+bad() { echo "uninstall: $*" >&2; usage >&2; exit 2; }
+warn() { echo "uninstall: warning: $*" >&2; }
+
+changed=0
+
+# Runs a command, or prints it under --dry-run.
+act() {
+    changed=$((changed + 1))
+    if ((dry)); then
+        echo "would: $*"
+        return 0
+    fi
+    "$@"
+}
+
+# Removes a file, directory or link, dangling links included.
+remove() {
+    [[ -e $1 || -L $1 ]] || return 0
+    changed=$((changed + 1))
+    if ((dry)); then
+        echo "would remove: $1"
+        return 0
+    fi
+    rm -rf -- "$1"
+    echo "removed: $1"
+}
+
+# A non-empty $root without these is someone else's directory.
+looks_installed() {
+    [[ -L $1/current || -d $1/releases || -e $1/.lock || -d $1/.lock.d ]] && return 0
+    [[ -z $(ls -A "$1") ]]
+}
+
+stop_launchd() {
+    local uid label domain i
+    uid=$(id -u)
+    if ! command -v launchctl >/dev/null 2>&1; then
+        warn "no launchctl; stop any running switchboard yourself"
+        return 0
+    fi
+    for label in "${labels[@]}"; do
+        for domain in "gui/$uid" "user/$uid"; do
+            launchctl print "$domain/$label" >/dev/null 2>&1 </dev/null || continue
+            act launchctl bootout "$domain/$label" </dev/null || warn "could not unload $domain/$label"
+            ((dry)) && continue
+            # bootout returns before launchd finishes removing the job.
+            for ((i = 0; i < 50; i++)); do
+                launchctl print "$domain/$label" >/dev/null 2>&1 </dev/null || break
+                sleep 0.1
+            done
+        done
+    done
+}
+
+stop_systemd() {
+    local unit state
+    if ! command -v systemctl >/dev/null 2>&1; then
+        warn "no systemctl; stop any running switchboard yourself"
+        return 1
+    fi
+    if ! systemctl --user show-environment >/dev/null 2>&1 </dev/null; then
+        warn "no systemd user session; stop any running switchboard yourself"
+        return 1
+    fi
+    for unit in "${units[@]}"; do
+        state=$(systemctl --user show -p LoadState --value "$unit" 2>/dev/null </dev/null || true)
+        [[ $state == loaded ]] || continue
+        act systemctl --user disable --now "$unit" </dev/null || warn "could not stop $unit"
+    done
+    return 0
+}
+
+remove_services() {
+    local label unit wants systemd=0 before=$changed
+    case $os in
+    Darwin)
+        stop_launchd
+        for label in "${labels[@]}"; do
+            remove "$HOME/Library/LaunchAgents/$label.plist"
+        done
+        ;;
+    Linux)
+        stop_systemd && systemd=1
+        for unit in "${units[@]}"; do
+            remove "$prefix/share/systemd/user/$unit"
+            # Older installs wrote the unit under ~/.config, where it shadows the installed one.
+            remove "$config_home/systemd/user/$unit"
+            # disable removes these; without a user session they would dangle.
+            for wants in "$config_home"/systemd/user/*.wants/"$unit"; do
+                remove "$wants"
+            done
+        done
+        if ((systemd && changed > before)); then
+            if ((dry)); then
+                echo "would: systemctl --user daemon-reload"
+            else
+                systemctl --user daemon-reload </dev/null || true
+                systemctl --user reset-failed "${units[@]}" >/dev/null 2>&1 </dev/null || true
+            fi
+        fi
+        ;;
+    esac
+}
+
+# Keeps every hook but switchboard's, and drops only the groups and events that held nothing else.
+# shellcheck disable=SC2016
+hook_filter='
+def ours: type == "object" and ((.command? // "") | tostring
+    | test("(^|[\\s/\"'"'"'])switchboard-(hook|ctl)([\\s\"'"'"']|$)"));
+def holds: type == "object" and (.hooks? | type) == "array" and any(.hooks[]; ours);
+if (.hooks | type) == "object" and any(.hooks[]; type == "array" and any(.[]; holds)) then
+    .hooks |= with_entries(
+        if (.value | type) == "array" and any(.value[]; holds) then
+            .value |= map(if holds then (.hooks |= map(select(ours | not)))
+                | select(.hooks | length > 0) else . end)
+            | select(.value | length > 0)
+        else . end)
+    | if .hooks == {} then del(.hooks) else . end
+else . end
+'
+
+strip_hooks() {
+    local file=$1 out
+    [[ -f $file ]] || return 0
+    grep -qE 'switchboard-(hook|ctl)' "$file" || return 0
+    if ! command -v jq >/dev/null 2>&1; then
+        warn "no jq; remove the switchboard-hook entries from $file yourself"
+        return 0
+    fi
+    if ! out=$(jq "$hook_filter" "$file" 2>/dev/null); then
+        warn "cannot parse $file; remove the switchboard-hook entries yourself"
+        return 0
+    fi
+    [[ $out == "$(jq . "$file")" ]] && return 0
+    changed=$((changed + 1))
+    if ((dry)); then
+        echo "would strip switchboard hooks from: $file"
+        return 0
+    fi
+    printf '%s\n' "$out" >|"$file"
+    echo "stripped switchboard hooks from: $file"
+}
+
+remove_hooks() {
+    local pi=$HOME/.pi/agent/extensions/switchboard.ts lua
+    strip_hooks "$HOME/.claude/settings.json"
+    strip_hooks "$HOME/.codex/hooks.json"
+    if [[ -L $pi ]]; then
+        remove "$pi"
+    elif [[ -e $pi ]]; then
+        warn "$pi is not the link install-hooks.sh makes; left alone"
+    fi
+    check_wezterm
+}
+
+# install-hooks.sh only prints the WezTerm lines, so the user pasted them, and the
+# format_window_title call sits inside their own handler: point at them, never edit.
+check_wezterm() {
+    local lua files=() hits
+    [[ -f $HOME/.wezterm.lua ]] && files+=("$HOME/.wezterm.lua")
+    [[ -d $config_home/wezterm ]] && files+=("$config_home/wezterm")
+    ((${#files[@]})) || return 0
+    while IFS= read -r lua; do
+        hits=$(grep -n 'switchboard' "$lua" | sed 's/^/    /')
+        if grep -qE 'pcall\([[:space:]]*dofile[[:space:]]*,[^)]*switchboard\.lua' "$lua"; then
+            echo "note: $lua loads switchboard.lua through pcall, so WezTerm keeps working; remove these lines when you like:"
+            echo "$hits"
+        else
+            warn "WezTerm will fail to load $lua once switchboard.lua is gone; remove these lines:"
+            echo "$hits" >&2
+        fi
+    done < <(grep -rlF --include='*.lua' 'switchboard.lua' "${files[@]}" 2>/dev/null || true)
+    return 0
+}
+
+remove_program() {
+    local link target
+    for link in "${links[@]/#/$prefix/bin/}"; do
+        if [[ -L $link ]]; then
+            target=$(readlink "$link")
+            if [[ ${target##*/} == "${link##*/}" ]]; then
+                remove "$link"
+            else
+                warn "$link points at $target, not a switchboard binary; left alone"
+            fi
+        elif [[ -e $link ]]; then
+            warn "$link is a file, not an installed link; left alone"
+        fi
+    done
+    remove "$root"
+    # The retired Waybar publisher's library.
+    remove "$prefix/lib/$name"
+}
+
+remove_runtime() {
+    local log
+    case $os in
+    Darwin)
+        remove "${XDG_RUNTIME_DIR:-$HOME/Library/Caches}/$name"
+        remove "$HOME/Library/Application Support/$name"
+        for log in "$HOME"/Library/Logs/"$name".log "$HOME"/Library/Logs/"$name"-*.log; do
+            remove "$log"
+        done
+        ;;
+    Linux)
+        [[ -n ${XDG_RUNTIME_DIR:-} ]] && remove "$XDG_RUNTIME_DIR/$name"
+        ;;
+    esac
+    remove "${XDG_CACHE_HOME:-$HOME/.cache}/$name"
+}
+
+reset_grants() {
+    local service
+    [[ $os == Darwin ]] || return 0
+    command -v tccutil >/dev/null 2>&1 || { warn "no tccutil; remove switchboard-launch from Privacy & Security yourself"; return 0; }
+    # Grants outlive the launcher they name, so reset them even when no files are left.
+    # Not counted as a change: there is no way to ask whether a grant exists.
+    for service in Accessibility AppleEvents; do
+        if ((dry)); then
+            echo "would: tccutil reset $service $launcher_id"
+            continue
+        fi
+        # tccutil fails when there is no grant to reset, which is fine.
+        tccutil reset "$service" "$launcher_id" >/dev/null 2>&1 </dev/null || true
+    done
+    ((dry)) || echo "reset Accessibility and Automation grants for $launcher_id"
+}
+
+purge_or_keep() {
+    local dir
+    for dir in "$state" "$config"; do
+        if ((purge)); then
+            remove "$dir"
+        elif [[ -e $dir ]]; then
+            echo "kept: $dir (--purge removes it)"
+        fi
+    done
+    ((purge)) && reset_grants
+    return 0
+}
+
+warn_overrides() {
+    local var
+    for var in SWITCHBOARD_RUNTIME_DIR SWITCHBOARD_STATE_DIR SWITCHBOARD_CONFIG SWITCHBOARD_KEYS SWITCHBOARD_HOSTS SWITCHBOARD_HARNESSES; do
+        [[ -n ${!var:-} ]] && echo "note: $var is set to ${!var}; remove it yourself if switchboard put it there"
+    done
+    return 0
+}
+
+warn_running() {
+    local pids
+    ((dry)) && return 0
+    command -v pgrep >/dev/null 2>&1 || return 0
+    pids=$(pgrep -u "$(id -u)" -f "^($prefix/bin/$name|$root/)" 2>/dev/null || true)
+    [[ -z $pids ]] || warn "still running from the removed install, kill these: $(echo "$pids" | tr '\n' ' ')"
+}
+
+main() {
+    prefix=$HOME/.local
+    dry=0
+    purge=0
+    os=$(uname -s)
+    while (($#)); do
+        case $1 in
+        --dry-run) dry=1 ;;
+        --purge) purge=1 ;;
+        --prefix)
+            (($# >= 2)) || bad "$1 needs a value"
+            prefix=$2
+            shift
+            ;;
+        -h | --help) usage; exit 0 ;;
+        *) bad "unknown flag: $1" ;;
+        esac
+        shift
+    done
+    case $os in
+    Linux | Darwin) ;;
+    *) die "unsupported OS: $os" ;;
+    esac
+    [[ $prefix =~ ^[A-Za-z0-9._/+-]+$ ]] || bad "bad --prefix: $prefix"
+    [[ $prefix == /* ]] || prefix=$PWD/$prefix
+    prefix=${prefix%/}
+    [[ -n $prefix ]] || bad "bad --prefix: /"
+
+    root=$prefix/share/$name
+    config_home=$HOME/.config
+    [[ ${XDG_CONFIG_HOME:-} == /* ]] && config_home=$XDG_CONFIG_HOME
+    state=${XDG_STATE_HOME:-$HOME/.local/state}/$name
+    config=$config_home/$name
+
+    # Refuse before changing anything.
+    if [[ -L $root ]]; then
+        :
+    elif [[ -e $root && ! -d $root ]]; then
+        die "$root is not a directory; remove it yourself"
+    elif [[ -d $root ]] && ! looks_installed "$root"; then
+        die "$root does not look like a switchboard install (no current, releases or .lock); remove it yourself"
+    fi
+
+    remove_services
+    remove_hooks
+    remove_program
+    remove_runtime
+    purge_or_keep
+    warn_overrides
+    warn_running
+
+    if ((changed == 0)); then
+        echo "nothing to remove"
+    elif ((!dry)); then
+        echo "switchboard is uninstalled"
+    fi
+}
+
+# Everything runs from main: this file may be inside the directory it removes.
+main "$@"
