@@ -11,6 +11,10 @@ use switchboard::{
 
 mod common;
 use common::{Pty, Tool, temp};
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
 
 fn parse(
     payload: &serde_json::Value,
@@ -52,10 +56,6 @@ fn whitelist_provider_payload_and_keep_call_ownership() {
 #[test]
 fn emitter_drains_large_input_and_stays_silent_without_a_daemon() {
     common::default_config();
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
-    };
     for input in [vec![b'x'; 128 * 1024], br#"{"session_id":"test"}"#.to_vec()] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_switchboard-hook"))
             .args(["claude", "RunStart"])

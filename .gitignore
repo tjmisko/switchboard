@@ -3,6 +3,6 @@
 __pycache__/
 .worktrees/
 /AGENTS.md
+/ARCHITECTURE.md
 /CLAUDE.md
-/STRUCTURE.md
 /.commodore.toml

@@ -1,4 +1,4 @@
-//! Handles desktop focus dispatch and confirmation
+//! Desktop focus dispatch and confirmation
 
 use crate::{nav::raise_tty, route::Route, terminal::Pane, wm::Desktop};
 use std::{future::Future, io};
@@ -10,7 +10,7 @@ pub enum FocusStrategy {
     ExactWindow,
     #[cfg(target_os = "linux")]
     ExactWindowUnreported,
-    /// Some windows stand for a whole app; a focus is confirmed by `nav::verify`, not by address.
+    /// Some windows stand for a whole app; focus is confirmed by `nav::verify`, not by address.
     #[cfg(target_os = "macos")]
     AppLevel,
 }

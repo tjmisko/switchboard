@@ -266,7 +266,7 @@ pub struct Hook {
     pub agent_type: Option<String>,
 }
 
-/// Block sighting: an outside observer saw a session blocked or not blocked.
+/// Outside observer saw a session blocked or not blocked.
 #[derive(Debug, Clone)]
 pub struct BlockSighting {
     pub key: AgentKey,
@@ -275,7 +275,7 @@ pub struct BlockSighting {
     pub blocked: Option<bool>,
 }
 
-/// Status claims: what one outside source says each location's status is.
+/// Outside source reports each location's status is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusClaims {
     pub source: &'static str,
