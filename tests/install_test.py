@@ -60,6 +60,11 @@ for b in switchboard switchboard-hook; do
 done
 ''')
         self.stub("systemctl", f'echo "systemctl $*" >> {self.log}\necho 0')
+        # Linux unless a test calls darwin(): the real uname would send these tests down the
+        # macOS path on a Mac, where an unstubbed launchctl loads agents into the real launchd.
+        self.stub("uname", "echo Linux")
+        for name in ("launchctl", "plutil", "codesign", "cc"):
+            self.stub(name, f'echo "{name} $*" >> {self.log}\n[ "$1" = print ] && exit 1\nexit 0')
 
     def darwin(self, running=None):
         self.stub("uname", "echo Darwin")
