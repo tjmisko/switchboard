@@ -29,13 +29,41 @@ manager, except to read the running daemon in `--status`.
 `install.sh` downloads a release and runs `scripts/install --from <archive> --restart`
 from it, so a release and a checkout install the same way.
 
+## Uninstall
+
+```sh
+~/.local/share/switchboard/current/scripts/uninstall
+```
+
+or, without knowing where it is installed:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tjmisko/switchboard/main/install.sh | sh -s -- --uninstall
+```
+
+It stops and removes the LaunchAgents or the systemd unit, the program under the
+prefix, the runtime, cache and log files, the macOS launcher, and the
+`switchboard-hook` entries in `~/.claude/settings.json` and `~/.codex/hooks.json`
+(other hooks stay). It also removes what older installs left: the
+`io.github.tjmisko.switchboard` agent, `switchboard-ctl` links and hooks, and the
+Waybar unit and library.
+
+Config (`~/.config/switchboard`) and history (`~/.local/state/switchboard`) stay.
+`--purge` removes them too and resets the Accessibility and Automation grants of
+`switchboard-launch`, so a reinstall starts from scratch. `--dry-run` lists what
+would go. `--prefix DIR` matches an install made with one.
+
+It never edits `wezterm.lua`: it prints the lines that load `switchboard.lua`.
+The `pcall` form that `install-hooks.sh wezterm` prints keeps WezTerm working
+once the file is gone; an older bare `dofile` does not.
+
 ## Layout
 
 Prefix defaults to `~/.local`. The base name is the `name=` line at the top of the script.
 
 ```
 $prefix/share/switchboard/releases/<ver>/{switchboard,switchboard-hook,switchboard.lua,switchboard.ts}
-$prefix/share/switchboard/releases/<ver>/scripts/{install,install-hooks.sh}
+$prefix/share/switchboard/releases/<ver>/scripts/{install,install-hooks.sh,uninstall}
 $prefix/share/switchboard/releases/<ver>/examples/{claude-hooks.json,codex-hooks.json}
 $prefix/share/switchboard/current -> releases/<ver>
 $prefix/bin/{switchboard,switchboard-hook} -> $prefix/share/switchboard/current/<bin>
