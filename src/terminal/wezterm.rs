@@ -3,6 +3,7 @@
 use super::{OnFailure, Pane, PaneHandle, Spec, Terminal, last_good_panes, spawn, tty_number};
 use crate::route::{Route, WindowHint};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::io;
 
 pub(crate) const SPEC: Spec = Spec {
@@ -117,12 +118,22 @@ pub fn parse_wezterm_panes(
     focused_pane: Option<u64>,
 ) -> Vec<Pane> {
     let mut out = Vec::new();
+    // `wezterm cli list` and the Lua integration list a window's tabs in their bar
+    // order, so a tab's position is the order its id first appears in its window.
+    let mut tab_positions: HashMap<(u64, u64), u64> = HashMap::new();
+    let mut tabs_per_window: HashMap<u64, u64> = HashMap::new();
     for pane in list.as_array().into_iter().flatten() {
-        let (Some(tty), Some(id), Some(window)) = (
-            pane["tty_name"].as_str(),
-            pane["pane_id"].as_u64(),
-            pane["window_id"].as_u64(),
-        ) else {
+        let Some(window) = pane["window_id"].as_u64() else {
+            continue;
+        };
+        // Counted before a pane is skipped, so a tab without a tty keeps its place.
+        let tab_id = pane["tab_id"].as_u64().unwrap_or(0);
+        let tab = *tab_positions.entry((window, tab_id)).or_insert_with(|| {
+            let count = tabs_per_window.entry(window).or_insert(0);
+            *count += 1;
+            *count
+        });
+        let (Some(tty), Some(id)) = (pane["tty_name"].as_str(), pane["pane_id"].as_u64()) else {
             continue;
         };
         let Some(tty) = tty_number(tty) else {
@@ -146,7 +157,7 @@ pub fn parse_wezterm_panes(
                 Some(focused) => id == focused,
                 None => pane["is_active"] == true,
             },
-            tab: pane["tab_id"].as_u64().unwrap_or(0),
+            tab,
             col: pane["left_col"].as_u64().unwrap_or(0),
             row: pane["top_row"].as_u64().unwrap_or(0),
             title: pane["title"].as_str().unwrap_or("").into(),

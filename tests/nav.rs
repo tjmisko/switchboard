@@ -93,7 +93,7 @@ fn should_read_workspace_and_pane_position_when_the_window_is_resolved() {
         .unwrap();
     let place = route.place().unwrap();
     assert_eq!((place.workspace, place.x, place.y), (4, 8, 38));
-    assert_eq!((place.tab, place.col, place.row), (2, 68, 0));
+    assert_eq!((place.tab, place.col, place.row), (1, 68, 0));
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn should_pick_the_gui_focused_pane_when_tabs_share_a_window() {
         assert_eq!(routes.len(), 2);
         let expected = routes
             .iter()
-            .find(|(_, r)| r.pane().title.is_empty() && r.pane().tab == 4)
+            .find(|(_, r)| r.pane().title.is_empty() && r.pane().tab == 2)
             .map(|(tty, _)| *tty)
             .unwrap();
         assert_eq!(focused_ttys(&routes), vec![expected]);
