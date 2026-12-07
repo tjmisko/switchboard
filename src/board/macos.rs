@@ -263,13 +263,24 @@ fn refresh() {
                 release(image);
             }
             if !menu_open {
-                let length = frame.width_points() + 2. * BUTTON_PAD;
-                send!((); item, "setLength:", length => f64);
+                fit_length(item, frame.width_points());
             }
             send!((); button, "setToolTip:", ns_string(&frame.tooltip) => Id);
         }
         with_ui(|ui| ui.frame = Some(frame));
     });
+}
+
+/// Size the status item to a frame `width` points wide. Skipped while the menu is open, so `show_menu`
+/// calls it again when the menu closes: a choice such as switching to chips redraws
+/// during the menu, and no later poll brings that frame back.
+///
+/// # Safety
+/// Main thread only, with `item` the retained status item.
+unsafe fn fit_length(item: Id, width: f64) {
+    let length = width + 2. * BUTTON_PAD;
+    // SAFETY: the caller upholds the main-thread and liveness requirements.
+    unsafe { send!((); item, "setLength:", length => f64) };
 }
 
 fn act(action: Action) {
@@ -387,6 +398,9 @@ fn show_menu() {
         with_ui(|ui| ui.menu_open = false);
         send!((); item, "setMenu:", std::ptr::null_mut() => Id);
         release(menu);
+        if let Some(width) = with_ui(|ui| ui.frame.as_ref().map(Frame::width_points)).flatten() {
+            fit_length(item, width);
+        }
     }
 }
 
