@@ -4,6 +4,7 @@
 # Flags go after `sh -s --`. --yes installs hooks for every detected harness without asking,
 # --no-hooks skips them (SWITCHBOARD_HOOKS=yes|no does the same). Every other flag
 # goes to scripts/install, e.g. --prefix DIR or --dry-run.
+# --uninstall runs scripts/uninstall instead and passes it --purge, --dry-run and --prefix.
 # SWITCHBOARD_VERSION picks a release (default latest). SWITCHBOARD_REPO and
 # SWITCHBOARD_DOWNLOAD_URL override where it comes from.
 set -eu
@@ -82,6 +83,21 @@ download() {
 install_release() {
     [ -x "$dir/scripts/install" ] || die "archive has no scripts/install"
     bash "$dir/scripts/install" --from "$dir" --revision "$revision" --no-next --restart "$@" </dev/null
+}
+
+# Runs the installed copy of scripts/uninstall, else the one in the release archive.
+# The flags it takes are --dry-run, --purge and --prefix.
+uninstall_release() {
+    installed=$prefix/share/switchboard/current/scripts/uninstall
+    if [ -f "$installed" ]; then
+        bash "$installed" "$@" </dev/null
+        return
+    fi
+    note "no installed uninstaller at $installed; using the release's"
+    detect
+    download
+    [ -f "$dir/scripts/uninstall" ] || die "the release has no scripts/uninstall"
+    bash "$dir/scripts/uninstall" "$@" </dev/null
 }
 
 ask() {
@@ -226,11 +242,13 @@ main() {
     *) die "bad SWITCHBOARD_HOOKS: $hooks (ask, yes or no)" ;;
     esac
 
+    uninstall=0
     for arg do
         shift
         case $arg in
         --yes) hooks=yes; continue ;;
         --no-hooks) hooks=no; continue ;;
+        --uninstall) uninstall=1; continue ;;
         esac
         set -- "$@" "$arg"
     done
@@ -251,6 +269,10 @@ main() {
     *) prefix=$PWD/$prefix ;;
     esac
 
+    if [ "$uninstall" = 1 ]; then
+        uninstall_release "$@"
+        return 0
+    fi
     detect
     download
     install_release "$@"

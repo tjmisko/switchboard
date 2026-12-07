@@ -8,9 +8,10 @@ set -euo pipefail
 repo=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 prefix=${SWITCHBOARD_PREFIX:-$HOME/.local}
 if [ "${1:-}" = wezterm ]; then
+  # pcall keeps wezterm.lua loading after switchboard is uninstalled; titles then pass through.
   echo "add to wezterm.lua; this script does not edit it:"
-  echo "local switchboard = dofile('$prefix/share/switchboard/current/switchboard.lua')"
-  echo "switchboard.setup { bin = '${SWITCHBOARD_BIN:-$prefix/bin/switchboard}' }"
+  echo "local ok, switchboard = pcall(dofile, '$prefix/share/switchboard/current/switchboard.lua')"
+  echo "if ok then switchboard.setup { bin = '${SWITCHBOARD_BIN:-$prefix/bin/switchboard}' } else switchboard = { format_window_title = function(title) return title end } end"
   echo "then return switchboard.format_window_title(tab.active_pane.title, tab) from format-window-title"
   exit 0
 fi

@@ -44,6 +44,7 @@ class InstallTest(unittest.TestCase):
         shutil.copytree(REPO / "systemd", self.repo / "systemd")
         shutil.copytree(REPO / "integrations", self.repo / "integrations")
         shutil.copy(REPO / "scripts/install-hooks.sh", self.repo / "scripts/install-hooks.sh")
+        shutil.copy(REPO / "scripts/uninstall", self.repo / "scripts/uninstall")
         (self.repo / "examples").mkdir()
         for name in ("claude-hooks.json", "codex-hooks.json", "switchboard.plist", "switchboard-ui.plist"):
             shutil.copy(REPO / "examples" / name, self.repo / "examples" / name)
@@ -60,6 +61,11 @@ for b in switchboard switchboard-hook; do
 done
 ''')
         self.stub("systemctl", f'echo "systemctl $*" >> {self.log}\necho 0')
+        # Linux unless a test calls darwin(): the real uname would send these tests down the
+        # macOS path on a Mac, where an unstubbed launchctl loads agents into the real launchd.
+        self.stub("uname", "echo Linux")
+        for name in ("launchctl", "plutil", "codesign", "cc"):
+            self.stub(name, f'echo "{name} $*" >> {self.log}\n[ "$1" = print ] && exit 1\nexit 0')
 
     def darwin(self, running=None):
         self.stub("uname", "echo Darwin")
@@ -224,7 +230,7 @@ done
     def test_should_copy_install_hooks_and_its_examples_into_the_release_when_installing(self):
         self.put("aaa")
         rel = self.root / "releases/0.1.0+aaa"
-        for name, mode in (("scripts/install-hooks.sh", 0o755), ("examples/claude-hooks.json", 0o644), ("examples/codex-hooks.json", 0o644)):
+        for name, mode in (("scripts/install-hooks.sh", 0o755), ("scripts/uninstall", 0o755), ("examples/claude-hooks.json", 0o644), ("examples/codex-hooks.json", 0o644)):
             self.assertEqual((rel / name).read_bytes(), (REPO / name).read_bytes())
             self.assertEqual((rel / name).stat().st_mode & 0o777, mode)
 

@@ -85,6 +85,7 @@ class InstallShTest(unittest.TestCase):
         shutil.copy(REPO / "Cargo.toml", root / "Cargo.toml")
         shutil.copytree(REPO / "integrations", root / "integrations")
         shutil.copy(REPO / "scripts/install-hooks.sh", root / "scripts/install-hooks.sh")
+        shutil.copy(REPO / "scripts/uninstall", root / "scripts/uninstall")
         for name in ("claude-hooks.json", "codex-hooks.json"):
             shutil.copy(REPO / "examples" / name, root / "examples" / name)
         if target.endswith("linux-gnu"):
@@ -196,6 +197,39 @@ class InstallShTest(unittest.TestCase):
         self.assertIn(f"would: install {FULL}", result.stdout)
         self.assertFalse(self.prefix.exists())
         self.assertNotIn("systemctl", self.calls())
+
+    def test_should_run_the_installed_uninstaller_without_downloading_when_given_uninstall(self):
+        installed = self.prefix / "share/switchboard/current/scripts/uninstall"
+        installed.parent.mkdir(parents=True)
+        installed.write_text(f'echo "uninstall $*" >> {self.log}\n')
+        result = self.run_script("--uninstall", "--prefix", str(self.prefix), "--purge")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"uninstall --prefix {self.prefix} --purge", self.calls())
+        self.assertNotIn("downloading", result.stdout)
+
+    def test_should_download_the_release_uninstaller_when_none_is_installed(self):
+        self.release()
+        result = self.run_script("--uninstall", "--prefix", str(self.prefix), "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("no installed uninstaller", result.stderr)
+        self.assertIn("downloading", result.stdout)
+        # install.sh's own download directory is the only thing there is to remove.
+        self.assertEqual(
+            [line for line in result.stdout.splitlines() if line.startswith("would")],
+            [f"would remove: {self.home}/.cache/switchboard"],
+        )
+        self.assertFalse(self.prefix.exists())
+
+    def test_should_fail_when_the_release_has_no_uninstaller_and_none_is_installed(self):
+        root = self.tree(LINUX)
+        (root / "scripts/uninstall").unlink()
+        archive = self.download / f"{NAME}.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(root, arcname=NAME)
+        (self.download / "SHA256SUMS").write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {NAME}.tar.gz\n")
+        result = self.run_script("--uninstall", "--prefix", str(self.prefix))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("the release has no scripts/uninstall", result.stderr)
 
     def test_should_fail_and_install_nothing_when_the_checksum_does_not_match(self):
         self.release(sums=f"{'0' * 64}  {NAME}.tar.gz\n")
