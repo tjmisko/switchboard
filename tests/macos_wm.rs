@@ -2,13 +2,14 @@
 mod common;
 
 use serde_json::json;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use switchboard::{
     nav::{gui_windows, multi_window, raise_tty},
     route::{Marker, WindowHint, join},
-    sys::macos::AxWindow,
+    sys::macos::{AxWindow, WindowPlace},
     terminal::{marked_apps, parse_wezterm_panes},
-    wm::{Window, Wm, other_space_windows, terminal_windows},
+    wm::{Window, Wm, other_space_windows, place_windows, remember_window_ids, terminal_windows},
 };
 
 fn socket_dir(name: &str, sockets: &[&str]) -> PathBuf {
@@ -251,6 +252,7 @@ fn ax(title: &str, focused: bool, main: bool) -> AxWindow {
         title: title.into(),
         focused,
         main,
+        id: None,
     }
 }
 
@@ -459,6 +461,7 @@ fn ax_unfocused(title: &str) -> AxWindow {
         title: title.into(),
         focused: false,
         main: false,
+        id: None,
     }
 }
 
@@ -562,4 +565,121 @@ fn should_list_one_app_level_window_for_a_scripted_app_when_it_runs_beside_a_mar
         windows.iter().map(|w| w.focused).collect::<Vec<_>>(),
         [false, false, true]
     );
+}
+
+fn marked_window(tag: &str) -> Window {
+    Window {
+        address: format!("ax:{tag}"),
+        pid: 100,
+        class: "wezterm".into(),
+        title: format!("shell {tag}"),
+        tag: Some(tag.into()),
+        workspace: 0,
+        at: (0, 0),
+        focused: false,
+    }
+}
+
+fn marker(tag: &str) -> Marker {
+    Marker::parse(tag).unwrap()
+}
+
+fn with_id(title: &str, id: Option<u32>) -> AxWindow {
+    AxWindow {
+        id,
+        ..ax_unfocused(title)
+    }
+}
+
+#[test]
+fn should_remember_ids_only_of_marked_windows_that_have_one() {
+    let mut ids = HashMap::new();
+    remember_window_ids(
+        &mut ids,
+        &[
+            with_id("a [sbw:100:0]", Some(11)),
+            with_id("unmarked", Some(12)),
+            with_id("menu only [sbw:100:1]", None),
+        ],
+    );
+    assert_eq!(ids, HashMap::from([(marker("[sbw:100:0]"), 11)]));
+}
+
+#[test]
+fn should_update_the_id_when_a_marker_moves_to_another_window() {
+    let mut ids = HashMap::from([(marker("[sbw:100:0]"), 11)]);
+    remember_window_ids(&mut ids, &[with_id("a [sbw:100:0]", Some(42))]);
+    assert_eq!(ids[&marker("[sbw:100:0]")], 42);
+}
+
+#[test]
+fn should_place_windows_by_desktop_and_position_when_their_ids_are_known() {
+    let mut windows = vec![marked_window("[sbw:100:0]"), marked_window("[sbw:100:1]")];
+    let mut ids = HashMap::from([(marker("[sbw:100:0]"), 11), (marker("[sbw:100:1]"), 12)]);
+    let mut asked = Vec::new();
+    place_windows(&mut windows, &mut ids, |wanted| {
+        asked = wanted.to_vec();
+        HashMap::from([
+            (
+                11,
+                WindowPlace {
+                    desktop: 3,
+                    at: (10, 20),
+                },
+            ),
+            (
+                12,
+                WindowPlace {
+                    desktop: 1,
+                    at: (-5, 0),
+                },
+            ),
+        ])
+    });
+    assert_eq!(asked, [11, 12]);
+    assert_eq!((windows[0].workspace, windows[0].at), (3, (10, 20)));
+    assert_eq!((windows[1].workspace, windows[1].at), (1, (-5, 0)));
+}
+
+#[test]
+fn should_leave_a_window_unplaced_when_its_id_is_unknown_or_unlocated() {
+    let mut windows = vec![marked_window("[sbw:100:0]"), marked_window("[sbw:100:1]")];
+    let mut ids = HashMap::from([(marker("[sbw:100:1]"), 12)]);
+    place_windows(&mut windows, &mut ids, |_| HashMap::new());
+    assert_eq!((windows[0].workspace, windows[0].at), (0, (0, 0)));
+    assert_eq!((windows[1].workspace, windows[1].at), (0, (0, 0)));
+    assert!(
+        ids.is_empty(),
+        "an id the window server no longer knows is forgotten"
+    );
+}
+
+#[test]
+fn should_forget_ids_of_windows_that_are_no_longer_listed() {
+    let mut windows = vec![marked_window("[sbw:100:0]")];
+    let mut ids = HashMap::from([(marker("[sbw:100:0]"), 11), (marker("[sbw:100:9]"), 19)]);
+    place_windows(&mut windows, &mut ids, |wanted| {
+        assert_eq!(wanted, [11]);
+        HashMap::from([(
+            11,
+            WindowPlace {
+                desktop: 2,
+                at: (0, 0),
+            },
+        )])
+    });
+    assert_eq!(ids, HashMap::from([(marker("[sbw:100:0]"), 11)]));
+}
+
+#[test]
+fn should_never_place_the_app_level_window_when_placing_marked_windows() {
+    let mut windows = vec![marked_window("[sbw:100:*]")];
+    let mut ids = HashMap::new();
+    let mut asked = None;
+    place_windows(&mut windows, &mut ids, |wanted| {
+        asked = Some(wanted.to_vec());
+        HashMap::new()
+    });
+    assert_eq!(asked, Some(Vec::new()));
+    assert_eq!(windows[0].workspace, 0);
 }

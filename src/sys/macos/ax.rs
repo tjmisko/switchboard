@@ -16,6 +16,8 @@ unsafe extern "C" {
     fn AXUIElementSetAttributeValue(element: CfRef, attribute: CfRef, value: CfRef) -> i32;
     fn AXUIElementPerformAction(element: CfRef, action: CfRef) -> i32;
     fn AXUIElementSetMessagingTimeout(element: CfRef, seconds: f32) -> i32;
+    /// Private but long-standing: the window server id behind an Accessibility window.
+    fn _AXUIElementGetWindow(element: CfRef, window: *mut u32) -> i32;
     static kAXTrustedCheckOptionPrompt: CfRef;
 }
 
@@ -100,8 +102,17 @@ pub fn ax_windows(pid: i32, front: bool) -> io::Result<Vec<AxWindow>> {
             title: ax_string(window, "AXTitle").unwrap_or_default(),
             focused: front && ax_bool(window, "AXFocused"),
             main: front && ax_bool(window, "AXMain"),
+            id: ax_window_id(window),
         })
         .collect())
+}
+
+/// The window server id of an Accessibility window.
+fn ax_window_id(window: CfRef) -> Option<u32> {
+    let mut id = 0u32;
+    // SAFETY: `window` is live for the call and `id` receives the number.
+    let status = unsafe { _AXUIElementGetWindow(window, &mut id) };
+    (status == 0 && id != 0).then_some(id)
 }
 
 /// Title of the window that has the keyboard in `pid`: its focused window, else its

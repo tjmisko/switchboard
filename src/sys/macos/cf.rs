@@ -9,6 +9,7 @@ pub(crate) type CfRef = *const c_void;
 // SAFETY: these match the CoreFoundation headers; the statics are constants the framework sets before main.
 unsafe extern "C" {
     pub(crate) fn CFRelease(object: CfRef);
+    fn CFRetain(object: CfRef) -> CfRef;
     fn CFGetTypeID(object: CfRef) -> usize;
     fn CFArrayGetCount(array: CfRef) -> isize;
     fn CFArrayGetValueAtIndex(array: CfRef, index: isize) -> CfRef;
@@ -22,6 +23,13 @@ unsafe extern "C" {
         value_callbacks: *const u8,
     ) -> CfRef;
     fn CFNumberGetValue(number: CfRef, kind: isize, out: *mut c_void) -> u8;
+    fn CFNumberCreate(allocator: CfRef, kind: isize, value: *const c_void) -> CfRef;
+    fn CFArrayCreate(
+        allocator: CfRef,
+        values: *const CfRef,
+        count: isize,
+        callbacks: *const u8,
+    ) -> CfRef;
     fn CFBooleanGetTypeID() -> usize;
     fn CFBooleanGetValue(boolean: CfRef) -> u8;
     fn CFStringGetTypeID() -> usize;
@@ -60,10 +68,13 @@ unsafe extern "C" {
     // Only their addresses are passed on, so the callback structs are declared as bytes.
     static kCFTypeDictionaryKeyCallBacks: u8;
     static kCFTypeDictionaryValueCallBacks: u8;
+    static kCFTypeArrayCallBacks: u8;
 }
 
 pub(crate) const UTF8: u32 = 0x0800_0100;
 const NUMBER_INT: isize = 9;
+const NUMBER_SINT64: isize = 4;
+const NUMBER_DOUBLE: isize = 13;
 
 /// A Core Foundation object this code owns, released on drop.
 pub(crate) struct Owned(pub(crate) CfRef);
@@ -151,4 +162,76 @@ pub(crate) fn int_value(dict: CfRef, key: CfRef) -> Option<i32> {
     let read = !value.is_null()
         && unsafe { CFNumberGetValue(value, NUMBER_INT, (&raw mut out).cast()) } != 0;
     read.then_some(out)
+}
+
+/// The value under `key` in a dictionary, borrowed from it; null when absent.
+pub(crate) fn value(dict: CfRef, key: CfRef) -> CfRef {
+    if dict.is_null() {
+        return std::ptr::null();
+    }
+    // SAFETY: Get rule, nothing is owned.
+    unsafe { CFDictionaryGetValue(dict, key) }
+}
+
+/// A number's value as a 64-bit integer; None for a null or a failed conversion.
+pub(crate) fn to_i64(number: CfRef) -> Option<i64> {
+    let mut out = 0i64;
+    // SAFETY: `out` is the size the SInt64 type needs.
+    let read = !number.is_null()
+        && unsafe { CFNumberGetValue(number, NUMBER_SINT64, (&raw mut out).cast()) } != 0;
+    read.then_some(out)
+}
+
+/// A number's value as a double; None for a null or a failed conversion.
+pub(crate) fn to_f64(number: CfRef) -> Option<f64> {
+    let mut out = 0f64;
+    // SAFETY: `out` is the size the double type needs.
+    let read = !number.is_null()
+        && unsafe { CFNumberGetValue(number, NUMBER_DOUBLE, (&raw mut out).cast()) } != 0;
+    read.then_some(out)
+}
+
+/// A number holding `value`.
+pub(crate) fn number(value: i64) -> Owned {
+    // SAFETY: the value is copied into the number.
+    Owned(unsafe { CFNumberCreate(std::ptr::null(), NUMBER_SINT64, (&raw const value).cast()) })
+}
+
+/// An array of CF objects, which it retains.
+pub(crate) fn array(values: &[CfRef]) -> Owned {
+    // SAFETY: the slice is read for the call only; the type callbacks retain the entries.
+    Owned(unsafe {
+        CFArrayCreate(
+            std::ptr::null(),
+            values.as_ptr(),
+            values.len() as isize,
+            &raw const kCFTypeArrayCallBacks,
+        )
+    })
+}
+
+/// An array whose values are the raw `u32`s themselves, not CF objects, as
+/// `CGWindowListCreateDescriptionFromArray` takes window ids.
+pub(crate) fn raw_u32_array(values: &[u32]) -> Owned {
+    let pointers: Vec<CfRef> = values.iter().map(|&v| v as usize as CfRef).collect();
+    // SAFETY: null callbacks store the values as they are, without retaining them.
+    Owned(unsafe {
+        CFArrayCreate(
+            std::ptr::null(),
+            pointers.as_ptr(),
+            pointers.len() as isize,
+            std::ptr::null(),
+        )
+    })
+}
+
+/// The array under `key` in a dictionary, retained for the caller.
+pub(crate) fn array_value(dict: CfRef, key: &str) -> Option<Owned> {
+    let found = value(dict, string(key).0);
+    if found.is_null() {
+        return None;
+    }
+    // SAFETY: the array is borrowed from `dict`; retaining it gives `Owned` its own reference.
+    unsafe { CFRetain(found) };
+    Some(Owned(found))
 }
