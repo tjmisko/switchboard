@@ -63,7 +63,11 @@ which binary to add:
   launcher starts switchboard as a child. switchboard itself is rebuilt by every
   `cargo install`, which changes its ad-hoc signature and voids a grant, and
   tccd on macOS 27 rejects a self-signed certificate requirement even when the
-  certificate is trusted. The launcher is rebuilt only when its source changes.
+  certificate is trusted. The launcher is replaced only when its source changes,
+  even when a release ships a different build of the same source. A grant pins
+  the launcher's exact build: after a replacement, System Settings still shows the
+  old entry turned on, but it no longer applies. Remove it with - and add the
+  launcher again.
 - Started from a terminal that holds the grant (WezTerm does), the daemon
   inherits it and needs no entry of its own.
 

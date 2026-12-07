@@ -85,14 +85,73 @@ class InstallLaunchdTest(unittest.TestCase):
         self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
         self.assertNotIn("installed", result.stdout)
 
-    def test_should_replace_the_launcher_when_the_shipped_one_differs(self):
+    def change_source(self):
+        source = self.tree / "scripts/switchboard-launch.c"
+        source.write_text(source.read_text() + "\n// changed\n")
+
+    def test_should_keep_the_installed_launcher_when_the_shipped_one_differs_but_the_source_is_the_same(self):
+        # The Accessibility grant pins the launcher's cdhash: another build of the same
+        # source, such as the release's after a local one, would void it.
         self.ship("shipped-1")
         self.run_script()
         self.ship("shipped-2")
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.launcher.read_text(), "shipped-1")
+        self.assertNotIn("installed", result.stdout)
+
+    def test_should_keep_a_locally_built_launcher_when_a_release_ships_one_with_the_same_source(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.ship("shipped-1")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.launcher.read_text(), "built\n")
+
+    def test_should_replace_the_launcher_when_its_source_changes(self):
+        self.ship("shipped-1")
+        self.run_script()
+        self.ship("shipped-2")
+        self.change_source()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.launcher.read_text(), "shipped-2")
+        self.assertIn("installed", result.stdout)
+        self.assertIn("again", result.stdout)
         self.assertFalse(self.launcher.with_name("switchboard-launch.new").exists())
+
+    def test_should_rebuild_the_launcher_when_its_source_changes_and_none_is_shipped(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.log.write_text("")
+        self.change_source()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("cc -O2", self.calls())
+
+    def test_should_replace_the_launcher_when_no_source_was_recorded_with_it(self):
+        self.ship("shipped-1")
+        self.run_script()
+        self.launcher.with_name("switchboard-launch.c").unlink()
+        self.ship("shipped-2")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.launcher.read_text(), "shipped-2")
+
+    def test_should_install_the_launcher_when_it_is_missing_even_though_its_source_is_recorded(self):
+        self.ship("shipped-1")
+        self.run_script()
+        self.launcher.unlink()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.launcher.read_text(), "shipped-1")
+        self.assertTrue(os.access(self.launcher, os.X_OK))
+
+    def test_should_replace_the_launcher_when_it_is_not_executable(self):
+        self.ship("shipped-1")
+        self.run_script()
+        self.launcher.chmod(0o644)
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(os.access(self.launcher, os.X_OK))
 
     def test_should_build_the_launcher_with_cc_when_none_is_shipped(self):
         result = self.run_script()
