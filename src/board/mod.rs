@@ -35,14 +35,14 @@ pub const SCALE: f64 = 2.;
 const BOARD_WIDTH: f64 = 720.;
 
 // Sizes are in points.
-const HEIGHT: f64 = 18.;
+const HEIGHT: f64 = 21.;
 const GAP: f64 = 4.;
 const CIRCLE: f64 = 15.;
 const CIRCLE_BORDER: f64 = 2.5;
 const CHIP_PAD: f64 = 7.;
 const CHIP_BORDER: f64 = 1.5;
 const CHIP_RADIUS: f64 = 5.;
-pub const CHIP_FONT: f64 = 11.;
+pub const CHIP_FONT: f64 = 12.;
 const CHIP_TEXT: [u8; 3] = [0xdc, 0xde, 0xea];
 const DIM: f64 = 0.4;
 
@@ -768,7 +768,7 @@ mod tests {
         let frame = render(&model, Mode::Circles, 2., &chars);
         assert_eq!(frame.segments.len(), 2);
         assert_eq!(frame.targets, ["sel-a", "sel-b"]);
-        assert_eq!(frame.image.height, 36);
+        assert_eq!(frame.image.height, (HEIGHT * 2.) as usize);
         assert_eq!(frame.image.width as f64, (2. * CIRCLE + GAP) * 2.);
         assert!(frame.labels.is_empty());
         assert_eq!(frame.image.pixel(15, 18)[..3], [0x60, 0x4a, 0x1c]);

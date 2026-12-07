@@ -588,7 +588,8 @@ mod tests {
             let image = ns_image(&frame.image, frame.scale);
             assert!(!image.is_null());
             let size = send!(Size; image, "size");
-            assert_eq!(size.height, 18.);
+            assert_eq!(size.height, frame.height_points());
+            assert!(size.height > 20.);
             release(image);
         }
     }
