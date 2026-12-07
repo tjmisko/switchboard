@@ -53,6 +53,7 @@ unsafe extern "C" {
         callout: extern "C" fn(CfRef, *mut c_void),
         context: *mut c_void,
     ) -> CfRef;
+    pub(crate) fn CFRunLoopTimerInvalidate(timer: CfRef);
     pub(crate) static kCFBooleanTrue: CfRef;
     pub(crate) static kCFBooleanFalse: CfRef;
     pub(crate) static kCFRunLoopCommonModes: CfRef;

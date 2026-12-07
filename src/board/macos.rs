@@ -3,7 +3,8 @@
 //! Objective-C dispatch and Core Foundation ownership come from `sys::macos`.
 
 use super::{
-    Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Label, Poll, SCALE, dot, hit, wire,
+    Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Label, Poll, SCALE, dot, ease_out, hit,
+    wire,
 };
 use crate::sys::macos::appkit::{
     self, Id, class, class_addMethod, ns_string, objc_allocateClassPair, objc_registerClassPair,
@@ -98,6 +99,11 @@ const CONTROL_KEY: usize = 1 << 18;
 /// Space on each side of the image inside the status button.
 const BUTTON_PAD: f64 = 4.;
 const REFRESH_SECONDS: f64 = 0.25;
+/// How long the status item eases between widths, and how often it steps meanwhile.
+const TRANSITION_SECONDS: f64 = 0.15;
+const TRANSITION_STEP_SECONDS: f64 = 1. / 60.;
+/// Width changes smaller than this, in points, apply at once.
+const TRANSITION_MIN_POINTS: f64 = 0.5;
 
 /// A CTLine of `text` in the chip font, drawn in the context's fill color.
 unsafe fn text_line(text: &str) -> CfRef {
@@ -235,6 +241,33 @@ struct Ui {
     frame: Option<Frame>,
     /// The actions of the menu on screen, by item tag.
     menu: Vec<Option<Action>>,
+    /// Width in points the item shows now, between frames while a transition runs.
+    shown_width: f64,
+    transition: Option<Transition>,
+    /// The timer stepping `transition`; null when none runs.
+    transition_timer: CfRef,
+}
+
+/// An eased change of the item's width, started at a `CFAbsoluteTime`.
+#[derive(Clone, Copy)]
+struct Transition {
+    from: f64,
+    to: f64,
+    started: f64,
+}
+
+impl Transition {
+    /// The width at `now`, and whether the transition has finished.
+    fn width_at(&self, now: f64) -> (f64, bool) {
+        let progress = (now - self.started) / TRANSITION_SECONDS;
+        if progress >= 1. {
+            return (self.to, true);
+        }
+        (
+            self.from + (self.to - self.from) * ease_out(progress),
+            false,
+        )
+    }
 }
 
 thread_local! {
@@ -249,38 +282,148 @@ fn with_ui<T>(body: impl FnOnce(&mut Ui) -> T) -> Option<T> {
 /// inside `with_ui`; AppKit is called outside it, since a call can re-enter a callback.
 fn refresh() {
     with_pool(|| {
-        let Some((item, button, mut frame, menu_open)) =
-            with_ui(|ui| Some((ui.item, ui.button, (ui.poll)()?, ui.menu_open))).flatten()
+        let Some((button, mut frame, menu_open)) =
+            with_ui(|ui| Some((ui.button, (ui.poll)()?, ui.menu_open))).flatten()
         else {
             return;
         };
         draw_labels(&mut frame.image, &frame.labels, frame.scale);
-        // SAFETY: AppKit calls on the main thread with objects `show` retained.
-        unsafe {
-            let image = ns_image(&frame.image, frame.scale);
-            if !image.is_null() {
-                send!((); button, "setImage:", image => Id);
-                release(image);
-            }
-            if !menu_open {
-                fit_length(item, frame.width_points());
-            }
-            send!((); button, "setToolTip:", ns_string(&frame.tooltip) => Id);
-        }
+        // SAFETY: AppKit call on the main thread with the button `show` retained.
+        unsafe { send!((); button, "setToolTip:", ns_string(&frame.tooltip) => Id) };
         with_ui(|ui| ui.frame = Some(frame));
+        // The item keeps its length while the menu is open; `show_menu` eases it
+        // when the menu closes, since a choice such as switching to chips redraws
+        // during the menu and no later poll brings that frame back.
+        if menu_open {
+            show_width(None);
+        } else {
+            ease_to_frame();
+        }
     });
 }
 
-/// Size the status item to a frame `width` points wide. Skipped while the menu is open, so `show_menu`
-/// calls it again when the menu closes: a choice such as switching to chips redraws
-/// during the menu, and no later poll brings that frame back.
-///
-/// # Safety
-/// Main thread only, with `item` the retained status item.
-unsafe fn fit_length(item: Id, width: f64) {
-    let length = width + 2. * BUTTON_PAD;
-    // SAFETY: the caller upholds the main-thread and liveness requirements.
-    unsafe { send!((); item, "setLength:", length => f64) };
+/// Start easing the item toward the current frame's width, from the width it shows now.
+fn ease_to_frame() {
+    // SAFETY: reads the clock.
+    let now = unsafe { cf::CFAbsoluteTimeGetCurrent() };
+    let Some(timer_needed) = with_ui(|ui| {
+        let to = ui.frame.as_ref()?.width_points();
+        if (to - ui.shown_width).abs() < TRANSITION_MIN_POINTS {
+            ui.transition = None;
+            return Some(None);
+        }
+        ui.transition = Some(Transition {
+            from: ui.shown_width,
+            to,
+            started: now,
+        });
+        Some(Some(ui.transition_timer.is_null()))
+    })
+    .flatten() else {
+        return;
+    };
+    let Some(timer_needed) = timer_needed else {
+        stop_transition_timer();
+        show_width(None);
+        return;
+    };
+    if timer_needed {
+        start_transition_timer();
+    }
+    step_transition();
+}
+
+/// Show the frame `width` points wide, cropped or padded on the right; None means the
+/// frame's own width, or the width already shown while the menu is open.
+fn show_width(width: Option<f64>) {
+    let Some((item, button, image, scale)) = with_ui(|ui| {
+        let frame = ui.frame.as_ref()?;
+        let width = match (width, ui.menu_open) {
+            (Some(width), _) => width,
+            (None, true) => ui.shown_width,
+            (None, false) => frame.width_points(),
+        };
+        ui.shown_width = width;
+        let pixels = (width * frame.scale).round().max(0.) as usize;
+        Some((
+            ui.item,
+            ui.button,
+            frame.image.fit_width(pixels),
+            frame.scale,
+        ))
+    })
+    .flatten() else {
+        return;
+    };
+    // SAFETY: AppKit calls on the main thread with objects `show` retained. The image is
+    // exactly the item's content width, so the button draws it from the left padding,
+    // where the frame's segments put the click targets.
+    unsafe {
+        let made = ns_image(&image, scale);
+        send!((); button, "setImage:", made => Id);
+        if !made.is_null() {
+            release(made);
+        }
+        let length = image.width as f64 / scale + 2. * BUTTON_PAD;
+        send!((); item, "setLength:", length => f64);
+    }
+}
+
+fn step_transition() {
+    // SAFETY: reads the clock.
+    let now = unsafe { cf::CFAbsoluteTimeGetCurrent() };
+    let Some(step) = with_ui(|ui| {
+        let transition = ui.transition?;
+        let (width, done) = transition.width_at(now);
+        if done {
+            ui.transition = None;
+        }
+        Some((width, done))
+    })
+    .flatten() else {
+        stop_transition_timer();
+        return;
+    };
+    let (width, done) = step;
+    show_width(Some(width));
+    if done {
+        stop_transition_timer();
+    }
+}
+
+extern "C" fn transition_fired(_timer: CfRef, _info: *mut c_void) {
+    with_pool(step_transition);
+}
+
+fn start_transition_timer() {
+    // SAFETY: the timer is created, added to the main run loop, and kept in `Ui` until
+    // `stop_transition_timer` invalidates and releases it.
+    let timer = unsafe {
+        let timer = cf::CFRunLoopTimerCreate(
+            std::ptr::null(),
+            cf::CFAbsoluteTimeGetCurrent() + TRANSITION_STEP_SECONDS,
+            TRANSITION_STEP_SECONDS,
+            0,
+            0,
+            transition_fired,
+            std::ptr::null_mut(),
+        );
+        cf::CFRunLoopAddTimer(cf::CFRunLoopGetMain(), timer, cf::kCFRunLoopCommonModes);
+        timer
+    };
+    with_ui(|ui| ui.transition_timer = timer);
+}
+
+fn stop_transition_timer() {
+    let timer = with_ui(|ui| std::mem::replace(&mut ui.transition_timer, std::ptr::null()));
+    let Some(timer) = timer.filter(|t| !t.is_null()) else {
+        return;
+    };
+    // SAFETY: the timer came from `start_transition_timer` and is released once here.
+    unsafe {
+        cf::CFRunLoopTimerInvalidate(timer);
+        cf::CFRelease(timer);
+    }
 }
 
 fn act(action: Action) {
@@ -390,7 +533,12 @@ fn show_menu() {
                 }
             }
         }
-        with_ui(|ui| ui.menu = actions);
+        with_ui(|ui| {
+            ui.menu = actions;
+            ui.transition = None;
+        });
+        // The item holds still under the menu; `ease_to_frame` resumes from where it stopped.
+        stop_transition_timer();
         // A status item shows its menu when clicked; the action does not run while one is set.
         send!((); item, "setMenu:", menu => Id);
         with_ui(|ui| ui.menu_open = true);
@@ -398,9 +546,7 @@ fn show_menu() {
         with_ui(|ui| ui.menu_open = false);
         send!((); item, "setMenu:", std::ptr::null_mut() => Id);
         release(menu);
-        if let Some(width) = with_ui(|ui| ui.frame.as_ref().map(Frame::width_points)).flatten() {
-            fit_length(item, width);
-        }
+        ease_to_frame();
     }
 }
 
@@ -480,6 +626,9 @@ pub fn show(
             target,
             frame: None,
             menu: Vec::new(),
+            shown_width: 0.,
+            transition: None,
+            transition_timer: std::ptr::null(),
         }));
         refresh();
         let timer = cf::CFRunLoopTimerCreate(
@@ -529,6 +678,32 @@ pub fn run() -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::board::{Mode, Model, Session, render};
+
+    #[test]
+    fn should_ease_between_widths_and_finish_when_the_duration_passes() {
+        let transition = Transition {
+            from: 20.,
+            to: 120.,
+            started: 100.,
+        };
+        assert_eq!(transition.width_at(100.), (20., false));
+        let (midway, done) = transition.width_at(100. + TRANSITION_SECONDS / 2.);
+        assert!(!done && midway > 70. && midway < 120., "{midway}");
+        assert_eq!(transition.width_at(100. + TRANSITION_SECONDS), (120., true));
+        assert_eq!(transition.width_at(500.), (120., true));
+    }
+
+    #[test]
+    fn should_shrink_and_hold_the_start_when_the_clock_is_before_the_start() {
+        let shrink = Transition {
+            from: 120.,
+            to: 20.,
+            started: 100.,
+        };
+        let (midway, _) = shrink.width_at(100. + TRANSITION_SECONDS / 2.);
+        assert!(midway < 70. && midway > 20., "{midway}");
+        assert_eq!(shrink.width_at(50.), (120., false));
+    }
 
     #[test]
     fn should_measure_text_when_drawing_chips() {

@@ -196,6 +196,19 @@ impl Image {
         ]
     }
 
+    /// This image cropped or padded with transparency on the right to `width` pixels,
+    /// so a status item can show it while its length eases toward the full width.
+    pub fn fit_width(&self, width: usize) -> Image {
+        let mut fitted = Image::new(width, self.height);
+        let row = width.min(self.width) * 4;
+        for y in 0..self.height {
+            let from = y * self.width * 4;
+            let to = y * width * 4;
+            fitted.rgba[to..to + row].copy_from_slice(&self.rgba[from..from + row]);
+        }
+        fitted
+    }
+
     /// Anti-aliased by the distance from each pixel center to the shape's edge.
     pub fn draw(&mut self, shape: &Shape) {
         let (half_w, half_h) = (shape.width / 2., shape.height / 2.);
@@ -228,6 +241,12 @@ impl Image {
             }
         }
     }
+}
+
+/// Cubic ease-out of progress `t`, clamped to `0..=1`: fast at first, settling gently.
+pub fn ease_out(t: f64) -> f64 {
+    let t = if t.is_nan() { 1. } else { t.clamp(0., 1.) };
+    1. - (1. - t).powi(3)
 }
 
 /// A small status dot for the menu, `scale` pixels per point.
@@ -590,6 +609,63 @@ mod tests {
 
     fn chars(text: &str) -> f64 {
         text.chars().count() as f64 * 6.
+    }
+
+    fn striped(width: usize, height: usize) -> Image {
+        let mut image = Image::new(width, height);
+        for (i, byte) in image.rgba.iter_mut().enumerate() {
+            *byte = (i % 251) as u8 + 1;
+        }
+        image
+    }
+
+    #[test]
+    fn should_keep_the_left_columns_when_fitting_to_a_narrower_width() {
+        let image = striped(5, 3);
+        let fitted = image.fit_width(2);
+        assert_eq!((fitted.width, fitted.height), (2, 3));
+        for y in 0..3 {
+            for x in 0..2 {
+                assert_eq!(fitted.pixel(x, y), image.pixel(x, y));
+            }
+        }
+    }
+
+    #[test]
+    fn should_pad_with_transparency_when_fitting_to_a_wider_width() {
+        let image = striped(2, 3);
+        let fitted = image.fit_width(4);
+        assert_eq!((fitted.width, fitted.height), (4, 3));
+        for y in 0..3 {
+            assert_eq!(fitted.pixel(1, y), image.pixel(1, y));
+            assert_eq!(fitted.pixel(2, y), [0, 0, 0, 0]);
+            assert_eq!(fitted.pixel(3, y), [0, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn should_return_an_empty_image_when_fitting_to_zero_or_from_empty() {
+        assert_eq!(striped(3, 2).fit_width(0).rgba.len(), 0);
+        let grown = Image::new(0, 2).fit_width(3);
+        assert_eq!(grown, Image::new(3, 2));
+        assert_eq!(striped(3, 2).fit_width(3), striped(3, 2));
+    }
+
+    #[test]
+    fn should_ease_from_zero_to_one_monotonically_when_progress_advances() {
+        assert_eq!(ease_out(0.), 0.);
+        assert_eq!(ease_out(1.), 1.);
+        assert!(ease_out(0.5) > 0.5, "ease-out leads the linear ramp");
+        let steps: Vec<f64> = (0..=20).map(|i| ease_out(f64::from(i) / 20.)).collect();
+        assert!(steps.windows(2).all(|w| w[1] >= w[0]));
+    }
+
+    #[test]
+    fn should_clamp_progress_when_it_is_out_of_range_or_nan() {
+        assert_eq!(ease_out(-3.), 0.);
+        assert_eq!(ease_out(7.), 1.);
+        assert_eq!(ease_out(f64::NAN), 1.);
+        assert_eq!(ease_out(f64::INFINITY), 1.);
     }
 
     #[test]
