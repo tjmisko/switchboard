@@ -4,7 +4,7 @@ use crate::{
     backfill::{self, BackfillRequest},
     harness::Harness,
     model::{agents::AgentKey, events::Event, live::Target},
-    pi::{claude_line, paths},
+    pi::{claude_line, paths, usage},
     scan::Scanner,
     transcript::{Segmented, Writer, call_details, entries, raw_lines, safe_id, slim},
 };
@@ -35,6 +35,54 @@ fn wants_backfill(markers: Option<&Path>, session: &str, path: &Path) -> bool {
         modified(path),
         None,
     )
+}
+
+impl Transcripts {
+    // The hook reports a child's span, so a live child transcript gives only its usage,
+    // tool waits and tool calls.
+    fn child(
+        &mut self,
+        key: AgentKey,
+        session: &str,
+        id: &str,
+        path: &Path,
+        first: bool,
+        at: i64,
+    ) -> Vec<Event> {
+        let mut out = Vec::new();
+        let from = match self.cursors.get(path) {
+            Some(cursor) => *cursor,
+            None if first => std::fs::metadata(path).map_or(0, |meta| meta.len()),
+            None => 0,
+        };
+        let prefix = format!("{id}:");
+        let mut fresh = Vec::new();
+        let mut details = Vec::new();
+        let end = raw_lines(path, from, |value| {
+            if let Some(event) = key
+                .process()
+                .and_then(|key| usage(&value, key, session, &prefix))
+            {
+                out.push(event);
+            }
+            let Some(line) = claude_line(&value) else {
+                return;
+            };
+            let line = slim(line);
+            fresh.extend(entries(&line));
+            details.extend(call_details(&line));
+        });
+        self.cursors.insert(path.to_path_buf(), end);
+        let writer = Writer {
+            key,
+            session,
+            id,
+            label: None,
+        };
+        let state = self.segmented.entry(path.to_path_buf()).or_default();
+        out.extend(state.resegment(fresh, details, &writer, at));
+        out
+    }
 }
 
 impl Scanner {
@@ -95,8 +143,12 @@ impl Scanner {
                 id: "",
                 label: None,
             };
-            let state = self.pi.segmented.entry(path).or_default();
+            let state = self.pi.segmented.entry(path.clone()).or_default();
             out.extend(state.resegment(fresh, details, &writer, at));
+            for (id, child) in paths::children(&path) {
+                tracked.insert(child.clone());
+                out.extend(self.pi.child(root.key, session, &id, &child, first, at));
+            }
         }
         self.pi.sessions.retain(|key, session| {
             roots
