@@ -206,3 +206,87 @@ test("should label a single subagent call with its agent name only", async () =>
   const [opened] = children(await sent(1));
   assert.equal(opened.label, "reviewer");
 });
+
+function assistant(id, cost) {
+  return {
+    role: "assistant",
+    responseId: id,
+    model: "child-model",
+    provider: "child-provider",
+    usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: { total: cost } },
+  };
+}
+
+function settle() {
+  return new Promise((resolve) => setTimeout(resolve, 300));
+}
+
+function logged() {
+  return fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((l) => l.slice(0, l.indexOf(" "))) : [];
+}
+
+test("should send usage for each new child assistant message keyed by the child when a child adds messages", async () => {
+  const realNow = Date.now;
+  try {
+    at(1_000);
+    const { handlers, ctx } = await started({ agent: "worker", task: "go" });
+    await sent(1);
+    const messages = [{ role: "user", content: "Task: go" }, assistant("r1", 0.25)];
+    const update = () =>
+      handlers.tool_execution_update(
+        { toolCallId: "call", partialResult: { details: { results: [child("worker", "running", { messages: [...messages] })] } } },
+        ctx,
+      );
+    at(10_000);
+    update();
+    const first = await sent(2);
+    const usage = first.filter(([event]) => event === "Usage").map(([, p]) => p);
+    assert.equal(usage.length, 1);
+    assert.equal(usage[0].message_id, "call#0:r1");
+    assert.equal(usage[0].session_id, "s1");
+    assert.equal(usage[0].cost_total, 0.25);
+    assert.equal(children(first)[0].last_activity, 10_000);
+    messages.push({ role: "toolResult", content: [] }, { role: "assistant", timestamp: 77, usage: { input: 1 } });
+    at(20_000);
+    update();
+    update();
+    const second = await sent(2);
+    await settle();
+    assert.deepEqual(logged(), []);
+    assert.deepEqual(
+      second.filter(([event]) => event === "Usage").map(([, p]) => p.message_id),
+      ["call#0:pi-77"],
+    );
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("should throttle activity reports when a child adds messages in quick succession", async () => {
+  const realNow = Date.now;
+  try {
+    at(1_000);
+    const { handlers, ctx } = await started({ agent: "worker", task: "go" });
+    await sent(1);
+    const messages = [];
+    const update = () =>
+      handlers.tool_execution_update(
+        { toolCallId: "call", partialResult: { details: { results: [child("worker", "running", { messages: [...messages] })] } } },
+        ctx,
+      );
+    at(2_500);
+    messages.push({ role: "user", content: "Task: go" });
+    update();
+    await settle();
+    assert.deepEqual(logged(), []);
+    at(3_000);
+    messages.push({ role: "toolResult", content: [] });
+    update();
+    const [[event, payload]] = await sent(1);
+    assert.equal(event, "ChildObserved");
+    assert.equal(payload.last_activity, 3_000);
+    assert.equal(payload.end, undefined);
+  } finally {
+    Date.now = realNow;
+  }
+});

@@ -62,13 +62,25 @@ function name(ctx: any): Record<string, unknown> {
   return {};
 }
 
-type Line = { id: string; label: string; start?: number; end?: number };
+type Line = {
+  id: string;
+  label: string;
+  start?: number;
+  end?: number;
+  seen: number;
+  reported: number;
+  timer?: ReturnType<typeof setTimeout>;
+};
+
+const ACTIVITY_MS = 3_000;
 
 function lines(id: string, args: any): Line[] {
   const steps = args?.tasks?.length ? args.tasks : args?.chain?.length ? args.chain : args?.agent ? [args] : [];
   const labels = steps.map((step: any) => label(step, steps.length > 1));
   return steps.map((_: unknown, i: number) => ({
     id: `${id}#${i}`,
+    seen: 0,
+    reported: 0,
     label: labels.indexOf(labels[i]) === labels.lastIndexOf(labels[i]) ? labels[i] : `${labels[i].slice(0, 120)} #${i + 1}`,
   }));
 }
@@ -153,6 +165,7 @@ export default function (pi) {
   let heartbeat: ReturnType<typeof setInterval> | undefined;
 
   function report(line: Line, ctx: any, now: number): void {
+    line.reported = now;
     send("ChildObserved", ctx, {
       agent_id: line.id,
       label: line.label,
@@ -172,7 +185,33 @@ export default function (pi) {
   function close(line: Line, ctx: any, now: number): void {
     if (line.start === undefined || line.end !== undefined) return;
     line.end = now;
+    if (line.timer) clearTimeout(line.timer);
+    line.timer = undefined;
     report(line, ctx, now);
+  }
+
+  function touch(line: Line, ctx: any, now: number): void {
+    if (line.end !== undefined || line.timer) return;
+    const wait = line.reported + ACTIVITY_MS - now;
+    if (wait <= 0) return report(line, ctx, now);
+    line.timer = setTimeout(() => {
+      line.timer = undefined;
+      if (line.end === undefined) report(line, ctx, Date.now());
+    }, wait);
+    line.timer.unref?.();
+  }
+
+  // Usage ids are "{agent_id}:{id}", so the board keeps the child's model off the parent.
+  function take(line: Line, result: any, ctx: any): boolean {
+    const messages = Array.isArray(result?.messages) ? result.messages : [];
+    if (line.start === undefined || messages.length <= line.seen) return false;
+    for (const message of messages.slice(line.seen)) {
+      if (message?.role !== "assistant") continue;
+      const payload = usage(message);
+      if (payload) send("Usage", ctx, { ...payload, message_id: `${line.id}:${payload.message_id}` });
+    }
+    line.seen = messages.length;
+    return true;
   }
 
   function beat(): void {
@@ -200,8 +239,10 @@ export default function (pi) {
     results.forEach((result: any, i: number) => {
       const line = call.lines[i];
       if (!line || !result || result.status === "pending") return;
-      if (finished(result)) close(line, ctx, now);
-      else open(line, ctx, now);
+      const done = finished(result);
+      if (!done) open(line, ctx, now);
+      if (take(line, result, ctx) && !done) touch(line, ctx, now);
+      if (done) close(line, ctx, now);
     });
     if (call.chain)
       for (let i = 0; i < results.length - 1 && i < call.lines.length; i++) close(call.lines[i], ctx, now);

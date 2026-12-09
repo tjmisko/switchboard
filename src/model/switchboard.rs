@@ -1219,7 +1219,7 @@ fn drain_waits(
 
 // Claude subagent usage ids are "{agent_id}:{message_id}"; Codex ids also contain ':'.
 fn from_subagent(harness: crate::harness::Harness, message: &str) -> bool {
-    harness == crate::harness::Harness::Claude && message.contains(':')
+    harness.rules().subagent_usage_prefixed && message.contains(':')
 }
 
 #[cfg(test)]

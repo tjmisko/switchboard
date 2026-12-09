@@ -116,6 +116,7 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 tool_runner: Some(ToolRunner::Snapshot),
                 session_env: Some("CLAUDE_CODE_SESSION_ID"),
                 roots_by_cwd: true,
+                subagent_usage_prefixed: true,
             },
             Harness::Codex => HarnessRules {
                 binds_on_closing_hook: false,
@@ -134,6 +135,7 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 tool_runner: None,
                 session_env: Some("CODEX_THREAD_ID"),
                 roots_by_cwd: false,
+                subagent_usage_prefixed: false,
             },
             Harness::Pi => HarnessRules {
                 binds_on_closing_hook: true,
@@ -143,6 +145,7 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 tool_runner: Some(ToolRunner::Script),
                 session_env: Some("PI_SESSION_ID"),
                 roots_by_cwd: true,
+                subagent_usage_prefixed: true,
             },
             Harness::Opencode => HarnessRules {
                 binds_on_closing_hook: true,
@@ -171,6 +174,7 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 tool_runner: None,
                 session_env: Some("OPENCODE_SESSION_ID"),
                 roots_by_cwd: true,
+                subagent_usage_prefixed: false,
             },
             Harness::External(_) => HarnessRules {
                 binds_on_closing_hook: true,
@@ -180,6 +184,7 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 tool_runner: None,
                 session_env: None,
                 roots_by_cwd: true,
+                subagent_usage_prefixed: false,
             },
         };
         assert_eq!(harness.rules(), rules, "{}", harness.name());
