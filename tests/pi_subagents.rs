@@ -212,7 +212,7 @@ fn should_label_a_child_subagent_when_its_session_has_no_name() {
     assert_eq!(labels, ["subagent"]);
 }
 
-fn live_view() -> LiveView {
+fn pi_board() -> Switchboard {
     let process = Process {
         pid: 42,
         ppid: 1,
@@ -246,7 +246,11 @@ fn live_view() -> LiveView {
             agent_type: None,
         }),
     });
-    LiveView::new(&board, 1, 2)
+    board
+}
+
+fn live_view() -> LiveView {
+    LiveView::new(&pi_board(), 1, 2)
 }
 
 #[test]
@@ -431,6 +435,44 @@ fn should_escape_a_colon_in_a_child_response_id_when_reading_a_saved_child() {
         [
             format!("{CHILD}:chatcmpl%3A1"),
             format!("{CHILD}:msg_kid_two")
+        ]
+    );
+}
+
+#[test]
+fn should_store_each_child_with_its_own_end_when_the_hook_reports_parallel_children_finishing_apart()
+ {
+    let (_root, mut conn) = db("ends");
+    let mut board = pi_board();
+    let report = |board: &mut Switchboard, id: &str, at: i64, end: Option<i64>| {
+        let mut payload = json!({"session_id": SESSION, "agent_id": id, "label": format!("implementer {id}"),
+            "start": NOON + 1_000, "last_activity": at, "blocking": true});
+        if let Some(end) = end {
+            payload["end"] = json!(end);
+        }
+        let event = switchboard::hook::parse(&payload, "ChildObserved", Some(KEY), at).unwrap();
+        board.apply(event);
+    };
+    for id in ["call#0", "call#1", "call#2"] {
+        report(&mut board, id, NOON + 1_000, None);
+    }
+    report(&mut board, "call#0", NOON + 5_000, Some(NOON + 5_000));
+    report(&mut board, "call#1", NOON + 60_000, None);
+    report(&mut board, "call#2", NOON + 9_000, Some(NOON + 9_000));
+    report(&mut board, "call#1", NOON + 120_000, Some(NOON + 120_000));
+    history::write(&mut conn, &board.take_closed()).unwrap();
+    let mut rows: Vec<_> = history::read(&conn, 0, i64::MAX)
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.id, row.start - NOON, row.end - NOON))
+        .collect();
+    rows.sort();
+    assert_eq!(
+        rows,
+        [
+            ("call#0".to_string(), 1_000, 5_000),
+            ("call#1".to_string(), 1_000, 120_000),
+            ("call#2".to_string(), 1_000, 9_000),
         ]
     );
 }
