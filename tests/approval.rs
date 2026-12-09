@@ -5,10 +5,12 @@ use switchboard::{model::events::EventKind, model::spans::Spans};
 fn feed(spans: &mut Spans, writer: &str, event: &str, call: Option<&str>, tool: &str, at: i64) {
     let payload = json!({"session_id":"session", "agent_id":writer,
         "tool_name":tool, "tool_use_id":call});
-    if let Some(event) = switchboard::hook::parse(&payload, event, None, at)
-        && let EventKind::Hook(hook) = event.kind
+    for event in
+        switchboard::adapter::hook_events(switchboard::Harness::Claude, &payload, event, None, at)
     {
-        spans.apply(&hook, at);
+        if let EventKind::Hook(hook) = event.kind {
+            spans.apply(&hook, at);
+        }
     }
 }
 

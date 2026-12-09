@@ -23,8 +23,7 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         .get("tool_name")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let user_input =
-        tool == "AskUserQuestion" || tool == "request_user_input" || tool == "ExitPlanMode";
+    let user_input = payload.get("user_input").and_then(Value::as_bool) == Some(true);
     if event == "Usage" {
         return usage(payload, key, session, at);
     }
