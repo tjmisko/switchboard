@@ -17,6 +17,10 @@ least built in.
   session. It needs a compositor with wlr-layer-shell, such as Hyprland or sway;
   GNOME has none. Labels are drawn one glyph per character with no text shaping,
   so ligatures, combining marks and right-to-left text come out wrong.
+- **Dock** (Linux, X11): the same `switchboard ui` when `WAYLAND_DISPLAY` is
+  unset and `DISPLAY` is set, as under i3. It is a dock window that reserves its
+  strip with a strut, at the top or at the bottom with the same anchor variable.
+  Clicks and the wheel work as on the layer surface. `GDK_SCALE=2` doubles it.
 - **Menu bar** (macOS): `switchboard ui`, which the installer runs. See
   [macos.md](macos.md).
 - **Terminal**: `switchboard watch` draws the board in any terminal, also over

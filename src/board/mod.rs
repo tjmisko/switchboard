@@ -22,7 +22,37 @@ mod glyphs;
 #[cfg(all(target_os = "linux", feature = "bar"))]
 mod wayland;
 #[cfg(all(target_os = "linux", feature = "bar"))]
-pub use wayland::run;
+mod x11;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Host {
+    Wayland,
+    X11,
+}
+
+// Wayland wins when both are set, as under XWayland.
+pub fn host(wayland_display: Option<&str>, display: Option<&str>) -> Option<Host> {
+    let set = |value: Option<&str>| value.is_some_and(|v| !v.is_empty());
+    if set(wayland_display) {
+        return Some(Host::Wayland);
+    }
+    if set(display) {
+        return Some(Host::X11);
+    }
+    None
+}
+
+#[cfg(all(target_os = "linux", feature = "bar"))]
+pub fn run() -> io::Result<()> {
+    let var = |name| std::env::var(name).ok();
+    match host(var("WAYLAND_DISPLAY").as_deref(), var("DISPLAY").as_deref()) {
+        Some(Host::Wayland) => wayland::run(),
+        Some(Host::X11) => x11::run(),
+        None => Err(io::Error::other(
+            "no display: set WAYLAND_DISPLAY or DISPLAY",
+        )),
+    }
+}
 
 /// Asked for a frame on every refresh tick; `None` keeps what the bar shows.
 pub type Poll = Box<dyn FnMut() -> Option<Frame>>;
@@ -472,6 +502,7 @@ pub struct Board {
     attention: Option<String>,
     dashboard: bool,
     measure: Box<dyn Fn(&str) -> f64>,
+    scale: f64,
     stamp: Option<(SystemTime, u64, u64)>,
     latest: Feed,
     shown: Option<Shown>,
@@ -489,10 +520,17 @@ impl Board {
             attention,
             dashboard,
             measure,
+            scale: SCALE,
             stamp: None,
             latest: Feed::default(),
             shown: None,
         }
+    }
+
+    // Pixels per point of the frames it renders; `SCALE` until set.
+    pub fn at_scale(mut self, scale: f64) -> Board {
+        self.scale = scale;
+        self
     }
 
     fn refresh_view(&mut self) {
@@ -527,7 +565,7 @@ impl Board {
         let now = chrono::Utc::now().timestamp_millis();
         let cells = present::cells(&self.latest, &Projects::load(), now);
         let model = model(&cells, owner.is_some());
-        let mut frame = render(&model, mode, SCALE, &*self.measure);
+        let mut frame = render(&model, mode, self.scale, &*self.measure);
         frame.menu = menu(&model, mode, self.attention.as_deref(), self.dashboard);
         Some(frame)
     }
@@ -1005,6 +1043,40 @@ mod tests {
         let frame = board.poll(Mode::Circles).unwrap();
         assert_eq!(titles(&frame.menu)[0], "proj  ·  idle");
         assert!(titles(&frame.menu).contains(&"Attention  (ctrl+alt+a)".into()));
+    }
+
+    #[test]
+    fn should_render_at_the_board_scale_when_one_is_set() {
+        let path = scratch("scale");
+        write_view(&path, 1, std::process::id() as i32);
+        let frame = Board::new(path.clone(), None, false, Box::new(chars))
+            .at_scale(1.)
+            .poll(Mode::Circles)
+            .unwrap();
+        assert_eq!(frame.scale, 1.);
+        assert_eq!(frame.image.height, HEIGHT as usize);
+        let retina = Board::new(path, None, false, Box::new(chars))
+            .poll(Mode::Circles)
+            .unwrap();
+        assert_eq!(retina.image.height, (HEIGHT * SCALE) as usize);
+    }
+
+    #[test]
+    fn should_prefer_wayland_when_both_displays_are_set() {
+        assert_eq!(host(Some("wayland-1"), Some(":0")), Some(Host::Wayland));
+        assert_eq!(host(Some("wayland-1"), None), Some(Host::Wayland));
+    }
+
+    #[test]
+    fn should_pick_x11_when_only_display_is_set() {
+        assert_eq!(host(None, Some(":0")), Some(Host::X11));
+        assert_eq!(host(Some(""), Some(":1")), Some(Host::X11));
+    }
+
+    #[test]
+    fn should_pick_no_host_when_neither_display_is_set() {
+        assert_eq!(host(None, None), None);
+        assert_eq!(host(Some(""), Some("")), None);
     }
 
     fn wired(
