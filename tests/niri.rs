@@ -193,7 +193,7 @@ fn should_parse_windows_when_given_a_niri_windows_reply() {
     assert_eq!(claude.pid, 2448536);
     assert_eq!(claude.class, "org.wezfurlong.wezterm");
     assert_eq!(claude.title, "claude");
-    assert_eq!(claude.workspace, 2);
+    assert_eq!(claude.workspace, 3);
     assert_eq!(claude.at, (2, 1));
     assert!(claude.focused);
     assert_eq!(by("7").at, (1, 2));
@@ -202,15 +202,59 @@ fn should_parse_windows_when_given_a_niri_windows_reply() {
 }
 
 #[test]
-fn should_use_the_workspace_index_when_the_window_names_a_workspace_id() {
+fn should_number_workspaces_by_output_then_index_when_the_window_names_a_workspace_id() {
     let windows = fixture_windows();
     let by = |id: &str| windows.iter().find(|w| w.address == id).unwrap();
-    assert_eq!(by("12").workspace, 2);
     assert_eq!(by("19").workspace, 1);
-    assert_eq!(by("21").workspace, 1);
+    assert_eq!(by("21").workspace, 2);
+    assert_eq!(by("12").workspace, 3);
     assert_eq!(by("23").workspace, 0);
     let unknown = parse_niri_windows(&reply("windows.json", "Windows"), &json!([]));
     assert!(unknown.iter().all(|w| w.workspace == 0));
+}
+
+#[test]
+fn should_give_each_workspace_its_own_number_when_two_monitors_share_an_index() {
+    let windows = fixture_windows();
+    let by = |id: &str| windows.iter().find(|w| w.address == id).unwrap();
+    assert_ne!(by("19").workspace, by("21").workspace);
+    let numbers: std::collections::HashSet<i64> = windows
+        .iter()
+        .map(|w| w.workspace)
+        .filter(|n| *n != 0)
+        .collect();
+    assert_eq!(numbers.len(), 3);
+}
+
+#[test]
+fn should_keep_the_niri_index_when_there_is_one_monitor() {
+    let windows = parse_niri_windows(
+        &json!([
+            {"id": 1, "workspace_id": 40},
+            {"id": 2, "workspace_id": 9},
+            {"id": 3, "workspace_id": 12}
+        ]),
+        &json!([
+            {"id": 12, "idx": 3, "output": "eDP-1"},
+            {"id": 40, "idx": 1, "output": "eDP-1"},
+            {"id": 9, "idx": 2, "output": "eDP-1"}
+        ]),
+    );
+    let numbers: Vec<i64> = windows.iter().map(|w| w.workspace).collect();
+    assert_eq!(numbers, [1, 2, 3]);
+}
+
+#[test]
+fn should_number_workspaces_without_an_output_last_when_niri_has_no_monitor_for_them() {
+    let windows = parse_niri_windows(
+        &json!([{"id": 1, "workspace_id": 7}, {"id": 2, "workspace_id": 8}]),
+        &json!([
+            {"id": 7, "idx": 1, "output": null},
+            {"id": 8, "idx": 1, "output": "DP-2"}
+        ]),
+    );
+    let numbers: Vec<i64> = windows.iter().map(|w| w.workspace).collect();
+    assert_eq!(numbers, [2, 1]);
 }
 
 #[test]

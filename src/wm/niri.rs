@@ -175,11 +175,18 @@ fn window_id(id: &Value) -> Option<String> {
 }
 
 pub fn parse_niri_windows(windows: &Value, workspaces: &Value) -> Vec<Window> {
-    let index: HashMap<u64, i64> = workspaces
+    // niri counts idx per monitor, so number every workspace in output then idx order.
+    let mut places: Vec<(Option<&str>, i64, u64)> = workspaces
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|w| Some((w["id"].as_u64()?, w["idx"].as_i64()?)))
+        .filter_map(|w| Some((w["output"].as_str(), w["idx"].as_i64()?, w["id"].as_u64()?)))
+        .collect();
+    places.sort_by_key(|&(output, idx, _)| (output.is_none(), output, idx));
+    let index: HashMap<u64, i64> = places
+        .iter()
+        .zip(1..)
+        .map(|(&(_, _, id), number)| (id, number))
         .collect();
     let mut out = Vec::new();
     for window in windows.as_array().into_iter().flatten() {
