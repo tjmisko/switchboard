@@ -18,6 +18,8 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::run;
 #[cfg(all(target_os = "linux", feature = "bar"))]
+mod glyphs;
+#[cfg(all(target_os = "linux", feature = "bar"))]
 mod wayland;
 #[cfg(all(target_os = "linux", feature = "bar"))]
 pub use wayland::run;
