@@ -52,6 +52,7 @@ herdr are Linux only.
 | Hyprland (Lua and legacy dispatch) | yes |
 | sway / i3 (i3 IPC) | yes |
 | X11 / EWMH | yes |
+| KWin on Plasma Wayland (scripts over D-Bus via `busctl`) | yes |
 | Accessibility on macOS (with app activation) | yes |
 | none detected | sessions and status only; focus commands answer `no desktop session yet` |
 
