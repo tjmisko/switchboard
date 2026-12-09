@@ -91,7 +91,7 @@ fn dock(screen: (u16, u16), frame_height: u16, margin: u16, bottom: bool) -> Doc
     }
     Dock {
         y: if bottom {
-            screen_height.saturating_sub(height) as i16
+            coordinate(screen_height.saturating_sub(height).into())
         } else {
             0
         },
@@ -120,10 +120,15 @@ fn pixels(image: &Image, background: [u8; 3], msb_first: bool) -> Vec<u8> {
     bytes
 }
 
-// Rows of a `width`-pixel image that fit in one PutImage request.
+fn coordinate(value: usize) -> i16 {
+    i16::try_from(value).unwrap_or(i16::MAX)
+}
+
+// Rows of a `width`-pixel image that fit in one PutImage request; 0 when not
+// even one row fits.
 fn rows_per_request(width: usize, maximum_request_bytes: usize) -> usize {
     let row = (width * 4).max(1);
-    (maximum_request_bytes.saturating_sub(PUT_IMAGE_HEADER) / row).max(1)
+    maximum_request_bytes.saturating_sub(PUT_IMAGE_HEADER) / row
 }
 
 // The root depth must be a 24-bit TrueColor visual stored in 32-bit pixels.
@@ -266,16 +271,35 @@ impl Bar {
 
     fn draw(&self) -> io::Result<()> {
         let image = &self.frame.image;
-        let (width, height) = (image.width as u16, image.height as u16);
-        let margin = self.margin as i16;
+        let (Ok(width), Ok(height)) = (u16::try_from(image.width), u16::try_from(image.height))
+        else {
+            return Err(io::Error::other(format!(
+                "a {}x{} frame is too large for X11",
+                image.width, image.height
+            )));
+        };
+        let margin = coordinate(self.margin.into());
         self.conn
-            .clear_area(false, self.window, margin + width as i16, 0, 0, 0)
+            .clear_area(
+                false,
+                self.window,
+                margin.saturating_add(coordinate(image.width)),
+                0,
+                0,
+                0,
+            )
             .map_err(io::Error::other)?;
         if width == 0 || height == 0 {
             return Ok(());
         }
-        let bytes = pixels(image, BACKGROUND, self.msb_first);
         let rows = rows_per_request(image.width, self.conn.maximum_request_bytes());
+        if rows == 0 {
+            return Err(io::Error::other(format!(
+                "one row of a {}-pixel-wide frame is larger than an X request",
+                image.width
+            )));
+        }
+        let bytes = pixels(image, BACKGROUND, self.msb_first);
         let row_bytes = image.width * 4;
         for (index, chunk) in bytes.chunks(rows * row_bytes).enumerate() {
             self.conn
@@ -286,7 +310,7 @@ impl Bar {
                     width,
                     (chunk.len() / row_bytes) as u16,
                     margin,
-                    margin + (index * rows) as i16,
+                    margin.saturating_add(coordinate(index * rows)),
                     0,
                     self.depth,
                     chunk,
@@ -315,6 +339,7 @@ impl Bar {
             Event::DestroyNotify(destroyed) if destroyed.window == self.window => {
                 self.closed = true;
             }
+            Event::Error(error) => eprintln!("switchboard ui: X11 error: {error:?}"),
             _ => {}
         }
         Ok(())
@@ -513,9 +538,23 @@ mod tests {
     fn should_split_the_image_when_it_exceeds_one_request() {
         assert_eq!(rows_per_request(100, 262_140), 655);
         assert_eq!(rows_per_request(100, 424), 1);
-        // a row longer than a request still sends one row at a time
-        assert_eq!(rows_per_request(100_000, 4_096), 1);
         assert_eq!(rows_per_request(0, 4_096), 4_072);
+    }
+
+    #[test]
+    fn should_fit_no_rows_when_one_row_exceeds_a_request() {
+        assert_eq!(rows_per_request(100, 423), 0);
+        assert_eq!(rows_per_request(100_000, 4_096), 0);
+        assert_eq!(rows_per_request(100, 0), 0);
+    }
+
+    #[test]
+    fn should_clamp_coordinates_when_they_exceed_the_x11_range() {
+        assert_eq!(coordinate(0), 0);
+        assert_eq!(coordinate(32_767), i16::MAX);
+        assert_eq!(coordinate(40_000), i16::MAX);
+        assert_eq!(coordinate(usize::MAX), i16::MAX);
+        assert_eq!(dock((100, u16::MAX), 10, 0, true).y, i16::MAX);
     }
 
     #[test]
