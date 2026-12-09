@@ -146,6 +146,10 @@ pub fn us_since_unix_ms(earlier_ms: u64, now: SystemTime) -> Option<u64> {
     (earlier_ms <= now_ms).then(|| (now_ms - earlier_ms) * 1000)
 }
 
+pub fn user_focus_change<T: PartialEq>(old: &Option<T>, new: &Option<T>, dispatched: bool) -> bool {
+    !dispatched && old.is_some() && new.is_some() && old != new
+}
+
 pub fn focus_latency_json() -> serde_json::Value {
     serde_json::json!({"window": FOCUS_WINDOW.json(), "pane": FOCUS_PANE.json()})
 }

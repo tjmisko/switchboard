@@ -146,15 +146,20 @@ async fn watch_frontmost(
             continue;
         };
         let since_unchanged = std::mem::replace(&mut previous_read, read);
+        let dispatched = hot();
+        let mut by_user = false;
         let modified = active.send_if_modified(|old| {
             if *old == address {
                 return false;
             }
+            by_user = crate::counters::user_focus_change(old, &address, dispatched);
             *old = address;
             true
         });
         if modified {
             changed.notify_one();
+        }
+        if by_user {
             crate::counters::FOCUS_WINDOW
                 .arrived(Some(since_unchanged.elapsed().as_micros() as u64));
         }
