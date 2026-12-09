@@ -27,6 +27,7 @@ pub struct ZellijProc {
     pub pid: i32,
     pub tty: i32,
     pub server: Option<PathBuf>,
+    pub one_shot: bool,
     pub sockets: Vec<u64>,
 }
 
@@ -41,6 +42,36 @@ pub struct Session {
 pub fn server_socket(cmdline: &[String]) -> Option<PathBuf> {
     let at = cmdline.iter().position(|arg| arg == "--server")?;
     cmdline.get(at + 1).map(PathBuf::from)
+}
+
+const ONE_SHOT: &[&str] = &["action", "ac", "run", "r", "edit", "e", "pipe", "plugin"];
+
+const VALUE_FLAGS: &[&str] = &[
+    "-s",
+    "--session",
+    "-c",
+    "--config",
+    "--config-dir",
+    "-l",
+    "--layout",
+    "--data-dir",
+    "--max-panes",
+    "--server",
+];
+
+pub fn is_one_shot(cmdline: &[String]) -> bool {
+    let mut args = cmdline.iter().skip(1);
+    while let Some(arg) = args.next() {
+        if VALUE_FLAGS.contains(&arg.as_str()) {
+            args.next();
+            continue;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        return ONE_SHOT.contains(&arg.as_str());
+    }
+    false
 }
 
 fn env_var<'a>(environ: &'a [u8], name: &str) -> Option<&'a str> {
@@ -79,7 +110,9 @@ pub fn sessions(
         let Some(socket) = &server.server else {
             continue;
         };
-        let mut name = None;
+        let Some(name) = socket.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
         let mut panes = Vec::new();
         for child in stats.iter().filter(|s| s.ppid == server.pid && s.tty != 0) {
             let Some(env) = environ(child.pid) else {
@@ -88,21 +121,16 @@ pub fn sessions(
             let Some(id) = env_var(&env, "ZELLIJ_PANE_ID").and_then(|id| id.parse().ok()) else {
                 continue;
             };
-            if name.is_none() {
-                name = env_var(&env, "ZELLIJ_SESSION_NAME")
-                    .filter(|name| !name.is_empty())
-                    .map(String::from);
-            }
             panes.push((id, child.tty));
         }
-        let Some(name) = name else {
+        if panes.is_empty() {
             continue;
-        };
+        }
         panes.sort_unstable();
         // A client running in one of the session's own panes is a `zellij action`, not a host.
         let mut hosts: Vec<i32> = procs
             .iter()
-            .filter(|c| c.server.is_none() && c.tty != 0)
+            .filter(|c| c.server.is_none() && !c.one_shot && c.tty != 0)
             .filter(|c| !panes.iter().any(|(_, tty)| *tty == c.tty))
             .filter(|c| attached_to(c, socket))
             .map(|c| c.tty)
@@ -110,7 +138,7 @@ pub fn sessions(
         hosts.sort_unstable();
         hosts.dedup();
         out.push(Session {
-            name,
+            name: name.to_string(),
             socket: socket.clone(),
             panes,
             host_tty: match hosts[..] {
@@ -120,8 +148,15 @@ pub fn sessions(
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
-    out.truncate(MAX_SESSIONS);
     out
+}
+
+pub fn routable(sessions: Vec<Session>) -> Vec<Session> {
+    sessions
+        .into_iter()
+        .filter(|s| s.host_tty.is_some())
+        .take(MAX_SESSIONS)
+        .collect()
 }
 
 pub fn parse_clients(text: &str) -> Vec<u32> {
@@ -177,11 +212,15 @@ fn processes() -> (Vec<ZellijProc>, std::sync::Arc<[Stat]>) {
     let procs = stats
         .iter()
         .filter(|stat| stat.comm == "zellij")
-        .map(|stat| ZellijProc {
-            pid: stat.pid,
-            tty: stat.tty,
-            server: sys::cmdline(stat.pid).and_then(|argv| server_socket(&argv)),
-            sockets: sys::linux::socket_inodes(stat.pid).into_iter().collect(),
+        .map(|stat| {
+            let argv = sys::cmdline(stat.pid).unwrap_or_default();
+            ZellijProc {
+                pid: stat.pid,
+                tty: stat.tty,
+                server: server_socket(&argv),
+                one_shot: is_one_shot(&argv),
+                sockets: sys::linux::socket_inodes(stat.pid).into_iter().collect(),
+            }
         })
         .collect();
     (procs, stats)
@@ -199,18 +238,25 @@ pub async fn panes() -> io::Result<Vec<Pane>> {
         tokio::task::spawn_blocking(move || sessions(&procs, &stats, crate::sys::environ, &table))
             .await
             .map_err(io::Error::other)?;
+    Ok(session_panes(routable(sessions)).await)
+}
+
+// A session the CLI cannot reach, such as one from another zellij version, is skipped alone.
+pub async fn session_panes(sessions: Vec<Session>) -> Vec<Pane> {
     let mut tasks = tokio::task::JoinSet::new();
-    for session in sessions.into_iter().filter(|s| s.host_tty.is_some()) {
+    for session in sessions {
         tasks.spawn(async move {
-            let focused = focused_panes(&session.name).await?;
-            Ok::<_, io::Error>(build_panes(&session, &focused))
+            let focused = focused_panes(&session.name).await.ok()?;
+            Some(build_panes(&session, &focused))
         });
     }
     let mut out = Vec::new();
     while let Some(result) = tasks.join_next().await {
-        out.extend(result.map_err(io::Error::other)??);
+        if let Ok(Some(panes)) = result {
+            out.extend(panes);
+        }
     }
-    Ok(out)
+    out
 }
 
 pub async fn focus(session: &str, pane: u32) -> io::Result<()> {

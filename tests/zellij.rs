@@ -1,11 +1,19 @@
 #![cfg(target_os = "linux")]
 
+mod common;
+
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 use switchboard::{
     model::location::Location,
     mux::ss::parse_ss,
-    mux::zellij::{Session, ZellijProc, build_panes, parse_clients, server_socket, sessions},
+    mux::zellij::{
+        Session, ZellijProc, build_panes, is_one_shot, parse_clients, routable, server_socket,
+        session_panes, sessions,
+    },
     route::{WindowHint, join},
     sys::{ProcState, Stat},
     terminal::{PaneHandle, Terminal, parse_kitty_panes},
@@ -41,6 +49,7 @@ fn proc(pid: i32, tty: i32, server: Option<&str>, sockets: &[u64]) -> ZellijProc
         pid,
         tty,
         server: server.map(PathBuf::from),
+        one_shot: false,
         sockets: sockets.to_vec(),
     }
 }
@@ -186,23 +195,136 @@ fn should_keep_one_host_when_two_clients_share_the_same_tty() {
 }
 
 #[test]
-fn should_skip_a_server_when_no_child_names_its_session() {
+fn should_skip_a_server_when_no_child_has_a_pane_id() {
     let none = |_| None;
     let table = parse_ss(&fixture("zellij/ss.txt"));
     assert!(sessions(&procs(), &stats(), none, &table).is_empty());
-    let blank = |_| Some(b"ZELLIJ_SESSION_NAME=\0ZELLIJ_PANE_ID=0\0".to_vec());
-    assert!(sessions(&procs(), &stats(), blank, &table).is_empty());
     let bad_id = |_| Some(b"ZELLIJ_SESSION_NAME=work\0ZELLIJ_PANE_ID=x\0".to_vec());
     assert!(sessions(&procs(), &stats(), bad_id, &table).is_empty());
 }
 
 #[test]
 fn should_give_no_host_when_the_socket_table_is_empty() {
-    assert!(
-        sessions(&procs(), &stats(), environ, &[])
-            .iter()
-            .all(|s| s.host_tty.is_none())
+    let found = sessions(&procs(), &stats(), environ, &[]);
+    assert_eq!(found.len(), 2);
+    assert!(found.iter().all(|s| s.host_tty.is_none()));
+}
+
+#[test]
+fn should_name_the_session_from_its_socket_when_a_pane_holds_a_stale_name() {
+    let renamed = |pid| match pid {
+        701 => Some(b"ZELLIJ_SESSION_NAME=old\0ZELLIJ_PANE_ID=0\0".to_vec()),
+        702 => Some(b"ZELLIJ_SESSION_NAME=\0ZELLIJ_PANE_ID=1\0".to_vec()),
+        801 => Some(b"ZELLIJ_PANE_ID=0\0".to_vec()),
+        _ => None,
+    };
+    let found = sessions(
+        &procs(),
+        &stats(),
+        renamed,
+        &parse_ss(&fixture("zellij/ss.txt")),
     );
+    let names: Vec<_> = found.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["idle", "work"]);
+    assert_eq!(found[1].panes, [(0, 201), (1, 202)]);
+    assert_eq!(found[1].host_tty, Some(KITTY_TTY));
+}
+
+#[test]
+fn should_detect_one_shot_clients_when_given_a_subcommand_after_global_flags() {
+    let argv = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+    assert!(is_one_shot(&argv(&["zellij", "action", "list-clients"])));
+    assert!(is_one_shot(&argv(&[
+        "zellij",
+        "--session",
+        "work",
+        "action",
+        "focus-pane-id",
+        "terminal_1"
+    ])));
+    assert!(is_one_shot(&argv(&[
+        "zellij", "-s", "work", "run", "--", "ls"
+    ])));
+    assert!(!is_one_shot(&argv(&["zellij"])));
+    assert!(!is_one_shot(&argv(&["zellij", "attach", "action"])));
+    assert!(!is_one_shot(&argv(&["zellij", "--session", "action"])));
+    assert!(!is_one_shot(&argv(&[
+        "zellij", "--debug", "attach", "work"
+    ])));
+    assert!(!is_one_shot(&[]));
+}
+
+#[test]
+fn should_keep_one_host_when_a_one_shot_client_on_another_tty_attaches() {
+    let mut procs = procs();
+    procs.retain(|p| p.pid != 610);
+    let mut action = proc(620, 104, None, &[9005]);
+    action.one_shot = true;
+    procs.push(action);
+    let work = sessions(
+        &procs,
+        &stats(),
+        environ,
+        &parse_ss(&fixture("zellij/ss.txt")),
+    )
+    .into_iter()
+    .find(|s| s.name == "work")
+    .unwrap();
+    assert_eq!(work.host_tty, Some(KITTY_TTY));
+}
+
+fn session(name: &str, host_tty: Option<i32>) -> Session {
+    Session {
+        name: name.into(),
+        socket: PathBuf::from("/run/user/1000/zellij/0.46.1").join(name),
+        panes: vec![(0, 400)],
+        host_tty,
+    }
+}
+
+#[test]
+fn should_keep_the_attached_session_when_many_detached_sessions_sort_before_it() {
+    let mut all: Vec<_> = (0..10).map(|i| session(&format!("a{i}"), None)).collect();
+    all.push(session("zz", Some(KITTY_TTY)));
+    let kept = routable(all);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].name, "zz");
+}
+
+#[test]
+fn should_cap_routable_sessions_when_many_are_attached() {
+    let all: Vec<_> = (0..12)
+        .map(|i| session(&format!("s{i:02}"), Some(100 + i)))
+        .collect();
+    assert_eq!(routable(all).len(), 8);
+}
+
+#[test]
+fn should_keep_the_other_sessions_panes_when_the_cli_fails_for_one_session() {
+    let mut env = common::env::lock();
+    let dir = common::scratch_dir(format!("switchboard-zellij-{}", std::process::id()));
+    let bin = dir.join("zellij");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\nif [ \"$2\" = old ]; then echo 'no such session' >&2; exit 1; fi\n\
+         echo 'CLIENT_ID ZELLIJ_PANE_ID RUNNING_COMMAND'\necho '1 terminal_0 N/A'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // SAFETY: `env` holds the lock and nothing else in this test reads the environment.
+    unsafe { env.set("PATH", &dir) };
+    let mut good = session("work", Some(KITTY_TTY));
+    good.panes = vec![(0, 201), (1, 202)];
+    let bad = session("old", Some(104));
+    let panes = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(session_panes(vec![bad, good]));
+    drop(env);
+    let mut got: Vec<_> = panes.iter().map(|p| (p.tty, p.focused)).collect();
+    got.sort_unstable();
+    assert_eq!(got, [(201, true), (202, false)]);
 }
 
 #[test]
