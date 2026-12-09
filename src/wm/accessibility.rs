@@ -21,7 +21,12 @@ pub enum Wm {
 }
 
 impl Wm {
+    // Never spawns: both backends publish "macos". `probe` asks AeroSpace.
     pub fn detect() -> Option<Wm> {
+        Some(Wm::Accessibility)
+    }
+
+    pub fn probe() -> Option<Wm> {
         if super::aerospace_running() {
             return Some(Wm::AeroSpace);
         }
@@ -84,45 +89,60 @@ impl Wm {
         true
     }
 
+    // AeroSpace falls back to Accessibility for what it cannot answer.
     pub async fn windows(self) -> io::Result<Vec<Window>> {
-        if self == Wm::AeroSpace
-            && let Some(windows) = super::aerospace_terminal_windows().await
-        {
-            return Ok(windows);
+        match self {
+            Wm::AeroSpace => match super::aerospace_terminal_windows().await {
+                Some(windows) => Ok(windows),
+                None => ax_terminal_windows().await,
+            },
+            Wm::Accessibility => ax_terminal_windows().await,
         }
-        tokio::task::spawn_blocking(|| {
-            let frontmost = sys::frontmost_pid();
-            let ax = |pid| ax_windows_on_every_space(pid, frontmost == Some(pid));
-            Ok(terminal_windows(
-                &crate::terminal::running_apps(),
-                frontmost,
-                ax,
-            ))
-        })
-        .await
-        .map_err(io::Error::other)?
     }
 
     pub async fn active_address(self) -> io::Result<Option<String>> {
-        if self == Wm::AeroSpace
-            && let Some(address) = super::aerospace_active_address().await
-        {
-            return Ok(Some(address));
+        match self {
+            Wm::AeroSpace => match super::aerospace_active_address().await {
+                Some(address) => Ok(Some(address)),
+                None => ax_active_address().await,
+            },
+            Wm::Accessibility => ax_active_address().await,
         }
-        tokio::task::spawn_blocking(frontmost_address)
-            .await
-            .map_err(io::Error::other)
     }
 
     pub async fn focus(self, address: &str) -> io::Result<()> {
-        if self == Wm::AeroSpace && super::aerospace_focus_address(address).await {
-            return Ok(());
+        match self {
+            Wm::AeroSpace if super::aerospace_focus_address(address).await => Ok(()),
+            Wm::AeroSpace | Wm::Accessibility => ax_focus(address).await,
         }
-        let address = address.to_owned();
-        tokio::task::spawn_blocking(move || focus_macos(&address))
-            .await
-            .map_err(io::Error::other)?
     }
+}
+
+async fn ax_terminal_windows() -> io::Result<Vec<Window>> {
+    tokio::task::spawn_blocking(|| {
+        let frontmost = sys::frontmost_pid();
+        let ax = |pid| ax_windows_on_every_space(pid, frontmost == Some(pid));
+        Ok(terminal_windows(
+            &crate::terminal::running_apps(),
+            frontmost,
+            ax,
+        ))
+    })
+    .await
+    .map_err(io::Error::other)?
+}
+
+async fn ax_active_address() -> io::Result<Option<String>> {
+    tokio::task::spawn_blocking(frontmost_address)
+        .await
+        .map_err(io::Error::other)
+}
+
+async fn ax_focus(address: &str) -> io::Result<()> {
+    let address = address.to_owned();
+    tokio::task::spawn_blocking(move || focus_macos(&address))
+        .await
+        .map_err(io::Error::other)?
 }
 
 pub async fn watch_layout(
@@ -130,7 +150,7 @@ pub async fn watch_layout(
     active: tokio::sync::watch::Sender<Option<String>>,
     desktop: tokio::sync::watch::Sender<Option<Wm>>,
 ) {
-    let detect = || async { tokio::task::spawn_blocking(Wm::detect).await.ok().flatten() };
+    let detect = || async { tokio::task::spawn_blocking(Wm::probe).await.ok().flatten() };
     loop {
         let Some(wm) = detect().await else {
             return;
