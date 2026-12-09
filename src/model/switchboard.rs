@@ -671,7 +671,7 @@ impl Switchboard {
     fn bind(&mut self, key: AgentKey, session: &str, at: i64, evidence: Evidence) -> Bound {
         let source = match &evidence {
             Evidence::Hook(_) => "hook",
-            Evidence::Snapshot { .. } => "codex_recovery",
+            Evidence::Snapshot { .. } => "snapshot",
             Evidence::Link => {
                 let external = self.index.get(&key).is_some_and(|i| {
                     matches!(
