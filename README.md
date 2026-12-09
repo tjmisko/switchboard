@@ -24,7 +24,7 @@ details.
 
 | Platform | Window managers | Terminals |
 |---|---|---|
-| Linux x86_64 and aarch64, glibc 2.17+ | Hyprland, sway, i3, X11 | Alacritty, WezTerm, kitty, tmux |
+| Linux x86_64 and aarch64, glibc 2.17+ | Hyprland, sway, i3, X11, GNOME on Wayland with the Window Calls extension | Alacritty, WezTerm, kitty, tmux |
 | macOS 11+, Apple silicon and Intel | Accessibility (built in) | Terminal.app, WezTerm |
 
 ## Use
