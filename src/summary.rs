@@ -445,11 +445,6 @@ pub async fn cli(session: &str) -> io::Result<()> {
     let command = crate::config::summarize()?.ok_or_else(|| {
         io::Error::other("no summarize command; add a `summarize COMMAND` line to the config")
     })?;
-    let job = Ended {
-        session: session.to_owned(),
-        harness: Harness::Claude,
-        cwd: None,
-    };
     let job = match tokio::task::spawn_blocking({
         let session = session.to_owned();
         move || locate(&session, None, None)
@@ -457,7 +452,11 @@ pub async fn cli(session: &str) -> io::Result<()> {
     .await
     .map_err(io::Error::other)?
     {
-        Some((harness, _)) => Ended { harness, ..job },
+        Some((harness, _)) => Ended {
+            session: session.to_owned(),
+            harness,
+            cwd: None,
+        },
         None => {
             return Err(io::Error::other(format!(
                 "no Claude, Codex or Pi transcript for session {session}"
