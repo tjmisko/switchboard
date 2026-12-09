@@ -11,6 +11,8 @@ mod ax;
 mod hyprland;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod i3;
+#[cfg(target_os = "linux")]
+mod kwin;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod session;
 #[cfg(target_os = "linux")]
@@ -20,7 +22,7 @@ pub mod x11;
 pub use accessibility::*;
 pub use ax::*;
 #[cfg(target_os = "linux")]
-pub use {hyprland::*, i3::*, session::*};
+pub use {hyprland::*, i3::*, kwin::*, session::*};
 #[cfg(not(target_os = "linux"))]
 pub use {
     hyprland::{Tiled, parse_hyprland_windows},
@@ -119,6 +121,7 @@ pub async fn watch_layout(
             Wm::I3 => watch_i3(changed).await,
             Wm::X11 => x11::watch_layout(changed, active).await,
             Wm::Hyprland => watch_hyprland(changed, active).await,
+            Wm::Kwin => watch_kwin(changed, active).await,
         }
     };
     let redetect = || async {
@@ -141,6 +144,7 @@ pub enum Wm {
     Hyprland,
     X11,
     I3,
+    Kwin,
 }
 
 #[cfg(target_os = "linux")]
@@ -157,7 +161,7 @@ impl Wm {
         }
         // Xwayland sets DISPLAY too, and X11 would see only its windows.
         if wayland() {
-            return None;
+            return kde_session().then_some(Wm::Kwin);
         }
         if session_var("DISPLAY").is_some() {
             return Some(Wm::X11);
@@ -170,13 +174,14 @@ impl Wm {
             Wm::Hyprland => "hyprland",
             Wm::X11 => "x11",
             Wm::I3 => "i3",
+            Wm::Kwin => "kwin",
         }
     }
 
     pub fn focus_strategy(self) -> FocusStrategy {
         match self {
             Wm::Hyprland => FocusStrategy::ExactWindow,
-            Wm::I3 | Wm::X11 => FocusStrategy::ExactWindowUnreported,
+            Wm::I3 | Wm::X11 | Wm::Kwin => FocusStrategy::ExactWindowUnreported,
         }
     }
 
@@ -193,6 +198,7 @@ impl Wm {
             Wm::Hyprland => event_socket().is_some_and(|path| path.exists()),
             Wm::X11 => x11::available(),
             Wm::I3 => i3_socket().is_some_and(|path| path.exists()),
+            Wm::Kwin => kwin_available(),
         }
     }
 
@@ -216,6 +222,7 @@ impl Wm {
             }
             Wm::X11 => x11::windows().await,
             Wm::I3 => Ok(parse_i3_windows(&i3_tree().await?)),
+            Wm::Kwin => Ok(parse_kwin_windows(&kwin_report().await?)),
         }
     }
 
@@ -232,6 +239,7 @@ impl Wm {
                 .into_iter()
                 .find(|w| w.focused)
                 .map(|w| w.address)),
+            Wm::Kwin => Ok(kwin_active(&kwin_report().await?)),
         }
     }
 
@@ -240,6 +248,7 @@ impl Wm {
             Wm::Hyprland => focus_hyprland(address).await,
             Wm::X11 => x11::focus(address).await,
             Wm::I3 => focus_i3(address).await,
+            Wm::Kwin => focus_kwin(address).await,
         }
     }
 }
