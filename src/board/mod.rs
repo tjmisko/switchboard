@@ -5,7 +5,7 @@
 //! and `wayland.rs` put a `Frame` on screen.
 
 use crate::{
-    bar::palette::{Style, style},
+    bar::palette::{Palette, Style},
     model::status::Status,
     present::{self, Cell, Feed, Projects},
 };
@@ -75,7 +75,6 @@ const CHIP_PAD: f64 = 7.;
 const CHIP_BORDER: f64 = 1.5;
 const CHIP_RADIUS: f64 = 5.;
 pub const CHIP_FONT: f64 = 11.;
-const CHIP_TEXT: [u8; 3] = [0xdc, 0xde, 0xea];
 const DIM: f64 = 0.4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,6 +298,8 @@ pub struct Frame {
     pub labels: Vec<Label>,
     pub tooltip: String,
     pub menu: Vec<Entry>,
+    pub model: Model,
+    pub mode: Mode,
 }
 
 impl Frame {
@@ -313,6 +314,16 @@ impl Frame {
 
 /// Draw the board. `measure` gives the width in points of chip text.
 pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f64) -> Frame {
+    render_in(&Palette::DEFAULT, model, mode, scale, measure)
+}
+
+pub fn render_in(
+    palette: &Palette,
+    model: &Model,
+    mode: Mode,
+    scale: f64,
+    measure: &dyn Fn(&str) -> f64,
+) -> Frame {
     struct Cell {
         text: String,
         style: Style,
@@ -324,7 +335,7 @@ pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f
     let cells: Vec<Cell> = match placeholder {
         Some(text) => vec![Cell {
             text: text.into(),
-            style: style(Status::Unknown, false),
+            style: palette.style(Status::Unknown, false),
             opacity: DIM,
         }],
         None => model
@@ -333,7 +344,7 @@ pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f
             .take(MAX_SEGMENTS)
             .map(|s| Cell {
                 text: s.short.clone(),
-                style: style(s.status, s.focused),
+                style: palette.style(s.status, s.focused),
                 opacity: if s.dim { DIM } else { 1. },
             })
             .collect(),
@@ -367,7 +378,7 @@ pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f
             opacity: cell.opacity,
         });
         if mode == Mode::Chips {
-            let [r, g, b] = CHIP_TEXT;
+            let [r, g, b] = palette.text;
             labels.push(Label {
                 x: segment.x + CHIP_PAD,
                 text: cell.text.clone(),
@@ -395,6 +406,8 @@ pub fn render(model: &Model, mode: Mode, scale: f64, measure: &dyn Fn(&str) -> f
         labels,
         tooltip: tooltip(model),
         menu: Vec::new(),
+        model: model.clone(),
+        mode,
     }
 }
 
@@ -441,6 +454,16 @@ pub enum Entry {
 /// `attention` is the hotkey to show beside Attention; `dashboard` adds the
 /// Open dashboard item.
 pub fn menu(model: &Model, mode: Mode, attention: Option<&str>, dashboard: bool) -> Vec<Entry> {
+    menu_in(&Palette::DEFAULT, model, mode, attention, dashboard)
+}
+
+pub fn menu_in(
+    palette: &Palette,
+    model: &Model,
+    mode: Mode,
+    attention: Option<&str>,
+    dashboard: bool,
+) -> Vec<Entry> {
     let item = |title: &str, action: Option<Action>| {
         Entry::Item(Item {
             title: title.into(),
@@ -457,7 +480,7 @@ pub fn menu(model: &Model, mode: Mode, attention: Option<&str>, dashboard: bool)
                 title: format!("{}  ·  {}", s.label, s.status.name()),
                 action: Some(Action::Focus(s.selector.clone())),
                 checked: s.focused,
-                dot: Some(style(s.status, s.focused)),
+                dot: Some(palette.style(s.status, s.focused)),
             })
         })
         .collect();
@@ -608,6 +631,7 @@ mod scratch_helper;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bar::palette::style;
     use crate::process;
     use serde_json::json;
     use std::{cell::RefCell, rc::Rc};

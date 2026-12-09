@@ -13,10 +13,12 @@ least built in.
   cargo feature, which is off by default. It draws the same circles and chips on
   a surface of its own at the top of the screen, or the bottom with
   `SWITCHBOARD_BOARD_ANCHOR=bottom`. A click focuses the session, a right click
-  switches between circles and chips, and the wheel moves to the next or previous
-  session. It needs a compositor with wlr-layer-shell, such as Hyprland or sway;
-  GNOME has none. Labels are drawn one glyph per character with no text shaping,
+  opens the menu, which also switches between circles and chips, and the wheel
+  moves to the next or previous session. Hovering a session shows its card. It
+  needs a compositor with wlr-layer-shell, such as Hyprland or sway; GNOME has
+  none. Labels are drawn one glyph per character with no text shaping,
   so ligatures, combining marks and right-to-left text come out wrong.
+  The config file picks the outputs and colors; see below.
 - **Dock** (Linux, X11): the same `switchboard ui` when `WAYLAND_DISPLAY` is
   unset and `DISPLAY` is set, as under i3. It is a dock window that reserves its
   strip with a strut, at the top or at the bottom with the same anchor variable.
@@ -28,6 +30,33 @@ least built in.
   [macos.md](macos.md).
 - **Terminal**: `switchboard watch` draws the board in any terminal, also over
   ssh.
+
+### Layer surface settings
+
+With no `board-output` line the compositor picks one output. Each line adds one
+by name, as `wlr-randr` or `hyprctl monitors` show it; `all` puts a bar on every
+output, including ones plugged in later:
+
+```
+board-output DP-1
+board-output HDMI-A-1
+```
+
+When no output matches, `switchboard ui` prints the names it found to stderr.
+
+`board-color` sets one color role, in `rrggbb` with no `#`, since `#` starts a
+comment. `working`, `idle`, `attention` and `muted` take a fill, a border and a
+focused border; `text` and `background` take one color. `background` is the card
+and menu fill.
+
+```
+board-color working 22582f 3fb950 8cd596
+board-color text dcdeea
+```
+
+The bar draws at each output's fractional scale when the compositor offers
+fractional-scale-v1 and viewporter, and at its whole scale otherwise. Restart
+`switchboard ui` after changing the file.
 
 ## A command your bar runs
 

@@ -165,6 +165,8 @@ struct Lines {
     tasks: Vec<(String, PathBuf)>,
     #[cfg(feature = "attention")]
     readers: Vec<Reader>,
+    board_outputs: Vec<String>,
+    board_colors: Vec<(String, Vec<String>)>,
 }
 
 #[cfg(feature = "attention")]
@@ -220,6 +222,32 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
                 )));
             }
             lines.tasks.push((name.to_owned(), path.to_owned()));
+            continue;
+        }
+        if key == "board-output" {
+            if value.is_empty() || value.contains(char::is_whitespace) {
+                return Err(io::Error::other(format!(
+                    "config line {number}: board-output needs one output name, or all"
+                )));
+            }
+            if !lines.board_outputs.iter().any(|name| name == value) {
+                lines.board_outputs.push(value.to_owned());
+            }
+            continue;
+        }
+        if key == "board-color" {
+            let mut words = value.split_whitespace().map(str::to_owned);
+            let Some(role) = words.next() else {
+                return Err(io::Error::other(format!(
+                    "config line {number}: board-color needs a role and its colors"
+                )));
+            };
+            if lines.board_colors.iter().any(|(other, _)| *other == role) {
+                return Err(io::Error::other(format!(
+                    "config line {number}: board-color {role} is set twice"
+                )));
+            }
+            lines.board_colors.push((role, words.collect()));
             continue;
         }
         if key == "reader" {
@@ -428,6 +456,29 @@ pub fn server_patterns() -> io::Result<ServerPatterns> {
         Err(error) => return Err(error),
     };
     resolve_server_patterns(file.as_deref())
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct BoardSettings {
+    pub outputs: Vec<String>,
+    pub colors: Vec<(String, Vec<String>)>,
+}
+
+pub fn resolve_board(file: Option<&str>) -> io::Result<BoardSettings> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    Ok(BoardSettings {
+        outputs: lines.board_outputs,
+        colors: lines.board_colors,
+    })
+}
+
+pub fn board() -> io::Result<BoardSettings> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_board(file.as_deref())
 }
 
 pub fn resolve_task_sources(file: Option<&str>) -> io::Result<Vec<(String, PathBuf)>> {
