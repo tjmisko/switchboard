@@ -402,8 +402,16 @@ fn should_confirm_on_the_active_window_event_when_the_desktop_is_niri() {
 fn should_detect_niri_when_only_the_niri_socket_is_set() {
     let env = Env::new();
     assert_ne!(Wm::detect(), Some(Wm::Niri));
+    std::fs::write(env.socket(), b"").unwrap();
     env.set_socket(&env.socket());
     assert_eq!(Wm::detect(), Some(Wm::Niri));
+}
+
+#[test]
+fn should_not_detect_niri_when_the_niri_socket_file_is_gone() {
+    let env = Env::new();
+    env.set_socket(&env.socket());
+    assert_ne!(Wm::detect(), Some(Wm::Niri));
 }
 
 #[test]

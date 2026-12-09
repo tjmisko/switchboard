@@ -204,12 +204,19 @@ fn should_keep_a_supported_wayland_desktop_when_wayland_display_is_set() {
         ("WAYLAND_DISPLAY", "wayland-1"),
     ];
     assert_eq!(detect_with("sway", &sway), (Some(Wm::I3), None));
-    let niri = [
-        ("NIRI_SOCKET", "/run/user/1000/niri.wayland-1.42.sock"),
-        ("WAYLAND_DISPLAY", "wayland-1"),
-        ("XDG_CURRENT_DESKTOP", "niri"),
-    ];
-    assert_eq!(detect_with("niri", &niri), (Some(Wm::Niri), None));
+    let sandbox = Sandbox::new("niri", "exit 1");
+    let socket = sandbox.dir.join("niri.wayland-1.42.sock");
+    std::fs::write(&socket, b"").unwrap();
+    // Safe: the sandbox holds LOCK.
+    unsafe {
+        std::env::set_var("NIRI_SOCKET", &socket);
+        std::env::set_var("WAYLAND_DISPLAY", "wayland-1");
+        std::env::set_var("XDG_CURRENT_DESKTOP", "niri");
+    }
+    assert_eq!(
+        (Wm::detect(), unsupported_desktop()),
+        (Some(Wm::Niri), None)
+    );
 }
 
 #[test]

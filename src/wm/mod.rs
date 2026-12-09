@@ -157,7 +157,7 @@ impl Wm {
         if i3_socket().is_some() {
             return Some(Wm::I3);
         }
-        if niri_socket().is_some() {
+        if niri_socket().is_some_and(|path| path.exists()) {
             return Some(Wm::Niri);
         }
         if hyprland_instance().is_some() {
