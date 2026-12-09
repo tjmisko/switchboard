@@ -16,10 +16,15 @@ pub enum Wm {
     /// window per GUI (`pid:PID`) for what Accessibility cannot list or is not granted,
     /// and one app-level window for a terminal app that raises its own tabs.
     Accessibility,
+    // The same windows, listed and focused through AeroSpace, which reaches its other workspaces.
+    AeroSpace,
 }
 
 impl Wm {
     pub fn detect() -> Option<Wm> {
+        if super::aerospace_running() {
+            return Some(Wm::AeroSpace);
+        }
         Some(Wm::Accessibility)
     }
 
@@ -80,6 +85,11 @@ impl Wm {
     }
 
     pub async fn windows(self) -> io::Result<Vec<Window>> {
+        if self == Wm::AeroSpace
+            && let Some(windows) = super::aerospace_terminal_windows().await
+        {
+            return Ok(windows);
+        }
         tokio::task::spawn_blocking(|| {
             let frontmost = sys::frontmost_pid();
             let ax = |pid| ax_windows_on_every_space(pid, frontmost == Some(pid));
@@ -94,12 +104,20 @@ impl Wm {
     }
 
     pub async fn active_address(self) -> io::Result<Option<String>> {
+        if self == Wm::AeroSpace
+            && let Some(address) = super::aerospace_active_address().await
+        {
+            return Ok(Some(address));
+        }
         tokio::task::spawn_blocking(frontmost_address)
             .await
             .map_err(io::Error::other)
     }
 
     pub async fn focus(self, address: &str) -> io::Result<()> {
+        if self == Wm::AeroSpace && super::aerospace_focus_address(address).await {
+            return Ok(());
+        }
         let address = address.to_owned();
         tokio::task::spawn_blocking(move || focus_macos(&address))
             .await
@@ -112,9 +130,28 @@ pub async fn watch_layout(
     active: tokio::sync::watch::Sender<Option<String>>,
     desktop: tokio::sync::watch::Sender<Option<Wm>>,
 ) {
-    desktop.send_replace(Wm::detect());
-    watch_frontmost(changed, active).await
+    let detect = || async { tokio::task::spawn_blocking(Wm::detect).await.ok().flatten() };
+    loop {
+        let Some(wm) = detect().await else {
+            return;
+        };
+        desktop.send_replace(Some(wm));
+        let watching = async {
+            match wm {
+                Wm::Accessibility => watch_frontmost(changed.clone(), active.clone()).await,
+                Wm::AeroSpace => super::aerospace_watch(changed.clone(), active.clone()).await,
+            }
+        };
+        tokio::select! {
+            _ = watching => {}
+            _ = super::desktop_changed(wm, detect, DETECT_EVERY) => {
+                eprintln!("switchboard: the desktop changed from {wm:?}");
+            }
+        }
+    }
 }
+
+const DETECT_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long after a dispatch the front-most app is sampled at the fast rate.
 const HOT_FOR: std::time::Duration = std::time::Duration::from_secs(1);
@@ -130,7 +167,7 @@ fn hot() -> bool {
 }
 
 /// macOS has no focus events for a daemon without a run loop, so the front-most window is sampled.
-async fn watch_frontmost(
+pub(super) async fn watch_frontmost(
     changed: std::sync::Arc<tokio::sync::Notify>,
     active: tokio::sync::watch::Sender<Option<String>>,
 ) {

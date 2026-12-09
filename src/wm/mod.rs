@@ -6,6 +6,7 @@ use {crate::nav::focus::FocusStrategy, std::io};
 
 #[cfg(target_os = "macos")]
 mod accessibility;
+mod aerospace;
 mod ax;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod hyprland;
@@ -18,6 +19,7 @@ pub mod x11;
 
 #[cfg(target_os = "macos")]
 pub use accessibility::*;
+pub use aerospace::*;
 pub use ax::*;
 #[cfg(target_os = "linux")]
 pub use {hyprland::*, i3::*, session::*};
