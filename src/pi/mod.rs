@@ -1,4 +1,4 @@
-//! The pi harness: its transcript entries as Claude-shaped lines.
+//! The pi harness: its transcript entries as activity marks.
 
 pub mod paths;
 #[cfg(feature = "history")]
