@@ -190,6 +190,21 @@ pub struct PaneState {
     pub seen_ms: Option<u64>,
 }
 
+#[derive(Default)]
+pub struct PaneFocus {
+    last: std::collections::HashMap<(i64, u64), u64>,
+}
+
+impl PaneFocus {
+    pub fn switched(&mut self, state: &PaneState) -> bool {
+        if !state.focused {
+            return false;
+        }
+        let previous = self.last.insert((state.gui, state.window), state.pane);
+        previous.is_some_and(|pane| pane != state.pane)
+    }
+}
+
 pub fn parse_pane_state(command: &str) -> Option<PaneState> {
     let mut words = command.strip_prefix("pane-state ")?.split(' ');
     let state = PaneState {

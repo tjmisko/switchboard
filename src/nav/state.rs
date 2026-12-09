@@ -1,7 +1,8 @@
 //! Navigation State: selected, focused, order, and metrics.
 
 use super::{
-    CHECK_SLACK, Confirmations, Map, PaneState, Pending, VERIFY_FOR, Work, choose, choose_any,
+    CHECK_SLACK, Confirmations, Map, PaneFocus, PaneState, Pending, VERIFY_FOR, Work, choose,
+    choose_any,
     commands::{Command, Verb},
     dispatch,
     focus::{Confirm, FocusStrategy, NO_DESKTOP},
@@ -66,6 +67,7 @@ pub struct Nav {
     link: Link,
     done: mpsc::UnboundedSender<Done>,
     verified: mpsc::UnboundedSender<(Instant, bool)>,
+    pane_focus: PaneFocus,
 }
 
 impl Nav {
@@ -99,6 +101,7 @@ impl Nav {
             link,
             done: channels.0,
             verified: channels.1,
+            pane_focus: PaneFocus::default(),
         }
     }
 
@@ -258,7 +261,7 @@ impl Nav {
     }
 
     fn on_pane_state(&mut self, state: &PaneState, view: &LiveView) {
-        if state.focused {
+        if self.pane_focus.switched(state) {
             let delay_us = state
                 .seen_ms
                 .and_then(|ms| crate::counters::us_since_unix_ms(ms, SystemTime::now()));

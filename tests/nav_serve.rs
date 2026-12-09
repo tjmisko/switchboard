@@ -597,8 +597,13 @@ fn should_report_pane_focus_latency_in_metrics_when_pane_state_carries_seen_ms()
     let daemon = daemon(&rt, &session, &[&first]);
     rt.block_on(async {
         wait_for_routes(&daemon.socket, 1).await;
+        let first_pane = format!("pane-state {} 1 10 true", first.gui);
+        assert_eq!(
+            nav::client(&daemon.socket, &first_pane).await.unwrap(),
+            "ok\n"
+        );
         let seen_ms = switchboard::counters::unix_ms(std::time::SystemTime::now()) - 300;
-        let command = format!("pane-state {} 1 10 true {seen_ms}", first.gui);
+        let command = format!("pane-state {} 1 11 true {seen_ms}", first.gui);
         assert_eq!(nav::client(&daemon.socket, &command).await.unwrap(), "ok\n");
         let metrics = nav::client(&daemon.socket, "metrics").await.unwrap();
         let metrics: serde_json::Value = serde_json::from_str(&metrics).unwrap();

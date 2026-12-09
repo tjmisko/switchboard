@@ -207,6 +207,47 @@ fn should_reject_pane_state_when_seen_ms_is_not_a_plain_number() {
 }
 
 #[test]
+fn should_count_a_pane_switch_when_the_focused_pane_of_a_window_changes() {
+    use switchboard::nav::{PaneFocus, parse_pane_state};
+    let mut focus = PaneFocus::default();
+    let state = |text| parse_pane_state(text).unwrap();
+    assert!(
+        !focus.switched(&state("pane-state 1 2 3 true")),
+        "first sight of a window"
+    );
+    assert!(focus.switched(&state("pane-state 1 2 4 true")));
+    assert!(focus.switched(&state("pane-state 1 2 3 true 1700000000250")));
+}
+
+#[test]
+fn should_not_count_a_pane_switch_when_a_window_regains_focus_with_the_same_pane() {
+    use switchboard::nav::{PaneFocus, parse_pane_state};
+    let mut focus = PaneFocus::default();
+    let state = |text| parse_pane_state(text).unwrap();
+    assert!(!focus.switched(&state("pane-state 1 2 3 true")));
+    assert!(!focus.switched(&state("pane-state 1 2 3 false")));
+    assert!(!focus.switched(&state("pane-state 1 2 3 true")));
+}
+
+#[test]
+fn should_not_count_a_pane_switch_when_focus_moves_to_another_window() {
+    use switchboard::nav::{PaneFocus, parse_pane_state};
+    let mut focus = PaneFocus::default();
+    let state = |text| parse_pane_state(text).unwrap();
+    assert!(!focus.switched(&state("pane-state 1 2 3 true")));
+    assert!(!focus.switched(&state("pane-state 1 5 6 true")));
+    assert!(
+        !focus.switched(&state("pane-state 9 2 7 true")),
+        "another GUI"
+    );
+    assert!(!focus.switched(&state("pane-state 1 2 3 true")));
+    assert!(
+        !focus.switched(&state("pane-state 1 2 8 false")),
+        "an unfocused report"
+    );
+}
+
+#[test]
 fn should_reject_pane_state_when_the_command_is_malformed() {
     use switchboard::nav::parse_pane_state;
     for bad in [
