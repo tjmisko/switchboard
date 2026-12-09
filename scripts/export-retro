@@ -8,15 +8,17 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { buildStandalone } = require("../web/retro-model.js");
+const { pathToFileURL } = require("node:url");
 
-function main(argv) {
+async function main(argv) {
   const [id, out, ...rest] = argv;
   if (!id || !out || !/^[a-z0-9-]+$/i.test(id)) {
     process.stderr.write("usage: export-retro <run-id> <out.html> [by=...] [metric=...] [range=...]\n");
     return 2;
   }
   const web = path.join(__dirname, "..", "web");
+  const dist = path.join(web, "dist");
+  const { buildStandalone } = await import(pathToFileURL(path.join(dist, "retro-model.js")).href);
   const run = JSON.parse(fs.readFileSync(path.join(web, "retro", `${id}.json`), "utf8"));
   const csvText = {};
   for (const [k, rel] of Object.entries(run.csv)) csvText[k] = fs.readFileSync(path.join(web, rel), "utf8");
@@ -32,8 +34,8 @@ function main(argv) {
   const html = buildStandalone({
     title: run.title,
     css: fs.readFileSync(path.join(web, "retro.css"), "utf8"),
-    modelJs: fs.readFileSync(path.join(web, "retro-model.js"), "utf8"),
-    viewJs: fs.readFileSync(path.join(web, "retro.js"), "utf8"),
+    modelJs: fs.readFileSync(path.join(dist, "retro-model.js"), "utf8"),
+    viewJs: fs.readFileSync(path.join(dist, "retro.js"), "utf8"),
     run, csvText, params,
   });
   fs.writeFileSync(out, html);
@@ -41,4 +43,4 @@ function main(argv) {
   return 0;
 }
 
-process.exitCode = main(process.argv.slice(2));
+main(process.argv.slice(2)).then((code) => { process.exitCode = code; });

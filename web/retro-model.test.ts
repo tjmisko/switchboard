@@ -1,12 +1,12 @@
-"use strict";
-
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const {
-  parseCSV, buildSeries, stack, niceMax, fmtTokens, fmtUSD, totals, peak, escapeForScript, buildStandalone,
-} = require("./retro-model.js");
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as vm from "node:vm";
+import {
+  parseCSV, buildSeries, stack, niceMax, fmtTokens, fmtUSD, totals, peak, escapeForScript, buildStandalone, inlineModules,
+} from "./retro-model.ts";
+import type { ParsedCSV, RetroRun } from "./retro-model.ts";
 
 const RUN = {
   live: { columns: ["live_concurrent", "live_s4"] },
@@ -154,29 +154,29 @@ test("should build a standalone page that needs no network and boots in embed mo
   const html = buildStandalone({
     title: "Spike <test> & co",
     css: "body{color:red}</style><b>",
-    modelJs: "var m=1;",
-    viewJs: "var v='</script>';",
-    run: { id: "x" },
+    modelJs: "export function m() {}\n",
+    viewJs: "import * as M from \"./retro-model.js\";\nvar v='</script>';",
+    run: { id: "x" } as RetroRun,
     csvText: { model: MODEL_CSV },
     params: { by: "phase" },
   });
   assert.ok(html.startsWith("<!doctype html>"));
   assert.ok(html.includes("<title>Spike &lt;test> &amp; co</title>"));
-  assert.equal((html.match(/<\/script>/g) || []).length, 3, "only the three real script closers survive");
+  assert.equal((html.match(/<\/script>/g) || []).length, 2, "only the boot and module script closers survive");
   assert.equal((html.match(/<\/style>/g) || []).length, 1);
   assert.ok(!/\b(src|href)=/.test(html), "no external references");
-  const boot = JSON.parse(html.match(/window\.RETRO_BOOT=(.*?);<\/script>/)[1].replace(/<\\\//g, "</"));
+  const boot = JSON.parse(html.match(/window\.RETRO_BOOT=(.*?);<\/script>/)![1].replace(/<\\\//g, "</"));
   assert.equal(boot.params.embed, "1");
   assert.equal(boot.params.by, "phase");
   assert.equal(boot.csvText.model, MODEL_CSV);
 });
 
 test("should accept the shipped run descriptor and its csv columns", () => {
-  const dir = path.join(__dirname, "retro");
-  const run = JSON.parse(fs.readFileSync(path.join(dir, "example.json"), "utf8"));
-  const files = {};
+  const dir = path.join(import.meta.dirname, "retro");
+  const run: RetroRun = JSON.parse(fs.readFileSync(path.join(dir, "example.json"), "utf8"));
+  const files: Record<string, ParsedCSV> = {};
   for (const [k, rel] of Object.entries(run.csv)) {
-    files[k] = parseCSV(fs.readFileSync(path.join(__dirname, rel), "utf8"));
+    files[k] = parseCSV(fs.readFileSync(path.join(import.meta.dirname, rel), "utf8"));
   }
   for (const [key, b] of Object.entries(run.breakdowns)) {
     const header = new Set(files[b.file].header);
@@ -185,10 +185,42 @@ test("should accept the shipped run descriptor and its csv columns", () => {
     }
     assert.ok(b.series.length <= 8, `${key}: at most eight categorical slots`);
   }
-  for (const c of run.live.columns) assert.ok(files.model.header.includes(c), `live column ${c}`);
+  for (const c of run.live?.columns || []) assert.ok(files.model.header.includes(c), `live column ${c}`);
   for (const r of run.ranges) assert.ok(r.from < r.to, r.key);
   const spike = buildSeries(run, "model", "context", run.ranges[0], files);
   const p = peak(spike);
   assert.ok(p && p.total > 50e6, "the spike range holds the peak minute");
-  assert.ok(Math.max(...spike.live) >= 40, "the live strip counts the agents");
+  assert.ok(Math.max(...(spike.live || [])) >= 40, "the live strip counts the agents");
+});
+
+const moduleScript = (html: string) => {
+  const found = html.match(/<script type="module">([\s\S]*?)<\/script>/);
+  assert.ok(found, "the page carries one module script");
+  return found[1].replace(/<\\\//g, "</");
+};
+
+test("should inline the compiled model and view as one module when exporting the page", () => {
+  const dist = (name: string) => fs.readFileSync(path.join(import.meta.dirname, "dist", name), "utf8");
+  const html = buildStandalone({
+    title: "t", css: "", modelJs: dist("retro-model.js"), viewJs: dist("retro.js"),
+    run: { id: "x" } as RetroRun, csvText: {},
+  });
+  const code = moduleScript(html);
+  assert.doesNotMatch(code, /^\s*(import|export)\b/m);
+  assert.match(code, /^const M = \(\(\) => \{/);
+  assert.match(code, /return \{ [^}]*\bbuildSeries\b[^}]*\};/);
+  new vm.Script(code);
+});
+
+test("should keep the view after the model when inlining modules", () => {
+  const code = inlineModules("export function a() {}\nexport const b = 2;\n", "import * as M from \"./retro-model.js\";\nM.a();\n");
+  assert.equal(code, "const M = (() => {\nfunction a() {}\nconst b = 2;\n\nreturn { a, b };\n})();\nM.a();\n");
+});
+
+test("should refuse to inline a view when it does not import the model as M", () => {
+  assert.throws(() => inlineModules("export function a() {}\n", "import { a } from \"./retro-model.js\";\n"), /import the model as M/);
+});
+
+test("should refuse to inline a model when it imports another module", () => {
+  assert.throws(() => inlineModules("import { x } from \"./other.js\";\nexport function a() {}\n", "import * as M from \"./retro-model.js\";\n"), /must not import/);
 });

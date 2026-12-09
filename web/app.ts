@@ -1,4 +1,31 @@
-"use strict";
+import type { LooseUsage, SessionSummary } from "./backend.ts";
+import type {
+  ConcurrencyProfile, FlightSpan, FormulaTerm, FreeBlockStats, FreeBucketStat, MemoryFigures, NameSegment, NormalizedCost,
+  OperatorRules, OperatorTime, Pair, PressureFigures, ProjectHours, ProjectPart, ScaleGeometry, Switch, TokenReport, TokenTotals,
+  View,
+} from "./model.ts";
+import type {
+  AttentionSpan, BillingPayload, CallSpan, FlagRecord, FlagsPayload, Interval, Lane, MemoryPayload, PlanBucket, PlanPayload,
+  SettingsPayload, Subagent, SummariesPayload, Summary, TimelineData, WaitsPayload, WireTotals,
+} from "./types.ts";
+import {
+  costCaption, planLimitLines, planShareLines, serviceChip, switchboardCapabilities,
+  switchboardFetchTimeline, switchboardSessionSummary, switchboardTokenTotals,
+} from "./backend.ts";
+import {
+  adaptProviderTimeline, agentUptimeMs, alignLiveTail, aloftFlightSpans, apiEquivalentCost, awayIdleMs,
+  billingMismatches, billingProviderLabel, callsOverlappingMs, clampISODate, collapsedStatus,
+  concurrencyProfile, costCoveragePercent, dayViewAction, dayWindowMs, deflickerLanes, fitAloftSpan, fmtBytes,
+  fmtTokens, fmtToplineDuration, formulaRowsHTML, freeBlockStats, freeBucketStats, graphAwareAttention,
+  guideKeyAction, incomingFocus, intersectMs, laneActiveMs, laneFlagKey, laneIdentity, laneInstanceKey,
+  laneMemory, laneProvider, laneReadingMs, localDayBoundsMs, memoryWindow, monthGrid, nameSegments,
+  normalizedCost, normalizeView, operatorTime, outgoingFocus, packLanes, parseISODate, presenceSplitMs,
+  pressureWindow, projectHoursMs, providerLabel, providerLegend, rankWaitCategories, rawSessionId,
+  readersDuring, resolveEvidenceTab, resolveGuideTab, restoreToggle, routeCosts, rulerSegments, scaleGeometry,
+  shownStatus, spanInefficiency, spansToMs, splitLabelMode, stepGuideTab, stepISODate, stepISOMonth, stepView,
+  summaryBodyHTML, summaryHintText, summaryTasks, suspectTailMs, switchArrows, switchReasonsLabel, tokenTotals,
+  toplineTermShown, truncateText, unionMs, visiblePlotCenter, workingSpans, workIntervalsMs,
+} from "./model.ts";
 
 // Timeline durations are nanoseconds, costs are nullable dollars, and every v2 field is optional.
 
@@ -21,7 +48,7 @@ const OP = {
   excursionLimitMs: 600000,
 };
 
-const STATUS_COLORS = {
+const STATUS_COLORS: Record<string, string> = {
   working: "#3fb950",
   delegating: "#3fb950",
   dormant: "#3fb950",
@@ -42,7 +69,7 @@ const SUBAGENT_COLOR = "#3fb950";
 
 const STATUS_ORDER = ["working", "dormant", "waiting", "idle", "scheduled", "limited", "permission", "suspended", ""];
 
-const STATUS_MEANING = {
+const STATUS_MEANING: Record<string, string> = {
   working: "An agent was actively producing work.",
   dormant: "A parent agent was waiting on a subagent.",
   waiting: "The turn ended while background work the agent will wake for was running.",
@@ -55,21 +82,21 @@ const STATUS_MEANING = {
   delegating: "Legacy: parent delegating to a subagent.",
 };
 
-function displayName(s) {
+function displayName(s: unknown): string {
   return String(s).charAt(0).toUpperCase() + String(s).slice(1);
 }
-function statusLabel(s) {
+function statusLabel(s: string): string {
   return displayName(s === "" ? "unknown" : s);
 }
-function statusColor(s) {
+function statusColor(s: string): string {
   return STATUS_COLORS[s] !== undefined ? STATUS_COLORS[s] : "#8957e5";
 }
 
-const PROVIDER_COLORS = {
+const PROVIDER_COLORS: Record<string, string> = {
   claude: "#c96442",
   codex: "#3fb0ac",
 };
-function provColor(p) {
+function provColor(p: string | null | undefined): string {
   if (!p) return "#6e7681";
   if (PROVIDER_COLORS[p]) return PROVIDER_COLORS[p];
   let h = 0;
@@ -77,7 +104,7 @@ function provColor(p) {
   return `hsl(${h}, 55%, 62%)`;
 }
 
-function humanDuration(ns) {
+function humanDuration(ns: number | null | undefined): string {
   if (ns == null) return "—";
   if (ns <= 0) return "0s";
   const totalSec = ns / 1e9;
@@ -85,52 +112,52 @@ function humanDuration(ns) {
   let s = Math.floor(totalSec);
   const h = Math.floor(s / 3600); s -= h * 3600;
   const m = Math.floor(s / 60); s -= m * 60;
-  const parts = [];
-  const unit = (v, suffix) => (parts.length ? String(v).padStart(2, "0") : String(v)) + suffix;
+  const parts: string[] = [];
+  const unit = (v: number, suffix: string) => (parts.length ? String(v).padStart(2, "0") : String(v)) + suffix;
   if (h) parts.push(unit(h, "h"));
   if (m || (h && s)) parts.push(unit(m, "m"));
   if (s || parts.length === 0) parts.push(unit(s, "s"));
   return parts.join(" ");
 }
-function humanDurationMs(ms) { return humanDuration(ms * 1e6); }
+function humanDurationMs(ms: number): string { return humanDuration(ms * 1e6); }
 
-function humanDurationCoarse(ns) {
+function humanDurationCoarse(ns: number | null | undefined): string {
   if (ns == null) return "—";
   if (ns <= 0) return "0m";
   const totalMin = Math.round(ns / 60e9);
   if (totalMin < 1) return "<1m";
   const h = Math.floor(totalMin / 60);
   const m = totalMin - h * 60;
-  const parts = [];
+  const parts: string[] = [];
   if (h) parts.push(h + "h");
   if (m || !h) parts.push(m + "m");
   return parts.join(" ");
 }
-function humanDurationCoarseMs(ms) { return humanDurationCoarse(ms * 1e6); }
+function humanDurationCoarseMs(ms: number): string { return humanDurationCoarse(ms * 1e6); }
 
-function humanCount(n) {
+function humanCount(n: number | null | undefined): string {
   if (n == null) return "0";
   const abs = Math.abs(n);
-  const fmt = (v, suffix) => v.toFixed(1).replace(/\.0$/, "") + suffix;
+  const fmt = (v: number, suffix: string) => v.toFixed(1).replace(/\.0$/, "") + suffix;
   if (abs >= 1e9) return fmt(n / 1e9, "B");
   if (abs >= 1e6) return fmt(n / 1e6, "M");
   if (abs >= 1e3) return fmt(n / 1e3, "K");
   return String(n);
 }
 
-function fmtUSD(v) {
+function fmtUSD(v: number | null | undefined): string {
   if (v == null) return "—";
   if (v === 0) return "$0.00";
   if (v < 0.01) return "<$0.01";
   return "$" + v.toFixed(2);
 }
 
-function fmtCredits(v) {
+function fmtCredits(v: number | null | undefined): string {
   if (v == null) return "—";
   return v.toLocaleString(undefined, { maximumFractionDigits: 2 }) + " credits";
 }
 
-function costStatusText(cost) {
+function costStatusText(cost: NormalizedCost | null | undefined): string {
   if (!cost) return "Unknown";
   if (cost.status === "included") return "Included plan";
   if (cost.status === "partial") {
@@ -144,7 +171,7 @@ function costStatusText(cost) {
   return "Estimated";
 }
 
-function costSourceText(cost) {
+function costSourceText(cost: NormalizedCost | null | undefined): string {
   if (!cost || !cost.pricingSources.length) return "Price source unavailable";
   const names = cost.pricingSources.map((source) => {
     try { return new URL(source).hostname; } catch (_) { return source; }
@@ -155,14 +182,14 @@ function costSourceText(cost) {
   return `${names.join(" + ")}${asOf ? ` · as of ${asOf}` : ""}`;
 }
 
-function fmtClock(dateStr) {
-  const d = new Date(dateStr);
+function fmtClock(dateStr: string | number | undefined): string {
+  const d = new Date(dateStr as string | number);
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 }
 
-function fmtPct(v) { return v == null ? "—" : Math.round(v) + "%"; }
+function fmtPct(v: number | null | undefined): string { return v == null ? "—" : Math.round(v) + "%"; }
 
-function agoString(ms) {
+function agoString(ms: number | null | undefined): string {
   if (ms == null) return "—";
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
   if (s < 2) return "just now";
@@ -173,7 +200,7 @@ function agoString(ms) {
   return h + "h ago";
 }
 
-function resetCountdown(iso) {
+function resetCountdown(iso: string | null | undefined): string {
   if (!iso) return "";
   const t = Date.parse(iso);
   if (!isFinite(t)) return "";
@@ -182,64 +209,70 @@ function resetCountdown(iso) {
   return "Resets in " + humanDurationMs(ms);
 }
 
-function escapeHTML(s) {
+function escapeHTML(s: unknown): string {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as Record<string, string>)[c]);
+}
+
+function byId<T extends Element>(id: string, kind: { new (): T; prototype: T }): T {
+  const node = document.getElementById(id);
+  if (!(node instanceof kind)) throw new Error(`index.html has no ${kind.name} #${id}`);
+  return node;
 }
 
 const el = {
-  day: document.getElementById("day"),
-  dayDisplay: document.getElementById("day-display"),
-  dateField: document.getElementById("date-field"),
-  prevDay: document.getElementById("prev-day"),
-  nextDay: document.getElementById("next-day"),
-  calendar: document.getElementById("calendar"),
-  calGrid: document.getElementById("cal-grid"),
-  calYm: document.getElementById("cal-ym"),
-  calMonthName: document.getElementById("cal-monthname"),
-  calPrev: document.getElementById("cal-prev"),
-  calNext: document.getElementById("cal-next"),
-  calToday: document.getElementById("cal-today"),
-  stale: document.getElementById("stale"),
-  updated: document.getElementById("updated"),
-  error: document.getElementById("error"),
-  topline: document.getElementById("topline"),
-  statusKey: document.getElementById("status-key"),
-  providerKey: document.getElementById("provider-key"),
-  svg: document.getElementById("timeline"),
-  gutterSvg: document.getElementById("timeline-gutter"),
-  canvas: document.getElementById("concurrency"),
-  projects: document.getElementById("projects"),
-  waitingOn: document.getElementById("waiting-on"),
-  wrap: document.getElementById("timeline-wrap"),
-  section: document.getElementById("timeline-section"),
-  chartCaption: document.getElementById("chart-caption"),
-  empty: document.getElementById("empty"),
-  tooltip: document.getElementById("tooltip"),
-  popout: document.getElementById("popout"),
-  ctxmenu: document.getElementById("ctxmenu"),
-  cardAttention: document.getElementById("card-attention"),
-  cardCost: document.getElementById("card-cost"),
-  cardTokens: document.getElementById("card-tokens"),
-  optCtxSwitches: document.getElementById("opt-ctx-switches"),
-  optFocus: document.getElementById("opt-focus"),
-  optSubagents: document.getElementById("opt-subagents"),
-  optSmooth: document.getElementById("opt-smooth"),
-  optWorking: document.getElementById("opt-working"),
-  viewSessions: document.getElementById("view-sessions"),
-  viewLine: document.getElementById("view-line"),
-  viewProjects: document.getElementById("view-projects"),
-  viewTools: document.getElementById("view-tools"),
-  viewseg: document.getElementById("viewseg"),
-  viewGlider: document.getElementById("viewseg-glider"),
-  themeToggle: document.getElementById("theme-toggle"),
-  zoomIn: document.getElementById("zoom-in"),
-  zoomOut: document.getElementById("zoom-out"),
-  zoomReset: document.getElementById("zoom-reset"),
-  zoomVal: document.getElementById("zoom-val"),
+  day: byId("day", HTMLInputElement),
+  dayDisplay: byId("day-display", HTMLElement),
+  dateField: byId("date-field", HTMLButtonElement),
+  prevDay: byId("prev-day", HTMLButtonElement),
+  nextDay: byId("next-day", HTMLButtonElement),
+  calendar: byId("calendar", HTMLElement),
+  calGrid: byId("cal-grid", HTMLElement),
+  calYm: byId("cal-ym", HTMLElement),
+  calMonthName: byId("cal-monthname", HTMLElement),
+  calPrev: byId("cal-prev", HTMLButtonElement),
+  calNext: byId("cal-next", HTMLButtonElement),
+  calToday: byId("cal-today", HTMLButtonElement),
+  stale: byId("stale", HTMLElement),
+  updated: byId("updated", HTMLElement),
+  error: byId("error", HTMLElement),
+  topline: byId("topline", HTMLElement),
+  statusKey: byId("status-key", HTMLElement),
+  providerKey: byId("provider-key", HTMLElement),
+  svg: byId("timeline", SVGSVGElement),
+  gutterSvg: byId("timeline-gutter", SVGSVGElement),
+  canvas: byId("concurrency", HTMLCanvasElement),
+  projects: byId("projects", HTMLElement),
+  waitingOn: byId("waiting-on", HTMLElement),
+  wrap: byId("timeline-wrap", HTMLElement),
+  section: byId("timeline-section", HTMLElement),
+  chartCaption: byId("chart-caption", HTMLElement),
+  empty: byId("empty", HTMLElement),
+  tooltip: byId("tooltip", HTMLElement),
+  popout: byId("popout", HTMLElement),
+  ctxmenu: byId("ctxmenu", HTMLElement),
+  cardAttention: byId("card-attention", HTMLElement),
+  cardCost: byId("card-cost", HTMLElement),
+  cardTokens: byId("card-tokens", HTMLElement),
+  optCtxSwitches: byId("opt-ctx-switches", HTMLInputElement),
+  optFocus: byId("opt-focus", HTMLInputElement),
+  optSubagents: byId("opt-subagents", HTMLInputElement),
+  optSmooth: byId("opt-smooth", HTMLInputElement),
+  optWorking: byId("opt-working", HTMLInputElement),
+  viewSessions: byId("view-sessions", HTMLButtonElement),
+  viewLine: byId("view-line", HTMLButtonElement),
+  viewProjects: byId("view-projects", HTMLButtonElement),
+  viewTools: byId("view-tools", HTMLButtonElement),
+  viewseg: byId("viewseg", HTMLElement),
+  viewGlider: byId("viewseg-glider", HTMLElement),
+  themeToggle: byId("theme-toggle", HTMLButtonElement),
+  zoomIn: byId("zoom-in", HTMLButtonElement),
+  zoomOut: byId("zoom-out", HTMLButtonElement),
+  zoomReset: byId("zoom-reset", HTMLButtonElement),
+  zoomVal: byId("zoom-val", HTMLElement),
 };
 
-const TOGGLE_KEYS = [
+const TOGGLE_KEYS: [HTMLInputElement, string][] = [
   [el.optFocus, "switchboard.showFocus"],
   [el.optCtxSwitches, "switchboard.showSwitches"],
   [el.optSubagents, "switchboard.showSubagents"],
@@ -261,19 +294,19 @@ function subagentsShown() {
   return !el.optSubagents || el.optSubagents.checked;
 }
 
-let lastData = null;
-let billingExpectations = {};
+let lastData: TimelineData | null = null;
+let billingExpectations: BillingPayload = {};
 let lastTimelineText = "";
-let lastPlan = null;
+let lastPlan: PlanPayload | null = null;
 let lastPlanText = "";
-let lastSummaries = {};
-let lastMemory = null;
-let lastFlags = {};
+let lastSummaries: Record<string, SessionInfo> = {};
+let lastMemory: MemoryPayload | null = null;
+let lastFlags: Record<string, FlagRecord> = {};
 let lastFlagsText = "";
-let lastUpdatedAt = null;
+let lastUpdatedAt: number | null = null;
 let fetchOK = false;
-let timelineTimer = null;
-let planTimer = null;
+let timelineTimer: ReturnType<typeof setTimeout> | null = null;
+let planTimer: ReturnType<typeof setInterval> | null = null;
 
 const DAY_FETCH_DEBOUNCE_MS = 120;
 const PREFETCH_IDLE_MS = 400;
@@ -284,18 +317,18 @@ const win = {
   seq: 0,          // responses carrying an older seq are dropped
   pending: false,
 };
-let dataDay = null;
-let dayFetchTimer = null;
-let prefetchTimer = null;
+let dataDay: string | null = null;
+let dayFetchTimer: ReturnType<typeof setTimeout> | null = null;
+let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
 let lastStepDir = -1;
-const dayCache = new Map();
-let lastPlotShape = null;
+const dayCache = new Map<string, string>();
+let lastPlotShape: PlotShape | null = null;
 let lastAloftW = 0;
 
 const VIEW_KEY = "sb-view";
 
 // ?view= is applied later by applyUrlParams and never persisted.
-let currentView = (function () {
+let currentView: View = (function (): View {
   try {
     const stored = localStorage.getItem(VIEW_KEY);
     const v = normalizeView(stored);
@@ -314,27 +347,33 @@ function syncSmoothLegend() {
   el.chartCaption.classList.toggle("working-off", !workingEnabled());
 }
 
-function cacheableDay(day) {
+function cacheableDay(day: string | null | undefined): boolean {
   return !!day && day < todayLocal();
 }
 
-function rememberDay(day, text) {
+function rememberDay(day: string, text: string) {
   if (!cacheableDay(day)) return;
   dayCache.delete(day); // re-insert so Map order is true LRU
   dayCache.set(day, text);
-  while (dayCache.size > DAY_CACHE_MAX) dayCache.delete(dayCache.keys().next().value);
+  while (dayCache.size > DAY_CACHE_MAX) dayCache.delete(dayCache.keys().next().value as string);
 }
 
-const daysInFlight = new Map();
+interface DayFetch {
+  ctl: AbortController;
+  speculative: boolean;
+  promise: Promise<string> | null;
+}
 
-function fetchDay(day, opts) {
+const daysInFlight = new Map<string, DayFetch>();
+
+function fetchDay(day: string, opts?: { speculative?: boolean }): Promise<string> {
   const speculative = !!(opts && opts.speculative);
   const open = daysInFlight.get(day);
   if (open) {
     if (!speculative) open.speculative = false;
-    return open.promise;
+    return open.promise as Promise<string>;
   }
-  const entry = { ctl: new AbortController(), speculative, promise: null };
+  const entry: DayFetch = { ctl: new AbortController(), speculative, promise: null };
   daysInFlight.set(day, entry);
   const bounds = localDayBoundsMs(day);
   const query = Number.isFinite(bounds.t0)
@@ -358,7 +397,7 @@ function committedRequestOut() {
   return false;
 }
 
-function abortStaleDays(keep) {
+function abortStaleDays(keep: string) {
   for (const [day, entry] of daysInFlight) {
     if (day === keep) continue;
     entry.ctl.abort();
@@ -366,7 +405,7 @@ function abortStaleDays(keep) {
 }
 
 // A poll yields to committed work instead of aborting it, or a slow provider would starve every poll.
-async function loadTimeline(opts) {
+async function loadTimeline(opts?: { reason?: string }) {
   const reason = (opts && opts.reason) || "poll";
   const day = el.day.value;
 
@@ -390,7 +429,8 @@ async function loadTimeline(opts) {
     rememberDay(day, text);
     settleTimeline(day, text, { fromCache: false, flagsText });
     schedulePrefetch(day);
-  } catch (e) {
+  } catch (caught) {
+    const e = caught as { name?: string; body?: string } | null;
     if (e && e.name === "AbortError") return;
     if (seq !== win.seq) return;
     let msg = e && e.body !== undefined ? e.body : String(e);
@@ -403,7 +443,7 @@ async function loadTimeline(opts) {
   }
 }
 
-function settleTimeline(day, text, opts) {
+function settleTimeline(day: string, text: string, opts?: { fromCache?: boolean; flagsText?: string; entering?: boolean }) {
   const wasPending = win.pending;
   const flagsText = opts && opts.flagsText !== undefined ? opts.flagsText : lastFlagsText;
   if (!wasPending && day === dataDay && text === lastTimelineText && flagsText === lastFlagsText) { tickLive(); return; }
@@ -411,7 +451,7 @@ function settleTimeline(day, text, opts) {
   lastFlagsText = flagsText;
   const isNewDay = day !== dataDay;
   dataDay = day;
-  lastData = adaptProviderTimeline(JSON.parse(text));
+  lastData = adaptProviderTimeline(JSON.parse(text) as TimelineData);
   const providerErrors = Array.isArray(lastData.provider_errors) ? lastData.provider_errors : [];
   if (providerErrors.length) {
     showError(providerErrors.map((item) => `${item.provider || "Provider"}: ${item.error || "unavailable"}`).join("\n"));
@@ -438,7 +478,7 @@ function settleTimeline(day, text, opts) {
   }
 }
 
-function commitWindow(iso) {
+function commitWindow(iso: string) {
   if (!Number.isFinite(parseISODate(iso))) return;
   if (iso > todayLocal()) return;
   if (iso === el.day.value) return;
@@ -537,8 +577,8 @@ function renderSessionsSkeleton() {
 }
 
 function renderFiguresSkeleton() {
-  const block = (cls, w) => `<div class="${cls} ghost-text" style="width:${w}px"></div>`;
-  const ghost = (sizes, from) => sizes.map(([vw, kw], i) =>
+  const block = (cls: string, w: number) => `<div class="${cls} ghost-text" style="width:${w}px"></div>`;
+  const ghost = (sizes: [number, number][], from: number) => sizes.map(([vw, kw], i) =>
       `<div class="th-block" style="--ghost-i:${from + i}">${block("th-val", vw)}${block("th-key", kw)}</div>`)
     .join("");
   el.topline.innerHTML = `<div class="th-group">${ghost([[150, 130], [110, 70], [110, 100], [150, 120]], 0)}</div>`
@@ -554,7 +594,7 @@ function renderFiguresSkeleton() {
   }
 }
 
-function ghostRect(x, y, w, h, i) {
+function ghostRect(x: number, y: number, w: number, h: number, i: number): SVGElement {
   const r = document.createElementNS(SVGNS, "rect");
   r.setAttribute("class", "ghost");
   r.setAttribute("x", x);
@@ -576,7 +616,7 @@ function renderAloftSkeleton() {
   canvas.style.height = H + "px";
   canvas.width = Math.round(W * dpr);
   canvas.height = Math.round(H * dpr);
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d")!;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
 
@@ -625,7 +665,7 @@ async function pollTick() {
   try { await loadTimeline({ reason: "poll" }); } finally { schedulePoll(); }
 }
 
-function schedulePrefetch(day) {
+function schedulePrefetch(day: string) {
   if (prefetchTimer) clearTimeout(prefetchTimer);
   prefetchTimer = setTimeout(() => {
     prefetchTimer = null;
@@ -634,7 +674,7 @@ function schedulePrefetch(day) {
 }
 
 // The prefetch chain is serial so speculative requests never pile up against the committed one.
-function prefetchFrom(origin) {
+function prefetchFrom(origin: string) {
   const day = nextPrefetchDay(origin);
   if (!day) return;
   fetchDay(day, { speculative: true })
@@ -645,9 +685,9 @@ function prefetchFrom(origin) {
     });
 }
 
-function nextPrefetchDay(origin) {
+function nextPrefetchDay(origin: string): string | null {
   const dir = lastStepDir < 0 ? -1 : 1;
-  const candidates = [];
+  const candidates: string[] = [];
   for (let i = 1; i <= PREFETCH_DEPTH; i++) candidates.push(shiftDay(origin, i * dir));
   candidates.push(shiftDay(origin, -dir));
   for (const d of candidates) {
@@ -657,24 +697,24 @@ function nextPrefetchDay(origin) {
   return null;
 }
 
-async function fetchFlags() {
+async function fetchFlags(): Promise<string> {
   if (!switchboardCapabilities.flags) return lastFlagsText;
   try {
     const res = await fetch("/api/flags", { cache: "no-store" });
     if (!res.ok) return lastFlagsText;
     const text = await res.text();
-    lastFlags = (JSON.parse(text) || {}).flags || {};
+    lastFlags = ((JSON.parse(text) || {}) as FlagsPayload).flags || {};
     return text;
   } catch (_) {
     return lastFlagsText;
   }
 }
 
-function flagForLane(lane) {
+function flagForLane(lane: Lane): FlagRecord | null {
   return lastFlags[laneFlagKey(lane)] || null;
 }
 
-const OP_SETTING_KEYS = {
+const OP_SETTING_KEYS: Record<keyof SettingsPayload, keyof OperatorRules> = {
   away_after_ms: "awayAfterMs",
   switch_recovery_ms: "switchRecoveryMs",
   switch_flicker_ms: "switchFlickerMs",
@@ -687,8 +727,8 @@ async function loadSettings() {
   try {
     const res = await fetch("/api/settings", { cache: "no-store" });
     if (!res.ok) return;
-    const j = await res.json();
-    for (const [wire, key] of Object.entries(OP_SETTING_KEYS)) {
+    const j: Partial<SettingsPayload> = await res.json();
+    for (const [wire, key] of Object.entries(OP_SETTING_KEYS) as [keyof SettingsPayload, keyof OperatorRules][]) {
       const v = j[wire];
       if (typeof v === "number" && isFinite(v) && v > 0) OP[key] = v;
     }
@@ -722,13 +762,13 @@ async function loadSummaries() {
   try {
     const res = await fetch("/api/summaries", { cache: "no-store" });
     if (!res.ok) return;
-    const j = await res.json();
+    const j: Partial<SummariesPayload> = await res.json();
     lastSummaries = j.sessions || {};
   } catch (_) {}
 }
 
-function sessionSummary(lane) {
-  if (lastData && lastData.switchboard) return switchboardSessionSummary(lastData, lane, lastSummaries[lane.session_id]);
+function sessionSummary(lane: Lane): SessionInfo | null {
+  if (lastData && lastData.switchboard) return switchboardSessionSummary(lastData, lane, lastSummaries[lane.session_id as string]);
   const id = rawSessionId(lane);
   return id ? lastSummaries[id] || null : null;
 }
@@ -742,7 +782,7 @@ async function loadMemory() {
   } catch (_) {}
 }
 
-function showError(msg) { el.error.textContent = msg; el.error.hidden = false; }
+function showError(msg: string) { el.error.textContent = msg; el.error.hidden = false; }
 function hideError() { el.error.hidden = true; }
 
 const PAGE_STARTED_AT = Date.now();
@@ -763,7 +803,7 @@ function isLiveWindow() {
 
 const MIN_SESSION_MS = 60000;
 
-function renderableLanes(lanes) {
+function renderableLanes(lanes: Lane[] | null | undefined): Lane[] {
   return (lanes || []).filter((lane) => {
     const s = Date.parse(lane.start), e = Date.parse(lane.end);
     if (!isFinite(s) || !isFinite(e)) return true;
@@ -771,11 +811,11 @@ function renderableLanes(lanes) {
   });
 }
 
-function computeOperatorTime(data) {
+function computeOperatorTime(data: TimelineData): OperatorTime {
   return operatorTime(data, renderableLanes((data && data.lanes) || []), OP);
 }
 
-function render(data) {
+function render(data: TimelineData) {
   const op = computeOperatorTime(data);
   renderTopline(data, op);
   renderStatusKey(data.summary || {}, awayIdleTotalNs(data, op));
@@ -786,7 +826,7 @@ function render(data) {
 }
 
 const LIVE_FOLLOW_SLOP_PX = 4;
-function renderChartArea(data) {
+function renderChartArea(data: TimelineData) {
   const wrap = el.wrap;
   const wasFollowingLive = isLiveWindow()
     && wrap.scrollWidth - wrap.clientWidth > 0
@@ -804,9 +844,9 @@ function renderChartArea(data) {
   updateZoomReadout();
 }
 
-const SWEEP_MS = { sessions: 380, line: 560 };
-const sweepEase = (p) => 1 - Math.pow(1 - p, 3);
-const ramp = (p, a, b) => Math.min(1, Math.max(0, (p - a) / (b - a)));
+const SWEEP_MS: Record<string, number> = { sessions: 380, line: 560 };
+const sweepEase = (p: number) => 1 - Math.pow(1 - p, 3);
+const ramp = (p: number, a: number, b: number) => Math.min(1, Math.max(0, (p - a) / (b - a)));
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 let sweepP = 1;
@@ -815,16 +855,16 @@ let sweepRaf = 0;
 function sweepProgress() { return sweepP; }
 function sweeping() { return sweepRaf !== 0; }
 
-function sweepX(W) {
+function sweepX(W: number): number {
   const left = el.wrap.scrollLeft;
   const band = Math.max(1, Math.min(W, left + el.wrap.clientWidth) - left);
   return left + sweepProgress() * band;
 }
 
-function startSweep(ms, repaint) {
+function startSweep(ms: number, repaint: () => void) {
   const started = performance.now();
   sweepP = 0;
-  const frame = (now) => {
+  const frame = (now: number) => {
     const linear = Math.min(1, (now - started) / ms);
     sweepP = sweepEase(linear);
     sweepRaf = linear < 1 ? requestAnimationFrame(frame) : 0;
@@ -841,7 +881,7 @@ function cancelSweep() {
 }
 
 // Call before rendering the entered view; startProjectsEnter instead runs after the render.
-function armChartEnter(view) {
+function armChartEnter(view: View) {
   cancelSweep();
   if (view === "projects" || view === "tools" || reduceMotion.matches) return;
   startSweep(SWEEP_MS[view], view === "line" ? repaintAloft : moveSweepCurtain);
@@ -851,7 +891,7 @@ function armChartEnter(view) {
 const PROJECTS_ANIM_MS = 500;
 const PROJECTS_STAGGER_MS = 45;
 const PROJECTS_SEG_STAGGER_MS = 30;
-let projectsEnterTimer = null;
+let projectsEnterTimer: ReturnType<typeof setTimeout> | null = null;
 
 function startProjectsEnter() {
   el.projects.classList.add("enter");
@@ -869,8 +909,8 @@ function startProjectsEnter() {
   }, hold);
 }
 
-function setView(view) {
-  view = normalizeView(view) || "sessions";
+function setView(requested: unknown) {
+  const view = normalizeView(requested) || "sessions";
   const entering = view !== currentView;
   currentView = view;
   try { localStorage.setItem(VIEW_KEY, view); } catch (e) {}
@@ -888,7 +928,7 @@ function setView(view) {
   if (entering && view === "projects") startProjectsEnter();
 }
 
-function applyViewClasses(view) {
+function applyViewClasses(view: View) {
   el.section.classList.toggle("view-line", view === "line");
   el.section.classList.toggle("view-projects", view === "projects");
   el.section.classList.toggle("view-tools", view === "tools");
@@ -911,20 +951,21 @@ function positionViewGlider() {
   el.viewGlider.style.transform = "translateX(" + (btn.offsetLeft - el.viewseg.clientLeft) + "px)";
 }
 
-function isTypingTarget(node) {
+function isTypingTarget(target: EventTarget | null): boolean {
+  const node = target as HTMLElement | null;
   if (!node || node.nodeType !== 1) return false;
   if (node.isContentEditable) return true;
   const tag = node.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
-function toggleControl(input, owningView) {
+function toggleControl(input: HTMLInputElement, owningView: View) {
   if (currentView !== owningView) setView(owningView);
   input.checked = !input.checked;
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-function handleShortcutKey(ev) {
+function handleShortcutKey(ev: KeyboardEvent) {
   if (ev.defaultPrevented || ev.altKey || ev.metaKey) return;
   const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
 
@@ -941,7 +982,8 @@ function handleShortcutKey(ev) {
   }
 
   if (isTypingTarget(ev.target)) return;
-  if (ev.target.closest && ev.target.closest("#guide-tabs")) return;
+  const target = ev.target as Element;
+  if (target.closest && target.closest("#guide-tabs")) return;
 
   if (key === "Tab") {
     ev.preventDefault();
@@ -992,22 +1034,22 @@ function handleShortcutKey(ev) {
   }
 }
 
-let toplineToolMs = null;
+let toplineToolMs: number | null = null;
 
 const EQ_LABEL_GAP_PX = 16;
 
 function spaceEquationLabels() {
   const eq = el.topline.querySelector(".th-eq");
   if (!eq) return;
-  const blocks = [...eq.querySelectorAll(".th-block")];
-  const labelBox = (block) => {
+  const blocks = [...eq.querySelectorAll<HTMLElement>(".th-block")];
+  const labelBox = (block: Element) => {
     const r = document.createRange();
-    r.selectNodeContents(block.querySelector(".th-key"));
+    r.selectNodeContents(block.querySelector(".th-key") as Node);
     return r.getBoundingClientRect();
   };
-  for (const op of eq.querySelectorAll(".th-op")) op.style.paddingInline = "";
+  for (const op of eq.querySelectorAll<HTMLElement>(".th-op")) op.style.paddingInline = "";
   for (let i = 0; i + 1 < blocks.length; i++) {
-    const op = blocks[i].nextElementSibling;
+    const op = blocks[i].nextElementSibling as HTMLElement | null;
     if (!op || !op.classList.contains("th-op") || blocks[i].offsetParent === null) continue;
     const gap = labelBox(blocks[i + 1]).left - labelBox(blocks[i]).right;
     if (gap >= EQ_LABEL_GAP_PX) continue;
@@ -1015,37 +1057,37 @@ function spaceEquationLabels() {
   }
 }
 
-function renderTopline(data, op) {
+function renderTopline(data: TimelineData, op: OperatorTime) {
   const summary = data.summary || {};
   const attention = graphAwareAttention(summary, data.lanes || []);
   const renderable = renderableLanes(data.lanes);
   const prof = concurrencyProfile(workIntervalsMs(renderable));
-  const aloftProf = concurrencyProfile(aloftFlightSpans(renderable).map((x) => [x.s, x.e]));
+  const aloftProf = concurrencyProfile(aloftFlightSpans(renderable).map((x): Pair => [x.s, x.e]));
   const usefulMs = prof.integralMs;
   const hasSplit = summary.agent_session != null;
-  const sessionMs = (hasSplit ? summary.agent_session : attention.attention_fanout) / 1e6;
-  const toolMs = hasSplit ? summary.tool_wait / 1e6 : 0;
-  const permissionMs = hasSplit ? summary.permission_wait / 1e6 : 0;
+  const sessionMs = (hasSplit ? summary.agent_session as number : attention.attention_fanout) / 1e6;
+  const toolMs = hasSplit ? (summary.tool_wait as number) / 1e6 : 0;
+  const permissionMs = hasSplit ? (summary.permission_wait as number) / 1e6 : 0;
   const unverifiedMs = Math.max(0, sessionMs - toolMs - permissionMs - usefulMs);
   const steerMs = op && op.hasAttention ? op.occupiedMs : null;
   const aloftMs = aloftProf.integralMs;
   const aloftWallMs = agentUptimeMs(renderable);
   const parallel = aloftProf.avgActive;
-  const mult = steerMs > 0 ? usefulMs / steerMs : null;
+  const mult = steerMs != null && steerMs > 0 ? usefulMs / steerMs : null;
   toplineToolMs = hasSplit ? toolMs : null;
 
   const dur = humanDurationCoarseMs;
-  const ratio = (v) => (v == null ? "—" : v >= 100 ? Math.round(v) + "×" : v.toFixed(1) + "×");
+  const ratio = (v: number | null) => (v == null ? "—" : v >= 100 ? Math.round(v) + "×" : v.toFixed(1) + "×");
   const steerStr = steerMs == null ? "—" : dur(steerMs);
 
-  const durHTML = (ms) => {
+  const durHTML = (ms: number | null) => {
     const p = fmtToplineDuration(ms);
     return (p.hours ? `<span class="th-h">${p.hours}</span>` : "") + `<span class="th-m">${p.minutes}</span>`;
   };
-  const fig = (val, key, tipObj, cls = "", blockCls = "") =>
+  const fig = (val: string, key: string, tipObj: FormulaTip, cls = "", blockCls = "") =>
     `<div class="th-block has-tip ${blockCls}" data-tip="${escapeHTML(formulaTipHTML(tipObj))}">`
     + `<div class="th-val ${cls}">${val}</div><div class="th-key">${key}</div></div>`;
-  const op_ = (sym) => `<div class="th-op th-calc" aria-hidden="true">${sym}</div>`;
+  const op_ = (sym: string) => `<div class="th-op th-calc" aria-hidden="true">${sym}</div>`;
 
   const toolTerm = !toplineTermShown(toolMs) ? "" : op_("−")
     + fig(durHTML(toolMs), "tool wait", {
@@ -1134,15 +1176,15 @@ function renderTopline(data, op) {
 }
 
 // Sums all lanes, not just renderable ones, because summary.by_status.idle counts every lane.
-function awayIdleTotalNs(data, op) {
+function awayIdleTotalNs(data: TimelineData | null | undefined, op: OperatorTime | null | undefined): number {
   if (!op || !op.hasActivity) return 0;
   let totalMs = 0;
   for (const lane of (data && data.lanes) || []) totalMs += awayIdleMs(lane, op.present);
   return totalMs * 1e6;
 }
 
-function renderStatusKey(summary, awayIdleNs) {
-  const byStatus = summary.by_status || {};
+function renderStatusKey(summary: Summary, awayIdleNs: number) {
+  const byStatus: Record<string, number> = summary.by_status || {};
   const seen = new Set(STATUS_ORDER);
   const extra = Object.keys(byStatus).filter((k) => !seen.has(k)).sort();
   const keys = STATUS_ORDER.concat(extra);
@@ -1193,7 +1235,7 @@ function renderStatusKey(summary, awayIdleNs) {
   attachFormulaTips(el.statusKey);
 }
 
-function renderProviderKey(lanes) {
+function renderProviderKey(lanes: Lane[]) {
   if (!el.providerKey) return;
   const entries = providerLegend(lanes);
   if (!entries.length) {
@@ -1210,16 +1252,16 @@ function renderProviderKey(lanes) {
       </span>`).join("");
 }
 
-function svgEl(name, attrs) {
-  const e = document.createElementNS(SVGNS, name);
+function svgEl(name: string, attrs?: Record<string, string | number | boolean>): SVGElement {
+  const e = document.createElementNS(SVGNS, name) as SVGElement;
   for (const k in attrs) e.setAttribute(k, attrs[k]);
   return e;
 }
 
 // Canvas has no letter-spacing, so styles that set one add it back per character.
-const textMeasureCtx = document.createElement("canvas").getContext("2d");
-const textWidthCache = new Map();
-function textWidth(str, style) {
+const textMeasureCtx = document.createElement("canvas").getContext("2d")!;
+const textWidthCache = new Map<string, number>();
+function textWidth(str: string | null | undefined, style?: TextStyle | null): number {
   if (!str) return 0;
   const { size = 12, weight = 400, spacing = 0 } = style || {};
   const key = size + "/" + weight + "/" + spacing + "/" + str;
@@ -1233,7 +1275,7 @@ function textWidth(str, style) {
   return w;
 }
 
-function fitText(str, maxPx, style) {
+function fitText(str: string | null | undefined, maxPx: number, style?: TextStyle | null): string {
   if (!str || maxPx <= 0) return "";
   if (textWidth(str, style) <= maxPx) return str;
   let lo = 0, hi = str.length;
@@ -1246,16 +1288,22 @@ function fitText(str, maxPx, style) {
 }
 
 // These mirror the .group-label and .name-seg-label CSS rules.
+interface TextStyle {
+  size?: number;
+  weight?: number;
+  spacing?: number;
+}
+
 const GROUP_LABEL_STYLE = { size: 12, weight: 700, spacing: 0.6 };
 const NAME_LABEL_STYLE = { size: 12.5, weight: 600, spacing: 0 };
 
 // The gutter is a separate sticky svg because translating a <g> on scroll made Chrome re-rasterize every node.
 const GUTTER_SHADOW_W = 10;
 
-let gutterLayer = null;
-function addGutter(node) { (gutterLayer || el.svg).appendChild(node); }
+let gutterLayer: SVGElement | null = null;
+function addGutter(node: Node) { (gutterLayer || el.svg).appendChild(node); }
 
-function openGutter(H) {
+function openGutter(H: number): SVGElement {
   const svg = el.gutterSvg;
   for (const node of [...svg.childNodes]) if (node.nodeName !== "defs") node.remove();
   const W = GEO.GUTTER + GUTTER_SHADOW_W;
@@ -1269,7 +1317,7 @@ function openGutter(H) {
   return layer;
 }
 
-function closeGutter(H) {
+function closeGutter(H: number) {
   if (!gutterLayer) return;
   gutterLayer.appendChild(svgEl("rect", {
     class: "tl-gutter-shadow", x: GEO.GUTTER, y: 0, width: GUTTER_SHADOW_W, height: H,
@@ -1294,6 +1342,71 @@ function syncGutterFreeze() {
   el.gutterSvg.classList.toggle("scrolled", scrolled);
 }
 
+type SvgAttrs = Record<string, string | number | boolean>;
+
+interface PlacedSubagent extends Subagent {
+  s: number;
+  e: number;
+  row: number;
+}
+
+type SubagentCell =
+  | { merged: false; sa: PlacedSubagent }
+  | { merged: true; s: number; e: number; members: PlacedSubagent[] };
+
+interface ConcurrencySeries {
+  prof: ConcurrencyProfile;
+  drawProf: ConcurrencyProfile;
+  pts: { t: number; n: number }[];
+  live: { t: number; n: number } | null;
+  levelAt: (t: number) => number;
+  windowedAvg: (t: number, t0: number, t1: number) => number;
+}
+
+type ProjectRowEl = HTMLDivElement & { _entry?: ProjectHours };
+type ProjectSegEl = HTMLSpanElement & { _part?: ProjectPart };
+
+interface FormulaTip {
+  title?: string;
+  def?: string;
+  terms?: FormulaTerm[] | null;
+  result?: string | FormulaTerm | null;
+  note?: string;
+  color?: string;
+}
+
+interface SessionInfo {
+  name?: string | null;
+  description?: string;
+  tasks?: unknown;
+  summary?: string;
+  tokens?: TokenReport | null;
+  switchboard_usage?: LooseUsage[];
+}
+
+interface Row {
+  lanes: Lane[];
+  top: number;
+  height: number;
+  idx: number;
+  firstInGroup: boolean;
+}
+
+interface Group {
+  project: string;
+  projectFull: string;
+  lanes: Lane[];
+  collapsed: boolean;
+  headY: number;
+  rows: Row[];
+}
+
+interface PlotShape {
+  W: number;
+  H: number;
+  rows: { top: number; height: number }[];
+}
+
 const GEO = {
   GUTTER: 232, RIGHT: 20, AXIS_Y: 17, PLOT_TOP: 28,
   PAD_TOP: 2, NAME_H: 17, BAR_H: 24, GAP: 3, PAD_BOTTOM: 2,
@@ -1313,15 +1426,15 @@ const GEO = {
 
 const ZOOM_KEY = "sb-pxph";
 const ZOOM_MIN = 60, ZOOM_MAX = 1200, ZOOM_FACTOR = 1.25;
-const clampZoom = (v) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, v));
+const clampZoom = (v: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, v));
 let pxPerHour = (function () {
   let v = NaN;
-  try { v = parseFloat(localStorage.getItem(ZOOM_KEY)); } catch (e) {}
+  try { v = parseFloat(localStorage.getItem(ZOOM_KEY) as string); } catch (e) {}
   return clampZoom(isFinite(v) && v > 0 ? v : GEO.PX_PER_HOUR);
 })();
 
 let preferredPx = pxPerHour;
-const dayViews = new Map();
+const dayViews = new Map<string, { px: number; scrollLeft: number }>();
 let userScrollUntil = 0;
 let pointerHeld = false;
 
@@ -1329,15 +1442,15 @@ function rememberDayView() {
   if (dataDay) dayViews.set(dataDay, { px: pxPerHour, scrollLeft: el.wrap.scrollLeft });
 }
 
-let scaleGeo = null;
+let scaleGeo: ScaleGeometry | null = null;
 const scaleNow = () => scaleGeo || scaleGeometry(0, 0, pxPerHour, ZOOM_MIN, ZOOM_MAX);
 
-function plotWidthFor(span, fitPlotW) {
+function plotWidthFor(span: number, fitPlotW: number): number {
   scaleGeo = scaleGeometry(span, fitPlotW, pxPerHour, ZOOM_MIN, ZOOM_MAX);
   return scaleGeo.plotW;
 }
 
-function setZoom(next) {
+function setZoom(next: number) {
   next = Math.round(clampZoom(next));
   if (next === Math.round(pxPerHour)) { updateZoomReadout(); return; }
   const wrap = el.wrap;
@@ -1358,7 +1471,7 @@ function setZoom(next) {
 
 const FIT_MARGIN = 0.03;
 
-function fitAloftToWindow(auto) {
+function fitAloftToWindow(auto?: boolean) {
   if (!lastData || win.pending) return;
   const lanes = renderableLanes(lastData.lanes);
   const { t0, t1 } = windowBounds(lastData, lanes);
@@ -1379,13 +1492,13 @@ function fitAloftToWindow(auto) {
   updateZoomReadout();
 }
 
-function applyDayView(isNewDay) {
+function applyDayView(isNewDay: boolean) {
   if (!lastData || !isNewDay || (currentView !== "sessions" && currentView !== "line")) return;
   const hasAloft = aloftFlightSpans(renderableLanes(lastData.lanes)).some((x) => x.e > x.s);
-  const saved = dayViews.get(dataDay) || null;
+  const saved = (dataDay && dayViews.get(dataDay)) || null;
   const action = dayViewAction({ isNewDay, saved, hasAloft });
   if (action === "fit") { fitAloftToWindow(true); return; }
-  if (action === "restore") {
+  if (action === "restore" && saved) {
     pxPerHour = saved.px;
     renderChartArea(lastData);
     el.wrap.scrollLeft = saved.scrollLeft;
@@ -1412,26 +1525,26 @@ function updateZoomReadout() {
   }
 }
 
-const groupCollapseOverride = new Map();
-function toggleGroupCollapse(project, currentlyCollapsed) {
+const groupCollapseOverride = new Map<string, boolean>();
+function toggleGroupCollapse(project: string, currentlyCollapsed: boolean) {
   groupCollapseOverride.set(project, !currentlyCollapsed);
   if (lastData && !win.pending) renderTimeline(lastData);
 }
 
-function laneHeight(lane) {
+function laneHeight(lane: Lane): number {
   let h = GEO.PAD_TOP + GEO.NAME_H + GEO.BAR_H + GEO.PAD_BOTTOM;
   const rows = packSubagents(lane).rows;
   if (rows) h += GEO.GAP + rows * (GEO.SUB_ROW_H + GEO.SUB_GAP);
   return h;
 }
 
-function rowHeight(laneList) {
+function rowHeight(laneList: Lane[]): number {
   let h = GEO.PAD_TOP + GEO.NAME_H + GEO.BAR_H + GEO.PAD_BOTTOM;
   for (const lane of laneList) h = Math.max(h, laneHeight(lane));
   return h;
 }
 
-function windowBounds(data, lanes) {
+function windowBounds(data: TimelineData, lanes: Lane[]): { t0: number; t1: number; dataT0: number; dataT1: number } {
   const summary = data.summary || {};
   let t0 = Date.parse(summary.from);
   let t1 = Date.parse(summary.to);
@@ -1443,13 +1556,13 @@ function windowBounds(data, lanes) {
     }
     if (!isFinite(t0) || !isFinite(t1) || t1 <= t0) t1 = t0 + 1;
   }
-  return { ...dayWindowMs(dataDay, t0, t1, Date.now()), dataT0: t0, dataT1: t1 };
+  return { ...dayWindowMs(dataDay as string, t0, t1, Date.now()), dataT0: t0, dataT1: t1 };
 }
 
 // Anchors once per day and view, so neither a poll nor the user's own scrolling is undone.
 const SCROLL_LEAD_PX = 36;
-let scrollAnchorKey = null;
-function anchorWindowScroll(xOf, firstActivityMs) {
+let scrollAnchorKey: string | null = null;
+function anchorWindowScroll(xOf: (t: number) => number, firstActivityMs: number) {
   const key = dataDay + "/" + currentView;
   if (key === scrollAnchorKey) return;
   scrollAnchorKey = key;
@@ -1462,11 +1575,11 @@ function anchorWindowScroll(xOf, firstActivityMs) {
   syncGutterFreeze(); // the scroll event is async; the column must not lag a frame
 }
 
-function addSplitRule(cls, y, W) {
+function addSplitRule(cls: string, y: number, W: number) {
   addGutter(svgEl("line", { class: cls, x1: 0, y1: y, x2: GEO.GUTTER, y2: y }));
   el.svg.appendChild(svgEl("line", { class: cls, x1: GEO.GUTTER, y1: y, x2: W, y2: y }));
 }
-function addSplitBand(cls, y, height, W, bind) {
+function addSplitBand(cls: string, y: number, height: number, W: number, bind?: (node: SVGElement) => void) {
   const left = svgEl("rect", { class: cls, x: 0, y, width: GEO.GUTTER, height });
   const right = svgEl("rect", { class: cls, x: GEO.GUTTER, y, width: Math.max(0, W - GEO.GUTTER), height });
   if (bind) { bind(left); bind(right); }
@@ -1474,7 +1587,7 @@ function addSplitBand(cls, y, height, W, bind) {
   el.svg.appendChild(right);
 }
 
-function renderTimeline(data) {
+function renderTimeline(data: TimelineData) {
   const lanes = renderableLanes(data.lanes);
   for (const node of [...el.svg.childNodes]) if (node.nodeName !== "defs") node.remove();
   gutterLayer = null;
@@ -1497,7 +1610,7 @@ function renderTimeline(data) {
   const fitPlotW = Math.max(160, containerW - GEO.GUTTER - GEO.RIGHT);
   const plotW = plotWidthFor(span, fitPlotW);
   const W = GEO.GUTTER + plotW + GEO.RIGHT;
-  const msToPx = (ms) => (ms / span) * plotW;
+  const msToPx = (ms: number) => (ms / span) * plotW;
 
   const opTop = GEO.PLOT_TOP;
   const op = computeOperatorTime(data);
@@ -1516,7 +1629,7 @@ function renderTimeline(data) {
     g.headY = yCursor;
     yCursor += GEO.GROUP_HEAD_H;
     g.rows = packLanes(g.lanes).map((laneList, i) => {
-      const row = {
+      const row: Row = {
         lanes: laneList,
         top: yCursor,
         height: rowHeight(laneList),
@@ -1539,10 +1652,10 @@ function renderTimeline(data) {
 
   lastPlotShape = {
     W, H,
-    rows: groups.reduce((acc, g) => acc.concat(g.rows.map((r) => ({ top: r.top, height: r.height }))), []),
+    rows: groups.reduce((acc: { top: number; height: number }[], g) => acc.concat(g.rows.map((r) => ({ top: r.top, height: r.height }))), []),
   };
 
-  const x = (ms) => {
+  const x = (ms: number) => {
     let px = GEO.GUTTER + ((ms - t0) / span) * plotW;
     if (px < GEO.GUTTER) px = GEO.GUTTER;
     if (px > GEO.GUTTER + plotW) px = GEO.GUTTER + plotW;
@@ -1564,7 +1677,7 @@ function renderTimeline(data) {
   const { ticks, step } = axisTicks(t0, t1, plotW);
   const showDate = step >= 24 * 3600e3;
   const bottomLabelY = plotBottom + 16;
-  const fmtTick = (t) => {
+  const fmtTick = (t: number) => {
     const d = new Date(t);
     return showDate
       ? d.toLocaleDateString([], { month: "2-digit", day: "2-digit" })
@@ -1609,46 +1722,57 @@ function renderTimeline(data) {
   anchorWindowScroll(x, dataT0);
 }
 
-function fillSwitchRulers(layer, switchTimes, x, plotBottom) {
+function fillSwitchRulers(layer: SVGElement, switchTimes: number[], x: (t: number) => number, plotBottom: number) {
   if (!(el.optCtxSwitches && el.optCtxSwitches.checked)) return;
-  const covers = [];
+  const covers: [number, number, number, number][] = [];
   const sel = ".bar, .subagent-bar, .subagent-cluster, .focus-overlay, .name-seg, .provider-spine, .op-bar";
   for (const r of el.svg.querySelectorAll(sel)) {
     if (r.getAttribute("fill") === "none") continue;
-    const rx = parseFloat(r.getAttribute("x")), ry = parseFloat(r.getAttribute("y"));
-    const rw = parseFloat(r.getAttribute("width")), rh = parseFloat(r.getAttribute("height"));
+    const rx = parseFloat(r.getAttribute("x") as string), ry = parseFloat(r.getAttribute("y") as string);
+    const rw = parseFloat(r.getAttribute("width") as string), rh = parseFloat(r.getAttribute("height") as string);
     covers.push([rx, rx + rw, ry, ry + rh]);
   }
   for (const t of switchTimes) {
     const px = x(t);
-    const here = covers.filter((c) => c[0] <= px && px <= c[1]).map((c) => [c[2], c[3]]);
+    const here = covers.filter((c) => c[0] <= px && px <= c[1]).map((c): Pair => [c[2], c[3]]);
     for (const [ya, yb] of rulerSegments(GEO.PLOT_TOP, plotBottom, here)) {
       layer.appendChild(svgEl("line", { class: "ctx-switch", x1: px, y1: ya, x2: px, y2: yb }));
     }
   }
 }
 
-function drawSwitchArrows(switchList, dataLanes, groups, x, t0, t1) {
+function drawSwitchArrows(switchList: Switch[], dataLanes: Lane[] | undefined, groups: Group[], x: (t: number) => number, t0: number, t1: number) {
   const label = el.optCtxSwitches && el.optCtxSwitches.closest("label");
   if (label) label.title = "Toggle with Shift+C";
   arrowCtx = null;
   if (!(el.optCtxSwitches && el.optCtxSwitches.checked) || !switchList.length) return;
-  const laneY = {};
+  const laneY: Record<string, number> = {};
   for (const g of groups) for (const row of g.rows) {
     const mid = row.top + GEO.PAD_TOP + GEO.NAME_H + GEO.BAR_H / 2;
     for (const lane of row.lanes) laneY[laneInstanceKey(lane)] = mid;
   }
-  const lanesByKey = new Map();
+  const lanesByKey = new Map<string, Lane[]>();
   for (const lane of dataLanes || []) {
     const key = laneIdentity(lane);
     if (!lanesByKey.has(key)) lanesByKey.set(key, []);
-    lanesByKey.get(key).push(lane);
+    lanesByKey.get(key)?.push(lane);
   }
   arrowCtx = { switchList, laneY, lanesByKey, x, t0, t1, label, layer: null };
   paintSwitchArrows();
 }
 
-let arrowCtx = null;
+interface ArrowState {
+  switchList: Switch[];
+  laneY: Record<string, number>;
+  lanesByKey: Map<string, Lane[]>;
+  x: (t: number) => number;
+  t0: number;
+  t1: number;
+  label: HTMLLabelElement | null;
+  layer: SVGElement | null;
+}
+
+let arrowCtx: ArrowState | null = null;
 let arrowRaf = 0;
 
 function scheduleArrowRepaint() {
@@ -1663,7 +1787,7 @@ function paintSwitchArrows() {
   const c = arrowCtx;
   if (!c) return;
   const xa = c.x(c.t0), xb = c.x(c.t1);
-  const toTime = (px) => c.t0 + ((px - xa) / (xb - xa)) * (c.t1 - c.t0);
+  const toTime = (px: number) => c.t0 + ((px - xa) / (xb - xa)) * (c.t1 - c.t0);
   const left = el.wrap.scrollLeft + GEO.GUTTER, right = el.wrap.scrollLeft + el.wrap.clientWidth;
   const viewable = xb > xa && right > left;
   const { arrows, capped, total } = switchArrows(c.switchList, {
@@ -1677,7 +1801,7 @@ function paintSwitchArrows() {
       ? `Toggle with Shift+C. ${total} switches in view, over the 600 limit, so no arrows are drawn. Zoom in to see them.`
       : "Toggle with Shift+C";
   }
-  let layer = null;
+  let layer: SVGElement | null = null;
   if (arrows.length) {
     layer = svgEl("g", { class: "switch-arrows", "aria-hidden": "true" });
     for (const a of arrows) {
@@ -1695,10 +1819,10 @@ function paintSwitchArrows() {
   c.layer = layer;
 }
 
-let sweepCurtain = null;
+let sweepCurtain: SVGElement | null = null;
 let sweepGeo = { W: 0, H: 0, top: 0, bottom: 0 };
 
-function drawSweepCurtain(W, H, top, bottom) {
+function drawSweepCurtain(W: number, H: number, top: number, bottom: number) {
   if (!sweeping()) return;
   if (!sweepCurtain) {
     sweepCurtain = svgEl("g", { class: "tl-sweep", "aria-hidden": "true" });
@@ -1715,8 +1839,8 @@ function moveSweepCurtain() {
   if (!sweeping()) { sweepCurtain.remove(); return; }
   const p = sweepProgress();
   const x = sweepX(sweepGeo.W);
-  const cover = sweepCurtain.firstElementChild;
-  const edge = sweepCurtain.lastElementChild;
+  const cover = sweepCurtain.firstElementChild as Element;
+  const edge = sweepCurtain.lastElementChild as Element;
   cover.setAttribute("x", x);
   cover.setAttribute("width", Math.max(0, sweepGeo.W - x));
   cover.setAttribute("height", sweepGeo.H);
@@ -1727,12 +1851,12 @@ function moveSweepCurtain() {
   edge.setAttribute("opacity", 1 - ramp(p, 0.8, 1));
 }
 
-function groupByProject(lanes) {
-  const map = new Map();
+function groupByProject(lanes: Lane[]): Group[] {
+  const map = new Map<string, Lane[]>();
   for (const lane of lanes) {
     const key = lane.project || "(no project)";
     if (!map.has(key)) map.set(key, []);
-    map.get(key).push(lane);
+    map.get(key)?.push(lane);
   }
   const keys = [...map.keys()].sort((a, b) => {
     const an = a === "(no project)", bn = b === "(no project)";
@@ -1740,13 +1864,13 @@ function groupByProject(lanes) {
     return a.localeCompare(b);
   });
   return keys.map((k) => {
-    const groupLanes = map.get(k);
+    const groupLanes = map.get(k) as Lane[];
     const full = groupLanes.map((l) => l.project_full).find(Boolean);
-    return { project: k, projectFull: full || k, lanes: groupLanes };
+    return { project: k, projectFull: full || k, lanes: groupLanes, collapsed: false, headY: 0, rows: [] };
   });
 }
 
-function autoCollapseGroup(g, msToPx) {
+function autoCollapseGroup(g: Group, msToPx: (ms: number) => number): boolean {
   let maxPx = 0;
   for (const lane of g.lanes) {
     const w = msToPx(Date.parse(lane.end) - Date.parse(lane.start));
@@ -1755,12 +1879,12 @@ function autoCollapseGroup(g, msToPx) {
   return maxPx < GEO.GROUP_COLLAPSE_MIN_PX;
 }
 
-function groupCollapsed(g, msToPx) {
+function groupCollapsed(g: Group, msToPx: (ms: number) => number): boolean {
   const ov = groupCollapseOverride.get(g.project);
   return ov === undefined ? autoCollapseGroup(g, msToPx) : ov;
 }
 
-function groupLabelEl(g, y, maxPx) {
+function groupLabelEl(g: Group, y: number, maxPx: number): SVGElement {
   const count = " · " + g.lanes.length;
   const countW = textWidth(count, GROUP_LABEL_STYLE);
   const name = fitText((g.projectFull || g.project).toUpperCase(), maxPx - countW, GROUP_LABEL_STYLE);
@@ -1772,7 +1896,7 @@ function groupLabelEl(g, y, maxPx) {
   return gl;
 }
 
-function drawGroupHeader(g, W) {
+function drawGroupHeader(g: Group, W: number) {
   addSplitRule("group-rule", g.headY + GEO.GROUP_HEAD_H - 3, W);
   const caret = svgEl("text", { class: "group-caret", x: GEO.GUTTER_PAD, y: g.headY + 13 });
   caret.textContent = "▾";
@@ -1785,7 +1909,7 @@ function drawGroupHeader(g, W) {
   addGutter(hit);
 }
 
-function drawCollapsedGroup(g, x, W) {
+function drawCollapsedGroup(g: Group, x: (t: number) => number, W: number) {
   const top = g.headY;
   const midY = top + GEO.GROUP_COLLAPSED_H / 2;
   addSplitRule("group-rule", top, W);
@@ -1826,7 +1950,7 @@ function drawCollapsedGroup(g, x, W) {
   }
 }
 
-function drawOperatorLane(op, rowTop, x, W) {
+function drawOperatorLane(op: OperatorTime, rowTop: number, x: (t: number) => number, W: number) {
   const barY = rowTop + Math.round((GEO.OP_LANE_H - GEO.OP_BAR_H) / 2);
 
   addSplitBand("lane-bg op-lane-bg", rowTop, GEO.OP_LANE_H, W);
@@ -1856,7 +1980,7 @@ function drawOperatorLane(op, rowTop, x, W) {
   }
 }
 
-function drawRow(row, x, W, haveActivity, activeGlobal, presentGlobal, readerFocus) {
+function drawRow(row: Row, x: (t: number) => number, W: number, haveActivity: boolean, activeGlobal: Pair[], presentGlobal: Pair[] | null, readerFocus: Map<string, Pair[]>) {
   const rowTop = row.top;
 
   addSplitBand(row.idx % 2 ? "lane-bg odd" : "lane-bg", rowTop, row.height, W);
@@ -1865,7 +1989,7 @@ function drawRow(row, x, W, haveActivity, activeGlobal, presentGlobal, readerFoc
   for (const lane of row.lanes) drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal, readerFocus);
 }
 
-function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal, readerFocus) {
+function drawSession(lane: Lane, rowTop: number, x: (t: number) => number, haveActivity: boolean, activeGlobal: Pair[], presentGlobal: Pair[] | null, readerFocus: Map<string, Pair[]>) {
   const nameY = rowTop + GEO.PAD_TOP;
   const barY = nameY + GEO.NAME_H;
   const subTop = barY + GEO.BAR_H + GEO.GAP;
@@ -1924,7 +2048,7 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal,
     if (pieces && pieces.length) {
       for (const p of pieces) {
         const px = x(p.s);
-        const attrs = {
+        const attrs: SvgAttrs = {
           class: "bar", x: px, y: barY, width: Math.max(1, x(p.e) - px),
           height: GEO.BAR_H, rx: 2, fill: statusColor(iv.status),
         };
@@ -1937,7 +2061,7 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal,
     }
     const bx = x(start);
     const bw = Math.max(1, x(end) - bx);
-    const attrs = {
+    const attrs: SvgAttrs = {
       class: "bar", x: bx, y: barY, width: bw, height: GEO.BAR_H, rx: 2,
       fill: statusColor(collapsedStatus(shownStatus(iv), subagentsShown())),
     };
@@ -1962,7 +2086,7 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal,
     const overlay = svgEl("rect", {
       class: "tool-wait", x: wx, y: barY, width: ww, height: GEO.BAR_H, rx: 2, fill: "url(#toolwaithatch)",
     });
-    attachTip(overlay, () => toolWaitTipHTML(lane.labels?.[0] || "Session", ws, we, lane.tool_calls));
+    attachTip(overlay, () => toolWaitTipHTML(String(lane.labels?.[0] || "Session"), ws, we, lane.tool_calls));
     el.svg.appendChild(overlay);
   }
 
@@ -2081,8 +2205,8 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal,
   }
 }
 
-function clusterSubagents(rowSubs, x) {
-  const out = [];
+function clusterSubagents(rowSubs: PlacedSubagent[], x: (t: number) => number): SubagentCell[] {
+  const out: SubagentCell[] = [];
   let i = 0;
   while (i < rowSubs.length) {
     const first = rowSubs[i];
@@ -2102,13 +2226,13 @@ function clusterSubagents(rowSubs, x) {
   return out;
 }
 
-function packSubagents(lane) {
+function packSubagents(lane: Lane): { subs: PlacedSubagent[]; rows: number } {
   if (!subagentsShown()) return { subs: [], rows: 0 };
   const subs = (lane.subagents || [])
-    .map((sa) => ({ ...sa, s: Date.parse(sa.start), e: Date.parse(sa.end) }))
+    .map((sa): PlacedSubagent => ({ ...sa, s: Date.parse(sa.start), e: Date.parse(sa.end), row: 0 }))
     .filter((sa) => isFinite(sa.s) && isFinite(sa.e) && sa.e > sa.s)
     .sort((a, b) => a.s - b.s);
-  const rowEnds = [];
+  const rowEnds: number[] = [];
   for (const sa of subs) {
     let r = rowEnds.findIndex((end) => sa.s >= end);
     if (r === -1) { rowEnds.push(sa.e); r = rowEnds.length - 1; }
@@ -2118,30 +2242,30 @@ function packSubagents(lane) {
   return { subs, rows: rowEnds.length };
 }
 
-function laneFallback(lane) {
-  const parts = [];
+function laneFallback(lane: Lane): string {
+  const parts: string[] = [];
   if (lane.project) parts.push(lane.project);
   if (lane.agent) parts.push(lane.agent);
   parts.push("pid " + lane.pid);
   return parts.join(" · ");
 }
-function currentName(lane) {
+function currentName(lane: Lane): string | undefined {
   if (lane.name) return lane.name;
   const names = lane.names || [];
   if (names.length) return names[names.length - 1].label;
   const labels = lane.labels || [];
-  if (labels.length) return labels[labels.length - 1].label;
+  if (labels.length) return (labels[labels.length - 1] as { label?: string }).label;
   return laneFallback(lane);
 }
 
-function axisTicks(t0, t1, plotW) {
+function axisTicks(t0: number, t1: number, plotW: number): { ticks: number[]; step: number } {
   const span = t1 - t0;
   const M = 60e3, Hr = 3600e3, D = 24 * Hr;
   const steps = [M, 2 * M, 5 * M, 10 * M, 15 * M, 30 * M, Hr, 2 * Hr, 3 * Hr, 6 * Hr, 12 * Hr, D, 2 * D, 7 * D];
   const target = Math.max(4, Math.min(24, Math.round((plotW || 600) / 150)));
   let step = steps[steps.length - 1];
   for (const s of steps) { if (span / s <= target) { step = s; break; } }
-  const ticks = [];
+  const ticks: number[] = [];
   for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) ticks.push(t);
   return { ticks, step };
 }
@@ -2150,27 +2274,55 @@ const MONO = 'ui-monospace, "SFMono-Regular", "JetBrains Mono", "Cascadia Code",
 const SMOOTH_WINDOW_MS = 30 * 60 * 1000;
 const CGEO = { LEFT: 34, RIGHT: 18, RIGHT_LIVE: 56, TOP: 18, BOTTOM: 30, HEIGHT: 340 };
 
-let chartHover = null;
+interface ChartHover {
+  paint: (hoverT: number | null) => void;
+  t0: number;
+  t1: number;
+  span: number;
+  plotW: number;
+  plotLeft: number;
+  prof: ConcurrencyProfile;
+  levelAt: (t: number) => number;
+  windowedAvg: (t: number) => number;
+  smoothOn: boolean;
+  working: ConcurrencySeries;
+  workingLevelAt: (t: number) => number;
+  repaint: () => void;
+}
 
-function niceIntStep(maxN) {
+interface AvgRow {
+  v: number | null;
+  tag: string;
+  dash: number[];
+  name: string;
+  unit: string;
+  fmt: (v: number) => string;
+  below?: boolean;
+  yy?: number;
+  top?: number;
+}
+
+let chartHover: ChartHover | null = null;
+
+function niceIntStep(maxN: number): number {
   if (maxN <= 10) return 1;
   if (maxN <= 20) return 2;
   if (maxN <= 50) return 5;
   return Math.ceil(maxN / 10);
 }
 
-function cssVar(name, fallback) {
+function cssVar(name: string, fallback: string): string {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   return v || fallback;
 }
 
-function makeConcurrencySeries(spans) {
-  const prof = concurrencyProfile(spans.map((x) => [x.s, x.e]));
+function makeConcurrencySeries(spans: FlightSpan[]): ConcurrencySeries {
+  const prof = concurrencyProfile(spans.map((x): Pair => [x.s, x.e]));
   const aligned = alignLiveTail(spans, Date.now(), isLiveWindow());
   const live = aligned.tail;
   const drawProf = live ? concurrencyProfile(aligned.intervals) : prof;
   const pts = drawProf.points;
-  const cum = new Array(pts.length);
+  const cum: number[] = new Array(pts.length);
   if (pts.length) {
     cum[0] = 0;
     for (let k = 1; k < pts.length; k++) cum[k] = cum[k - 1] + pts[k - 1].n * (pts[k].t - pts[k - 1].t);
@@ -2178,24 +2330,24 @@ function makeConcurrencySeries(spans) {
   const firstT = pts.length ? pts[0].t : 0;
   const lastT = pts.length ? pts[pts.length - 1].t : 0;
   // largest index k with pts[k].t <= t (or -1 before the first breakpoint)
-  function segAt(t) {
+  function segAt(t: number): number {
     if (!pts.length || t < pts[0].t) return -1;
     let lo = 0, hi = pts.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (pts[mid].t <= t) lo = mid; else hi = mid - 1; }
     return lo;
   }
-  function levelAt(t) {
+  function levelAt(t: number): number {
     if (t >= lastT) return live ? live.n : 0;
     const k = segAt(t);
     return k < 0 ? 0 : pts[k].n;
   }
-  function integralAt(t) {
+  function integralAt(t: number): number {
     if (!pts.length || t <= firstT) return 0;
     if (t >= lastT) return cum[pts.length - 1];
     const k = segAt(t);
     return cum[k] + pts[k].n * (t - pts[k].t);
   }
-  function windowedAvg(t, t0, t1) {
+  function windowedAvg(t: number, t0: number, t1: number): number {
     let a = t - SMOOTH_WINDOW_MS / 2, b = t + SMOOTH_WINDOW_MS / 2;
     if (a < t0) a = t0;
     if (b > t1) b = t1;
@@ -2206,14 +2358,14 @@ function makeConcurrencySeries(spans) {
 }
 
 // Segments of the step levels of upper and lower over the merged breakpoints; a null lower is zero.
-function stepBand(upper, lower) {
+function stepBand(upper: ConcurrencySeries, lower: ConcurrencySeries | null): { a: number; b: number; hi: number; lo: number }[] {
   const times = [...new Set([...upper.pts, ...(lower ? lower.pts : [])].map((p) => p.t))].sort((x, y) => x - y);
-  const stepLevel = (series, t) => {
+  const stepLevel = (series: ConcurrencySeries | null, t: number) => {
     if (!series) return 0;
     const k = series.pts.findLastIndex((p) => p.t <= t);
     return k < 0 || k === series.pts.length - 1 ? 0 : series.pts[k].n;
   };
-  const out = [];
+  const out: { a: number; b: number; hi: number; lo: number }[] = [];
   for (let i = 0; i + 1 < times.length; i++) {
     const hi = stepLevel(upper, times[i]), lo = stepLevel(lower, times[i]);
     if (hi > lo) out.push({ a: times[i], b: times[i + 1], hi, lo });
@@ -2221,22 +2373,22 @@ function stepBand(upper, lower) {
   return out;
 }
 
-function workingHatch(ctx, color, ground) {
+function workingHatch(ctx: CanvasRenderingContext2D, color: string, ground: string): CanvasPattern {
   const tile = document.createElement("canvas");
   const dpr = window.devicePixelRatio || 1;
   const size = 3.5;
   tile.width = tile.height = Math.max(1, Math.round(size * dpr));
-  const t = tile.getContext("2d");
+  const t = tile.getContext("2d")!;
   t.scale(dpr, dpr);
   t.fillStyle = ground; t.fillRect(0, 0, size, size);
   t.strokeStyle = color; t.lineWidth = 1.4;
   t.beginPath(); t.moveTo(0, size); t.lineTo(size, 0); t.stroke();
-  const pattern = ctx.createPattern(tile, "repeat");
+  const pattern = ctx.createPattern(tile, "repeat") as CanvasPattern;
   pattern.setTransform(new DOMMatrix().scale(1 / dpr, 1 / dpr));
   return pattern;
 }
 
-function renderConcurrencyChart(data) {
+function renderConcurrencyChart(data: TimelineData) {
   const canvas = el.canvas;
   el.empty.hidden = true;
   const lanes = renderableLanes(data.lanes);
@@ -2269,8 +2421,8 @@ function renderConcurrencyChart(data) {
   const plotTop = CGEO.TOP, plotBottom = H - CGEO.BOTTOM, plotH = plotBottom - plotTop;
   const yTop = Math.max(1, prof.maxN, drawProf.maxN);
 
-  const X = (t) => CGEO.LEFT + ((t - t0) / span) * plotW;
-  const Y = (n) => plotBottom - (n / yTop) * plotH;
+  const X = (t: number) => CGEO.LEFT + ((t - t0) / span) * plotW;
+  const Y = (n: number) => plotBottom - (n / yTop) * plotH;
 
   // Resizing the canvas clears it and resets the transform, so size it once per render, not per crosshair repaint.
   const dpr = window.devicePixelRatio || 1;
@@ -2278,7 +2430,7 @@ function renderConcurrencyChart(data) {
   canvas.style.height = H + "px";
   canvas.width = Math.round(W * dpr);
   canvas.height = Math.round(H * dpr);
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d")!;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   lastAloftW = W;
 
@@ -2286,29 +2438,30 @@ function renderConcurrencyChart(data) {
 
   const smoothOn = smoothEnabled();
   const levelAt = aloft.levelAt;
-  const windowedAvg = (t) => aloft.windowedAvg(t, t0, t1);
+  const windowedAvg = (t: number) => aloft.windowedAvg(t, t0, t1);
 
   // The lower average label hangs under its line so the two stay apart.
-  function drawAvgLines(labelX, labelsOnly) {
-    const avgRows = [{ v: prof.avgActive, tag: workOn ? "aloft" : "", dash: [6, 4], name: "Avg", unit: "×", fmt: (v) => v.toFixed(1) }];
+  function drawAvgLines(labelX: number, labelsOnly: boolean) {
+    const avgRows: AvgRow[] = [{ v: prof.avgActive, tag: workOn ? "aloft" : "", dash: [6, 4], name: "Avg", unit: "×", fmt: (v) => v.toFixed(1) }];
     if (workOn) avgRows.push({ v: working.prof.avgActive, tag: "working", dash: [2, 3], name: "Avg", unit: "×", fmt: (v) => v.toFixed(1) });
     const avgLive = avgRows.filter((r) => r.v != null);
-    avgLive.forEach((r, i) => { r.below = avgLive.length > 1 && r.v < avgLive[1 - i].v; });
+    avgLive.forEach((r, i) => { r.below = avgLive.length > 1 && (r.v as number) < (avgLive[1 - i].v as number); });
     const rows = avgLive.slice();
     if (prof.maxN > 0) rows.push({ v: prof.maxN, tag: workOn ? "aloft" : "", dash: [6, 4], name: "Peak", unit: "", fmt: String });
     if (workOn && working.pts.length && working.prof.maxN > 0 && working.prof.maxN !== prof.maxN) {
       rows.push({ v: working.prof.maxN, tag: "working", dash: [2, 3], name: "Peak", unit: "", fmt: String });
     }
     for (const r of rows) {
-      r.yy = labelsOnly ? Math.round(Y(r.v)) + 0.5 : Y(r.v);
+      r.yy = labelsOnly ? Math.round(Y(r.v as number)) + 0.5 : Y(r.v as number);
       r.top = r.below ? r.yy + 3 : r.yy - 17;
     }
-    const placed = [];
-    for (const r of rows.slice().sort((p, q) => p.top - q.top)) {
+    const laid = rows as (AvgRow & { v: number; yy: number; top: number })[];
+    const placed: typeof laid = [];
+    for (const r of laid.slice().sort((p, q) => p.top - q.top)) {
       for (const b of placed) if (r.top < b.top + 14 && b.top < r.top + 14) r.top = b.top + 14;
       placed.push(r);
     }
-    for (const r of rows) {
+    for (const r of laid) {
       ctx.save();
       if (!labelsOnly) {
         ctx.globalAlpha = ramp(sweepProgress(), 0.55, 1);
@@ -2323,8 +2476,8 @@ function renderConcurrencyChart(data) {
     }
   }
 
-  let lastHoverT = null;
-  function paint(hoverT) {
+  let lastHoverT: number | null = null;
+  function paint(hoverT: number | null) {
     lastHoverT = hoverT;
     ctx.clearRect(0, 0, W, H);
 
@@ -2375,7 +2528,7 @@ function renderConcurrencyChart(data) {
     ctx.stroke();
 
     // continueSubpath joins with lineTo; a moveTo would orphan the fill's baseline and closePath would cut a diagonal.
-    const stepPath = (continueSubpath) => {
+    const stepPath = (continueSubpath?: boolean) => {
       const x0 = X(pts[0].t), y0 = Y(pts[0].n);
       if (continueSubpath) ctx.lineTo(x0, y0); else ctx.moveTo(x0, y0);
       for (let k = 1; k < pts.length; k++) {
@@ -2391,7 +2544,7 @@ function renderConcurrencyChart(data) {
     ctx.lineTo(X(pts[pts.length - 1].t), Y(0));
     ctx.closePath();
     if (workOn) {
-      ctx.fillStyle = hatch;
+      ctx.fillStyle = hatch as CanvasPattern;
       ctx.beginPath();
       for (const seg of stepBand(aloft, working)) ctx.rect(X(seg.a), Y(seg.hi), X(seg.b) - X(seg.a), Y(seg.lo) - Y(seg.hi));
       ctx.fill();
@@ -2529,7 +2682,7 @@ function scheduleAloftFreeze() {
 
 function repaintAloft() { if (chartHover) chartHover.paint(null); }
 
-function concurrencyTipHTML(h, t) {
+function concurrencyTipHTML(h: ChartHover, t: number): string {
   const n = h.levelAt(t);
   const w = h.workingLevelAt(t);
   let html = `<div class="t-status" style="color:var(--c-working)">${n} agent${n === 1 ? "" : "s"} aloft</div>`
@@ -2539,22 +2692,22 @@ function concurrencyTipHTML(h, t) {
   return html;
 }
 
-let lastProjectKeys = null;
+let lastProjectKeys: string[] | null = null;
 
-function projectRowKey(entry) {
+function projectRowKey(entry: ProjectHours): string {
   return [entry.project].concat(entry.parts.map((p) => p.label)).join("");
 }
 
-function sameProjectRows(keys) {
+function sameProjectRows(keys: string[]): boolean {
   if (!lastProjectKeys || lastProjectKeys.length !== keys.length) return false;
   if (el.projects.children.length !== keys.length) return false;
-  return keys.every((k, i) => lastProjectKeys[i] === k);
+  return keys.every((k, i) => (lastProjectKeys as string[])[i] === k);
 }
 
 let waitingKey = "";
-let waitingSummary = null;
-let waitingProjects = new Map();
-let waitingOpen = new Set();
+let waitingSummary: WaitsPayload | null = null;
+let waitingProjects = new Map<string | null | undefined, string>();
+let waitingOpen = new Set<string>();
 
 function renderWaitingOn() {
   const rows = rankWaitCategories(waitingSummary);
@@ -2565,7 +2718,7 @@ function renderWaitingOn() {
   }
   el.waitingOn.hidden = false;
   const total = toplineToolMs != null ? toplineToolMs
-    : waitingSummary.total_ms > 0 ? waitingSummary.total_ms : rows.reduce((sum, row) => sum + row.ms, 0);
+    : waitingSummary && waitingSummary.total_ms > 0 ? waitingSummary.total_ms : rows.reduce((sum, row) => sum + row.ms, 0);
   let html = `<div class="wait-total">Agents spent <b>${escapeHTML(humanDurationMs(total))}</b> waiting on tools</div>`;
   rows.forEach((row, i) => {
     const open = waitingOpen.has(row.category);
@@ -2575,7 +2728,7 @@ function renderWaitingOn() {
       + `<span class="wait-hours">${humanDurationMs(row.ms)}</span>`
       + `<span class="wait-runs">${row.runs}\u00d7</span></button>`;
     if (open) {
-      html += `<div class="wait-longest">` + row.longest.slice(0, 5).map((run) => {
+      html += `<div class="wait-longest">` + (row.longest as WaitsPayload["categories"][number]["longest"]).slice(0, 5).map((run) => {
         const project = waitingProjects.get(run.session) || "";
         return `<div class="wait-run"><code title="${escapeHTML(run.command || "")}">${escapeHTML(truncateText(run.command || "", 160))}</code>`
           + (project ? `<span>${escapeHTML(project)}</span>` : "")
@@ -2585,7 +2738,7 @@ function renderWaitingOn() {
     html += `</div>`;
   });
   el.waitingOn.innerHTML = html;
-  el.waitingOn.querySelectorAll(".wait-head").forEach((button) => {
+  el.waitingOn.querySelectorAll<HTMLButtonElement>(".wait-head").forEach((button) => {
     button.addEventListener("click", () => {
       const category = rows[Number(button.dataset.wait)].category;
       if (waitingOpen.has(category)) waitingOpen.delete(category);
@@ -2595,10 +2748,10 @@ function renderWaitingOn() {
   });
 }
 
-function refreshWaitingOn(data) {
+function refreshWaitingOn(data: TimelineData | null | undefined) {
   const t0 = data && data.t0, t1 = data && data.window_end;
   if (!(Number.isFinite(t0) && Number.isFinite(t1) && t1 > t0)) return;
-  waitingProjects = new Map((data.lanes || []).map((lane) => [lane.session_id, lane.project || ""]));
+  waitingProjects = new Map(((data as TimelineData).lanes || []).map((lane) => [lane.session_id, lane.project || ""]));
   const key = t0 + ":" + t1 + ":" + Math.floor(Date.now() / 30000);
   if (key === waitingKey) return;
   waitingKey = key;
@@ -2616,14 +2769,14 @@ function refreshWaitingOn(data) {
     });
 }
 
-function renderToolsChart(data) {
+function renderToolsChart(data: TimelineData) {
   el.empty.hidden = true;
   scaleGeo = null;
   refreshWaitingOn(data);
   renderWaitingOn();
 }
 
-function renderProjectsChart(data) {
+function renderProjectsChart(data: TimelineData) {
   const rows = projectHoursMs(renderableLanes(data.lanes));
   el.empty.hidden = true;
   scaleGeo = null;
@@ -2635,27 +2788,27 @@ function renderProjectsChart(data) {
   }
 
   const maxMs = rows[0].ms || 0;
-  const widthPct = (ms) => (maxMs > 0 ? (ms / maxMs) * 100 : 0).toFixed(2) + "%";
+  const widthPct = (ms: number) => (maxMs > 0 ? (ms / maxMs) * 100 : 0).toFixed(2) + "%";
   const keys = rows.map(projectRowKey);
 
   if (sameProjectRows(keys)) {
     rows.forEach((entry, i) => {
-      const row = el.projects.children[i];
+      const row = el.projects.children[i] as ProjectRowEl;
       row._entry = entry; // hover listeners read this and seg._part, so keep both current
-      const segs = row.querySelectorAll(".proj-seg");
+      const segs = row.querySelectorAll<ProjectSegEl>(".proj-seg");
       entry.parts.forEach((part, j) => {
         segs[j]._part = part;
         segs[j].style.width = widthPct(part.ms);
       });
-      row.querySelector(".proj-hours").textContent = humanDurationCoarseMs(entry.ms);
-      row.querySelector(".proj-cost").textContent = entry.costUsd == null ? "—" : fmtUSD(entry.costUsd);
+      (row.querySelector(".proj-hours") as Element).textContent = humanDurationCoarseMs(entry.ms);
+      (row.querySelector(".proj-cost") as Element).textContent = entry.costUsd == null ? "—" : fmtUSD(entry.costUsd);
     });
     return;
   }
 
   el.projects.innerHTML = "";
   rows.forEach((entry, i) => {
-    const row = document.createElement("div");
+    const row: ProjectRowEl = document.createElement("div");
     row.className = "proj-row";
     row.style.setProperty("--row-i", String(i));
     row.innerHTML =
@@ -2663,16 +2816,16 @@ function renderProjectsChart(data) {
       + `<span class="proj-track"></span>`
       + `<span class="proj-hours">${escapeHTML(humanDurationCoarseMs(entry.ms))}</span>`
       + `<span class="proj-cost">${entry.costUsd == null ? "—" : escapeHTML(fmtUSD(entry.costUsd))}</span>`;
-    const track = row.querySelector(".proj-track");
+    const track = row.querySelector(".proj-track") as Element;
     entry.parts.forEach((part, j) => {
-      const seg = document.createElement("span");
+      const seg: ProjectSegEl = document.createElement("span");
       seg.className = "proj-seg";
       seg.style.width = widthPct(part.ms);
       seg.style.setProperty("--seg-i", String(j));
       seg._part = part;
       seg.addEventListener("mousemove", (ev) => {
         ev.stopPropagation();
-        showTip(projectSegTipHTML(row._entry, seg._part), ev);
+        showTip(projectSegTipHTML(row._entry as ProjectHours, seg._part as ProjectPart), ev);
       });
       seg.addEventListener("mouseleave", hideTip);
       seg.addEventListener("click", (ev) => {
@@ -2684,23 +2837,23 @@ function renderProjectsChart(data) {
       track.appendChild(seg);
     });
     row._entry = entry;
-    row.addEventListener("mousemove", (ev) => showTip(projectTipHTML(row._entry), ev));
+    row.addEventListener("mousemove", (ev) => showTip(projectTipHTML(row._entry as ProjectHours), ev));
     row.addEventListener("mouseleave", hideTip);
     el.projects.appendChild(row);
   });
   lastProjectKeys = keys;
 }
 
-function laneBySessionId(id) {
+function laneBySessionId(id: string | null | undefined): Lane | null {
   if (!id || !lastData) return null;
   return (lastData.lanes || []).find((lane) => rawSessionId(lane) === id) || null;
 }
 
 const PROJECT_TIP_SESSIONS = 4;
 
-function projectTipHTML(entry) {
+function projectTipHTML(entry: ProjectHours): string {
   const n = entry.sessions || 0;
-  const cells = [["agent time", humanDurationCoarseMs(entry.ms)], ["sessions", String(n)]];
+  const cells: [string, string][] = [["agent time", humanDurationCoarseMs(entry.ms)], ["sessions", String(n)]];
   if (entry.costUsd != null) cells.push(["cost", fmtUSD(entry.costUsd)]);
 
   const byLength = entry.parts.slice().sort((a, b) => b.ms - a.ms);
@@ -2727,11 +2880,11 @@ function projectTipHTML(entry) {
     + (list ? `<div class="t-hist">sessions</div>` + list : "");
 }
 
-function projectSegTipHTML(entry, part) {
+function projectSegTipHTML(entry: ProjectHours, part: ProjectPart): string {
   const sum = part.sessionId ? lastSummaries[part.sessionId] : null;
   const tokens = switchboardTokenTotals(sum) || tokenTotals(sum && sum.tokens);
 
-  const cells = [["agent time", humanDurationCoarseMs(part.ms)]];
+  const cells: [string, string][] = [["agent time", humanDurationCoarseMs(part.ms)]];
   if (part.costUsd != null) cells.push(["cost", fmtUSD(part.costUsd)]);
   if (tokens) cells.push(["tokens out", fmtTokens(tokens.output)]);
 
@@ -2744,7 +2897,7 @@ function projectSegTipHTML(entry, part) {
         ? `<div class="t-more">${escapeHTML(summaryHintText(sum))}</div>` : "");
 }
 
-function formulaTipHTML({ title, def, terms, result, note, color } = {}) {
+function formulaTipHTML({ title, def, terms, result, note, color }: FormulaTip = {}): string {
   let html = "";
   if (title) html += `<div class="t-title"${color ? ` style="color:${color}"` : ""}>${escapeHTML(title)}</div>`;
   if (def) html += `<div class="t-def">${escapeHTML(def)}</div>`;
@@ -2759,7 +2912,7 @@ function formulaTipHTML({ title, def, terms, result, note, color } = {}) {
   return html;
 }
 
-function operatorTipHTML(op) {
+function operatorTipHTML(op: OperatorTime): string {
   const pct = op.freeFrac == null ? "—" : Math.round(op.freeFrac * 100) + "%";
   return formulaTipHTML({
     title: "Operator free time",
@@ -2774,7 +2927,7 @@ function operatorTipHTML(op) {
   });
 }
 
-function tipHead(statusHTML, color, clockHTML, durMs, body) {
+function tipHead(statusHTML: string, color: string | null, clockHTML: string, durMs: number, body?: string): string {
   return `<div class="t-head">`
     + `<span class="t-status"${color ? ` style="color:${color}"` : ""}>${statusHTML}</span>`
     + `<span class="t-dur">${humanDurationMs(durMs)}</span>`
@@ -2783,7 +2936,7 @@ function tipHead(statusHTML, color, clockHTML, durMs, body) {
     + `<div class="t-clock">${clockHTML}</div>`;
 }
 
-function intervalTaskHTML(lane, startMs, endMs) {
+function intervalTaskHTML(lane: Lane, startMs: number, endMs: number): string {
   const segs = nameSegments(lane);
   const mid = (startMs + endMs) / 2;
   const seg = segs.find((s) => mid >= s.start && mid < s.end) || segs[segs.length - 1];
@@ -2791,17 +2944,17 @@ function intervalTaskHTML(lane, startMs, endMs) {
   return label ? `<div class="t-task">${escapeHTML(label)}</div>` : "";
 }
 
-function readerRowsHTML(list) {
+function readerRowsHTML(list: { label: string; window: number | undefined; ms: number }[] | null | undefined): string {
   return (list || []).map((r) => `<div class="t-row">${escapeHTML(r.label)}`
     + ` <span class="dim">w${r.window} · ${humanDurationMs(r.ms)}</span></div>`).join("");
 }
 
-function readerTipHTML(lane, s, e) {
+function readerTipHTML(lane: Lane, s: number, e: number): string {
   return tipHead("Reading", null, `${fmtClock(new Date(s).toISOString())} – ${fmtClock(new Date(e).toISOString())}`, e - s,
     readerRowsHTML(readersDuring(lastData && lastData.readers, s, e, lane.session_id)));
 }
 
-function opSegTipHTML(kind, s, e) {
+function opSegTipHTML(kind: "free" | "occupied", s: number, e: number): string {
   const free = kind === "free";
   return tipHead(free ? "Free" : "Occupied", free ? OP_FREE_COLOR : "#e5534b",
       `${fmtClock(new Date(s).toISOString())} – ${fmtClock(new Date(e).toISOString())}`, e - s)
@@ -2810,7 +2963,7 @@ function opSegTipHTML(kind, s, e) {
         : `You were attending an agent window, or within ${humanDurationMs(OP.switchRecoveryMs)} of a context switch, while agents ran.`}</div>`;
 }
 
-function memoryRowsHTML(mem) {
+function memoryRowsHTML(mem: MemoryFigures | null): string {
   if (!mem) return "";
   const tree = mem.peakTreeBytes != null ? mem.peakTreeBytes : mem.peakAgentBytes;
   if (tree == null) return "";
@@ -2824,7 +2977,7 @@ function memoryRowsHTML(mem) {
   return html;
 }
 
-function pressureRowHTML(p) {
+function pressureRowHTML(p: PressureFigures | null): string {
   if (!p || p.totalStallUs == null || p.totalStallUs <= 0) return "";
   // stallFraction can exceed 1 on a short interval, so cap it for display.
   const pct = p.stallFraction != null
@@ -2834,7 +2987,7 @@ function pressureRowHTML(p) {
   return `<div class="t-row">Machine stalled <b>${humanDurationMs(p.totalStallUs / 1000)}</b>${pct}${head}</div>`;
 }
 
-function intervalTipHTML(lane, iv, piece) {
+function intervalTipHTML(lane: Lane, iv: Interval, piece?: { s: number; e: number; away: boolean }): string {
   const startMs = piece ? piece.s : Date.parse(iv.start);
   const endMs = piece ? piece.e : Date.parse(iv.end);
   const durMs = endMs - startMs;
@@ -2844,7 +2997,7 @@ function intervalTipHTML(lane, iv, piece) {
     : iv.status === "dormant" ? " (waiting on subagent)"
     : away ? " (you were away)" : "";
   const suspendedOver = iv.status === "suspended" && iv.underlying;
-  const heading = suspendedOver ? `${statusLabel(iv.underlying)} · suspended` : `${statusLabel(iv.status)}${note}`;
+  const heading = suspendedOver ? `${statusLabel(iv.underlying as string)} · suspended` : `${statusLabel(iv.status)}${note}`;
   return tipHead(heading, statusColor(shownStatus(iv)),
       `${fmtClock(new Date(startMs).toISOString())} – ${fmtClock(new Date(endMs).toISOString())}`, durMs,
       intervalTaskHTML(lane, startMs, endMs))
@@ -2854,7 +3007,7 @@ function intervalTipHTML(lane, iv, piece) {
     + pressureRowHTML(pressureWindow(lastMemory, startMs, endMs));
 }
 
-function subagentTipHTML(sa) {
+function subagentTipHTML(sa: PlacedSubagent): string {
   const durMs = sa.e - sa.s;
   return `<div class="t-status" style="color:${SUBAGENT_COLOR}">${escapeHTML(sa.agent_type || "subagent")}</div>`
     + (sa.description ? `<div class="t-desc">${escapeHTML(sa.description)}</div>` : "")
@@ -2866,19 +3019,19 @@ function subagentTipHTML(sa) {
     + `<div class="t-hint">Click to pin</div>`;
 }
 
-function canonicalAgentStateHTML(sa, rowClass = "t-row", hintClass = "t-hint") {
+function canonicalAgentStateHTML(sa: Subagent | null | undefined, rowClass = "t-row", hintClass = "t-hint"): string {
   if (!sa || !sa.canonical_agent) return "";
   const state = [sa.runtime || "unknown", sa.attention_state && sa.attention_state !== "none" ? sa.attention_state.replace("_", " ") : "", sa.lifecycle || "unknown"]
     .filter(Boolean).join(" · ");
-  const identity = [sa.role, sa.depth > 1 ? `depth ${sa.depth}` : ""].filter(Boolean).join(" · ");
+  const identity = [sa.role, (sa.depth as number) > 1 ? `depth ${sa.depth}` : ""].filter(Boolean).join(" · ");
   return `<div class="${rowClass}">${escapeHTML(state)}</div>`
     + (identity ? `<div class="${hintClass}">${escapeHTML(identity)}</div>` : "");
 }
 
-function subagentWaitSummaryHTML(sa, rowClass = "t-sub t-sub-wait") {
+function subagentWaitSummaryHTML(sa: Subagent | null | undefined, rowClass = "t-sub t-sub-wait"): string {
   const waits = (sa && sa.attention || []).filter((wait) => !wait.suspect);
   if (!waits.length) return "";
-  const totals = new Map();
+  const totals = new Map<string | undefined, number>();
   for (const wait of waits) {
     const start = Date.parse(wait.start), end = Date.parse(wait.end);
     if (!(isFinite(start) && isFinite(end) && end > start)) continue;
@@ -2889,10 +3042,10 @@ function subagentWaitSummaryHTML(sa, rowClass = "t-sub t-sub-wait") {
   return `<div class="${rowClass}">${escapeHTML(text)}</div>`;
 }
 
-function toolWaitTipHTML(who, startMs, endMs, calls) {
+function toolWaitTipHTML(who: string, startMs: number, endMs: number, calls: CallSpan[] | undefined): string {
   const shown = callsOverlappingMs(calls, startMs, endMs, 3);
   const detail = shown.map((call) => {
-    const lines = [];
+    const lines: string[] = [];
     if (call.category) lines.push(`<div class="t-desc"><b>${escapeHTML(call.category)}</b></div>`);
     if (call.command) lines.push(`<div class="t-cmd">${escapeHTML(truncateText(call.command, 160))}</div>`);
     if (call.description) lines.push(`<div class="t-row">${escapeHTML(truncateText(call.description, 160))}</div>`);
@@ -2905,7 +3058,7 @@ function toolWaitTipHTML(who, startMs, endMs, calls) {
     + `<div class="t-hint">Not counted as work</div>`;
 }
 
-function subagentAttentionTipHTML(sa, wait) {
+function subagentAttentionTipHTML(sa: Subagent, wait: AttentionSpan): string {
   const start = Date.parse(wait.start), end = Date.parse(wait.end);
   const reason = wait.reason === "user_input" ? "User input needed" : "Approval needed";
   return `<div class="t-status" style="color:${statusColor("permission")}">${reason}</div>`
@@ -2914,7 +3067,7 @@ function subagentAttentionTipHTML(sa, wait) {
     + `<div class="t-hint">Click to pin the child thread record</div>`;
 }
 
-function suspectTipHTML(lane) {
+function suspectTipHTML(lane: Lane): string {
   const tail = suspectTailMs(lane);
   const durMs = tail ? tail[1] - tail[0] : 0;
   return `<div class="t-head"><span class="t-status t-status-suspect">Unverified stretch</span>`
@@ -2924,7 +3077,7 @@ function suspectTipHTML(lane) {
     + `<div class="t-hint">Drawn, but excluded from every total</div>`;
 }
 
-function subagentPopoutHTML(sa) {
+function subagentPopoutHTML(sa: PlacedSubagent): string {
   const durMs = sa.e - sa.s;
   return `<div class="po-head" style="color:${SUBAGENT_COLOR}">${escapeHTML(sa.agent_type || "subagent")}</div>`
     + (sa.description ? `<div class="po-desc">${escapeHTML(sa.description)}</div>` : "")
@@ -2937,7 +3090,7 @@ function subagentPopoutHTML(sa) {
     + (sa.tool_use_id ? `<div class="po-id">${escapeHTML(sa.tool_use_id)}</div>` : "");
 }
 
-function subagentClusterTipHTML(cell) {
+function subagentClusterTipHTML(cell: Extract<SubagentCell, { merged: true }>): string {
   const n = cell.members.length;
   let total = 0;
   for (const m of cell.members) total += m.e - m.s;
@@ -2947,7 +3100,7 @@ function subagentClusterTipHTML(cell) {
     + `<div class="t-hint">Too thin to separate — click to list</div>`;
 }
 
-function subagentClusterPopoutHTML(cell) {
+function subagentClusterPopoutHTML(cell: Extract<SubagentCell, { merged: true }>): string {
   const n = cell.members.length, cap = 12;
   const rows = cell.members.slice(0, cap).map((m) =>
     `<div class="po-row">${escapeHTML(m.agent_type || "subagent")} <b>${humanDurationMs(m.e - m.s)}</b> <span class="dim">${fmtClock(m.s)}</span></div>`
@@ -2959,21 +3112,21 @@ function subagentClusterPopoutHTML(cell) {
     + rows + more;
 }
 
-function railHTML(cells) {
+function railHTML(cells: [string, string][]): string {
   if (!cells.length) return "";
   return `<div class="t-rail">` + cells.slice(0, 3).map(([k, v]) =>
     `<div class="t-cell"><span class="t-cell-v">${escapeHTML(v)}</span>`
     + `<span class="t-cell-k">${escapeHTML(k)}</span></div>`).join("") + `</div>`;
 }
 
-function nameSegTipHTML(lane, seg) {
+function nameSegTipHTML(lane: Lane, seg: NameSegment): string {
   const sum = sessionSummary(lane);
   const durMs = seg.end - seg.start;
   const ineff = spanInefficiency(lane, seg.start, seg.end);
   const tokens = switchboardTokenTotals(sum) || tokenTotals(sum && sum.tokens);
   const laneCost = normalizedCost(lane);
 
-  const cells = [];
+  const cells: [string, string][] = [];
   if (laneCost.apiEquivalentUsd != null) cells.push(["API eq.", fmtUSD(laneCost.apiEquivalentUsd)]);
   if (tokens) cells.push(["tokens out", fmtTokens(tokens.output)]);
   if (ineff != null) cells.push(["idle", Math.round(ineff * 100) + "%"]);
@@ -2989,7 +3142,7 @@ function nameSegTipHTML(lane, seg) {
     + `<div class="t-more">${escapeHTML(summaryHintText(sum))}</div>`;
 }
 
-function figGridHTML(figs) {
+function figGridHTML(figs: [string, string][]): string {
   if (!figs.length) return "";
   return `<div class="po-figs">` + figs.map(([k, v]) => {
     const sub = k.startsWith("· ");
@@ -2998,19 +3151,19 @@ function figGridHTML(figs) {
   }).join("") + `</div>`;
 }
 
-const poSection = (label) => `<div class="po-sec">${escapeHTML(label)}</div>`;
+const poSection = (label: string) => `<div class="po-sec">${escapeHTML(label)}</div>`;
 
-function sessionPopoutHTML(lane) {
-  if (lastData && lastData.switchboard) return switchboardSessionPopoutHTML(lastData, lane, lastSummaries[lane.session_id]);
+function sessionPopoutHTML(lane: Lane): string {
+  if (lastData && lastData.switchboard) return switchboardSessionPopoutHTML(lastData, lane, lastSummaries[lane.session_id as string]);
   const sum = sessionSummary(lane);
   const startMs = Date.parse(lane.start), endMs = Date.parse(lane.end);
-  const tokens = switchboardTokenTotals(sum) || tokenTotals(sum && sum.tokens);
+  const tokens = (switchboardTokenTotals(sum) || tokenTotals(sum && sum.tokens)) as TokenTotals | null;
   const mem = laneMemory(lane, lastMemory);
   const press = pressureWindow(lastMemory, startMs, endMs);
   const ineff = spanInefficiency(lane, startMs, endMs);
   const laneCost = normalizedCost(lane);
 
-  const figs = [];
+  const figs: [string, string][] = [];
   if (laneCost.apiEquivalentUsd != null) {
     figs.push(["API equivalent", `<b>${fmtUSD(laneCost.apiEquivalentUsd)}</b> <span class="dim">${escapeHTML(costStatusText(laneCost))}</span>`]);
   } else if (laneCost.status === "unknown" && (tokens || lane.cost)) {
@@ -3052,13 +3205,13 @@ function sessionPopoutHTML(lane) {
       figs.push(["· Agent / spawned", `${fmtBytes(mem.peakAgentBytes)} · ${fmtBytes(mem.peakSpawnedBytes)}`]);
     }
   }
-  if (press && press.totalStallUs > 0) {
+  if (press && press.totalStallUs != null && press.totalStallUs > 0) {
     const pct = press.stallFraction != null
       ? ` <span class="dim">${(Math.min(1, press.stallFraction) * 100).toFixed(1)}% of the session</span>` : "";
     figs.push(["Machine stalled", humanDurationMs(press.totalStallUs / 1000) + pct]);
   }
 
-  const idBits = [];
+  const idBits: string[] = [];
   const dataProvider = laneProvider(lane);
   const billingProvider = billingProviderLabel(lane);
   if (billingProvider) idBits.push(billingProvider);
@@ -3085,13 +3238,13 @@ function sessionPopoutHTML(lane) {
     + (lane.session_id ? `<div class="po-id">${escapeHTML(lane.session_id)}</div>` : "");
 }
 
-function gutterTipHTML(lane, name) {
+function gutterTipHTML(lane: Lane, name: string | undefined): string {
   const sum = sessionSummary(lane);
   const startMs = Date.parse(lane.start), endMs = Date.parse(lane.end);
   const tokens = switchboardTokenTotals(sum) || tokenTotals(sum && sum.tokens);
   const laneCost = normalizedCost(lane);
 
-  const cells = [];
+  const cells: [string, string][] = [];
   if (laneCost.apiEquivalentUsd != null) cells.push(["API eq.", fmtUSD(laneCost.apiEquivalentUsd)]);
   if (tokens) cells.push(["tokens out", fmtTokens(tokens.output)]);
 
@@ -3118,7 +3271,7 @@ function gutterTipHTML(lane, name) {
   return html;
 }
 
-function renderAttentionCard(summary, op) {
+function renderAttentionCard(summary: Summary, op: OperatorTime) {
   const running = op && op.runningMs > 0;
   const switches = running && op.hasAttention
     ? `${op.switches} switch${op.switches === 1 ? "" : "es"} · ` : "";
@@ -3136,13 +3289,13 @@ function renderAttentionCard(summary, op) {
   layoutSplitLabels(el.cardAttention);
 }
 
-function wallSplitHTML(op) {
+function wallSplitHTML(op: OperatorTime | null | undefined): string {
   if (!op || !op.hasAttention || !(op.runningMs > 0)) {
     return `<div class="wall">`
       + `<div class="kv muted-note">No focus stream for this window, so this time can't be split</div></div>`;
   }
 
-  const tip = (obj) => escapeHTML(formulaTipHTML(obj));
+  const tip = (obj: FormulaTip) => escapeHTML(formulaTipHTML(obj));
   const total = op.runningMs;
   const recovStr = humanDurationMs(OP.switchRecoveryMs);
   const parts = [
@@ -3157,9 +3310,10 @@ function wallSplitHTML(op) {
       w: `Each switch costs ${recovStr}, cut short if you submit sooner. ${switchReasonsLabel(op.switchReasons) || `${op.switches} switch${op.switches === 1 ? "" : "es"}`}; overlapping recoveries merge.` },
   ].filter((p) => p.ms > 0);
 
-  const pctOf = (ms) => Math.round((ms / total) * 100);
-  const width = (p) => ((p.ms / total) * 100).toFixed(3) + "%";
-  const partTip = (p) => tip({
+  type Part = (typeof parts)[number];
+  const pctOf = (ms: number) => Math.round((ms / total) * 100);
+  const width = (p: Part) => ((p.ms / total) * 100).toFixed(3) + "%";
+  const partTip = (p: Part) => tip({
     title: p.k,
     def: p.d,
     terms: [
@@ -3189,8 +3343,8 @@ const FREE_BUCKET_MAX_BARS = 14;
 const FREE_COMB_MIN_BLOCKS = 6;
 const FREE_MIN_BAR_PCT = 0.9;
 
-function freeShapeHTML(op) {
-  const head = (right) =>
+function freeShapeHTML(op: OperatorTime | null | undefined): string {
+  const head = (right: string) =>
     `<div class="kv-head fs-head"><span class="fs-head-l">uninterrupted stretches</span>`
     + `<span class="fs-head-r">${right}</span></div>`;
 
@@ -3204,18 +3358,18 @@ function freeShapeHTML(op) {
       + `<div class="kv muted-note">No uninterrupted stretches: you were with the agents the whole time they ran</div></div>`;
   }
 
-  const tip = (obj) => escapeHTML(formulaTipHTML(obj));
+  const tip = (obj: FormulaTip) => escapeHTML(formulaTipHTML(obj));
 
   // Widths use minute-rounded durations so bars that look equal are equal.
   const MINUTE_MS = 60e3;
-  const drawMs = (ms) => Math.max(MINUTE_MS, Math.round(ms / MINUTE_MS) * MINUTE_MS);
-  const pctOfTime = (ms) => (s.totalMs > 0 ? (drawMs(ms) / s.totalMs) * 100 : 0);
+  const drawMs = (ms: number) => Math.max(MINUTE_MS, Math.round(ms / MINUTE_MS) * MINUTE_MS);
+  const pctOfTime = (ms: number) => (s.totalMs > 0 ? (drawMs(ms) / s.totalMs) * 100 : 0);
 
   const { buckets } = freeBucketStats(s.blocksMs);
-  const pctOf = (frac) => (frac == null ? null : Math.round(frac * 100));
+  const pctOf = (frac: number | null) => (frac == null ? null : Math.round(frac * 100));
 
-  const segs = [];
-  let slackKey = null, slackMs = -1;
+  const segs: string[] = [];
+  let slackKey: string | null = null, slackMs = -1;
   for (const b of buckets) {
     if (!b.count) continue;
     const thinnest = pctOfTime(b.blocksMs[b.blocksMs.length - 1]);
@@ -3257,20 +3411,20 @@ function freeShapeHTML(op) {
       + `</span></span></span>`;
   }).join("");
 
-  const stat = (label, valHTML, tipObj) =>
+  const stat = (label: string, valHTML: string, tipObj: FormulaTip) =>
     `<span class="fs-foot-i has-tip" data-tip="${tip(tipObj)}">${valHTML}`
     + `<span class="fs-foot-k">${label}</span></span>`;
   const stats =
-      stat("longest", `<b>${humanDurationCoarseMs(s.longestMs)}</b>`, {
+      stat("longest", `<b>${humanDurationCoarseMs(s.longestMs as number)}</b>`, {
         title: "Longest stretch",
         def: "The longest agents ran without needing you",
-        result: humanDurationMs(s.longestMs),
+        result: humanDurationMs(s.longestMs as number),
       })
-    + stat("median", `<b>${humanDurationCoarseMs(s.medianMs)}</b>`, {
+    + stat("median", `<b>${humanDurationCoarseMs(s.medianMs as number)}</b>`, {
         title: "Median stretch",
         def: "The typical stretch, by length",
-        result: humanDurationMs(s.medianMs),
-        note: `${s.count} stretches, mean ${humanDurationCoarseMs(s.meanMs)}. Median, so one long run doesn't hide many short gaps.`,
+        result: humanDurationMs(s.medianMs as number),
+        note: `${s.count} stretches, mean ${humanDurationCoarseMs(s.meanMs as number)}. Median, so one long run doesn't hide many short gaps.`,
       });
 
   const aria = `uninterrupted stretches by length: `
@@ -3284,7 +3438,7 @@ function freeShapeHTML(op) {
     + `</div>`;
 }
 
-function bucketTip(b, s) {
+function bucketTip(b: FreeBucketStat, s: FreeBlockStats): FormulaTip {
   const pct = b.frac == null ? null : Math.round(b.frac * 100);
   const range = b.maxMs === Infinity ? `≥ ${humanDurationCoarseMs(b.minMs)}`
     : b.minMs === 0 ? `< ${humanDurationCoarseMs(b.maxMs)}`
@@ -3303,25 +3457,25 @@ function bucketTip(b, s) {
   };
 }
 
-function layoutSplitLabels(root) {
+function layoutSplitLabels(root: ParentNode | null | undefined) {
   const wall = (root || document).querySelector(".wall");
   if (!wall) return;
   wall.classList.remove("sb-row");
-  const labels = [...wall.querySelectorAll(".sb-lab")];
+  const labels = [...wall.querySelectorAll<HTMLElement>(".sb-lab")];
   const fit = labels.map((lab) => ({ needPx: lab.scrollWidth, havePx: lab.clientWidth }));
   if (splitLabelMode(fit) === "row") wall.classList.add("sb-row");
 }
 
-function layoutFreeBlocks(root) {
-  const bars = (root || document).querySelector(".fb-bars");
+function layoutFreeBlocks(root: ParentNode | null | undefined) {
+  const bars = (root || document).querySelector<HTMLElement>(".fb-bars");
   if (!bars) return;
-  const segs = [...bars.querySelectorAll(".fb-b")];
+  const segs = [...bars.querySelectorAll<HTMLElement>(".fb-b")];
   if (!segs.length) return;
   const total = Math.floor(bars.clientWidth);
   if (total <= 0) return;
 
   const MIN_PX = 5;
-  const shares = segs.map((el) => parseFloat(el.dataset.share) || 0);
+  const shares = segs.map((el) => parseFloat(el.dataset.share as string) || 0);
   const sum = shares.reduce((a, b) => a + b, 0) || 1;
   const ideal = shares.map((v) => (v / sum) * total);
 
@@ -3344,17 +3498,17 @@ function layoutFreeBlocks(root) {
   const edges = [0];
   segs.forEach((el, i) => { el.style.width = px[i] + "px"; edges.push(edges[i] + px[i]); });
 
-  const span = {};
+  const span: Record<string, Pair> = {};
   segs.forEach((el, i) => {
     const k = el.dataset.bucket;
     if (!k) return;
     if (!span[k]) span[k] = [edges[i], edges[i + 1]];
     else span[k][1] = edges[i + 1];
   });
-  const keys = [...(root || document).querySelectorAll(".fbk[data-bucket]")];
-  const placed = [];
+  const keys = [...(root || document).querySelectorAll<HTMLElement>(".fbk[data-bucket]")];
+  const placed: [HTMLElement, number, number][] = [];
   for (const el of keys) {
-    const s = span[el.dataset.bucket];
+    const s = span[el.dataset.bucket as string];
     if (!s) { el.hidden = true; continue; }
     el.hidden = false;
     const w = Math.max(2, s[1] - s[0] - 2);
@@ -3366,11 +3520,11 @@ function layoutFreeBlocks(root) {
 }
 
 const BRACKET_LABEL_SLOP = 8;
-function layoutBracketLabels(placed) {
+function layoutBracketLabels(placed: [HTMLElement, number, number][]) {
   const rowRight = [-Infinity, -Infinity];
   let twoRow = false;
   for (const [el, left, w] of placed) {
-    const lab = el.querySelector(".fbk-inner");
+    const lab = el.querySelector<HTMLElement>(".fbk-inner");
     if (!lab) continue;
     el.classList.remove("tight", "nosub", "mini", "nodot", "hide", "row2");
     for (const step of ["tight", "nosub", "mini", "nodot"]) {
@@ -3389,7 +3543,7 @@ function layoutBracketLabels(placed) {
   if (key) key.classList.toggle("two-row", twoRow);
 }
 
-function suspectNoteHTML(summary) {
+function suspectNoteHTML(summary: Summary): string {
   const lanes = summary.suspect_lanes || 0;
   if (lanes <= 0) return "";
   const dur = summary.suspect_duration || 0;
@@ -3399,18 +3553,18 @@ function suspectNoteHTML(summary) {
     + `</div>`;
 }
 
-function gaugeBar(pct) {
+function gaugeBar(pct: number | null): string {
   const p = pct == null ? 0 : Math.max(0, Math.min(100, pct));
   return `<div class="gauge"><div class="gauge-fill" style="width:${p}%"></div></div>`;
 }
-function pctColor(pct) {
+function pctColor(pct: number | null): string {
   if (pct == null) return "var(--fg-muted)";
   return pct >= 80 ? "var(--c-permission)" : pct >= 50 ? "var(--c-idle)" : "var(--c-working)";
 }
 
-function costDetailTipHTML(cost, planCost) {
+function costDetailTipHTML(cost: NormalizedCost, planCost: NormalizedCost): string {
   const coverage = costCoveragePercent(cost);
-  const row = (label, value) => `<div class="t-row"><span class="dim">${escapeHTML(label)}</span> ${escapeHTML(value)}</div>`;
+  const row = (label: string, value: string) => `<div class="t-row"><span class="dim">${escapeHTML(label)}</span> ${escapeHTML(value)}</div>`;
   let html = formulaTipHTML({
     title: "API-equivalent cost",
     def: "Usage priced at public on-demand API rates",
@@ -3442,8 +3596,8 @@ function costDetailTipHTML(cost, planCost) {
   return html;
 }
 
-function officialPlanGaugeHTML(label, pct, bucket, plan, stacked) {
-  const detail = [];
+function officialPlanGaugeHTML(label: string, pct: number | null, bucket: PlanBucket | null | undefined, plan: PlanPayload | null, stacked: boolean): string {
+  const detail: string[] = [];
   if (bucket && bucket.resets_at) detail.push(resetCountdown(bucket.resets_at) + ".");
   const mtime = plan && plan.mtime ? Date.parse(plan.mtime) : NaN;
   if (Number.isFinite(mtime)) detail.push(`Updated ${agoString(mtime)}.`);
@@ -3463,7 +3617,7 @@ function officialPlanGaugeHTML(label, pct, bucket, plan, stacked) {
   </div>`;
 }
 
-function renderCostCard(data, plan) {
+function renderCostCard(data: TimelineData, plan: PlanPayload | null) {
   if (data.switchboard) return renderSwitchboardCostCard(data);
   const totals = data.totals || {};
   const pw = data.plan_window || null;
@@ -3479,11 +3633,11 @@ function renderCostCard(data, plan) {
   const coverage = costCoveragePercent(totalCost);
   const coverageText = coverage == null ? "—" : `${coverage}%`;
   const headlineTip = escapeHTML(costDetailTipHTML(totalCost, planCost));
-  const gauges = [];
+  const gauges: string[] = [];
   const routeRows = routeCosts(data.lanes || []);
   const mismatches = billingMismatches(data.lanes || [], billingExpectations);
   const mismatchHTML = mismatches.length ? `<div class="billing-mismatch" role="alert">${mismatches.length} billing route mismatch${mismatches.length === 1 ? "" : "es"}: ${mismatches.map((item) => `${escapeHTML(providerLabel(item.client))} expected ${escapeHTML(item.expected)}, used ${escapeHTML(item.detected)}`).join("; ")}</div>` : "";
-  const routeNames = { subscription: "Plan", chatgpt_subscription: "Plan", api: "API", gateway: "Gateway", cloud: "Cloud", unknown: "Unconfirmed" };
+  const routeNames: Record<string, string> = { subscription: "Plan", chatgpt_subscription: "Plan", api: "API", gateway: "Gateway", cloud: "Cloud", unknown: "Unconfirmed" };
   const routeHTML = routeRows.length ? `<div class="route-breakdown"><div class="kv-head">By billing route</div>${routeRows.map((row) => {
     const name = routeNames[row.route] || displayName(row.route);
     const billed = row.route === "subscription" || row.route === "chatgpt_subscription"
@@ -3514,7 +3668,7 @@ function renderCostCard(data, plan) {
   attachFormulaTips(el.cardTokens);
 }
 
-function tokensBlockHTML(totals) {
+function tokensBlockHTML(totals: Partial<WireTotals>): string {
   const out = totals.tok_out || 0;
   const fresh = totals.tok_in || 0;
   const read = totals.tok_cache_read || 0;
@@ -3524,11 +3678,11 @@ function tokensBlockHTML(totals) {
     return `<div class="card-label">tokens</div>`
       + `<div class="kv muted-note">No token counts for this window</div>`;
   }
-  const tip = (obj) => escapeHTML(formulaTipHTML(obj));
+  const tip = (obj: FormulaTip) => escapeHTML(formulaTipHTML(obj));
   const cachedFrac = billedIn > 0 ? read / billedIn : null;
   const cachedPct = cachedFrac == null ? null : Math.round(cachedFrac * 100);
 
-  const pct = (v) => ((v / billedIn) * 100).toFixed(3);
+  const pct = (v: number) => ((v / billedIn) * 100).toFixed(3);
   const cacheBar = billedIn > 0
     ? `<div class="split-bar tok-bar" role="img" aria-label="Cache read, cache written and fresh input">`
       + `<span class="sb-seg" style="width:${pct(read)}%;background:var(--tok-read)"></span>`
@@ -3537,11 +3691,11 @@ function tokensBlockHTML(totals) {
       + `</div>`
     : "";
 
-  const bigFig = (value, key, tipObj) =>
+  const bigFig = (value: string, key: string, tipObj: FormulaTip) =>
     `<div class="tk-fig has-tip" data-tip="${tip(tipObj)}">`
     + `<span class="tk-v">${value}</span>`
     + `<span class="tk-k">${key}</span></div>`;
-  const shareOf = (v) => (billedIn > 0 ? Math.round((v / billedIn) * 100) : null);
+  const shareOf = (v: number) => (billedIn > 0 ? Math.round((v / billedIn) * 100) : null);
 
   const inputHead = `<div class="kv-head fs-head">`
     + `<span class="fs-head-l">Input<span class="fs-head-gloss"> · read + written + fresh</span></span>`
@@ -3604,24 +3758,24 @@ function tokensBlockHTML(totals) {
     </div>`;
 }
 
-function attachTip(node, htmlFn) {
-  node.addEventListener("mouseenter", (ev) => showTip(htmlFn(), ev));
-  node.addEventListener("mousemove", moveTip);
+function attachTip(node: Element, htmlFn: () => string) {
+  node.addEventListener("mouseenter", (ev) => showTip(htmlFn(), ev as MouseEvent));
+  node.addEventListener("mousemove", moveTip as EventListener);
   node.addEventListener("mouseleave", hideTip);
 }
-function attachFormulaTips(container) {
+function attachFormulaTips(container: ParentNode | null) {
   if (!container) return;
   container.querySelectorAll("[data-tip]").forEach((node) => {
-    const html = node.getAttribute("data-tip");
-    node.addEventListener("mouseenter", (ev) => showTip(html, ev));
-    node.addEventListener("mousemove", moveTip);
+    const html = node.getAttribute("data-tip") as string;
+    node.addEventListener("mouseenter", (ev) => showTip(html, ev as MouseEvent));
+    node.addEventListener("mousemove", moveTip as EventListener);
     node.addEventListener("mouseleave", hideTip);
   });
 }
 
 // Overlays position from measured coordinates, which breaks if :root ever sets zoom.
-function showTip(html, ev) { el.tooltip.innerHTML = html; el.tooltip.hidden = false; moveTip(ev); }
-function moveTip(ev) {
+function showTip(html: string, ev: MouseEvent) { el.tooltip.innerHTML = html; el.tooltip.hidden = false; moveTip(ev); }
+function moveTip(ev: MouseEvent) {
   const pad = 14, r = el.tooltip.getBoundingClientRect();
   let x = ev.clientX + pad, y = ev.clientY + pad;
   if (x + r.width > window.innerWidth) x = ev.clientX - r.width - pad;
@@ -3630,11 +3784,11 @@ function moveTip(ev) {
 }
 function hideTip() { el.tooltip.hidden = true; }
 
-function pinPopout(html, ev) {
+function pinPopout(html: string, ev: MouseEvent) {
   hideTip();
   el.popout.innerHTML = `<button class="po-close" title="Close">✕</button>` + html;
   el.popout.hidden = false;
-  el.popout.querySelector(".po-close").addEventListener("click", hidePopout);
+  (el.popout.querySelector(".po-close") as Element).addEventListener("click", hidePopout);
   const pad = 14, r = el.popout.getBoundingClientRect();
   let x = ev.clientX + pad, y = ev.clientY + pad;
   if (x + r.width > window.innerWidth) x = window.innerWidth - r.width - pad;
@@ -3644,7 +3798,7 @@ function pinPopout(html, ev) {
 }
 function hidePopout() { el.popout.hidden = true; }
 
-const FLAG_STATUS_TEXT = {
+const FLAG_STATUS_TEXT: Record<string, string> = {
   pending: "flagged — investigation queued",
   investigating: "investigating…",
   applied: "repaired — the overlay is in force",
@@ -3654,23 +3808,23 @@ const FLAG_STATUS_TEXT = {
 };
 
 // Mirrors the server: a repeat POST while pending or investigating is ignored.
-function inFlightStatus(status) { return status === "pending" || status === "investigating"; }
+function inFlightStatus(status: string | undefined): boolean { return status === "pending" || status === "investigating"; }
 
 function hideMenu() { el.ctxmenu.hidden = true; }
 function menuOpen() { return !el.ctxmenu.hidden; }
 
-function openLaneMenu(lane, ev) {
+function openLaneMenu(lane: Lane, ev: MouseEvent) {
   hideTip();
   const flag = flagForLane(lane);
   const name = currentName(lane) || lane.project || "session";
-  const rows = [];
+  const rows: string[] = [];
 
   if (flag) {
-    const status = FLAG_STATUS_TEXT[flag.status] || flag.status;
+    const status = FLAG_STATUS_TEXT[flag.status as string] || flag.status;
     rows.push(`<div class="cm-status"><b>${escapeHTML(status)}</b>${
       flag.blocked ? `<br>${escapeHTML(flag.blocked)}` : ""
     }${
-      flag.root_cause ? `<br>${escapeHTML(truncate(flag.root_cause, 240))}` : ""
+      flag.root_cause ? `<br>${escapeHTML(truncateText(flag.root_cause, 240))}` : ""
     }</div>`);
     if (flag.root_cause || flag.verdict) {
       rows.push(`<button data-act="details">Investigation details…</button>`);
@@ -3698,7 +3852,7 @@ function openLaneMenu(lane, ev) {
   el.ctxmenu.hidden = false;
   placeAtCursor(el.ctxmenu, ev);
 
-  const note = el.ctxmenu.querySelector(".cm-note");
+  const note = el.ctxmenu.querySelector<HTMLInputElement>(".cm-note");
   if (note) {
     note.focus();
     // Stop propagation so the page's bare-key shortcuts don't fire from this field.
@@ -3719,7 +3873,7 @@ function openLaneMenu(lane, ev) {
   });
 }
 
-function runMenuAction(action, lane, flag, note, ev) {
+function runMenuAction(action: string | null, lane: Lane, flag: FlagRecord | null, note: string, ev: MouseEvent) {
   switch (action) {
     case "flag":
       hideMenu();
@@ -3748,7 +3902,7 @@ function runMenuAction(action, lane, flag, note, ev) {
   }
 }
 
-function flagPopoutHTML(lane, flag) {
+function flagPopoutHTML(lane: Lane, flag: FlagRecord | null): string {
   if (!flag) return "";
   const parts = [`<div class="po-head">${escapeHTML(flag.verdict || "flagged")}</div>`];
   if (flag.confidence) parts.push(`<div class="po-row">confidence ${escapeHTML(flag.confidence)}</div>`);
@@ -3769,7 +3923,7 @@ function flagPopoutHTML(lane, flag) {
   return parts.join("");
 }
 
-function placeAtCursor(node, ev) {
+function placeAtCursor(node: HTMLElement, ev: MouseEvent) {
   const pad = 14, r = node.getBoundingClientRect();
   let x = ev.clientX + pad, y = ev.clientY + pad;
   if (x + r.width > window.innerWidth) x = window.innerWidth - r.width - pad;
@@ -3778,7 +3932,7 @@ function placeAtCursor(node, ev) {
   node.style.top = Math.max(8, y) + "px";
 }
 
-async function fileFlag(lane, note) {
+async function fileFlag(lane: Lane, note: string) {
   await postFlags("/api/flags", {
     session_id: lane.session_id || "",
     pid: lane.pid || 0,
@@ -3790,14 +3944,14 @@ async function fileFlag(lane, note) {
   });
 }
 
-async function revertFlag(lane) {
+async function revertFlag(lane: Lane) {
   await postFlags("/api/flags/revert", {
     session_id: lane.session_id || "",
     lane_start: lane.start,
   });
 }
 
-async function postFlags(path, body) {
+async function postFlags(path: string, body: Record<string, unknown>) {
   try {
     const res = await fetch(path, {
       method: "POST",
@@ -3816,15 +3970,15 @@ async function postFlags(path, body) {
 
 function todayLocal() {
   const d = new Date();
-  return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
-function shiftDay(base, delta) {
+function shiftDay(base: string, delta: number): string {
   return clampISODate(stepISODate(base || todayLocal(), delta), todayLocal());
 }
 
 function reloadNow() { hidePopout(); loadTimeline({ reason: "manual" }); }
 
-function stepDay(delta) {
+function stepDay(delta: number) {
   const next = shiftDay(el.day.value, delta);
   if (next === el.day.value) return;
   lastStepDir = delta < 0 ? -1 : 1;
@@ -3835,7 +3989,7 @@ function stepDay(delta) {
 const MONTH_NAMES = ["january", "february", "march", "april", "may", "june",
   "july", "august", "september", "october", "november", "december"];
 
-let calCursor = null;
+let calCursor: string | null = null;
 
 function calendarOpen() { return !el.calendar.hidden; }
 
@@ -3853,7 +4007,7 @@ function openCalendar() {
   focusCursorCell();
 }
 
-function closeCalendar(restoreFocus) {
+function closeCalendar(restoreFocus: boolean) {
   if (!calendarOpen()) return;
   el.calendar.hidden = true;
   el.dateField.setAttribute("aria-expanded", "false");
@@ -3870,14 +4024,14 @@ function placeCalendar() {
   const r = el.calendar.getBoundingClientRect();
   let top = anchor.bottom + 6;
   if (top + r.height > window.innerHeight - pad) top = anchor.top - r.height - 6;
-  const clamp = (v, max) => Math.max(pad, Math.min(v, Math.max(pad, max)));
+  const clamp = (v: number, max: number) => Math.max(pad, Math.min(v, Math.max(pad, max)));
   el.calendar.style.left = clamp(anchor.left + anchor.width / 2 - r.width / 2,
     window.innerWidth - r.width - pad) + "px";
   el.calendar.style.top = clamp(top, window.innerHeight - r.height - pad) + "px";
 }
 
 function renderCalendar() {
-  const grid = monthGrid(calCursor) || monthGrid(todayLocal());
+  const grid = (monthGrid(calCursor as string) || monthGrid(todayLocal()))!;
   const today = todayLocal();
   el.calYm.textContent = grid.year + "-" + String(grid.month + 1).padStart(2, "0");
   el.calMonthName.textContent = MONTH_NAMES[grid.month];
@@ -3903,33 +4057,33 @@ function renderCalendar() {
 }
 
 function focusCursorCell() {
-  const cell = el.calGrid.querySelector('[data-iso="' + calCursor + '"]');
+  const cell = el.calGrid.querySelector<HTMLElement>('[data-iso="' + calCursor + '"]');
   if (cell) cell.focus();
 }
 
 // The cursor clamps to today because the roving tabindex cannot focus a disabled future cell.
-function moveCursor(iso) {
+function moveCursor(iso: string) {
   if (!Number.isFinite(parseISODate(iso))) return;
   calCursor = clampISODate(iso, todayLocal());
   renderCalendar();
   focusCursorCell();
 }
 
-function commitDay(iso) {
+function commitDay(iso: string) {
   closeCalendar(true);
   commitWindow(iso);
 }
 
-function handleCalendarKey(ev) {
+function handleCalendarKey(ev: KeyboardEvent) {
   if (ev.altKey || ev.metaKey || ev.ctrlKey) return;
   const k = ev.key;
   if (k === "Escape") { ev.preventDefault(); closeCalendar(true); return; }
-  if (k === "Enter" || k === " ") { ev.preventDefault(); commitDay(calCursor); return; }
+  if (k === "Enter" || k === " ") { ev.preventDefault(); commitDay(calCursor as string); return; }
   const days = k === "ArrowLeft" ? -1 : k === "ArrowRight" ? 1
     : k === "ArrowUp" ? -7 : k === "ArrowDown" ? 7 : 0;
-  if (days) { ev.preventDefault(); moveCursor(stepISODate(calCursor, days)); return; }
-  if (k === "PageUp") { ev.preventDefault(); moveCursor(stepISOMonth(calCursor, -1)); return; }
-  if (k === "PageDown") { ev.preventDefault(); moveCursor(stepISOMonth(calCursor, +1)); return; }
+  if (days) { ev.preventDefault(); moveCursor(stepISODate(calCursor as string, days)); return; }
+  if (k === "PageUp") { ev.preventDefault(); moveCursor(stepISOMonth(calCursor as string, -1)); return; }
+  if (k === "PageDown") { ev.preventDefault(); moveCursor(stepISOMonth(calCursor as string, +1)); return; }
   if (k === "t") { ev.preventDefault(); moveCursor(todayLocal()); return; }
   if (k === "Tab") { ev.preventDefault(); return; }
   if (k.length === 1) ev.preventDefault();
@@ -3962,8 +4116,8 @@ function storedTheme() {
 function resolvedTheme() {
   return storedTheme() || (themeMql.matches ? "dark" : "light");
 }
-function setDarkReaderLock(locked) {
-  let m = document.querySelector('meta[name="darkreader-lock"]');
+function setDarkReaderLock(locked: boolean) {
+  let m = document.querySelector<HTMLMetaElement>('meta[name="darkreader-lock"]');
   if (locked && !m) {
     m = document.createElement("meta");
     m.name = "darkreader-lock";
@@ -3993,33 +4147,33 @@ function toggleTheme() {
 
 const GUIDE_TAB_KEY = "switchboard.guideTab";
 const GUIDE_EVIDENCE_KEY = "switchboard.guideEvidenceTab";
-let guideSelect = null;
-let guideStep = null;
-let guideReturnFocus = null;
+let guideSelect: ((id: string | null, focus: boolean) => void) | null = null;
+let guideStep: ((dir: number) => void) | null = null;
+let guideReturnFocus: Element | null = null;
 
 function guideIsOpen() {
-  const dialog = document.getElementById("guide-dialog");
+  const dialog = document.getElementById("guide-dialog") as HTMLDialogElement | null;
   return !!dialog && dialog.open;
 }
 
-function openGuide(tabId) {
-  const dialog = document.getElementById("guide-dialog");
+function openGuide(tabId?: string | null) {
+  const dialog = document.getElementById("guide-dialog") as HTMLDialogElement | null;
   if (!dialog) return;
   if (tabId && guideSelect) guideSelect(tabId, false);
   if (dialog.open) return;
   guideReturnFocus = document.activeElement;
   document.documentElement.classList.add("guide-open");
   dialog.showModal();
-  const active = dialog.querySelector('[role="tab"][aria-selected="true"]');
+  const active = dialog.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
   if (active) active.focus();
 }
 
 function closeGuide() {
-  const dialog = document.getElementById("guide-dialog");
+  const dialog = document.getElementById("guide-dialog") as HTMLDialogElement | null;
   if (dialog && dialog.open) dialog.close();
 }
 
-function stepGuide(dir) {
+function stepGuide(dir: number) {
   if (guideStep) guideStep(dir);
 }
 
@@ -4027,83 +4181,84 @@ function toggleGuide() {
   if (guideIsOpen()) closeGuide(); else openGuide();
 }
 
-function initGuideSubtabs(stripId, key, resolve) {
+function initGuideSubtabs(stripId: string, key: string, resolve: (value: unknown, ids: string[]) => string | null) {
   const strip = document.getElementById(stripId);
   if (!strip) return null;
-  const tabs = Array.from(strip.querySelectorAll('[role="tab"]'));
-  const ids = tabs.map((t) => t.dataset.sub);
-  const select = (id, focus) => {
+  const tabs = Array.from(strip.querySelectorAll<HTMLElement>('[role="tab"]'));
+  const ids = tabs.map((t) => t.dataset.sub as string);
+  const select = (id: string | null, focus: boolean) => {
     for (const tab of tabs) {
       const on = tab.dataset.sub === id;
       tab.setAttribute("aria-selected", String(on));
       tab.tabIndex = on ? 0 : -1;
-      document.getElementById(tab.getAttribute("aria-controls")).hidden = !on;
+      (document.getElementById(tab.getAttribute("aria-controls") as string) as HTMLElement).hidden = !on;
       if (on && focus) tab.focus();
     }
-    try { localStorage.setItem(key, id); } catch (e) {}
+    try { localStorage.setItem(key, id as string); } catch (e) {}
     const body = document.getElementById("guide");
     if (body) body.scrollTop = 0;
   };
-  let stored = null;
+  let stored: string | null = null;
   try { stored = localStorage.getItem(key); } catch (e) {}
   select(resolve(stored, ids), false);
   strip.addEventListener("click", (ev) => {
-    const tab = ev.target.closest('[role="tab"]');
-    if (tab) select(tab.dataset.sub, false);
+    const tab = (ev.target as Element).closest<HTMLElement>('[role="tab"]');
+    if (tab) select(tab.dataset.sub as string, false);
   });
   strip.addEventListener("keydown", (ev) => {
     if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
     const current = tabs.find((t) => t.getAttribute("aria-selected") === "true");
     ev.preventDefault();
     ev.stopPropagation();
-    select(stepGuideTab(current && current.dataset.sub, ids, ev.key === "ArrowRight" ? +1 : -1), true);
+    select(stepGuideTab((current && current.dataset.sub) as string, ids, ev.key === "ArrowRight" ? +1 : -1), true);
   });
-  return (value) => select(resolve(value, ids), false);
+  return (value: unknown) => select(resolve(value, ids), false);
 }
 
 function initGuideTabs() {
   const strip = document.getElementById("guide-tabs");
   const dialog = document.getElementById("guide-dialog");
   if (!strip || !dialog) return;
-  const tabs = Array.from(strip.querySelectorAll('[role="tab"]'));
-  const ids = tabs.map((t) => t.dataset.tab);
-  const select = (id, focus) => {
+  const tabs = Array.from(strip.querySelectorAll<HTMLElement>('[role="tab"]'));
+  const ids = tabs.map((t) => t.dataset.tab as string);
+  const select = (id: string | null, focus: boolean) => {
     for (const tab of tabs) {
       const on = tab.dataset.tab === id;
       tab.setAttribute("aria-selected", String(on));
       tab.tabIndex = on ? 0 : -1;
-      document.getElementById(tab.dataset.tab).hidden = !on;
+      (document.getElementById(tab.dataset.tab as string) as HTMLElement).hidden = !on;
       if (on && focus) tab.focus();
     }
-    try { localStorage.setItem(GUIDE_TAB_KEY, id); } catch (e) {}
+    try { localStorage.setItem(GUIDE_TAB_KEY, id as string); } catch (e) {}
     const body = document.getElementById("guide");
     if (body) body.scrollTop = 0;
   };
   guideSelect = select;
-  guideStep = (dir) => {
+  guideStep = (dir: number) => {
     const current = tabs.find((t) => t.getAttribute("aria-selected") === "true");
-    select(stepGuideTab(current && current.dataset.tab, ids, dir), true);
+    select(stepGuideTab((current && current.dataset.tab) as string, ids, dir), true);
   };
-  let stored = null;
+  let stored: string | null = null;
   try { stored = localStorage.getItem(GUIDE_TAB_KEY); } catch (e) {}
   const hashName = location.hash.slice(1);
   const fromHash = ids.includes(hashName) ? location.hash : null;
   select(resolveGuideTab(fromHash || stored, ids), false);
   strip.addEventListener("click", (ev) => {
-    const tab = ev.target.closest('[role="tab"]');
-    if (tab) select(tab.dataset.tab, false);
+    const tab = (ev.target as Element).closest<HTMLElement>('[role="tab"]');
+    if (tab) select(tab.dataset.tab as string, false);
   });
   strip.addEventListener("keydown", (ev) => {
     if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
     const current = tabs.find((t) => t.getAttribute("aria-selected") === "true");
     ev.preventDefault();
-    select(stepGuideTab(current && current.dataset.tab, ids, ev.key === "ArrowRight" ? +1 : -1), true);
+    select(stepGuideTab((current && current.dataset.tab) as string, ids, ev.key === "ArrowRight" ? +1 : -1), true);
   });
   initGuideSubtabs("guide-evidence-tabs", GUIDE_EVIDENCE_KEY, resolveEvidenceTab);
   document.addEventListener("click", (ev) => {
-    const link = ev.target.closest && ev.target.closest('a[href^="#"]');
+    const target = ev.target as Element;
+    const link = target.closest && target.closest('a[href^="#"]');
     if (!link) return;
-    const name = link.getAttribute("href").slice(1);
+    const name = (link.getAttribute("href") as string).slice(1);
     if (!ids.includes(name)) return;
     ev.preventDefault();
     openGuide(name);
@@ -4113,7 +4268,7 @@ function initGuideTabs() {
     document.documentElement.classList.remove("guide-open");
     const back = guideReturnFocus;
     guideReturnFocus = null;
-    if (back && back.isConnected && back.focus) back.focus();
+    if (back && back.isConnected && (back as HTMLElement).focus) (back as HTMLElement).focus();
   });
   const closeBtn = document.getElementById("guide-close");
   if (closeBtn) closeBtn.addEventListener("click", closeGuide);
@@ -4135,11 +4290,11 @@ function init() {
   el.dateField.addEventListener("click", toggleCalendar);
   el.calendar.addEventListener("keydown", handleCalendarKey);
   el.calGrid.addEventListener("click", (ev) => {
-    const cell = ev.target.closest(".cal-day");
-    if (cell) commitDay(cell.dataset.iso);
+    const cell = (ev.target as Element).closest<HTMLElement>(".cal-day");
+    if (cell) commitDay(cell.dataset.iso as string);
   });
-  el.calPrev.addEventListener("click", () => moveCursor(stepISOMonth(calCursor, -1)));
-  el.calNext.addEventListener("click", () => moveCursor(stepISOMonth(calCursor, +1)));
+  el.calPrev.addEventListener("click", () => moveCursor(stepISOMonth(calCursor as string, -1)));
+  el.calNext.addEventListener("click", () => moveCursor(stepISOMonth(calCursor as string, +1)));
   el.calToday.addEventListener("click", () => commitDay(todayLocal()));
   el.optCtxSwitches.addEventListener("change", () => { if (lastData && !win.pending) renderTimeline(lastData); });
   el.optFocus.addEventListener("change", () => { if (lastData && !win.pending) renderTimeline(lastData); });
@@ -4187,15 +4342,16 @@ function init() {
 
   // The trigger is excluded from the outside test because its own click already toggles.
   document.addEventListener("click", (ev) => {
-    if (!el.popout.hidden && !el.popout.contains(ev.target)) hidePopout();
-    if (menuOpen() && !el.ctxmenu.contains(ev.target)) hideMenu();
-    if (calendarOpen() && !el.calendar.contains(ev.target) && !el.dateField.contains(ev.target)) {
+    const target = ev.target as Node | null;
+    if (!el.popout.hidden && !el.popout.contains(target)) hidePopout();
+    if (menuOpen() && !el.ctxmenu.contains(target)) hideMenu();
+    if (calendarOpen() && !el.calendar.contains(target) && !el.dateField.contains(target)) {
       closeCalendar(false);
     }
   });
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { hidePopout(); hideMenu(); } });
   document.addEventListener("contextmenu", (ev) => {
-    if (menuOpen() && !el.ctxmenu.contains(ev.target)) hideMenu();
+    if (menuOpen() && !el.ctxmenu.contains(ev.target as Node | null)) hideMenu();
   });
 
   window.addEventListener("scroll", () => {
@@ -4204,7 +4360,7 @@ function init() {
     if (a.bottom < 0 || a.top > window.innerHeight) closeCalendar(false); else placeCalendar();
   }, { passive: true });
 
-  let resizeTimer = null;
+  let resizeTimer: ReturnType<typeof setTimeout> | null = null;
   el.wrap.addEventListener("wheel", () => { userScrollUntil = Date.now() + 400; }, { passive: true });
   el.wrap.addEventListener("pointerdown", () => { pointerHeld = true; });
   document.addEventListener("pointerup", () => { pointerHeld = false; });
@@ -4243,6 +4399,43 @@ function init() {
   setInterval(loadSummaries, SUMMARIES_POLL_MS);
   setInterval(loadMemory, MEMORY_POLL_MS);
   setInterval(() => { tickLive(); syncDayBounds(); }, 1000);
+}
+
+function renderSwitchboardCostCard(data: TimelineData) {
+  const totals = data.totals || {};
+  const figure = (amount: number | null | undefined, route: "plan" | "metered") => `<div class="headline"><div class="hv">${Number.isFinite(amount) ? fmtUSD(amount) : "—"}</div><div class="hk">${escapeHTML(costCaption(totals, route))}</div></div>`;
+  const limits = planLimitLines(totals, Date.now()).map((line) => `<div class="plan-limit${line.high ? " high" : ""}">${escapeHTML(line.text)}</div>`).join("");
+  el.cardCost.innerHTML = `<div class="card-label">cost</div><div class="headline-row">${figure(totals.spend_usd, "metered")}${figure(totals.plan_usd, "plan")}</div>${limits ? `<div class="plan-limits">${limits}</div>` : ""}`;
+  el.cardTokens.innerHTML = tokensBlockHTML(data.totals || {});
+  attachFormulaTips(el.cardTokens);
+}
+
+function switchboardSessionPopoutHTML(data: TimelineData, lane: Lane, record: SessionInfo | null | undefined): string {
+  const summary = switchboardSessionSummary(data, lane, record) as SessionSummary;
+  const body = summaryBodyHTML(summary);
+  const tokens = switchboardTokenTotals(summary);
+  const figures: [string, string][] = [];
+  if (Number.isFinite(lane.reported_cost_usd)) figures.push(["Reported cost", fmtUSD(lane.reported_cost_usd)]);
+  const cost = (estimate: { usd: number; partial: boolean }) => fmtUSD(estimate.usd) + (estimate.partial ? " (partial)" : "");
+  if (lane.billed_cost) figures.push(["Billed", cost(lane.billed_cost)]);
+  if (lane.plan_cost) figures.push(["Plan usage (API price)", cost(lane.plan_cost)]);
+  const shares = planShareLines(lane.plan_share, data.totals);
+  if (shares.length) figures.push(["Plan share", shares.map(escapeHTML).join(" · ")]);
+  if (tokens) {
+    figures.push(["Tokens", `${fmtTokens(tokens.output)} out · ${fmtTokens(tokens.billedInput)} in`]);
+    figures.push(["Cache", `${fmtTokens(tokens.cacheRead)} read · ${fmtTokens(tokens.cacheCreation)} written`]);
+    figures.push(["Fresh input", fmtTokens(tokens.inputFresh)]);
+    figures.push(["Models", tokens.models.map((m) => `${escapeHTML(m.label)} ${fmtTokens(m.output)} out`).join(" · ")]);
+  }
+  return `<div class="po-head">${escapeHTML(summary.name || "(unnamed)")}</div>`
+    + (summary.description ? `<div class="po-desc">${escapeHTML(summary.description)}</div>` : "")
+    + `<div class="po-headline"><span class="po-dur">${humanDurationMs(Date.parse(lane.end) - Date.parse(lane.start))}</span><span class="po-span">${fmtClock(lane.start)} → ${fmtClock(lane.end)}</span></div>`
+    + (body ? poSection(summaryTasks(summary).length ? "what it did" : "narrative") + body : "")
+    + (figures.length ? poSection("figures") + figGridHTML(figures) : "")
+    + ((lane.workflows || []).length ? poSection("workflows") + (lane.workflows || []).map((run) =>
+      `<div class="po-row">${escapeHTML(run.name || "workflow")} <span class="dim">${escapeHTML(run.status)}</span></div>`).join("") : "")
+    + poSection("identity") + `<div class="po-id">${escapeHTML([providerLabel(lane.agent), lane.project, `pid ${lane.pid}`].filter(Boolean).join(" · "))}</div>`
+    + `<div class="po-id">${escapeHTML(lane.session_id)}</div>`;
 }
 
 init();

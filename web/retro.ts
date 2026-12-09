@@ -1,50 +1,72 @@
-"use strict";
-
 // DOM for the retrospective spike chart. Two ways in:
 //   - served by the dashboard: retro.html?run=<id>[&by=model|stage|phase][&metric=context|cost][&range=<key>][&embed=1]
 //     fetches retro/<id>.json and its CSVs;
 //   - the standalone export: window.RETRO_BOOT carries the run, the CSV text and
 //     the params, and nothing is fetched.
 // All computation is in retro-model.js; this file only draws and listens.
-(function () {
-  const M = globalThis;
+
+import * as M from "./retro-model.ts";
+import type { Built, ParsedCSV, RetroRange, RetroRun } from "./retro-model.ts";
+
+interface State {
+  by: string;
+  metric: string;
+  range: string;
+}
+
+interface Loaded {
+  run: RetroRun;
+  csv: Record<string, ParsedCSV>;
+  csvText: Record<string, string>;
+}
+
+type Attrs = Record<string, string | number | boolean>;
+
+interface Boot {
+  run: RetroRun;
+  csvText: Record<string, string>;
+  params: Record<string, string>;
+}
+
+const root = document.getElementById("retro");
+if (root) start(root);
+
+function start(host: HTMLElement) {
+  host.classList.add("retro-root");
   const SLOTS = ["--r-s1", "--r-s2", "--r-s3", "--r-s4", "--r-s5", "--r-s6", "--r-s7", "--r-s8"];
   const NS = "http://www.w3.org/2000/svg";
-  const host = document.getElementById("retro");
-  if (!host) return;
-  host.classList.add("retro-root");
 
-  const boot = M.RETRO_BOOT || null;
-  const params = Object.assign({}, boot ? boot.params : {}, Object.fromEntries(new URLSearchParams(location.search)));
+  const boot = (globalThis as { RETRO_BOOT?: Boot }).RETRO_BOOT || null;
+  const params: Record<string, string> = Object.assign({}, boot ? boot.params : {}, Object.fromEntries(new URLSearchParams(location.search)));
   if (params.embed === "1") document.body.classList.add("retro-embed");
 
-  function el(tag, attrs, text) {
+  function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs?: Attrs, text?: string): HTMLElementTagNameMap[K] {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
     if (text !== undefined) e.textContent = text;
     return e;
   }
-  function svg(tag, attrs) {
+  function svg(tag: string, attrs?: Attrs): SVGElement {
     const e = document.createElementNS(NS, tag);
     for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
     return e;
   }
-  function fail(msg) {
+  function fail(msg: string) {
     host.replaceChildren(el("p", { class: "retro-err" }, msg));
   }
 
-  async function load() {
+  async function load(): Promise<Loaded> {
     if (boot) {
-      const csv = {};
+      const csv: Record<string, ParsedCSV> = {};
       for (const [k, t] of Object.entries(boot.csvText)) csv[k] = M.parseCSV(t);
       return { run: boot.run, csv, csvText: boot.csvText };
     }
     const id = (params.run || "example").replace(/[^a-z0-9-]/gi, "");
     const res = await fetch(`retro/${id}.json`);
     if (!res.ok) throw new Error(`run ${id}: ${res.status}`);
-    const run = await res.json();
-    const csv = {};
-    const csvText = {};
+    const run: RetroRun = await res.json();
+    const csv: Record<string, ParsedCSV> = {};
+    const csvText: Record<string, string> = {};
     for (const [k, rel] of Object.entries(run.csv)) {
       const r = await fetch(rel);
       if (!r.ok) throw new Error(`${rel}: ${r.status}`);
@@ -54,7 +76,7 @@
     return { run, csv, csvText };
   }
 
-  function segmented(label, options, value, onPick) {
+  function segmented(label: string, options: [string, string][], value: string, onPick: (key: string) => void) {
     const g = el("div", { class: "retro-seg", role: "group", "aria-label": label });
     for (const [k, text] of options) {
       const b = el("button", { type: "button", "aria-pressed": String(k === value) }, text);
@@ -64,7 +86,7 @@
     return g;
   }
 
-  function render(state, data) {
+  function render(state: State, data: Loaded) {
     const { run, csv } = data;
     const b = run.breakdowns[state.by];
     const range = run.ranges.find((r) => r.key === state.range) || run.ranges[0];
@@ -77,8 +99,8 @@
 
     const controls = el("div", { class: "retro-controls" });
     controls.append(
-      segmented("Break down by", Object.entries(run.breakdowns).map(([k, v]) => [k, v.label]), state.by, (k) => update({ by: k })),
-      segmented("Measure", [["context", "Context tokens"], ["cost", "List cost"]], state.metric, (k) => update({ metric: k })),
+      segmented("Break down by", Object.entries(run.breakdowns).map(([k, v]): [string, string] => [k, v.label]), state.by, (k: string) => update({ by: k })),
+      segmented("Measure", [["context", "Context tokens"], ["cost", "List cost"]], state.metric, (k: string) => update({ metric: k })),
     );
     const sel = el("select", { "aria-label": "Time range" });
     for (const r of run.ranges) {
@@ -109,7 +131,7 @@
     const pk = M.peak(built);
     const maxLive = built.live ? Math.max(0, ...built.live) : 0;
     const stats = el("div", { class: "retro-stats" });
-    const stat = (label, value) => { const s = el("span"); s.append(`${label} `, el("b", {}, value)); stats.append(s); };
+    const stat = (label: string, value: string) => { const s = el("span"); s.append(`${label} `, el("b", {}, value)); stats.append(s); };
     stat(state.metric === "cost" ? "List cost in range" : "Context in range", fmt(all));
     if (pk) stat("Peak minute", `${fmt(pk.total)} at ${pk.minute.slice(11)}`);
     if (built.live) stat("Most agents at once", String(maxLive));
@@ -117,7 +139,7 @@
 
     const plot = el("div", { class: "retro-plot" });
     host.append(plot);
-    const colorOf = (i) => `var(${SLOTS[i]})`;
+    const colorOf = (i: number) => `var(${SLOTS[i]})`;
     const legend = el("div", { class: "retro-legend", "aria-hidden": "true" });
     built.series.forEach((s, i) => {
       const item = el("span");
@@ -143,7 +165,7 @@
     draw(plot, built, run, range, fmt, colorOf);
   }
 
-  function draw(plot, built, run, range, fmt, colorOf) {
+  function draw(plot: HTMLElement, built: Built, run: RetroRun, range: RetroRange, fmt: (v: number) => string, colorOf: (i: number) => string) {
     const n = built.minutes.length;
     const redraw = () => {
       const W = plot.clientWidth;
@@ -154,11 +176,11 @@
       const gap = built.live ? 12 : 0;
       const ih = H - m.t - m.b - stripH - gap;
       const iw = W - m.l - m.r;
-      const x = (i) => m.l + (n > 1 ? (i * iw) / (n - 1) : 0);
+      const x = (i: number) => m.l + (n > 1 ? (i * iw) / (n - 1) : 0);
       const st = M.stack(built.series);
       const top = st.length ? Math.max(0, ...st[st.length - 1].hi) : 0;
       const nice = M.niceMax(top);
-      const y = (v) => m.t + ih - (v / nice.max) * ih;
+      const y = (v: number) => m.t + ih - (v / nice.max) * ih;
       const root = svg("svg", { role: "img", "aria-label": `${run.title}: stacked chart, ${built.series.map((s) => s.label).join(", ")}` });
       for (let v = 0; v <= nice.max + 1e-9; v += nice.step) {
         root.append(svg("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: "var(--r-grid)" }));
@@ -231,7 +253,7 @@
       plot.replaceChildren(root);
       const tip = el("div", { class: "retro-tip", hidden: "" });
       plot.append(tip);
-      const show = (clientX) => {
+      const show = (clientX: number) => {
         const r = plot.getBoundingClientRect();
         const px = clientX - r.left;
         const k = Math.max(0, Math.min(n - 1, Math.round(((px - m.l) / iw) * (n - 1))));
@@ -239,7 +261,7 @@
         cross.setAttribute("x1", x(k));
         cross.setAttribute("x2", x(k));
         cross.setAttribute("visibility", "visible");
-        const rows = built.series.map((s, i) => [s.label, s.values[k], colorOf(i)]).reverse();
+        const rows = built.series.map((s, i): [string, number, string] => [s.label, s.values[k], colorOf(i)]).reverse();
         const tbl = el("table");
         for (const [label, v, c] of rows) {
           const tr = el("tr");
@@ -265,7 +287,7 @@
     new ResizeObserver(redraw).observe(plot);
   }
 
-  async function exportStandalone(state, data) {
+  async function exportStandalone(state: State, data: Loaded) {
     const [css, modelJs, viewJs] = await Promise.all(["retro.css", "retro-model.js", "retro.js"].map((p) => fetch(p).then((r) => {
       if (!r.ok) throw new Error(`${p}: ${r.status}`);
       return r.text();
@@ -280,13 +302,13 @@
     a.remove();
   }
 
-  let current = null;
-  let loaded = null;
-  function update(patch) {
+  let current: State;
+  let loaded: Loaded;
+  function update(patch: Partial<State>) {
     current = Object.assign({}, current, patch);
     if (!boot) {
       const u = new URL(location.href);
-      for (const [k, v] of Object.entries(patch)) u.searchParams.set(k, v);
+      for (const [k, v] of Object.entries(patch)) u.searchParams.set(k, String(v));
       history.replaceState(null, "", u);
     }
     render(current, loaded);
@@ -300,4 +322,4 @@
     current = { by, metric, range };
     render(current, data);
   }).catch((e) => fail(`Could not load the retrospective: ${e.message}`));
-})();
+}
