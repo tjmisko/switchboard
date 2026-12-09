@@ -29,9 +29,11 @@ function count(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }
 
+// A ':' in a usage id marks a subagent's usage, so a provider's own ':' is escaped.
 function usage(message: any): Record<string, unknown> | undefined {
-  const id = message?.responseId || (message?.timestamp ? `pi-${message.timestamp}` : "");
-  if (typeof id !== "string" || !id) return undefined;
+  const raw = message?.responseId || (message?.timestamp ? `pi-${message.timestamp}` : "");
+  if (typeof raw !== "string" || !raw) return undefined;
+  const id = raw.replaceAll(":", "%3A");
   const used = message.usage ?? {};
   const payload: Record<string, unknown> = {
     message_id: id,

@@ -381,3 +381,25 @@ fn should_skip_sessions_of_other_harnesses_when_rebuilding_pi_children() {
     assert_eq!(report, history::rebuild::Report::default());
     assert!(history::read(&conn, 0, i64::MAX).unwrap().is_empty());
 }
+
+#[test]
+fn should_escape_a_colon_in_a_child_response_id_when_reading_a_saved_child() {
+    let path = parent(&dir("colon"));
+    let lines: Vec<_> = child_lines()
+        .into_iter()
+        .map(|line| line.replace("msg_kid_one", "chatcmpl:1"))
+        .collect();
+    write(&child_path(&path), &lines);
+    let ids: Vec<_> = usage(&backfilled(&path))
+        .into_iter()
+        .map(|u| u.message)
+        .filter(|id| id.starts_with(CHILD))
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            format!("{CHILD}:chatcmpl%3A1"),
+            format!("{CHILD}:msg_kid_two")
+        ]
+    );
+}

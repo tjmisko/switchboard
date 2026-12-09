@@ -77,7 +77,7 @@ pub fn usage(value: &Value, key: ProcessKey, session: &str, prefix: &str) -> Opt
     }
     let at = message["timestamp"].as_i64()?;
     let id = match message["responseId"].as_str().filter(|id| !id.is_empty()) {
-        Some(id) => format!("{prefix}{id}"),
+        Some(id) => format!("{prefix}{}", id.replace(':', "%3A")),
         None => format!("{prefix}pi-{at}"),
     };
     let used = &message["usage"];

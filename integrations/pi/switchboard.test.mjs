@@ -436,3 +436,12 @@ test("should keep the call id for a child's line and usage when its session id a
     Date.now = realNow;
   }
 });
+
+test("should escape a colon in a lead usage id when the provider's response id contains one", async () => {
+  const { handlers, ctx } = load();
+  handlers.session_start({}, ctx);
+  await sent(1);
+  handlers.message_end({ message: { role: "assistant", responseId: "chatcmpl:1", model: "m", usage: {} } }, ctx);
+  const [[event, payload]] = await sent(1);
+  assert.deepEqual([event, payload.message_id], ["Usage", "chatcmpl%3A1"]);
+});

@@ -363,3 +363,21 @@ fn should_follow_codex_usage_with_a_colon_when_codex_has_no_prefixed_subagent_id
     board.apply(subagent_usage("second", None, 30));
     assert_eq!(target(&board)["model"], "second");
 }
+
+#[test]
+fn should_follow_the_pi_lead_model_when_its_provider_response_id_contains_a_colon() {
+    let mut board = board_of(Harness::Pi);
+    board.apply(hook(Action::SessionStart, "", None, None, None));
+    board.apply(usage("first", Some("lead-provider"), 20));
+    let line = json!({"type": "message", "message": {"role": "assistant",
+        "responseId": "chatcmpl:abc", "model": "second", "provider": "other-provider",
+        "usage": {"input": 1, "output": 1}, "timestamp": 30}});
+    let lead = switchboard::pi::usage(&line, process().process_key(), "s", "").unwrap();
+    let EventKind::Usage(u) = &lead.kind else {
+        panic!("not usage");
+    };
+    assert_eq!(u.message, "chatcmpl%3Aabc");
+    board.apply(lead);
+    assert_eq!(target(&board)["model"], "second");
+    assert_eq!(target(&board)["provider"], "other-provider");
+}
