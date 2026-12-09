@@ -51,6 +51,7 @@ herdr are Linux only.
 |---|---|
 | Hyprland (Lua and legacy dispatch) | yes |
 | sway / i3 (i3 IPC) | yes |
+| niri (niri IPC) | yes |
 | X11 / EWMH | yes |
 | Accessibility on macOS (with app activation) | yes |
 | none detected | sessions and status only; focus commands answer `no desktop session yet` |
