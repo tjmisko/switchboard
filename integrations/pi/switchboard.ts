@@ -66,10 +66,20 @@ type Line = { id: string; label: string; start?: number; end?: number };
 
 function lines(id: string, args: any): Line[] {
   const steps = args?.tasks?.length ? args.tasks : args?.chain?.length ? args.chain : args?.agent ? [args] : [];
-  return steps.map((step: any, i: number) => ({
+  const labels = steps.map((step: any) => label(step, steps.length > 1));
+  return steps.map((_: unknown, i: number) => ({
     id: `${id}#${i}`,
-    label: typeof step?.agent === "string" ? step.agent.slice(0, 128) : "subagent",
+    label: labels.indexOf(labels[i]) === labels.lastIndexOf(labels[i]) ? labels[i] : `${labels[i].slice(0, 120)} #${i + 1}`,
   }));
+}
+
+// One of several children adds a short task summary, so children of one agent type differ.
+function label(step: any, several: boolean): string {
+  const agent = typeof step?.agent === "string" && step.agent ? step.agent.slice(0, 64) : "subagent";
+  const task = typeof step?.task === "string" ? step.task.replace(/\s+/g, " ").trim() : "";
+  if (!several || !task) return agent;
+  const summary = task.length > 48 ? `${task.slice(0, 47)}…` : task;
+  return `${agent}: ${summary}`.slice(0, 128);
 }
 
 function finished(result: any): boolean {

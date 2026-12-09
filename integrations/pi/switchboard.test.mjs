@@ -167,3 +167,42 @@ test("should close a parallel child when an older extension sets only exitCode",
     Date.now = realNow;
   }
 });
+
+test("should give parallel children of one agent type different labels when they run together", async () => {
+  const tasks = [
+    { agent: "implementer", task: "Implement the parser" },
+    { agent: "implementer", task: "Implement   the\nwriter" },
+    { agent: "implementer", task: "Implement the parser" },
+  ];
+  const { handlers, ctx } = await started({ tasks });
+  handlers.tool_execution_update(
+    { toolCallId: "call", partialResult: { details: { results: tasks.map((t) => child(t.agent, "running")) } } },
+    ctx,
+  );
+  const labels = children(await sent(3))
+    .sort((a, b) => a.agent_id.localeCompare(b.agent_id))
+    .map((p) => p.label);
+  assert.deepEqual(labels, [
+    "implementer: Implement the parser #1",
+    "implementer: Implement the writer",
+    "implementer: Implement the parser #3",
+  ]);
+});
+
+test("should keep labels within 128 characters when the agent name and task are long", async () => {
+  const tasks = [0, 1].map(() => ({ agent: "a".repeat(300), task: "t".repeat(300) }));
+  const { handlers, ctx } = await started({ tasks });
+  handlers.tool_execution_update(
+    { toolCallId: "call", partialResult: { details: { results: tasks.map((t) => child(t.agent, "running")) } } },
+    ctx,
+  );
+  const labels = children(await sent(2)).map((p) => p.label);
+  assert.equal(new Set(labels).size, 2);
+  assert.ok(labels.every((l) => l.length <= 128), labels.join("\n"));
+});
+
+test("should label a single subagent call with its agent name only", async () => {
+  await started({ agent: "reviewer", task: "Review the diff" });
+  const [opened] = children(await sent(1));
+  assert.equal(opened.label, "reviewer");
+});
