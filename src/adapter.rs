@@ -16,8 +16,10 @@ pub fn hook_events(
 ) -> Vec<Event> {
     match harness {
         Harness::Claude => claude::tasks::parse_all(payload, event, key, at),
-        _ => crate::hook::parse(payload, event, key, at)
-            .into_iter()
-            .collect(),
+        Harness::Codex | Harness::Pi | Harness::Opencode | Harness::External(_) => {
+            crate::hook::parse(payload, event, key, at)
+                .into_iter()
+                .collect()
+        }
     }
 }
