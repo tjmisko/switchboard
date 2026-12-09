@@ -46,6 +46,7 @@ fn report(session: &str, message: &str, at: i64, output: u64) -> Usage {
         .into(),
         session: session.into(),
         message: message.into(),
+        child: None,
         model: "test".into(),
         provider: None,
         tokens: [10, output, 0, 0],

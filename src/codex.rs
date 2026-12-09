@@ -261,6 +261,7 @@ impl Observer {
                     key: root.key,
                     session: thread.clone(),
                     message: format!("{turn}:{total}"),
+                    child: None,
                     model: model.unwrap_or_default(),
                     provider,
                     tokens: *tokens,

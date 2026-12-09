@@ -55,13 +55,12 @@ impl Transcripts {
             None if first => std::fs::metadata(path).map_or(0, |meta| meta.len()),
             None => 0,
         };
-        let prefix = format!("{id}:");
         let mut fresh = Vec::new();
         let mut details = Vec::new();
         let end = raw_lines(path, from, |value| {
             if let Some(event) = key
                 .process()
-                .and_then(|key| usage(&value, key, session, &prefix))
+                .and_then(|key| usage(&value, key, session, Some(id)))
             {
                 out.push(event);
             }

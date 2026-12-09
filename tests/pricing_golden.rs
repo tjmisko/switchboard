@@ -61,6 +61,7 @@ fn usage(
         .into(),
         session: session.into(),
         message: message.into(),
+        child: None,
         model: model.into(),
         tokens: [10, output, 0, 0],
         cost_micros,

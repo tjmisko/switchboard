@@ -483,6 +483,7 @@ fn should_round_trip_the_provider_on_a_usage_record_and_decode_old_ones_as_none(
             .into(),
             session: "s".into(),
             message: "m".into(),
+            child: None,
             model: "x".into(),
             provider: provider.map(str::to_owned),
             tokens: [1, 2, 3, 4],
@@ -500,4 +501,31 @@ fn should_round_trip_the_provider_on_a_usage_record_and_decode_old_ones_as_none(
         Some("openrouter")
     );
     assert_eq!(decode(&usage(None)).provider, None);
+}
+
+#[test]
+fn should_round_trip_the_child_on_a_usage_record_when_one_is_named() {
+    let event = Event {
+        at: 5,
+        kind: EventKind::Usage(switchboard::model::events::Usage {
+            at: 5,
+            key: ProcessKey {
+                pid: 1,
+                starttime: 2,
+                boot: 3,
+            }
+            .into(),
+            session: "s".into(),
+            message: "a1:m".into(),
+            child: Some("a1".into()),
+            model: "x".into(),
+            provider: None,
+            tokens: [1, 2, 3, 4],
+            cost_micros: None,
+        }),
+    };
+    let EventKind::Usage(u) = wire::decode(&wire::encode(&event).unwrap()).unwrap().kind else {
+        panic!("not usage");
+    };
+    assert_eq!(u.child.as_deref(), Some("a1"));
 }

@@ -230,6 +230,7 @@ pub struct Usage {
     pub key: AgentKey,
     pub session: String,
     pub message: String,
+    pub child: Option<String>,
     pub model: String,
     pub provider: Option<String>,
     pub tokens: [u64; 4],

@@ -161,3 +161,19 @@ fn should_carry_the_provider_when_pi_usage_names_it() {
     payload["provider"] = json!("");
     assert_eq!(usage_of(&payload, Some(key()), 100).unwrap().provider, None);
 }
+
+#[test]
+fn should_name_the_child_when_a_usage_payload_carries_an_agent_id() {
+    let mut payload = fixture();
+    assert_eq!(usage_of(&payload, Some(key()), 100).unwrap().child, None);
+    payload["agent_id"] = json!("call#0");
+    assert_eq!(
+        usage_of(&payload, Some(key()), 100)
+            .unwrap()
+            .child
+            .as_deref(),
+        Some("call#0")
+    );
+    payload["agent_id"] = json!("");
+    assert_eq!(usage_of(&payload, Some(key()), 100).unwrap().child, None);
+}

@@ -430,7 +430,7 @@ impl Scanner {
                     self.remember_title(root.key, title);
                     continue;
                 }
-                if let Some(event) = usage(&value, root.key, session, "", at) {
+                if let Some(event) = usage(&value, root.key, session, None, at) {
                     out.push(event);
                 }
                 out.extend(tool_results(&value, root.key, session, "", at));
@@ -466,7 +466,7 @@ impl Scanner {
                 out.extend(self.resegment(&data, fresh, fresh_details, &writer, at));
                 for value in &values {
                     out.extend(tool_results(value, root.key, session, &id, at));
-                    if let Some(event) = usage(value, root.key, session, &format!("{id}:"), at) {
+                    if let Some(event) = usage(value, root.key, session, Some(&id), at) {
                         out.push(event);
                     }
                 }
@@ -532,8 +532,7 @@ impl Scanner {
                     }
                     for value in values {
                         out.extend(tool_results(&value, root.key, session, &id, at));
-                        if let Some(event) = usage(&value, root.key, session, &format!("{id}:"), at)
-                        {
+                        if let Some(event) = usage(&value, root.key, session, Some(&id), at) {
                             out.push(event);
                         }
                     }

@@ -335,6 +335,7 @@ fn should_carry_the_model_and_provider_into_the_session_row_when_usage_names_the
         EventKind::Usage(crate::model::events::Usage {
             session: "s".into(),
             message: "m".into(),
+            child: None,
             at: 20,
             key: process_key(42).into(),
             model: "opus".into(),

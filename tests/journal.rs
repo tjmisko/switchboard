@@ -144,6 +144,7 @@ fn usage(at: i64) -> Event {
             key: key(42).into(),
             session: "s1".into(),
             message: "m".into(),
+            child: None,
             model: "x".into(),
             provider: None,
             tokens: [1, 2, 3, 4],

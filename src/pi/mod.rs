@@ -118,19 +118,24 @@ pub fn summary_turn(value: &Value) -> Option<(&'static str, String)> {
 }
 
 // The payload the extension sends on `message_end`, so a backfilled row and the live one share a key.
-pub fn usage(value: &Value, key: ProcessKey, session: &str, prefix: &str) -> Option<Event> {
+pub fn usage(value: &Value, key: ProcessKey, session: &str, child: Option<&str>) -> Option<Event> {
     let message = &value["message"];
     if value["type"] != "message" || message["role"] != "assistant" {
         return None;
     }
     let at = message["timestamp"].as_i64()?;
     let id = match message["responseId"].as_str().filter(|id| !id.is_empty()) {
-        Some(id) => format!("{prefix}{}", id.replace(':', "%3A")),
-        None => format!("{prefix}pi-{at}"),
+        Some(id) => id.to_owned(),
+        None => format!("pi-{at}"),
+    };
+    let id = match child {
+        Some(child) => format!("{child}:{id}"),
+        None => id,
     };
     let used = &message["usage"];
     let payload = json!({
         "session_id": session,
+        "agent_id": child,
         "message_id": id,
         "model": message["model"],
         "provider": message["provider"],
@@ -148,7 +153,7 @@ pub fn backfill(request: &BackfillRequest, send: &mut impl FnMut(Event)) {
     let mut found = Vec::new();
     let mut details = HashMap::new();
     raw_lines(&request.dir, 0, |value| {
-        if let Some(event) = usage(&value, request.key, &request.session, "") {
+        if let Some(event) = usage(&value, request.key, &request.session, None) {
             send(event);
         }
         let (fresh, fresh_details) = marks(&value);
@@ -196,7 +201,6 @@ pub struct Child {
 const CHILD_STALE_MS: i64 = 30 * 60_000;
 
 pub fn read_child(path: &Path, key: ProcessKey, session: &str, id: &str) -> Child {
-    let prefix = format!("{id}:");
     let mut child = Child {
         label: String::new(),
         entries: Vec::new(),
@@ -209,7 +213,7 @@ pub fn read_child(path: &Path, key: ProcessKey, session: &str, id: &str) -> Chil
             child.label = name;
             return;
         }
-        if let Some(event) = usage(&value, key, session, &prefix) {
+        if let Some(event) = usage(&value, key, session, Some(id)) {
             child.usage.push(event);
         }
         if value["type"] == "message" {

@@ -145,7 +145,7 @@ fn root(request: &BackfillRequest, send: &mut impl FnMut(Event)) {
     let mut found = Vec::new();
     let mut details = HashMap::new();
     lines(Path::new(&transcript), 0, |value| {
-        if let Some(event) = usage(&value, request.key, &request.session, "", at) {
+        if let Some(event) = usage(&value, request.key, &request.session, None, at) {
             send(event);
         }
         found.extend(entries(&value));
@@ -177,7 +177,6 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
     let mut bounds: Option<(i64, i64)> = None;
     for (id, path) in agent_transcripts(dir) {
         let at = now();
-        let prefix = format!("{id}:");
         let mut span: Option<(i64, i64)> = None;
         let mut found = Vec::new();
         let mut details = HashMap::new();
@@ -185,7 +184,7 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
             if let Some(time) = epoch(&value["timestamp"]) {
                 span = Some(span.map_or((time, time), |(a, b)| (a.min(time), b.max(time))));
             }
-            if let Some(event) = usage(&value, request.key, &request.session, &prefix, at) {
+            if let Some(event) = usage(&value, request.key, &request.session, Some(&id), at) {
                 send(event);
             }
             if run_id.is_none() {

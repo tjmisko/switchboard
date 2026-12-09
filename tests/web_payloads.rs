@@ -66,6 +66,7 @@ fn usage(model: &str, at: i64, cost_micros: Option<u64>) -> Usage {
         key: key(),
         session: "s".into(),
         message: format!("{model}{at}"),
+        child: None,
         model: model.into(),
         provider: None,
         tokens: [100, 2_000, 30_000, 400],

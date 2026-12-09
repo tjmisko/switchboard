@@ -370,7 +370,7 @@ pub fn usage(
     value: &Value,
     key: impl Into<crate::model::agents::AgentKey>,
     session: &str,
-    prefix: &str,
+    child: Option<&str>,
     at: i64,
 ) -> Option<Event> {
     let message = value.get("message")?;
@@ -380,7 +380,8 @@ pub fn usage(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let usage = message.get("usage")?;
-    if id.is_empty() || id.len() + prefix.len() > 255 || model.len() > 256 {
+    let prefix = child.map_or(0, |child| child.len() + 1);
+    if id.is_empty() || id.len() + prefix > 255 || model.len() > 256 {
         return None;
     }
     let tokens = [
@@ -396,7 +397,11 @@ pub fn usage(
             key: key.into(),
             session: session.into(),
             at: epoch(&value["timestamp"])?,
-            message: format!("{prefix}{id}"),
+            message: match child {
+                Some(child) => format!("{child}:{id}"),
+                None => id.to_owned(),
+            },
+            child: child.map(str::to_owned),
             model: model.into(),
             provider: None,
             tokens,

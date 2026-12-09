@@ -454,6 +454,7 @@ fn usage_value(
             .into(),
             session: session.into(),
             message: String::new(),
+            child: None,
             model,
             provider,
             tokens: tokens.map(|t| t.max(0) as u64),

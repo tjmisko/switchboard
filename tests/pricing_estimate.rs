@@ -19,6 +19,7 @@ fn usage(model: &str, tokens: [u64; 4], cost_micros: Option<u64>) -> Usage {
         .into(),
         session: "s".into(),
         message: "m".into(),
+        child: None,
         model: model.into(),
         tokens,
         cost_micros,
