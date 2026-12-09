@@ -3,15 +3,16 @@
 use crate::{
     backfill::{self, BackfillRequest},
     claude::paths::project_dir,
+    claude::transcript::{
+        agent_label, agent_transcripts, call_details, entries, lines, task_events, tool_results,
+        usage,
+    },
     harness::Harness,
     model::agents::AgentKey,
     model::events::{ChildObservation, Event, EventKind},
     model::live::Target,
     scan::Scanner,
-    transcript::{
-        Writer, agent_label, agent_transcripts, call_details, entries, epoch, lines, safe_id,
-        task_events, tool_results, usage,
-    },
+    transcript::{Writer, epoch, safe_id},
 };
 use serde_json::Value;
 use std::{

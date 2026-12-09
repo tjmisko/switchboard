@@ -2,9 +2,10 @@
 
 use crate::{
     children::Closed,
+    claude::transcript::{agent_label, agent_transcripts, call_details, entries, lines},
     model::bursts::{Entry, segment},
     settled::{ClosedWait, Settled},
-    transcript::{CallDetail, agent_label, call_details, entries, lines, tool_calls},
+    transcript::{CallDetail, tool_calls},
 };
 use rusqlite::{Connection, params};
 use std::{
@@ -53,7 +54,7 @@ fn workers(subagents: &Path) -> HashSet<String> {
         return HashSet::new();
     };
     runs.filter_map(Result::ok)
-        .flat_map(|run| crate::transcript::agent_transcripts(&run.path()))
+        .flat_map(|run| agent_transcripts(&run.path()))
         .map(|(id, _)| id)
         .collect()
 }
@@ -139,7 +140,7 @@ pub fn rebuild(conn: &mut Connection, projects: &Path, now: i64) -> rusqlite::Re
         let mut tool_waits = closed_waits(&root, now, &session, "");
         let subagents = project.join(&session).join("subagents");
         let mut calls = closed_calls(&root, &root_details, now, &session, "");
-        for (id, path) in crate::transcript::agent_transcripts(&subagents) {
+        for (id, path) in agent_transcripts(&subagents) {
             let (found, details) = read_with_details(&path);
             tool_waits.extend(closed_waits(&found, now, &session, &id));
             calls.extend(closed_calls(&found, &details, now, &session, &id));

@@ -2,8 +2,8 @@ mod common;
 
 use serde_json::json;
 use switchboard::{
+    claude::transcript::{call_details, entries, lines},
     model::bursts::{Entry, Mark},
-    transcript::{call_details, entries, lines},
 };
 
 fn read(name: &str, rows: &[serde_json::Value]) -> Vec<Entry> {

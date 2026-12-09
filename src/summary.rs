@@ -71,7 +71,7 @@ fn ceil(text: &str, mut at: usize) -> usize {
     at
 }
 
-fn parts(content: &Value, kinds: &[&str]) -> String {
+pub fn text_parts(content: &Value, kinds: &[&str]) -> String {
     match content {
         Value::String(text) => text.clone(),
         Value::Array(items) => items
@@ -88,40 +88,12 @@ fn parts(content: &Value, kinds: &[&str]) -> String {
     }
 }
 
-fn claude_turn(value: &Value) -> Option<(&'static str, String)> {
-    if value["isSidechain"] == true || value["isMeta"] == true {
-        return None;
-    }
-    let role = match value["type"].as_str()? {
-        "user" => "User",
-        "assistant" => "Assistant",
-        _ => return None,
-    };
-    Some((role, parts(&value["message"]["content"], &["text"])))
-}
-
-fn codex_turn(value: &Value) -> Option<(&'static str, String)> {
-    let payload = &value["payload"];
-    if value["type"] != "response_item" || payload["type"] != "message" {
-        return None;
-    }
-    let role = match payload["role"].as_str()? {
-        "user" => "User",
-        "assistant" => "Assistant",
-        _ => return None,
-    };
-    Some((
-        role,
-        parts(&payload["content"], &["input_text", "output_text", "text"]),
-    ))
-}
-
 /// The conversation as clipped plain text; None when there is too little to summarize.
 pub fn digest(harness: Harness, transcript: &Path) -> Option<String> {
     let turn = match harness {
-        Harness::Claude => claude_turn,
-        Harness::Codex => codex_turn,
-        Harness::Pi => |value: &Value| claude_turn(&crate::pi::claude_line(value)?),
+        Harness::Claude => crate::claude::summary_turn,
+        Harness::Codex => crate::codex::summary_turn,
+        Harness::Pi => crate::pi::summary_turn,
         Harness::Opencode | Harness::External(_) => return None,
     };
     let mut text = String::new();

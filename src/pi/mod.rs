@@ -8,12 +8,13 @@ pub mod scan;
 use crate::{
     backfill::BackfillRequest,
     model::{
-        bursts::Segments,
+        bursts::{Entry, Mark, Segments},
         events::{ChildObservation, Event, EventKind},
     },
     process::ProcessKey,
     transcript::{
-        CallDetail, Writer, call_details, call_events, entries, raw_lines, segment_events, slim,
+        CallDetail, Writer, bash_detail, call_events, epoch, raw_lines, safe_id, segment_events,
+        tracked_command,
     },
 };
 use serde_json::{Value, json};
@@ -22,51 +23,98 @@ use std::{
     path::Path,
 };
 
-fn block(block: &Value) -> Option<Value> {
-    match block["type"].as_str()? {
-        "text" => Some(json!({"type": "text", "text": block["text"]})),
-        "toolCall" if block["name"] == "bash" => Some(
-            json!({"type": "tool_use", "id": block["id"], "name": "Bash", "input": block["arguments"]}),
-        ),
-        "toolCall" => Some(json!({"type": "tool_use", "id": block["id"], "input": {}})),
-        _ => None,
+fn tool_use(block: &Value) -> Option<(Mark, Option<(String, CallDetail)>)> {
+    if block["type"] != "toolCall" {
+        return None;
     }
+    let id = block["id"].as_str().filter(|id| safe_id(id))?.to_owned();
+    let command = block["arguments"]["command"].as_str().unwrap_or_default();
+    let bash = block["name"] == "bash" && tracked_command(command);
+    let detail = bash.then(|| {
+        let description = block["arguments"]["description"]
+            .as_str()
+            .unwrap_or_default();
+        (id.clone(), bash_detail(command, description))
+    });
+    let mark = Mark::ToolUse {
+        id,
+        bash,
+        last: false,
+    };
+    Some((mark, detail))
 }
 
-// A pi message entry as the Claude transcript line that `transcript` reads.
-pub fn claude_line(value: &Value) -> Option<Value> {
+// A pi message entry as the activity marks and bash call details the segmenter reads.
+pub fn marks(value: &Value) -> (Vec<Entry>, Vec<(String, CallDetail)>) {
+    let mut marks = Vec::new();
+    let mut details = Vec::new();
+    let message = &value["message"];
+    if value["type"] != "message" {
+        return (Vec::new(), details);
+    }
+    match message["role"].as_str() {
+        Some("user") => {
+            let content = &message["content"];
+            let text = content.is_string()
+                || content
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|block| block["type"] == "text" && block["text"].is_string());
+            if text {
+                marks.push(Mark::Inbound);
+            }
+        }
+        Some("toolResult") => {
+            if let Some(id) = message["toolCallId"].as_str().filter(|id| safe_id(id)) {
+                marks.push(Mark::ToolResult {
+                    id: id.to_owned(),
+                    background: None,
+                });
+            }
+        }
+        Some("assistant") => {
+            for (mark, detail) in message["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(tool_use)
+            {
+                marks.push(mark);
+                details.extend(detail);
+            }
+            marks.push(if message["stopReason"] == "toolUse" {
+                Mark::Model
+            } else {
+                Mark::TurnEnd
+            });
+        }
+        _ => return (Vec::new(), details),
+    }
+    let Some(at) = epoch(&value["timestamp"]) else {
+        return (Vec::new(), details);
+    };
+    if marks.is_empty() {
+        marks.push(Mark::Activity);
+    }
+    let entries = marks.into_iter().map(|mark| Entry { at, mark }).collect();
+    (entries, details)
+}
+
+pub fn summary_turn(value: &Value) -> Option<(&'static str, String)> {
     if value["type"] != "message" {
         return None;
     }
     let message = &value["message"];
-    let line = |kind: &str, message: Value| {
-        Some(json!({"type": kind, "timestamp": value["timestamp"], "message": message}))
+    let role = match message["role"].as_str()? {
+        "user" => "User",
+        "assistant" => "Assistant",
+        _ => return None,
     };
-    match message["role"].as_str()? {
-        "user" => line("user", json!({"content": message["content"]})),
-        "toolResult" => line(
-            "user",
-            json!({"content": [{"type": "tool_result", "tool_use_id": message["toolCallId"]}]}),
-        ),
-        "assistant" => {
-            let content: Vec<Value> = message["content"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(block)
-                .collect();
-            let stop = if message["stopReason"] == "toolUse" {
-                "tool_use"
-            } else {
-                "end_turn"
-            };
-            line(
-                "assistant",
-                json!({"content": content, "stop_reason": stop}),
-            )
-        }
-        _ => None,
-    }
+    Some((
+        role,
+        crate::summary::text_parts(&message["content"], &["text"]),
+    ))
 }
 
 // The payload the extension sends on `message_end`, so a backfilled row and the live one share a key.
@@ -103,12 +151,9 @@ pub fn backfill(request: &BackfillRequest, send: &mut impl FnMut(Event)) {
         if let Some(event) = usage(&value, request.key, &request.session, "") {
             send(event);
         }
-        let Some(line) = claude_line(&value) else {
-            return;
-        };
-        let line = slim(line);
-        found.extend(entries(&line));
-        details.extend(call_details(&line));
+        let (fresh, fresh_details) = marks(&value);
+        found.extend(fresh);
+        details.extend(fresh_details);
     });
     let writer = Writer {
         key: request.key.into(),
@@ -142,7 +187,7 @@ pub fn session_name(value: &Value) -> Option<String> {
 
 pub struct Child {
     pub label: String,
-    pub entries: Vec<crate::model::bursts::Entry>,
+    pub entries: Vec<Entry>,
     pub details: HashMap<String, CallDetail>,
     pub usage: Vec<Event>,
     pub finished: bool,
@@ -171,12 +216,9 @@ pub fn read_child(path: &Path, key: ProcessKey, session: &str, id: &str) -> Chil
             let message = &value["message"];
             child.finished = message["role"] == "assistant" && message["stopReason"] != "toolUse";
         }
-        let Some(line) = claude_line(&value) else {
-            return;
-        };
-        let line = slim(line);
-        child.entries.extend(entries(&line));
-        child.details.extend(call_details(&line));
+        let (entries, details) = marks(&value);
+        child.entries.extend(entries);
+        child.details.extend(details);
     });
     if child.label.is_empty() {
         child.label = "subagent".into();

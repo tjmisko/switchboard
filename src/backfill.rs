@@ -2,14 +2,12 @@
 //! subprocess and the supervisor that runs it.
 
 use crate::{
+    claude::transcript::{agent_label, agent_transcripts, call_details, entries, lines, usage},
     config,
     model::bursts::Segments,
     model::events::{ChildObservation, Event, EventKind},
     process::ProcessKey,
-    transcript::{
-        Writer, agent_label, agent_transcripts, call_details, call_events, entries, epoch, lines,
-        safe_id, segment_events, usage,
-    },
+    transcript::{Writer, call_events, epoch, safe_id, segment_events},
     wire,
 };
 use std::{

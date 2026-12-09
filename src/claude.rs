@@ -4,6 +4,7 @@ pub mod idle;
 pub mod paths;
 pub mod scan;
 pub mod tasks;
+pub mod transcript;
 pub mod workflows;
 
 use crate::limit::hit_limit;
@@ -29,4 +30,19 @@ pub fn limit(error: &str, message: &str) -> bool {
         "billing_error" => true,
         _ => false,
     }
+}
+
+pub fn summary_turn(value: &serde_json::Value) -> Option<(&'static str, String)> {
+    if value["isSidechain"] == true || value["isMeta"] == true {
+        return None;
+    }
+    let role = match value["type"].as_str()? {
+        "user" => "User",
+        "assistant" => "Assistant",
+        _ => return None,
+    };
+    Some((
+        role,
+        crate::summary::text_parts(&value["message"]["content"], &["text"]),
+    ))
 }
