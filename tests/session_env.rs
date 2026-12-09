@@ -154,17 +154,17 @@ fn detect_with(case: &str, vars: &[(&str, &str)]) -> (Option<Wm>, Option<String>
 
 #[test]
 fn should_report_unsupported_when_wayland_display_is_set_and_no_backend_matches() {
-    let gnome = [
+    let cosmic = [
         ("DISPLAY", ":0"),
         ("WAYLAND_DISPLAY", "wayland-0"),
-        ("XDG_CURRENT_DESKTOP", "GNOME"),
+        ("XDG_CURRENT_DESKTOP", "COSMIC"),
     ];
     assert_eq!(
-        detect_with("wayland", &gnome),
-        (None, Some("GNOME on Wayland".into()))
+        detect_with("wayland", &cosmic),
+        (None, Some("COSMIC on Wayland".into()))
     );
     assert_eq!(
-        detect_with("wayland-unnamed", &gnome[..2]),
+        detect_with("wayland-unnamed", &cosmic[..2]),
         (None, Some("this desktop on Wayland".into()))
     );
 }
@@ -235,4 +235,15 @@ fn should_use_the_strategy_of_the_desktop_that_appears_after_the_daemon_starts()
         found.focus_strategy(),
         switchboard::nav::focus::FocusStrategy::ExactWindowUnreported
     );
+}
+
+#[test]
+fn should_detect_gnome_when_the_manager_environment_names_a_gnome_wayland_session() {
+    let _sandbox = Sandbox::new(
+        "imported-gnome",
+        "echo WAYLAND_DISPLAY=wayland-0; echo XDG_CURRENT_DESKTOP=ubuntu:GNOME",
+    );
+    let found = runtime().block_on(run_watcher_and_detect(Duration::from_secs(3)));
+    assert_eq!(found, Some(Wm::Gnome));
+    assert_eq!(unsupported_desktop(), None);
 }

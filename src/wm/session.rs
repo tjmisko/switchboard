@@ -2,13 +2,15 @@
 
 use super::Wm;
 
-const SESSION_VARS: [&str; 6] = [
+const SESSION_VARS: [&str; 8] = [
     "HYPRLAND_INSTANCE_SIGNATURE",
     "SWAYSOCK",
     "I3SOCK",
     "DISPLAY",
     "WAYLAND_DISPLAY",
     "XDG_SESSION_TYPE",
+    "XDG_CURRENT_DESKTOP",
+    "DBUS_SESSION_BUS_ADDRESS",
 ];
 pub(super) const SESSION_POLL: std::time::Duration = std::time::Duration::from_secs(5);
 

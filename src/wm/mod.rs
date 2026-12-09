@@ -7,6 +7,8 @@ use {crate::nav::focus::FocusStrategy, std::io};
 #[cfg(target_os = "macos")]
 mod accessibility;
 mod ax;
+#[cfg(target_os = "linux")]
+pub mod gnome;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod hyprland;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -119,6 +121,7 @@ pub async fn watch_layout(
             Wm::I3 => watch_i3(changed).await,
             Wm::X11 => x11::watch_layout(changed, active).await,
             Wm::Hyprland => watch_hyprland(changed, active).await,
+            Wm::Gnome => gnome::watch_layout(changed, active).await,
         }
     };
     let redetect = || async {
@@ -141,6 +144,7 @@ pub enum Wm {
     Hyprland,
     X11,
     I3,
+    Gnome,
 }
 
 #[cfg(target_os = "linux")]
@@ -157,7 +161,7 @@ impl Wm {
         }
         // Xwayland sets DISPLAY too, and X11 would see only its windows.
         if wayland() {
-            return None;
+            return gnome::gnome_desktop().then_some(Wm::Gnome);
         }
         if session_var("DISPLAY").is_some() {
             return Some(Wm::X11);
@@ -170,13 +174,14 @@ impl Wm {
             Wm::Hyprland => "hyprland",
             Wm::X11 => "x11",
             Wm::I3 => "i3",
+            Wm::Gnome => "gnome",
         }
     }
 
     pub fn focus_strategy(self) -> FocusStrategy {
         match self {
             Wm::Hyprland => FocusStrategy::ExactWindow,
-            Wm::I3 | Wm::X11 => FocusStrategy::ExactWindowUnreported,
+            Wm::I3 | Wm::X11 | Wm::Gnome => FocusStrategy::ExactWindowUnreported,
         }
     }
 
@@ -193,6 +198,7 @@ impl Wm {
             Wm::Hyprland => event_socket().is_some_and(|path| path.exists()),
             Wm::X11 => x11::available(),
             Wm::I3 => i3_socket().is_some_and(|path| path.exists()),
+            Wm::Gnome => gnome::available(),
         }
     }
 
@@ -216,6 +222,7 @@ impl Wm {
             }
             Wm::X11 => x11::windows().await,
             Wm::I3 => Ok(parse_i3_windows(&i3_tree().await?)),
+            Wm::Gnome => gnome::windows().await,
         }
     }
 
@@ -232,6 +239,7 @@ impl Wm {
                 .into_iter()
                 .find(|w| w.focused)
                 .map(|w| w.address)),
+            Wm::Gnome => gnome::active_address().await,
         }
     }
 
@@ -240,6 +248,14 @@ impl Wm {
             Wm::Hyprland => focus_hyprland(address).await,
             Wm::X11 => x11::focus(address).await,
             Wm::I3 => focus_i3(address).await,
+            Wm::Gnome => gnome::focus(address).await,
+        }
+    }
+
+    pub async fn missing(self) -> Option<&'static str> {
+        match self {
+            Wm::Gnome => gnome::missing().await,
+            Wm::Hyprland | Wm::X11 | Wm::I3 => None,
         }
     }
 }
