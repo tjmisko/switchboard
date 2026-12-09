@@ -65,6 +65,7 @@ function name(ctx: any): Record<string, unknown> {
 type Line = {
   id: string;
   label: string;
+  begun?: number;
   start?: number;
   end?: number;
   seen: number;
@@ -98,6 +99,11 @@ function finished(result: any): boolean {
   if (typeof result?.status === "string")
     return result.status === "completed" || result.status === "failed" || result.status === "aborted";
   return typeof result?.exitCode === "number" && result.exitCode !== -1;
+}
+
+function sessionOf(result: any): string {
+  const id = result?.sessionId;
+  return typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id) ? id : "";
 }
 
 export default function (pi) {
@@ -176,10 +182,11 @@ export default function (pi) {
     });
   }
 
-  function open(line: Line, ctx: any, now: number): void {
-    if (line.start !== undefined) return;
-    line.start = now;
+  function open(line: Line, ctx: any, now: number): boolean {
+    if (line.start !== undefined) return false;
+    line.start = line.begun ?? now;
     report(line, ctx, now);
+    return true;
   }
 
   function close(line: Line, ctx: any, now: number): void {
@@ -225,8 +232,6 @@ export default function (pi) {
     const call = { chain: Boolean(event.args?.chain?.length), lines: lines(event.toolCallId, event.args), ctx };
     if (!call.lines.length) return;
     calls.set(event.toolCallId, call);
-    const now = Date.now();
-    if (call.chain || call.lines.length === 1) open(call.lines[0], ctx, now);
     if (!heartbeat) {
       heartbeat = setInterval(beat, 60_000);
       heartbeat.unref?.();
@@ -240,8 +245,13 @@ export default function (pi) {
       const line = call.lines[i];
       if (!line || !result || result.status === "pending") return;
       const done = finished(result);
-      if (!done) open(line, ctx, now);
-      if (take(line, result, ctx) && !done) touch(line, ctx, now);
+      const session = sessionOf(result);
+      if (!done) line.begun ??= now;
+      // The child's session id names its saved session, so wait for it or for a first message.
+      if (line.start === undefined && session) line.id = session;
+      const known = Boolean(session) || (Array.isArray(result.messages) && result.messages.length > 0);
+      const opened = line.begun !== undefined && (known || done) && open(line, ctx, now);
+      if (take(line, result, ctx) && !done && !opened) touch(line, ctx, now);
       if (done) close(line, ctx, now);
     });
     if (call.chain)
@@ -260,7 +270,10 @@ export default function (pi) {
     calls.delete(event.toolCallId);
     const now = Date.now();
     update(call, event?.result?.details?.results, ctx, now);
-    for (const line of call.lines) close(line, ctx, now);
+    for (const line of call.lines) {
+      if (line.begun !== undefined) open(line, ctx, now);
+      close(line, ctx, now);
+    }
     if (!calls.size && heartbeat) {
       clearInterval(heartbeat);
       heartbeat = undefined;

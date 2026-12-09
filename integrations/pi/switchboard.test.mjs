@@ -89,8 +89,14 @@ function ending(payloads, id) {
   return payloads.find((p) => p.agent_id === id && p.end !== undefined)?.end;
 }
 
+const prompt = { role: "user", content: [{ type: "text", text: "Task: go" }] };
+
 function child(agent, status, extra = {}) {
-  return { agent, status, exitCode: null, messages: [], ...extra };
+  return { agent, status, exitCode: null, messages: [prompt], ...extra };
+}
+
+function progress(handlers, ctx, results) {
+  handlers.tool_execution_update({ toolCallId: "call", partialResult: { details: { results } } }, ctx);
 }
 
 async function started(args) {
@@ -136,6 +142,7 @@ test("should close each chain step when the next step starts", async () => {
     at(1_000);
     const chain = [{ agent: "scout", task: "look" }, { agent: "planner", task: "plan {previous}" }];
     const { handlers, ctx } = await started({ chain });
+    progress(handlers, ctx, [child("scout", "running")]);
     assert.equal(children(await sent(1))[0].agent_id, "call#0");
     at(4_000);
     handlers.tool_execution_update(
@@ -156,7 +163,7 @@ test("should close a parallel child when an older extension sets only exitCode",
     at(1_000);
     const tasks = [{ agent: "a", task: "x" }, { agent: "b", task: "y" }];
     const { handlers, ctx } = await started({ tasks });
-    const old = (code) => ({ agent: "a", exitCode: code, messages: [] });
+    const old = (code) => ({ agent: "a", exitCode: code, messages: [prompt] });
     handlers.tool_execution_update({ toolCallId: "call", partialResult: { details: { results: [old(-1), old(-1)] } } }, ctx);
     assert.equal(children(await sent(2)).length, 2);
     at(3_000);
@@ -202,7 +209,8 @@ test("should keep labels within 128 characters when the agent name and task are 
 });
 
 test("should label a single subagent call with its agent name only", async () => {
-  await started({ agent: "reviewer", task: "Review the diff" });
+  const { handlers, ctx } = await started({ agent: "reviewer", task: "Review the diff" });
+  progress(handlers, ctx, [child("reviewer", "running")]);
   const [opened] = children(await sent(1));
   assert.equal(opened.label, "reviewer");
 });
@@ -230,8 +238,9 @@ test("should send usage for each new child assistant message keyed by the child 
   try {
     at(1_000);
     const { handlers, ctx } = await started({ agent: "worker", task: "go" });
+    progress(handlers, ctx, [child("worker", "running")]);
     await sent(1);
-    const messages = [{ role: "user", content: "Task: go" }, assistant("r1", 0.25)];
+    const messages = [prompt, assistant("r1", 0.25)];
     const update = () =>
       handlers.tool_execution_update(
         { toolCallId: "call", partialResult: { details: { results: [child("worker", "running", { messages: [...messages] })] } } },
@@ -267,15 +276,16 @@ test("should throttle activity reports when a child adds messages in quick succe
   try {
     at(1_000);
     const { handlers, ctx } = await started({ agent: "worker", task: "go" });
+    progress(handlers, ctx, [child("worker", "running")]);
     await sent(1);
-    const messages = [];
+    const messages = [prompt];
     const update = () =>
       handlers.tool_execution_update(
         { toolCallId: "call", partialResult: { details: { results: [child("worker", "running", { messages: [...messages] })] } } },
         ctx,
       );
     at(2_500);
-    messages.push({ role: "user", content: "Task: go" });
+    messages.push({ role: "assistant", content: [] });
     update();
     await settle();
     assert.deepEqual(logged(), []);
@@ -289,4 +299,43 @@ test("should throttle activity reports when a child adds messages in quick succe
   } finally {
     Date.now = realNow;
   }
+});
+
+test("should name a child by its saved session id when the extension reports one", async () => {
+  const realNow = Date.now;
+  try {
+    at(1_000);
+    const tasks = [{ agent: "implementer", task: "a" }, { agent: "implementer", task: "b" }];
+    const { handlers, ctx } = await started({ tasks });
+    const fresh = (extra) => child("implementer", "running", { messages: [], ...extra });
+    progress(handlers, ctx, [fresh(), fresh()]);
+    await settle();
+    assert.deepEqual(logged(), []);
+    at(1_200);
+    const session = "019aaaaa-0000-7000-8000-00000000000c";
+    progress(handlers, ctx, [fresh({ sessionId: session }), fresh()]);
+    const [opened] = children(await sent(1));
+    assert.deepEqual([opened.agent_id, opened.start], [session, 1_000]);
+    at(9_000);
+    progress(handlers, ctx, [fresh({ sessionId: session, messages: [prompt, assistant("r1", 0.1)] }), fresh()]);
+    const usage = (await sent(2)).filter(([event]) => event === "Usage").map(([, p]) => p.message_id);
+    assert.deepEqual(usage, [`${session}:r1`]);
+    at(10_000);
+    handlers.tool_execution_end({ toolCallId: "call" }, ctx);
+    const closed = children(await sent(3)).filter((p) => p.end !== undefined);
+    assert.deepEqual(closed.map((p) => p.agent_id).sort(), [session, "call#1"].sort());
+    assert.ok(closed.every((p) => p.end === 10_000));
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("should not show a child when it fails before it starts", async () => {
+  const tasks = [{ agent: "missing", task: "a" }, { agent: "missing", task: "b" }];
+  const { handlers, ctx } = await started({ tasks });
+  const failed = child("missing", "failed", { messages: [] });
+  progress(handlers, ctx, [failed, child("missing", "pending", { messages: [] })]);
+  handlers.tool_execution_end({ toolCallId: "call", result: { details: { results: [failed, failed] } } }, ctx);
+  await settle();
+  assert.deepEqual(logged(), []);
 });
