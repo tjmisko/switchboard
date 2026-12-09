@@ -76,3 +76,94 @@ test("should carry provider and model on model select", async () => {
   assert.equal(payload.model, "m2");
   assert.equal(payload.provider, "p2");
 });
+
+function at(time) {
+  Date.now = () => time;
+}
+
+function children(events) {
+  return events.filter(([event]) => event === "ChildObserved").map(([, payload]) => payload);
+}
+
+function ending(payloads, id) {
+  return payloads.find((p) => p.agent_id === id && p.end !== undefined)?.end;
+}
+
+function child(agent, status, extra = {}) {
+  return { agent, status, exitCode: null, messages: [], ...extra };
+}
+
+async function started(args) {
+  const { handlers, ctx } = load();
+  handlers.session_start({}, ctx);
+  await sent(1);
+  handlers.tool_execution_start({ toolName: "subagent", toolCallId: "call", args }, ctx);
+  return { handlers, ctx };
+}
+
+test("should keep each parallel child open until its own status is final when children report status", async () => {
+  const realNow = Date.now;
+  try {
+    at(1_000);
+    const tasks = ["a", "b", "c"].map((task) => ({ agent: "implementer", task }));
+    const { handlers, ctx } = await started({ tasks });
+    const update = (results) =>
+      handlers.tool_execution_update({ toolCallId: "call", partialResult: { details: { results } } }, ctx);
+    update([child("implementer", "running"), child("implementer", "running"), child("implementer", "pending")]);
+    const opened = children(await sent(2));
+    assert.deepEqual(opened.map((p) => p.agent_id).sort(), ["call#0", "call#1"]);
+    assert.ok(opened.every((p) => p.end === undefined && p.start === 1_000));
+    at(2_000);
+    update([child("implementer", "completed", { exitCode: 0 }), child("implementer", "running"), child("implementer", "running")]);
+    const next = children(await sent(2));
+    assert.equal(ending(next, "call#0"), 2_000);
+    assert.equal(next.find((p) => p.agent_id === "call#2").start, 2_000);
+    at(9_000);
+    update([child("implementer", "completed", { exitCode: 0 }), child("implementer", "running"), child("implementer", "failed", { exitCode: 1 })]);
+    assert.equal(ending(children(await sent(1)), "call#2"), 9_000);
+    at(12_000);
+    handlers.tool_execution_end({ toolCallId: "call" }, ctx);
+    const last = children(await sent(1));
+    assert.deepEqual([last.length, ending(last, "call#1")], [1, 12_000]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("should close each chain step when the next step starts", async () => {
+  const realNow = Date.now;
+  try {
+    at(1_000);
+    const chain = [{ agent: "scout", task: "look" }, { agent: "planner", task: "plan {previous}" }];
+    const { handlers, ctx } = await started({ chain });
+    assert.equal(children(await sent(1))[0].agent_id, "call#0");
+    at(4_000);
+    handlers.tool_execution_update(
+      { toolCallId: "call", partialResult: { details: { results: [child("scout", "completed", { exitCode: 0 }), child("planner", "running")] } } },
+      ctx,
+    );
+    const step = children(await sent(2));
+    assert.equal(ending(step, "call#0"), 4_000);
+    assert.equal(step.find((p) => p.agent_id === "call#1").start, 4_000);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("should close a parallel child when an older extension sets only exitCode", async () => {
+  const realNow = Date.now;
+  try {
+    at(1_000);
+    const tasks = [{ agent: "a", task: "x" }, { agent: "b", task: "y" }];
+    const { handlers, ctx } = await started({ tasks });
+    const old = (code) => ({ agent: "a", exitCode: code, messages: [] });
+    handlers.tool_execution_update({ toolCallId: "call", partialResult: { details: { results: [old(-1), old(-1)] } } }, ctx);
+    assert.equal(children(await sent(2)).length, 2);
+    at(3_000);
+    handlers.tool_execution_update({ toolCallId: "call", partialResult: { details: { results: [old(0), old(-1)] } } }, ctx);
+    const closed = children(await sent(1));
+    assert.deepEqual([closed.length, ending(closed, "call#0")], [1, 3_000]);
+  } finally {
+    Date.now = realNow;
+  }
+});

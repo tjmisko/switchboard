@@ -72,6 +72,12 @@ function lines(id: string, args: any): Line[] {
   }));
 }
 
+function finished(result: any): boolean {
+  if (typeof result?.status === "string")
+    return result.status === "completed" || result.status === "failed" || result.status === "aborted";
+  return typeof result?.exitCode === "number" && result.exitCode !== -1;
+}
+
 export default function (pi) {
   let interactive = false;
   let promptOpen = false;
@@ -171,26 +177,30 @@ export default function (pi) {
     if (!call.lines.length) return;
     calls.set(event.toolCallId, call);
     const now = Date.now();
-    for (const line of call.chain ? call.lines.slice(0, 1) : call.lines) open(line, ctx, now);
+    if (call.chain || call.lines.length === 1) open(call.lines[0], ctx, now);
     if (!heartbeat) {
       heartbeat = setInterval(beat, 60_000);
       heartbeat.unref?.();
     }
   });
 
+  // A child closes on a final status, or on a numeric exitCode other than -1 from older extensions.
+  function update(call: { chain: boolean; lines: Line[] }, results: unknown, ctx: any, now: number): void {
+    if (!Array.isArray(results)) return;
+    results.forEach((result: any, i: number) => {
+      const line = call.lines[i];
+      if (!line || !result || result.status === "pending") return;
+      if (finished(result)) close(line, ctx, now);
+      else open(line, ctx, now);
+    });
+    if (call.chain)
+      for (let i = 0; i < results.length - 1 && i < call.lines.length; i++) close(call.lines[i], ctx, now);
+  }
+
   pi.on("tool_execution_update", (event, ctx) => {
     const call = calls.get(event?.toolCallId);
-    const results = event?.partialResult?.details?.results;
-    if (!call || !Array.isArray(results)) return;
-    const now = Date.now();
-    if (call.chain) {
-      for (let i = 0; i < results.length - 1 && i < call.lines.length; i++) close(call.lines[i], ctx, now);
-      if (results.length && call.lines[results.length - 1]) open(call.lines[results.length - 1], ctx, now);
-    } else if (call.lines.length > 1) {
-      results.forEach((r: any, i: number) => {
-        if (r && r.exitCode !== -1 && call.lines[i]) close(call.lines[i], ctx, now);
-      });
-    }
+    if (!call) return;
+    update(call, event?.partialResult?.details?.results, ctx, Date.now());
   });
 
   pi.on("tool_execution_end", (event, ctx) => {
@@ -198,6 +208,7 @@ export default function (pi) {
     if (!call) return;
     calls.delete(event.toolCallId);
     const now = Date.now();
+    update(call, event?.result?.details?.results, ctx, now);
     for (const line of call.lines) close(line, ctx, now);
     if (!calls.size && heartbeat) {
       clearInterval(heartbeat);
