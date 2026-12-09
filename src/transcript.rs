@@ -3,6 +3,7 @@
 use crate::model::events::{Action, Event, EventKind, Hook, Usage};
 use serde_json::Value;
 use std::{
+    collections::{HashMap, HashSet},
     fs::File,
     io::{BufRead, BufReader, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -843,4 +844,65 @@ pub fn segment_events(
         });
     }
     (next, out)
+}
+
+#[derive(Default)]
+pub(crate) struct Segmented {
+    entries: Vec<crate::model::bursts::Entry>,
+    emitted: crate::model::bursts::Segments,
+    details: HashMap<String, crate::transcript::CallDetail>,
+    sent: HashSet<String>,
+}
+
+const SEGMENT_ENTRY_LIMIT: usize = 500_000;
+
+impl Segmented {
+    pub(crate) fn resegment(
+        &mut self,
+        fresh: Vec<crate::model::bursts::Entry>,
+        fresh_details: Vec<(String, crate::transcript::CallDetail)>,
+        writer: &Writer,
+        at: i64,
+    ) -> Vec<Event> {
+        let open = self
+            .emitted
+            .bursts
+            .last()
+            .is_some_and(|burst| burst.end.is_none())
+            || self.emitted.waits.iter().any(|wait| wait.end.is_none())
+            || self.emitted.calls.iter().any(|call| call.end.is_none());
+        if fresh.is_empty() && !open {
+            return Vec::new();
+        }
+        self.entries.extend(fresh);
+        self.details.extend(fresh_details);
+        if self.entries.len() > SEGMENT_ENTRY_LIMIT {
+            let excess = self.entries.len() - SEGMENT_ENTRY_LIMIT;
+            self.entries.drain(..excess);
+        }
+        let (next, mut events) = segment_events(&self.entries, &self.emitted, writer, at);
+        let calls = call_events(&next, &self.details, &self.sent, writer, at);
+        self.sent.extend(
+            next.calls
+                .iter()
+                .filter(|call| call.end.is_some())
+                .map(|call| call.id.clone()),
+        );
+        events.extend(calls);
+        self.emitted = next;
+        if let Some(watermark) = crate::model::bursts::keep_from(&self.entries, at) {
+            self.entries.retain(|entry| entry.at >= watermark);
+        }
+        let listed: HashSet<&str> = self
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.mark {
+                crate::model::bursts::Mark::ToolUse { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        self.details.retain(|id, _| listed.contains(id.as_str()));
+        self.sent.retain(|id| listed.contains(id.as_str()));
+        events
+    }
 }

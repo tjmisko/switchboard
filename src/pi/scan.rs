@@ -2,12 +2,11 @@
 
 use crate::{
     backfill::{self, BackfillRequest},
-    claude::scan::Segmented,
     harness::Harness,
     model::{agents::AgentKey, events::Event, live::Target},
     pi::{claude_line, paths},
     scan::Scanner,
-    transcript::{Writer, call_details, entries, raw_lines, safe_id, slim},
+    transcript::{Segmented, Writer, call_details, entries, raw_lines, safe_id, slim},
 };
 use std::{
     collections::{HashMap, HashSet},
