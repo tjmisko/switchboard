@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Switchboard · Retrospective</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="retro.css" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("sb-theme");
+        if (t !== "light" && t !== "dark") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-theme", t);
+      } catch (_) {}
+      if (new URLSearchParams(location.search).get("embed") === "1") {
+        document.documentElement.classList.add("retro-embed-html");
+      }
+    })();
+  </script>
+  <style>.retro-embed-html .topbar { display: none; }</style>
+</head>
+<body class="retro-body">
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>Switchboard</h1>
+      <span class="sep">/</span>
+      <span class="muted">Retrospective</span>
+    </div>
+    <a class="backlink" href="./"><span aria-hidden="true">←</span> Dashboard</a>
+  </header>
+  <main id="retro"></main>
+  <script type="module" src="retro.js"></script>
+</body>
+</html>

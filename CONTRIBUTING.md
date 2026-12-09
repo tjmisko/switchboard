@@ -52,7 +52,7 @@ Design notes are in `docs/design/`; start with
 ```sh
 cargo test
 cargo clippy --all-targets -- -D warnings
-node --test web/*.test.js
+(cd web && npm ci && npm run check && npm test)
 python3 scripts/smoke.py
 python3 scripts/verify-focus.py
 ```

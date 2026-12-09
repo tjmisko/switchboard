@@ -1,0 +1,46 @@
+#!/usr/bin/env node
+// Write the standalone, iframe-embeddable page for a retrospective run: the
+// same file the page's "Export for iframe" button downloads, built from the
+// files in web/ with no server and no browser.
+//
+//   scripts/export-retro <run-id> <out.html> [by=model|stage|phase] [metric=context|cost] [range=<key>]
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+async function main(argv) {
+  const [id, out, ...rest] = argv;
+  if (!id || !out || !/^[a-z0-9-]+$/i.test(id)) {
+    process.stderr.write("usage: export-retro <run-id> <out.html> [by=...] [metric=...] [range=...]\n");
+    return 2;
+  }
+  const web = path.join(__dirname, "..", "web");
+  const dist = path.join(web, "dist");
+  const { buildStandalone } = await import(pathToFileURL(path.join(dist, "retro-model.js")).href);
+  const run = JSON.parse(fs.readFileSync(path.join(web, "retro", `${id}.json`), "utf8"));
+  const csvText = {};
+  for (const [k, rel] of Object.entries(run.csv)) csvText[k] = fs.readFileSync(path.join(web, rel), "utf8");
+  const params = {};
+  for (const kv of rest) {
+    const [k, v] = kv.split("=");
+    if (!["by", "metric", "range"].includes(k) || !v) {
+      process.stderr.write(`export-retro: unknown option ${kv}\n`);
+      return 2;
+    }
+    params[k] = v;
+  }
+  const html = buildStandalone({
+    title: run.title,
+    css: fs.readFileSync(path.join(web, "retro.css"), "utf8"),
+    modelJs: fs.readFileSync(path.join(dist, "retro-model.js"), "utf8"),
+    viewJs: fs.readFileSync(path.join(dist, "retro.js"), "utf8"),
+    run, csvText, params,
+  });
+  fs.writeFileSync(out, html);
+  process.stdout.write(`${out}: ${html.length} bytes\n`);
+  return 0;
+}
+
+main(process.argv.slice(2)).then((code) => { process.exitCode = code; });

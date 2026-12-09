@@ -1,10 +1,9 @@
-"use strict";
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { adaptSwitchboardTimeline, serviceChip, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption, planLimitLines, planShareLines } = require("./backend.js");
-const { buildBars, workIntervalsMs, concurrencyProfile } = require("./model.js");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { adaptSwitchboardTimeline, serviceChip, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption, planLimitLines, planShareLines } from "./backend.ts";
+import { buildBars, workIntervalsMs, concurrencyProfile } from "./model.ts";
 
-function fixture() {
+function fixture(): any {
   return { v: 1, t0: Date.parse("2026-11-05T00:00:00Z"), window_end: Date.parse("2026-11-06T00:00:00Z"),
     detail: { sessions: { root: { name: "Port dashboard", usage: [{ model: "test", tokens: { input: 10, output: 20, cache_read: 30, cache_create: 40 }, cost_usd: null }] } }, agents: {} },
     lanes: [{ id: "root", pid: 42, agent: "claude", project: "switchboard", start: 0, end: null,
@@ -38,10 +37,11 @@ test("reported tokens and zero cost survive without invented pricing or turn cou
   const raw = fixture();
   const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
   const tokens = switchboardTokenTotals(switchboardSessionSummary(data, data.lanes[0]));
+  assert.ok(tokens);
   assert.equal(tokens.output, 20);
   assert.equal(tokens.billedInput, 80);
-  assert.equal(tokens.responses, undefined);
-  assert.equal(tokens.peakContext, undefined);
+  assert.equal((tokens as { responses?: number }).responses, undefined);
+  assert.equal((tokens as { peakContext?: number }).peakContext, undefined);
   assert.equal(reportedCost([]), null);
   assert.equal(reportedCost([{ cost_usd: null }]), null);
   assert.equal(reportedCost([{ cost_usd: 0 }]), 0);
@@ -100,7 +100,7 @@ test("workflows group workers without adding work and parents retain their own w
   assert.equal(data.lanes[0].subagents[1].workflow_phase, "Verify");
   assert.equal(data.summary.by_status.working, 2000 * 1e6);
   assert.equal(data.summary.attention_fanout, 9000 * 1e6);
-  const profile = require("./model.js").concurrencyProfile(workIntervalsMs(data.lanes));
+  const profile = concurrencyProfile(workIntervalsMs(data.lanes));
   assert.equal(profile.integralMs, 9000);
   assert.equal(profile.maxN, 3);
 });
@@ -118,7 +118,7 @@ test("a running workflow alone leaves the parent delegating without inventing wo
   assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).maxN, 0);
 });
 
-function delegation(focus, activity, work = [[0, 1000, 1]], remote) {
+function delegation(focus: unknown, activity: unknown, work: unknown[][] = [[0, 1000, 1]], remote?: unknown) {
   const raw = fixture();
   raw.lanes[0].segments = work.map(([, length, code]) => [length, code]);
   raw.lanes[0].children = [];
@@ -155,14 +155,14 @@ test("should intersect and subtract spans when inputs overlap, touch, nest, are 
   assert.deepEqual(subtract([[8, 12], [0, 4]], [[3, 9]]), [[0, 3], [9, 12]]);
 });
 
-function suspendedFixture(segments, before) {
+function suspendedFixture(segments: unknown, before?: unknown) {
   const raw = fixture();
   raw.lanes[0].segments = segments;
   raw.lanes[0].children = [];
   if (before !== undefined) raw.lanes[0].before = before;
   return raw;
 }
-const adaptedIntervals = (raw) => adaptSwitchboardTimeline(raw, raw.t0 + 10000).lanes[0].intervals;
+const adaptedIntervals = (raw: any) => adaptSwitchboardTimeline(raw, raw.t0 + 10000).lanes[0].intervals;
 
 test("should set underlying to the previous status when a suspended segment follows working", () => {
   const intervals = adaptedIntervals(suspendedFixture([[1000, 1], [1000, 5], [null, 2]]));
@@ -205,13 +205,15 @@ test("a stored summary record joins the session by id and never replaces the pro
   const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
   const record = { name: "Model title", description: "Ported the dashboard.", tasks: ["port", 7], summary: "Done." };
   const joined = switchboardSessionSummary(data, data.lanes[0], record);
+  assert.ok(joined);
   assert.equal(joined.name, "Port dashboard");
   assert.equal(joined.description, "Ported the dashboard.");
   assert.deepEqual(joined.tasks, ["port", 7]);
   assert.equal(joined.summary, "Done.");
   const bare = switchboardSessionSummary(data, data.lanes[0]);
+  assert.ok(bare);
   assert.deepEqual([bare.description, bare.tasks, bare.summary], ["", [], ""]);
-  assert.equal(switchboardSessionSummary(data, data.lanes[0], { tasks: "not a list" }).tasks.length, 0);
+  assert.equal(switchboardSessionSummary(data, data.lanes[0], { tasks: "not a list" })?.tasks.length, 0);
 });
 
 test("tool waits reach lanes and subagents and stay out of work totals", () => {
@@ -222,7 +224,7 @@ test("tool waits reach lanes and subagents and stay out of work totals", () => {
   const lane = data.lanes[0];
   assert.deepEqual(lane.tool_waits, [{ start: "2026-11-05T00:00:01.200Z", end: "2026-11-05T00:00:01.700Z" }]);
   const waited = lane.subagents.find((sa) => sa.tool_waits.length);
-  assert.deepEqual(waited.tool_waits, [{ start: "2026-11-05T00:00:02.000Z", end: "2026-11-05T00:00:02.300Z" }]);
+  assert.deepEqual(waited!.tool_waits, [{ start: "2026-11-05T00:00:02.000Z", end: "2026-11-05T00:00:02.300Z" }]);
   assert.equal(data.summary.attention_fanout, 1000 * 1e6);
   assert.equal(concurrencyProfile(workIntervalsMs(data.lanes)).integralMs, 1000);
 });
@@ -248,8 +250,8 @@ test("tool calls reach lanes and subagents with ISO times and their labels", () 
   assert.deepEqual(data.lanes[0].tool_calls, [{ start: "2026-11-05T00:00:01.200Z", end: "2026-11-05T00:00:01.700Z",
     category: "test", command: "cargo test", description: "run suite" }]);
   const child = data.lanes[0].subagents.find((sa) => sa.tool_calls.length);
-  assert.equal(child.tool_calls[0].category, "build");
-  assert.equal(child.tool_calls[0].description, "");
+  assert.equal(child!.tool_calls[0].category, "build");
+  assert.equal(child!.tool_calls[0].description, "");
 });
 
 test("an open tool call runs to the reader's now and malformed calls are dropped", () => {
@@ -267,8 +269,8 @@ test("lanes without tool calls carry an empty list", () => {
 });
 
 test("cost estimates sum one route and say when a model in it was left out", () => {
-  const plan = (usd) => ({ route: "plan", estimated_usd: usd });
-  const metered = (usd) => ({ route: "metered", estimated_usd: usd });
+  const plan = (usd: number | null) => ({ route: "plan" as const, estimated_usd: usd });
+  const metered = (usd: number | null) => ({ route: "metered" as const, estimated_usd: usd });
   assert.equal(estimatedCost([], "plan"), null);
   assert.equal(estimatedCost([plan(null)], "plan"), null);
   assert.equal(estimatedCost([plan(5)], "metered"), null);
@@ -346,7 +348,7 @@ test("should not count suspect children in session, tool or permission time", ()
   assert.equal(data.summary.permission_wait, 0);
 });
 
-function withOperator(operator) {
+function withOperator(operator: unknown) {
   const raw = fixture();
   raw.lanes[0].starttime = 7;
   raw.operator = operator;
@@ -363,17 +365,17 @@ test("should adapt operator rows into ISO spans and map a local who to its lane 
   const original = JSON.stringify(raw);
   const data = adaptSwitchboardTimeline(raw, raw.t0 + 5000);
   assert.equal(JSON.stringify(raw), original);
-  assert.deepEqual(data.operator.contexts[0], { start: "2026-11-05T00:00:01.000Z", end: "2026-11-05T00:00:03.000Z", ctx: { kind: "session", who: "42:7", session_id: "root" } });
-  assert.deepEqual(data.operator.contexts[1].ctx, { kind: "project", project: "/work/a" });
-  assert.deepEqual(data.operator.switches, [{ at: "2026-11-05T00:00:03.000Z", from: { kind: "session", who: "42:7", session_id: "root" }, to: { kind: "project", project: "/work/a" }, reason: "project" }]);
-  assert.deepEqual(data.operator.recovery, [{ start: "2026-11-05T00:00:03.000Z", end: "2026-11-05T00:00:04.000Z" }]);
-  assert.deepEqual(data.operator.away, [{ start: "2026-11-05T00:00:03.500Z", end: "2026-11-05T00:00:03.900Z" }]);
-  assert.equal(data.operator.since, null);
+  assert.deepEqual(data.operator!.contexts[0], { start: "2026-11-05T00:00:01.000Z", end: "2026-11-05T00:00:03.000Z", ctx: { kind: "session", who: "42:7", session_id: "root" } });
+  assert.deepEqual(data.operator!.contexts[1].ctx, { kind: "project", project: "/work/a" });
+  assert.deepEqual(data.operator!.switches, [{ at: "2026-11-05T00:00:03.000Z", from: { kind: "session", who: "42:7", session_id: "root" }, to: { kind: "project", project: "/work/a" }, reason: "project" }]);
+  assert.deepEqual(data.operator!.recovery, [{ start: "2026-11-05T00:00:03.000Z", end: "2026-11-05T00:00:04.000Z" }]);
+  assert.deepEqual(data.operator!.away, [{ start: "2026-11-05T00:00:03.500Z", end: "2026-11-05T00:00:03.900Z" }]);
+  assert.equal(data.operator!.since, null);
 });
 
 test("should adapt since to an ISO time when the timeline sends it", () => {
   const data = adaptSwitchboardTimeline(withOperator({ contexts: [], switches: [], recovery: [], away: [], since: -2000 }), Date.parse("2026-11-05T00:00:04Z"));
-  assert.equal(data.operator.since, "2026-11-04T23:59:58.000Z");
+  assert.equal(data.operator!.since, "2026-11-04T23:59:58.000Z");
 });
 
 test("should adapt reader spans into ISO times and close an open one at the live edge", () => {
@@ -409,7 +411,7 @@ test("should keep a remote who without a lane and an unknown local who without a
   const selector = "host:h:boot:0123456789abcdef0123456789abcdef:pid:1:start:2";
   const raw = withOperator({ contexts: [[0, 1000, ["session", selector]], [1000, 1000, ["session", "99:1"]]], switches: [], recovery: [], away: [] });
   const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
-  assert.deepEqual(data.operator.contexts.map((row) => row.ctx), [
+  assert.deepEqual(data.operator!.contexts.map((row) => row.ctx), [
     { kind: "session", who: selector, session_id: null },
     { kind: "session", who: "99:1", session_id: null },
   ]);
@@ -418,15 +420,15 @@ test("should keep a remote who without a lane and an unknown local who without a
 test("should treat an unknown or malformed context as elsewhere without throwing", () => {
   const raw = withOperator({ contexts: [[0, 1000, ["elsewhere"]], [1000, 1000, null], [2000, 500, ["bogus", "x"]]], switches: [[0, null, undefined, "session"]], recovery: [], away: [] });
   const data = adaptSwitchboardTimeline(raw, raw.t0 + 4000);
-  assert.deepEqual(data.operator.contexts.map((row) => row.ctx.kind), ["elsewhere", "elsewhere", "elsewhere"]);
-  assert.deepEqual(data.operator.switches[0].from, { kind: "elsewhere" });
+  assert.deepEqual(data.operator!.contexts.map((row) => row.ctx.kind), ["elsewhere", "elsewhere", "elsewhere"]);
+  assert.deepEqual(data.operator!.switches[0].from, { kind: "elsewhere" });
 });
 
 test("should end an open operator span at the reader clock when its length is null", () => {
   const raw = withOperator({ contexts: [[1000, null, ["project", "/p"]]], switches: [], recovery: [[2000, null]], away: [] });
   const data = adaptSwitchboardTimeline(raw, raw.t0 + 3000);
-  assert.equal(data.operator.contexts[0].end, "2026-11-05T00:00:03.000Z");
-  assert.equal(data.operator.recovery[0].end, "2026-11-05T00:00:03.000Z");
+  assert.equal(data.operator!.contexts[0].end, "2026-11-05T00:00:03.000Z");
+  assert.equal(data.operator!.recovery[0].end, "2026-11-05T00:00:03.000Z");
 });
 
 test("should tolerate an operator value that is not an object", () => {
