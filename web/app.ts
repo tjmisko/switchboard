@@ -3640,10 +3640,10 @@ function renderCostCard(data: TimelineData, plan: PlanPayload | null) {
   const routeRows = routeCosts(data.lanes || []);
   const mismatches = billingMismatches(data.lanes || [], billingExpectations);
   const mismatchHTML = mismatches.length ? `<div class="billing-mismatch" role="alert">${mismatches.length} billing route mismatch${mismatches.length === 1 ? "" : "es"}: ${mismatches.map((item) => `${escapeHTML(providerLabel(item.client))} expected ${escapeHTML(item.expected)}, used ${escapeHTML(item.detected)}`).join("; ")}</div>` : "";
-  const routeNames: Record<string, string> = { subscription: "Plan", chatgpt_subscription: "Plan", api: "API", gateway: "Gateway", cloud: "Cloud", unknown: "Unconfirmed" };
+  const routeNames: Record<string, string> = { subscription: "Plan", api: "API", gateway: "Gateway", cloud: "Cloud", unknown: "Unconfirmed" };
   const routeHTML = routeRows.length ? `<div class="route-breakdown"><div class="kv-head">By billing route</div>${routeRows.map((row) => {
     const name = routeNames[row.route] || displayName(row.route);
-    const billed = row.route === "subscription" || row.route === "chatgpt_subscription"
+    const billed = row.route === "subscription"
       ? "included" : (row.estimatedBilledUsd == null ? "billed —" : `billed ${fmtUSD(row.estimatedBilledUsd)}`);
     return `<div class="kv"><span class="k">${escapeHTML(name)} · ${row.sessions}</span><span class="v">${fmtUSD(row.apiEquivalentUsd)} API eq. · ${billed}</span></div>`;
   }).join("")}</div>` : "";
