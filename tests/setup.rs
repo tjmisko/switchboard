@@ -38,6 +38,7 @@ fn healthy() -> Facts {
         }],
         dashboard: Some(("127.0.0.1:8788".parse().unwrap(), true)),
         unsupported_desktop: None,
+        desktop_missing: None,
     }
 }
 
@@ -220,6 +221,20 @@ fn should_name_the_desktop_and_warn_when_focus_is_not_supported_there() {
             .contains("warn desktop   GNOME on Wayland: focus is not supported there yet\n")
     );
     assert!(level_of(&healthy(), "desktop").is_empty());
+}
+
+#[test]
+fn should_name_the_missing_desktop_extension_and_warn_when_focus_needs_it() {
+    let facts = Facts {
+        desktop_missing: Some("the Window Calls GNOME Shell extension".into()),
+        ..healthy()
+    };
+    let findings = evaluate(&facts);
+    assert_eq!(level_of(&facts, "desktop"), [Level::Warn]);
+    assert!(!failed(&findings));
+    assert!(switchboard::setup::report(&findings).contains(
+        "warn desktop   focus needs the Window Calls GNOME Shell extension; install and enable it\n"
+    ));
 }
 
 #[test]

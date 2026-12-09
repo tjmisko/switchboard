@@ -75,6 +75,7 @@ pub struct Facts {
     /// The dashboard address and whether it answered; None when no dashboard is configured.
     pub dashboard: Option<(SocketAddr, bool)>,
     pub unsupported_desktop: Option<String>,
+    pub desktop_missing: Option<String>,
 }
 
 pub fn evaluate(facts: &Facts) -> Vec<Finding> {
@@ -93,6 +94,10 @@ pub fn evaluate(facts: &Facts) -> Vec<Finding> {
     }
     if let Some(desktop) = &facts.unsupported_desktop {
         let detail = format!("{desktop}: focus is not supported there yet");
+        out.push(finding("desktop", Level::Warn, detail));
+    }
+    if let Some(missing) = &facts.desktop_missing {
+        let detail = format!("focus needs {missing}; install and enable it");
         out.push(finding("desktop", Level::Warn, detail));
     }
     out
@@ -386,6 +391,7 @@ async fn gather() -> io::Result<Facts> {
         harnesses: harnesses(&home),
         dashboard,
         unsupported_desktop: unsupported_desktop(),
+        desktop_missing: desktop_missing().await,
     })
 }
 
@@ -396,6 +402,16 @@ fn unsupported_desktop() -> Option<String> {
 
 #[cfg(not(target_os = "linux"))]
 fn unsupported_desktop() -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+async fn desktop_missing() -> Option<String> {
+    crate::wm::Wm::detect()?.missing().await.map(String::from)
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn desktop_missing() -> Option<String> {
     None
 }
 
