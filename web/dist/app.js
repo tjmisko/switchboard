@@ -1,5 +1,6 @@
 import { costCaption, planLimitLines, planShareLines, serviceChip, switchboardCapabilities, switchboardFetchTimeline, switchboardSessionSummary, switchboardTokenTotals, } from "./backend.js";
 import { adaptProviderTimeline, agentUptimeMs, alignLiveTail, aloftFlightSpans, apiEquivalentCost, awayIdleMs, billingMismatches, billingProviderLabel, callsOverlappingMs, clampISODate, collapsedStatus, concurrencyProfile, costCoveragePercent, dayViewAction, dayWindowMs, deflickerLanes, fitAloftSpan, fmtBytes, fmtTokens, fmtToplineDuration, formulaRowsHTML, freeBlockStats, freeBucketStats, graphAwareAttention, guideKeyAction, incomingFocus, intersectMs, laneActiveMs, laneFlagKey, laneIdentity, laneInstanceKey, laneMemory, laneProvider, laneReadingMs, localDayBoundsMs, memoryWindow, monthGrid, nameSegments, normalizedCost, normalizeView, operatorTime, outgoingFocus, packLanes, parseISODate, presenceSplitMs, pressureWindow, projectHoursMs, providerLabel, providerLegend, rankWaitCategories, rawSessionId, readersDuring, resolveEvidenceTab, resolveGuideTab, restoreToggle, routeCosts, rulerSegments, scaleGeometry, shownStatus, spanInefficiency, spansToMs, splitLabelMode, stepGuideTab, stepISODate, stepISOMonth, stepView, summaryBodyHTML, summaryHintText, summaryTasks, suspectTailMs, switchArrows, switchReasonsLabel, tokenTotals, toplineTermShown, truncateText, unionMs, visiblePlotCenter, workingSpans, workIntervalsMs, } from "./model.js";
+import { providerAdapter } from "./providers.js";
 // Timeline durations are nanoseconds, costs are nullable dollars, and every v2 field is optional.
 const SVGNS = "http://www.w3.org/2000/svg";
 const POLL_MS = 3000;
@@ -57,15 +58,12 @@ function statusLabel(s) {
 function statusColor(s) {
     return STATUS_COLORS[s] !== undefined ? STATUS_COLORS[s] : "#8957e5";
 }
-const PROVIDER_COLORS = {
-    claude: "#c96442",
-    codex: "#3fb0ac",
-};
 function provColor(p) {
     if (!p)
         return "#6e7681";
-    if (PROVIDER_COLORS[p])
-        return PROVIDER_COLORS[p];
+    const color = providerAdapter(p)?.color;
+    if (color)
+        return color;
     let h = 0;
     for (let i = 0; i < p.length; i++)
         h = (h * 31 + p.charCodeAt(i)) % 360;
@@ -2125,8 +2123,8 @@ function drawSession(lane, rowTop, x, haveActivity, activeGlobal, presentGlobal,
                 const bar = svgEl("rect", {
                     class: "subagent-cluster", x: cx, y: ry, width: cw, height: GEO.SUB_ROW_H, rx: 1.5, fill: SUBAGENT_COLOR,
                 });
-                attachTip(bar, () => subagentClusterTipHTML(cell));
-                bar.addEventListener("click", (ev) => { ev.stopPropagation(); pinPopout(subagentClusterPopoutHTML(cell), ev); });
+                attachTip(bar, () => subagentClusterTipHTML(cell, lane));
+                bar.addEventListener("click", (ev) => { ev.stopPropagation(); pinPopout(subagentClusterPopoutHTML(cell, lane), ev); });
                 el.svg.appendChild(bar);
                 if (cw >= 15) {
                     const t = svgEl("text", { class: "subagent-count", x: cx + cw / 2, y: ry + GEO.SUB_ROW_H - 0.6, "text-anchor": "middle" });
@@ -3077,7 +3075,7 @@ function subagentAttentionTipHTML(sa, wait) {
     const start = Date.parse(wait.start), end = Date.parse(wait.end);
     const reason = wait.reason === "user_input" ? "User input needed" : "Approval needed";
     return `<div class="t-status" style="color:${statusColor("permission")}">${reason}</div>`
-        + `<div class="t-desc">${escapeHTML(sa.agent_type || "Codex agent")}</div>`
+        + `<div class="t-desc">${escapeHTML(sa.agent_type || "subagent")}</div>`
         + `<div class="t-row">${fmtClock(wait.start)} – ${fmtClock(wait.end)} · ${humanDurationMs(end - start)}</div>`
         + `<div class="t-hint">Click to pin the child thread record</div>`;
 }
@@ -3102,21 +3100,25 @@ function subagentPopoutHTML(sa) {
         + (sa.canonical_agent && sa.parent_thread_id ? `<div class="po-row dim">Parent ${escapeHTML(sa.parent_thread_id)}</div>` : "")
         + (sa.tool_use_id ? `<div class="po-id">${escapeHTML(sa.tool_use_id)}</div>` : "");
 }
-function subagentClusterTipHTML(cell) {
+function graphChildNoun(lane, members) {
+    const noun = providerAdapter(laneProvider(lane))?.childNoun;
+    return noun && members.every((m) => m.canonical_agent) ? noun + "s" : "subagents";
+}
+function subagentClusterTipHTML(cell, lane) {
     const n = cell.members.length;
     let total = 0;
     for (const m of cell.members)
         total += m.e - m.s;
-    const noun = cell.members.every((m) => m.canonical_agent) ? "Codex agents" : "subagents";
+    const noun = graphChildNoun(lane, cell.members);
     return `<div class="t-status" style="color:${SUBAGENT_COLOR}">${n} ${noun}</div>`
         + `<div class="t-row">${fmtClock(cell.s)} – ${fmtClock(cell.e)} · ${humanDurationMs(total)} total</div>`
         + `<div class="t-hint">Too thin to separate — click to list</div>`;
 }
-function subagentClusterPopoutHTML(cell) {
+function subagentClusterPopoutHTML(cell, lane) {
     const n = cell.members.length, cap = 12;
     const rows = cell.members.slice(0, cap).map((m) => `<div class="po-row">${escapeHTML(m.agent_type || "subagent")} <b>${humanDurationMs(m.e - m.s)}</b> <span class="dim">${fmtClock(m.s)}</span></div>`).join("");
     const more = n > cap ? `<div class="po-row dim">+${n - cap} more</div>` : "";
-    const noun = cell.members.every((m) => m.canonical_agent) ? "Codex agents" : "subagents";
+    const noun = graphChildNoun(lane, cell.members);
     return `<div class="po-head" style="color:${SUBAGENT_COLOR}">${n} ${noun}</div>`
         + `<div class="po-desc">Merged — each too thin to draw separately at this scale</div>`
         + rows + more;

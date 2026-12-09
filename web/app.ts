@@ -26,6 +26,7 @@ import {
   summaryBodyHTML, summaryHintText, summaryTasks, suspectTailMs, switchArrows, switchReasonsLabel, tokenTotals,
   toplineTermShown, truncateText, unionMs, visiblePlotCenter, workingSpans, workIntervalsMs,
 } from "./model.ts";
+import { providerAdapter } from "./providers.ts";
 
 // Timeline durations are nanoseconds, costs are nullable dollars, and every v2 field is optional.
 
@@ -92,13 +93,10 @@ function statusColor(s: string): string {
   return STATUS_COLORS[s] !== undefined ? STATUS_COLORS[s] : "#8957e5";
 }
 
-const PROVIDER_COLORS: Record<string, string> = {
-  claude: "#c96442",
-  codex: "#3fb0ac",
-};
 function provColor(p: string | null | undefined): string {
   if (!p) return "#6e7681";
-  if (PROVIDER_COLORS[p]) return PROVIDER_COLORS[p];
+  const color = providerAdapter(p)?.color;
+  if (color) return color;
   let h = 0;
   for (let i = 0; i < p.length; i++) h = (h * 31 + p.charCodeAt(i)) % 360;
   return `hsl(${h}, 55%, 62%)`;
@@ -2154,8 +2152,8 @@ function drawSession(lane: Lane, rowTop: number, x: (t: number) => number, haveA
         const bar = svgEl("rect", {
           class: "subagent-cluster", x: cx, y: ry, width: cw, height: GEO.SUB_ROW_H, rx: 1.5, fill: SUBAGENT_COLOR,
         });
-        attachTip(bar, () => subagentClusterTipHTML(cell));
-        bar.addEventListener("click", (ev) => { ev.stopPropagation(); pinPopout(subagentClusterPopoutHTML(cell), ev); });
+        attachTip(bar, () => subagentClusterTipHTML(cell, lane));
+        bar.addEventListener("click", (ev) => { ev.stopPropagation(); pinPopout(subagentClusterPopoutHTML(cell, lane), ev); });
         el.svg.appendChild(bar);
         if (cw >= 15) {
           const t = svgEl("text", { class: "subagent-count", x: cx + cw / 2, y: ry + GEO.SUB_ROW_H - 0.6, "text-anchor": "middle" });
@@ -3062,7 +3060,7 @@ function subagentAttentionTipHTML(sa: Subagent, wait: AttentionSpan): string {
   const start = Date.parse(wait.start), end = Date.parse(wait.end);
   const reason = wait.reason === "user_input" ? "User input needed" : "Approval needed";
   return `<div class="t-status" style="color:${statusColor("permission")}">${reason}</div>`
-    + `<div class="t-desc">${escapeHTML(sa.agent_type || "Codex agent")}</div>`
+    + `<div class="t-desc">${escapeHTML(sa.agent_type || "subagent")}</div>`
     + `<div class="t-row">${fmtClock(wait.start)} – ${fmtClock(wait.end)} · ${humanDurationMs(end - start)}</div>`
     + `<div class="t-hint">Click to pin the child thread record</div>`;
 }
@@ -3090,23 +3088,28 @@ function subagentPopoutHTML(sa: PlacedSubagent): string {
     + (sa.tool_use_id ? `<div class="po-id">${escapeHTML(sa.tool_use_id)}</div>` : "");
 }
 
-function subagentClusterTipHTML(cell: Extract<SubagentCell, { merged: true }>): string {
+function graphChildNoun(lane: Lane, members: PlacedSubagent[]): string {
+  const noun = providerAdapter(laneProvider(lane))?.childNoun;
+  return noun && members.every((m) => m.canonical_agent) ? noun + "s" : "subagents";
+}
+
+function subagentClusterTipHTML(cell: Extract<SubagentCell, { merged: true }>, lane: Lane): string {
   const n = cell.members.length;
   let total = 0;
   for (const m of cell.members) total += m.e - m.s;
-  const noun = cell.members.every((m) => m.canonical_agent) ? "Codex agents" : "subagents";
+  const noun = graphChildNoun(lane, cell.members);
   return `<div class="t-status" style="color:${SUBAGENT_COLOR}">${n} ${noun}</div>`
     + `<div class="t-row">${fmtClock(cell.s)} – ${fmtClock(cell.e)} · ${humanDurationMs(total)} total</div>`
     + `<div class="t-hint">Too thin to separate — click to list</div>`;
 }
 
-function subagentClusterPopoutHTML(cell: Extract<SubagentCell, { merged: true }>): string {
+function subagentClusterPopoutHTML(cell: Extract<SubagentCell, { merged: true }>, lane: Lane): string {
   const n = cell.members.length, cap = 12;
   const rows = cell.members.slice(0, cap).map((m) =>
     `<div class="po-row">${escapeHTML(m.agent_type || "subagent")} <b>${humanDurationMs(m.e - m.s)}</b> <span class="dim">${fmtClock(m.s)}</span></div>`
   ).join("");
   const more = n > cap ? `<div class="po-row dim">+${n - cap} more</div>` : "";
-  const noun = cell.members.every((m) => m.canonical_agent) ? "Codex agents" : "subagents";
+  const noun = graphChildNoun(lane, cell.members);
   return `<div class="po-head" style="color:${SUBAGENT_COLOR}">${n} ${noun}</div>`
     + `<div class="po-desc">Merged — each too thin to draw separately at this scale</div>`
     + rows + more;

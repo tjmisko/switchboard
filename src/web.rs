@@ -584,6 +584,10 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/javascript; charset=utf-8",
             include_bytes!("../web/dist/backend.js"),
         ),
+        "/providers.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/dist/providers.js"),
+        ),
         "/favicon.svg" => ("image/svg+xml", include_bytes!("../web/favicon.svg")),
         // The retrospective chart: a finished run charted from preserved CSVs (docs/design/dashboard.md).
         "/retro.html" => (

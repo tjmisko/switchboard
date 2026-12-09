@@ -1,3 +1,4 @@
+import { providerAdapter } from "./providers.js";
 const STATUS = ["", "working", "idle", "permission", "dormant", "suspended", "limited", "waiting", "scheduled"];
 export const switchboardCapabilities = { flags: false, summaries: true, memory: false, billing: false, plan: false };
 const iso = (ms) => new Date(ms).toISOString();
@@ -126,7 +127,7 @@ export function adaptSwitchboardTimeline(input, now = Date.now()) {
                     workflow_phase: child.phase || "", start: iso(a), end: iso(b), attention,
                     runtime: openActivity ? "active" : "idle", lifecycle: openActivity ? "running" : "ended",
                     attention_state: openAttention ? (openAttention[2] === 1 ? "user_input" : "approval") : "none",
-                    canonical_agent: source.agent === "codex", attention_only: !activity.length, suspect: !!child.suspect || !activity.length,
+                    canonical_agent: !!providerAdapter(source.agent)?.graphChildren, attention_only: !activity.length, suspect: !!child.suspect || !activity.length,
                     suspect_reason: child.suspect_reason || "", tool_waits: waitSpans(intersect(childWaits, [[a, b]])),
                     tool_calls: callSpans(child.tool_calls) });
                 if (!child.suspect && activity.length) {
@@ -259,11 +260,10 @@ function resetIn(at, now) {
 }
 export function planLimitLines(totals, now) {
     const limits = ((totals.plan || {}).limits) || [];
-    const name = { claude: "Claude", codex: "Codex" };
     return limits.map((limit) => {
         const reset = resetIn(limit.resets_at, now);
         const percent = limit.percent;
-        return { text: `${name[limit.provider] || limit.provider} ${limit.label} ${Math.round(percent)}%${reset ? ` · resets in ${reset}` : ""}`,
+        return { text: `${providerAdapter(limit.provider)?.label || limit.provider} ${limit.label} ${Math.round(percent)}%${reset ? ` · resets in ${reset}` : ""}`,
             high: percent >= 80 };
     });
 }

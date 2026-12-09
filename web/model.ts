@@ -2,6 +2,7 @@ import type {
   AgentTimelineRoot, BillingPayload, CostedRecord, Interval, Lane, MemoryPayload, MemoryRecord, NameSpan, Operator,
   OperatorCtx, OperatorRow, OperatorSwitch, Reader, Subagent, Summary, TimelineData, TimeSpan,
 } from "./types.ts";
+import { EXECUTION_PROVIDER_LABELS, modelPrefixes, providerAdapter } from "./providers.ts";
 
 export type Pair = [number, number];
 type MaybeLane = Lane | null | undefined;
@@ -344,36 +345,17 @@ export function rawSessionId(lane: MaybeLane): string | null {
   return id;
 }
 
-const PROVIDER_ADAPTERS: Readonly<Record<string, Readonly<{ children: string; label: string }>>> = Object.freeze({
-  claude: Object.freeze({ children: "lane.subagents", label: "Claude" }),
-  codex: Object.freeze({ children: "agent_timeline", label: "Codex" }),
-  pi: Object.freeze({ children: "lane.subagents", label: "Pi" }),
-});
-
-const EXECUTION_PROVIDER_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  anthropic: "Anthropic",
-  openai: "OpenAI",
-  openrouter: "OpenRouter",
-  "aws-bedrock": "Amazon Bedrock",
-  bedrock: "Amazon Bedrock",
-  "google-vertex": "Google Vertex AI",
-  vertex: "Google Vertex AI",
-  azure: "Microsoft Azure",
-  "azure-openai": "Azure OpenAI",
-  custom: "custom provider",
-});
-
 export function laneProvider(lane: MaybeLane): string {
   if (!lane) return "";
   const agent = String(lane.agent || "").toLowerCase();
-  if (PROVIDER_ADAPTERS[agent]) return agent;
+  if (providerAdapter(agent)) return agent;
   return String(lane.provider || agent || "").toLowerCase();
 }
 
 export function providerLabel(provider: string | null | undefined): string {
   const id = String(provider || "").toLowerCase();
   if (!id) return "";
-  const adapter = PROVIDER_ADAPTERS[id];
+  const adapter = providerAdapter(id);
   if (adapter && adapter.label) return adapter.label;
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
@@ -549,7 +531,7 @@ function rootMatchesLane(root: AgentTimelineRoot | null | undefined, lane: Maybe
   return !rootID && !laneID && root.pid != null && lane.pid != null && root.pid === lane.pid;
 }
 
-function codexChildSpans(root: AgentTimelineRoot | null | undefined): Subagent[] {
+function agentTimelineSpans(root: AgentTimelineRoot | null | undefined, childNoun: string): Subagent[] {
   const out = [];
   for (const node of (root && root.nodes) || []) {
     if (!node || !node.thread_id) continue;
@@ -557,7 +539,7 @@ function codexChildSpans(root: AgentTimelineRoot | null | undefined): Subagent[]
       const start = Date.parse(span && span.start), end = Date.parse(span && span.end);
       if (!(Number.isFinite(start) && Number.isFinite(end) && end > start)) continue;
       out.push({
-        agent_type: node.nickname || node.role || "Codex agent",
+        agent_type: node.nickname || node.role || childNoun,
         tool_use_id: node.thread_id,
         nickname: node.nickname || "",
         role: node.role || "",
@@ -586,20 +568,20 @@ export function adaptProviderTimeline<T extends TimelineData | null | undefined>
   if (!data || typeof data !== "object") return data;
   const lanes = (data.lanes || []).map((lane) => ({ ...lane }));
   const providerKinds = new Set(lanes.map(laneProvider).filter(Boolean));
-  if (providerKinds.size > 1 || providerKinds.has("codex")) {
+  if (providerKinds.size > 1 || [...providerKinds].some((kind) => providerAdapter(kind)?.tagLanes)) {
     for (const lane of lanes) lane.data_provider = laneProvider(lane);
   }
   const roots = (data.agent_timeline && data.agent_timeline.roots) || [];
 
   for (let i = 0; i < lanes.length; i++) {
     const lane = lanes[i];
-    const adapter = PROVIDER_ADAPTERS[laneProvider(lane)];
+    const adapter = providerAdapter(laneProvider(lane));
     if (!adapter || adapter.children !== "agent_timeline") continue;
     const root = roots.find((candidate) => rootMatchesLane(candidate, lane));
     if (!root) continue;
     const existing = (lane.subagents || []).map((child) => ({ ...child }));
     const seen = new Set(existing.map(childSpanKey));
-    const canonical = codexChildSpans(root).filter((child) => {
+    const canonical = agentTimelineSpans(root, adapter.childNoun || "agent").filter((child) => {
       const key = childSpanKey(child);
       if (seen.has(key)) return false;
       seen.add(key);
@@ -1863,7 +1845,10 @@ export function fmtTokens(n: number | null | undefined): string {
 }
 
 export function shortModel(model: string | null | undefined): string {
-  return String(model == null ? "" : model).replace(/^claude-/, "").replace(/-\d{8}$/, "");
+  let name = String(model == null ? "" : model);
+  const prefix = modelPrefixes().find((candidate) => name.startsWith(candidate));
+  if (prefix) name = name.slice(prefix.length);
+  return name.replace(/-\d{8}$/, "");
 }
 
 export function tokenBilled(counts: TokenCounts | null | undefined): number {
@@ -2095,7 +2080,7 @@ export function resolveGuideTab(value: unknown, ids: string[] | null | undefined
 }
 
 export function resolveEvidenceTab(value: unknown, ids: string[]): string {
-  return typeof value === "string" && ids.includes(value) ? value : "claude";
+  return typeof value === "string" && ids.includes(value) ? value : ids[0];
 }
 
 export function stepGuideTab(current: string, ids: string[], dir: number): string {
