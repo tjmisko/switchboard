@@ -12,6 +12,8 @@ mod hyprland;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod i3;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod niri;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod session;
 #[cfg(target_os = "linux")]
 pub mod x11;
@@ -20,11 +22,12 @@ pub mod x11;
 pub use accessibility::*;
 pub use ax::*;
 #[cfg(target_os = "linux")]
-pub use {hyprland::*, i3::*, session::*};
+pub use {hyprland::*, i3::*, niri::*, session::*};
 #[cfg(not(target_os = "linux"))]
 pub use {
     hyprland::{Tiled, parse_hyprland_windows},
     i3::parse_i3_windows,
+    niri::{NiriEvents, NiriUpdate, parse_niri_windows},
 };
 
 /// Placeholder for the window-manager event source. For now it parks forever
@@ -119,6 +122,7 @@ pub async fn watch_layout(
             Wm::I3 => watch_i3(changed).await,
             Wm::X11 => x11::watch_layout(changed, active).await,
             Wm::Hyprland => watch_hyprland(changed, active).await,
+            Wm::Niri => watch_niri(changed, active).await,
         }
     };
     let redetect = || async {
@@ -141,6 +145,7 @@ pub enum Wm {
     Hyprland,
     X11,
     I3,
+    Niri,
 }
 
 #[cfg(target_os = "linux")]
@@ -151,6 +156,9 @@ impl Wm {
         }
         if i3_socket().is_some() {
             return Some(Wm::I3);
+        }
+        if niri_socket().is_some() {
+            return Some(Wm::Niri);
         }
         if hyprland_instance().is_some() {
             return Some(Wm::Hyprland);
@@ -170,12 +178,13 @@ impl Wm {
             Wm::Hyprland => "hyprland",
             Wm::X11 => "x11",
             Wm::I3 => "i3",
+            Wm::Niri => "niri",
         }
     }
 
     pub fn focus_strategy(self) -> FocusStrategy {
         match self {
-            Wm::Hyprland => FocusStrategy::ExactWindow,
+            Wm::Hyprland | Wm::Niri => FocusStrategy::ExactWindow,
             Wm::I3 | Wm::X11 => FocusStrategy::ExactWindowUnreported,
         }
     }
@@ -193,6 +202,7 @@ impl Wm {
             Wm::Hyprland => event_socket().is_some_and(|path| path.exists()),
             Wm::X11 => x11::available(),
             Wm::I3 => i3_socket().is_some_and(|path| path.exists()),
+            Wm::Niri => niri_socket().is_some_and(|path| path.exists()),
         }
     }
 
@@ -216,6 +226,7 @@ impl Wm {
             }
             Wm::X11 => x11::windows().await,
             Wm::I3 => Ok(parse_i3_windows(&i3_tree().await?)),
+            Wm::Niri => niri_windows().await,
         }
     }
 
@@ -232,6 +243,7 @@ impl Wm {
                 .into_iter()
                 .find(|w| w.focused)
                 .map(|w| w.address)),
+            Wm::Niri => niri_active().await,
         }
     }
 
@@ -240,6 +252,7 @@ impl Wm {
             Wm::Hyprland => focus_hyprland(address).await,
             Wm::X11 => x11::focus(address).await,
             Wm::I3 => focus_i3(address).await,
+            Wm::Niri => focus_niri(address).await,
         }
     }
 }

@@ -35,12 +35,13 @@ static LOCK: Mutex<()> = Mutex::new(());
 // previous test's panes.
 static NEXT_GUI: AtomicU32 = AtomicU32::new(4242);
 
-const VARS: [&str; 6] = [
+const VARS: [&str; 7] = [
     "PATH",
     "XDG_RUNTIME_DIR",
     "HYPRLAND_INSTANCE_SIGNATURE",
     "SWAYSOCK",
     "I3SOCK",
+    "NIRI_SOCKET",
     "DISPLAY",
 ];
 

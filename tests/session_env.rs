@@ -13,12 +13,13 @@ use switchboard::wm::{
 };
 
 static LOCK: Mutex<()> = Mutex::new(());
-const VARS: [&str; 9] = [
+const VARS: [&str; 10] = [
     "PATH",
     "XDG_RUNTIME_DIR",
     "HYPRLAND_INSTANCE_SIGNATURE",
     "SWAYSOCK",
     "I3SOCK",
+    "NIRI_SOCKET",
     "DISPLAY",
     "WAYLAND_DISPLAY",
     "XDG_SESSION_TYPE",
@@ -203,6 +204,24 @@ fn should_keep_a_supported_wayland_desktop_when_wayland_display_is_set() {
         ("WAYLAND_DISPLAY", "wayland-1"),
     ];
     assert_eq!(detect_with("sway", &sway), (Some(Wm::I3), None));
+    let niri = [
+        ("NIRI_SOCKET", "/run/user/1000/niri.wayland-1.42.sock"),
+        ("WAYLAND_DISPLAY", "wayland-1"),
+        ("XDG_CURRENT_DESKTOP", "niri"),
+    ];
+    assert_eq!(detect_with("niri", &niri), (Some(Wm::Niri), None));
+}
+
+#[test]
+fn should_keep_the_niri_socket_when_parsing_the_manager_environment() {
+    let text = "NIRI_SOCKET=/run/user/1000/niri.sock\nNIRI_OTHER=x\n";
+    assert_eq!(
+        parse_session_environment(text),
+        [(
+            "NIRI_SOCKET".to_string(),
+            "/run/user/1000/niri.sock".to_string()
+        )]
+    );
 }
 
 #[test]

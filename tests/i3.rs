@@ -25,9 +25,10 @@ use tokio::{
 static LOCK: Mutex<()> = Mutex::new(());
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
-const VARS: [&str; 5] = [
+const VARS: [&str; 6] = [
     "SWAYSOCK",
     "I3SOCK",
+    "NIRI_SOCKET",
     "HYPRLAND_INSTANCE_SIGNATURE",
     "DISPLAY",
     "XDG_RUNTIME_DIR",

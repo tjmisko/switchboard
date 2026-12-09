@@ -1,0 +1,16 @@
+{"Ok":"Handled"}
+{"WorkspacesChanged":{"workspaces":[{"id":1,"idx":1,"name":null,"output":"eDP-1","is_urgent":false,"is_active":false,"is_focused":false,"active_window_id":21},{"id":3,"idx":2,"name":"code","output":"eDP-1","is_urgent":false,"is_active":true,"is_focused":true,"active_window_id":12}]}}
+{"WindowsChanged":{"windows":[{"id":12,"title":"claude","app_id":"org.wezfurlong.wezterm","pid":2448536,"workspace_id":3,"is_focused":true,"is_floating":false,"is_urgent":false},{"id":7,"title":"codex","app_id":"foot","pid":3101,"workspace_id":3,"is_focused":false,"is_floating":false,"is_urgent":false}]}}
+{"KeyboardLayoutsChanged":{"keyboard_layouts":{"names":["English (US)"],"current_idx":0}}}
+{"OverviewOpenedOrClosed":{"is_open":false}}
+{"ConfigLoaded":{"failed":false}}
+{"WorkspaceActivated":{"id":3,"focused":true}}
+{"WindowFocusChanged":{"id":7}}
+{"WorkspaceActiveWindowChanged":{"workspace_id":3,"active_window_id":7}}
+{"WindowOpenedOrChanged":{"window":{"id":7,"title":"codex - working","app_id":"foot","pid":3101,"workspace_id":3,"is_focused":true,"is_floating":false,"is_urgent":false}}}
+{"WindowOpenedOrChanged":{"window":{"id":30,"title":"new","app_id":"foot","pid":3300,"workspace_id":1,"is_focused":true,"is_floating":false,"is_urgent":false}}}
+{"WindowFocusChanged":{"id":30}}
+{"WindowLayoutsChanged":{"changes":[[30,{"pos_in_scrolling_layout":[1,1],"tile_size":[960.0,1048.0],"window_size":[944,1032],"tile_pos_in_workspace_view":null,"window_offset_in_tile":[8.0,8.0]}]]}}
+{"WindowClosed":{"id":30}}
+{"WindowFocusChanged":{"id":null}}
+{"WindowFocusChanged":{"id":12}}
