@@ -65,6 +65,8 @@ pub enum Terminal {
     Tmux,
     #[cfg(target_os = "linux")]
     Herdr,
+    #[cfg(target_os = "linux")]
+    Zellij,
     HerdrApp,
     /// macOS Terminal.app, driven over AppleScript.
     #[cfg(target_os = "macos")]
@@ -102,6 +104,11 @@ pub enum PaneHandle {
         socket: std::path::PathBuf,
         terminal: String,
         pane: String,
+    },
+    #[cfg(target_os = "linux")]
+    Zellij {
+        session: String,
+        pane: u32,
     },
     /// The tab whose tty is `tty` in the Terminal.app window whose id is `window`.
     #[cfg(target_os = "macos")]
@@ -263,6 +270,8 @@ impl Terminal {
         Terminal::Tmux,
         #[cfg(target_os = "linux")]
         Terminal::Herdr,
+        #[cfg(target_os = "linux")]
+        Terminal::Zellij,
         Terminal::HerdrApp,
         #[cfg(target_os = "macos")]
         Terminal::AppleTerminal,
@@ -283,6 +292,8 @@ impl Terminal {
             Terminal::Tmux => &crate::mux::tmux::SPEC,
             #[cfg(target_os = "linux")]
             Terminal::Herdr => &crate::mux::herdr::SPEC,
+            #[cfg(target_os = "linux")]
+            Terminal::Zellij => &crate::mux::zellij::SPEC,
             Terminal::HerdrApp => &herdr_app::SPEC,
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => &apple_terminal::SPEC,
@@ -337,6 +348,8 @@ impl Terminal {
             Terminal::Tmux => found("tmux"),
             #[cfg(target_os = "linux")]
             Terminal::Herdr => found("herdr") && crate::mux::herdr::running(),
+            #[cfg(target_os = "linux")]
+            Terminal::Zellij => found("zellij"),
             Terminal::HerdrApp => herdr_app::running(),
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => apple_terminal::running().is_some(),
@@ -407,6 +420,8 @@ impl Terminal {
             Terminal::Tmux => tmux_panes().await,
             #[cfg(target_os = "linux")]
             Terminal::Herdr => Ok(crate::mux::herdr::scan().await?.panes),
+            #[cfg(target_os = "linux")]
+            Terminal::Zellij => crate::mux::zellij::panes().await,
             Terminal::HerdrApp => Ok(herdr_app::scan().await?.panes),
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => apple_terminal::panes().await,
@@ -473,6 +488,10 @@ impl Terminal {
             #[cfg(target_os = "linux")]
             (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
                 crate::mux::herdr::focus(socket, pane).await
+            }
+            #[cfg(target_os = "linux")]
+            (Terminal::Zellij, PaneHandle::Zellij { session, pane }) => {
+                crate::mux::zellij::focus(session, *pane).await
             }
             (
                 Terminal::HerdrApp,
@@ -552,6 +571,10 @@ impl Terminal {
             #[cfg(target_os = "linux")]
             (Terminal::Herdr, PaneHandle::Herdr { socket, pane }) => {
                 crate::mux::herdr::is_focused(socket, pane).await
+            }
+            #[cfg(target_os = "linux")]
+            (Terminal::Zellij, PaneHandle::Zellij { session, pane }) => {
+                crate::mux::zellij::is_focused(session, *pane).await
             }
             (Terminal::HerdrApp, PaneHandle::HerdrApp { socket, pane, .. }) => {
                 herdr_app::is_focused(socket, pane).await

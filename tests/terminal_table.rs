@@ -310,7 +310,7 @@ fn should_not_spawn_a_probe_when_refreshing() {
     };
     let spawns = || SPAWNS_WEZTERM.load(Ordering::Relaxed) + SPAWNS_OTHER.load(Ordering::Relaxed);
     let before = spawns();
-    let procs = [stat("tmux: server"), stat("herdr")];
+    let procs = [stat("tmux: server"), stat("herdr"), stat("zellij")];
     for terminal in Terminal::ALL.iter().copied() {
         rt.block_on(run(&[terminal], &[], |t| t.present(&[]), scan))
             .unwrap();
@@ -339,5 +339,7 @@ fn should_find_a_backend_by_its_process_name_when_the_table_lists_it() {
     {
         assert!(Terminal::Herdr.present(&[stat("herdr")]));
         assert!(!Terminal::Herdr.present(&[stat("herdr-app"), stat("herdr-core")]));
+        assert!(Terminal::Zellij.present(&[stat("zellij")]));
+        assert!(!Terminal::Zellij.present(&[stat("zellij-server")]));
     }
 }
