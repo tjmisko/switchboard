@@ -3,8 +3,9 @@ use common::imports::{imports, rust_files};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const EDGES: [&str; 9] = [
-    "wm", "terminal", "nav", "history", "present", "bar", "codex", "claude", "pi",
+const EDGES: [&str; 12] = [
+    "wm", "terminal", "nav", "history", "present", "bar", "codex", "claude", "pi", "mux", "board",
+    "adapter",
 ];
 const MODEL_FILES: [&str; 9] = [
     "agents",
@@ -134,5 +135,15 @@ fn should_allow_the_history_handle_in_ingest_only_when_checking_files_by_name() 
     assert_eq!(
         violations("ingest.rs", "use crate::wm::Window;"),
         vec!["wm"]
+    );
+}
+
+#[test]
+fn should_flag_an_edge_when_it_is_a_mux_board_or_adapter_module() {
+    assert_eq!(edge_imports("use crate::mux::Pane;"), vec!["mux"]);
+    assert_eq!(edge_imports("use crate::{board::Palette};"), vec!["board"]);
+    assert_eq!(
+        edge_imports("crate::adapter::hook_events(h)"),
+        vec!["adapter"]
     );
 }

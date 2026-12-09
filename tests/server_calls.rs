@@ -3,8 +3,8 @@ mod common;
 use serde_json::{Value, json};
 use std::sync::Once;
 use switchboard::{
+    claude::transcript::{call_details, entries, lines},
     model::bursts::{Call, Entry, Mark, segment},
-    transcript::{call_details, entries, lines},
 };
 
 const T: &str = "2026-11-17T10:00:00.000Z";

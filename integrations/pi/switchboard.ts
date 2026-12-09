@@ -29,11 +29,9 @@ function count(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }
 
-// A ':' in a usage id marks a subagent's usage, so a provider's own ':' is escaped.
 function usage(message: any): Record<string, unknown> | undefined {
-  const raw = message?.responseId || (message?.timestamp ? `pi-${message.timestamp}` : "");
-  if (typeof raw !== "string" || !raw) return undefined;
-  const id = raw.replaceAll(":", "%3A");
+  const id = message?.responseId || (message?.timestamp ? `pi-${message.timestamp}` : "");
+  if (typeof id !== "string" || !id) return undefined;
   const used = message.usage ?? {};
   const payload: Record<string, unknown> = {
     message_id: id,
@@ -220,14 +218,14 @@ export default function (pi) {
     line.timer.unref?.();
   }
 
-  // Usage ids are "{agent_id}:{id}", so the board keeps the child's model off the parent.
+  // Child usage names its agent_id, so the board keeps the child's model off the parent.
   function take(line: Line, result: any, ctx: any): boolean {
     const messages = Array.isArray(result?.messages) ? result.messages : [];
     if (line.start === undefined || messages.length <= line.seen) return false;
     for (const message of messages.slice(line.seen)) {
       if (message?.role !== "assistant") continue;
       const payload = usage(message);
-      if (payload) send("Usage", ctx, { ...payload, message_id: `${line.id}:${payload.message_id}` });
+      if (payload) send("Usage", ctx, { ...payload, agent_id: line.id, message_id: `${line.id}:${payload.message_id}` });
     }
     line.seen = messages.length;
     return true;

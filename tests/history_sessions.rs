@@ -490,6 +490,7 @@ fn should_persist_the_usage_provider_when_usage_is_written() {
         key: key(7),
         session: "s".into(),
         message: message.into(),
+        child: None,
         model: "m".into(),
         provider: provider.map(Into::into),
         tokens: [1, 2, 3, 4],

@@ -31,6 +31,13 @@ fn action(payload: serde_json::Value, event: &str) -> Action {
     }
 }
 
+fn claude_action(payload: serde_json::Value, event: &str) -> Action {
+    match &claude::tasks::parse_all(&payload, event, None, 10)[0].kind {
+        EventKind::Hook(h) => h.action.clone(),
+        _ => panic!(),
+    }
+}
+
 #[test]
 fn should_classify_claude_limit_when_rate_limit_names_a_subscription_limit() {
     assert!(claude::limit(
@@ -84,9 +91,12 @@ fn should_classify_codex_limit_when_error_info_is_the_usage_tag() {
 #[test]
 fn should_emit_run_limited_when_stop_failure_is_a_usage_limit() {
     let limited = json!({"session_id":"s","error":"rate_limit","last_assistant_message":"You've hit your session limit"});
-    assert_eq!(action(limited.clone(), "StopFailure"), Action::RunLimited);
+    assert_eq!(
+        claude_action(limited.clone(), "StopFailure"),
+        Action::RunLimited
+    );
     let plain = json!({"session_id":"s","error":"server_error","last_assistant_message":"boom"});
-    assert_eq!(action(plain, "StopFailure"), Action::RunFailed);
+    assert_eq!(claude_action(plain, "StopFailure"), Action::RunFailed);
     let pi = json!({"session_id":"s","error_message":"You have hit your ChatGPT usage limit"});
     assert_eq!(action(pi, "StopFailure"), Action::RunLimited);
     assert_eq!(
@@ -98,7 +108,7 @@ fn should_emit_run_limited_when_stop_failure_is_a_usage_limit() {
 #[test]
 fn should_not_forward_failure_text_when_encoding_a_limited_hook() {
     let payload = json!({"session_id":"s","error":"rate_limit","last_assistant_message":"PRIVATE hit your session limit"});
-    let record = hook::parse(&payload, "StopFailure", None, 10).unwrap();
+    let record = claude::tasks::parse_all(&payload, "StopFailure", None, 10).remove(0);
     let bytes = wire::encode(&record).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
     let EventKind::Hook(h) = wire::decode(&bytes).unwrap().kind else {
@@ -190,4 +200,41 @@ fn should_project_a_limited_segment_when_history_is_replayed() {
         .map(|s| (s.start, s.status as u8))
         .collect();
     assert_eq!(all, vec![(0, 0), (10, 1), (20, 6), (30, 1)]);
+}
+
+#[test]
+fn should_read_a_non_claude_error_code_as_a_limit_when_it_names_one() {
+    let failed =
+        json!({"session_id":"s","error":"insufficient_quota","error_message":"quota exceeded"});
+    assert_eq!(action(failed, "RunFailed"), Action::RunLimited);
+    let other = json!({"session_id":"s","error":"server_error"});
+    assert_eq!(action(other, "RunFailed"), Action::RunFailed);
+}
+
+#[test]
+fn should_decide_a_claude_failure_by_its_error_code_when_the_text_names_a_quota() {
+    let transient =
+        json!({"session_id":"s","error":"server_error","error_message":"quota exceeded"});
+    assert_eq!(claude_action(transient, "StopFailure"), Action::RunFailed);
+}
+
+#[test]
+fn should_route_hooks_through_claude_extras_only_when_the_harness_is_claude() {
+    let payload = json!({"session_id":"s","tool_use_id":"t","is_interrupt":true});
+    let claude = switchboard::adapter::hook_events(
+        switchboard::Harness::Claude,
+        &payload,
+        "PostToolUseFailure",
+        None,
+        10,
+    );
+    assert_eq!(claude.len(), 2);
+    let pi = switchboard::adapter::hook_events(
+        switchboard::Harness::Pi,
+        &payload,
+        "PostToolUseFailure",
+        None,
+        10,
+    );
+    assert_eq!(pi.len(), 1);
 }

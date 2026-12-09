@@ -88,6 +88,7 @@ fn child_path(parent: &Path) -> PathBuf {
 
 fn backfilled(path: &Path) -> Vec<Event> {
     let request = BackfillRequest {
+        harness: switchboard::Harness::Pi,
         key: KEY,
         session: SESSION.into(),
         dir: path.to_path_buf(),
@@ -166,6 +167,11 @@ fn should_restore_a_child_with_its_label_span_usage_and_calls_when_backfilling_a
             61_000,
             Some(240_000)
         )]
+    );
+    assert!(
+        usage(&events)
+            .iter()
+            .all(|u| u.child.as_deref() == u.message.starts_with(CHILD).then_some(CHILD))
     );
     let child_usage: Vec<_> = usage(&events)
         .into_iter()
@@ -433,7 +439,7 @@ fn should_escape_a_colon_in_a_child_response_id_when_reading_a_saved_child() {
     assert_eq!(
         ids,
         [
-            format!("{CHILD}:chatcmpl%3A1"),
+            format!("{CHILD}:chatcmpl:1"),
             format!("{CHILD}:msg_kid_two")
         ]
     );

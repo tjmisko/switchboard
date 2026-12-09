@@ -59,6 +59,7 @@ fn session_file(base: &Path, lines: &[&str]) -> PathBuf {
 
 fn backfilled(path: &Path) -> Vec<Event> {
     let request = BackfillRequest {
+        harness: switchboard::Harness::Pi,
         key: KEY,
         session: SESSION.into(),
         dir: path.to_path_buf(),

@@ -151,7 +151,7 @@ fn transcript_keeps_only_result_ids_from_user_messages() {
         .unwrap();
     }
     let mut records = Vec::new();
-    switchboard::transcript::lines(&path, 0, |value| records.push(value));
+    switchboard::claude::transcript::lines(&path, 0, |value| records.push(value));
     assert_eq!(records[0]["tool_results"], json!([]));
     assert_eq!(records[1]["tool_results"], json!(["valid-call"]));
     assert!(!format!("{records:?}").contains("PRIVATE"));

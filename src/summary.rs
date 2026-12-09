@@ -71,7 +71,7 @@ fn ceil(text: &str, mut at: usize) -> usize {
     at
 }
 
-fn parts(content: &Value, kinds: &[&str]) -> String {
+pub fn text_parts(content: &Value, kinds: &[&str]) -> String {
     match content {
         Value::String(text) => text.clone(),
         Value::Array(items) => items
@@ -88,40 +88,12 @@ fn parts(content: &Value, kinds: &[&str]) -> String {
     }
 }
 
-fn claude_turn(value: &Value) -> Option<(&'static str, String)> {
-    if value["isSidechain"] == true || value["isMeta"] == true {
-        return None;
-    }
-    let role = match value["type"].as_str()? {
-        "user" => "User",
-        "assistant" => "Assistant",
-        _ => return None,
-    };
-    Some((role, parts(&value["message"]["content"], &["text"])))
-}
-
-fn codex_turn(value: &Value) -> Option<(&'static str, String)> {
-    let payload = &value["payload"];
-    if value["type"] != "response_item" || payload["type"] != "message" {
-        return None;
-    }
-    let role = match payload["role"].as_str()? {
-        "user" => "User",
-        "assistant" => "Assistant",
-        _ => return None,
-    };
-    Some((
-        role,
-        parts(&payload["content"], &["input_text", "output_text", "text"]),
-    ))
-}
-
 /// The conversation as clipped plain text; None when there is too little to summarize.
 pub fn digest(harness: Harness, transcript: &Path) -> Option<String> {
     let turn = match harness {
-        Harness::Claude => claude_turn,
-        Harness::Codex => codex_turn,
-        Harness::Pi => |value: &Value| claude_turn(&crate::pi::claude_line(value)?),
+        Harness::Claude => crate::claude::summary_turn,
+        Harness::Codex => crate::codex::summary_turn,
+        Harness::Pi => crate::pi::summary_turn,
         Harness::Opencode | Harness::External(_) => return None,
     };
     let mut text = String::new();
@@ -473,11 +445,6 @@ pub async fn cli(session: &str) -> io::Result<()> {
     let command = crate::config::summarize()?.ok_or_else(|| {
         io::Error::other("no summarize command; add a `summarize COMMAND` line to the config")
     })?;
-    let job = Ended {
-        session: session.to_owned(),
-        harness: Harness::Claude,
-        cwd: None,
-    };
     let job = match tokio::task::spawn_blocking({
         let session = session.to_owned();
         move || locate(&session, None, None)
@@ -485,7 +452,11 @@ pub async fn cli(session: &str) -> io::Result<()> {
     .await
     .map_err(io::Error::other)?
     {
-        Some((harness, _)) => Ended { harness, ..job },
+        Some((harness, _)) => Ended {
+            session: session.to_owned(),
+            harness,
+            cwd: None,
+        },
         None => {
             return Err(io::Error::other(format!(
                 "no Claude, Codex or Pi transcript for session {session}"

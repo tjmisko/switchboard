@@ -1508,6 +1508,7 @@ pub fn read_usage(
             Ok(Usage {
                 session: row.get(0)?,
                 message: row.get(1)?,
+                child: None,
                 at: row.get(2)?,
                 key: AgentKey::from_parts(row.get(3)?, count(4)?, boot_from(boot)),
                 model: row.get(6)?,

@@ -23,6 +23,20 @@ fn in_flight(task: &Value) -> bool {
 
 pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> Vec<Event> {
     let mut events: Vec<Event> = parse(payload, event, key, at).into_iter().collect();
+    if let Some(error) = payload.get("error").and_then(Value::as_str)
+        && let Some(EventKind::Hook(hook)) = events.first_mut().map(|first| &mut first.kind)
+        && matches!(hook.action, Action::RunFailed | Action::RunLimited)
+    {
+        let message = payload
+            .get("last_assistant_message")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        hook.action = if crate::claude::limit(error, message) {
+            Action::RunLimited
+        } else {
+            Action::RunFailed
+        };
+    }
     let interrupted = payload.get("is_interrupt").and_then(Value::as_bool) == Some(true);
     if event == "PostToolUseFailure"
         && interrupted

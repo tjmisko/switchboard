@@ -35,8 +35,5 @@ pub fn message(message: &str) -> bool {
 
 pub fn payload(payload: &Value) -> bool {
     let text = |key: &str| payload.get(key).and_then(Value::as_str).unwrap_or_default();
-    if let Some(error) = payload.get("error").and_then(Value::as_str) {
-        return crate::claude::limit(error, text("last_assistant_message"));
-    }
-    message(text("error_message"))
+    message(text("error_message")) || message(text("error"))
 }

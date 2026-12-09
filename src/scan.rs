@@ -2,40 +2,32 @@
 
 use crate::{
     backfill::{self, BackfillRequest},
-    claude::scan::Run,
     codex::rollout::Rollouts,
-    harness::Harness,
-    model::agents::AgentKey,
     model::events::Event,
     model::live::LiveView,
     model::status::Status,
-    transcript::Segmented,
 };
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::Arc,
-    time::{Duration, SystemTime},
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{Notify, mpsc, watch};
-
-pub use crate::claude::scan::run_activity;
 
 #[derive(Default)]
 pub struct Scanner {
-    pub(crate) cursors: HashMap<(AgentKey, PathBuf), u64>,
-    pub(crate) sessions: HashMap<AgentKey, String>,
     pub(crate) markers: Option<PathBuf>,
     pub(crate) backfills: Vec<BackfillRequest>,
-    pub(crate) titles: HashMap<AgentKey, String>,
-    pub(crate) runs: HashMap<(AgentKey, String), Run>,
-    pub(crate) workers: HashMap<(AgentKey, String, String), (i64, i64, bool)>,
-    pub(crate) dead: HashMap<(AgentKey, String), (Option<SystemTime>, Option<SystemTime>)>,
-    pub(crate) links: HashMap<AgentKey, (String, i64)>,
+    pub(crate) claude: crate::claude::scan::State,
     pub(crate) codex: Rollouts,
     pub(crate) pi: crate::pi::scan::Transcripts,
-    pub(crate) segmented: HashMap<(AgentKey, PathBuf), Segmented>,
-    pub(crate) task_calls: HashMap<AgentKey, HashMap<String, String>>,
+}
+
+impl Scanner {
+    pub fn with_markers(mut self, dir: PathBuf) -> Self {
+        self.markers = Some(dir);
+        self
+    }
+
+    pub fn take_backfills(&mut self) -> Vec<BackfillRequest> {
+        std::mem::take(&mut self.backfills)
+    }
 }
 
 pub async fn run(
@@ -57,7 +49,7 @@ pub async fn run(
         let scan_transcripts = full
             || roots
                 .iter()
-                .any(|r| r.harness == Harness::Claude && r.status == Status::Permission);
+                .any(|r| r.harness.rules().transcript_scan && r.status == Status::Permission);
         crate::counters::add(&crate::counters::SCAN_LOOPS, 1);
         if scan_transcripts {
             crate::counters::add(&crate::counters::SCAN_FULL, 1);

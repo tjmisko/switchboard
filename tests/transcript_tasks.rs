@@ -4,13 +4,13 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use switchboard::{
     Harness, Process, Switchboard,
+    claude::transcript::{call_details, lines, task_events},
     model::agents::AgentKey,
     model::events::{Action, Event, EventKind, Hook, TaskDeclared},
     model::live::LiveView,
     model::tasks::{EndReason, TaskId, TaskKind},
     process::ProcessKey,
     scan::Scanner,
-    transcript::{call_details, lines, task_events},
 };
 
 const T: &str = "2026-11-17T10:00:00.000Z";

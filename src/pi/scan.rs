@@ -4,9 +4,9 @@ use crate::{
     backfill::{self, BackfillRequest},
     harness::Harness,
     model::{agents::AgentKey, events::Event, live::Target},
-    pi::{claude_line, paths, usage},
+    pi::{marks, paths, usage},
     scan::Scanner,
-    transcript::{Segmented, Writer, call_details, entries, raw_lines, safe_id, slim},
+    transcript::{Segmented, Writer, raw_lines, safe_id},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -55,22 +55,18 @@ impl Transcripts {
             None if first => std::fs::metadata(path).map_or(0, |meta| meta.len()),
             None => 0,
         };
-        let prefix = format!("{id}:");
         let mut fresh = Vec::new();
         let mut details = Vec::new();
         let end = raw_lines(path, from, |value| {
             if let Some(event) = key
                 .process()
-                .and_then(|key| usage(&value, key, session, &prefix))
+                .and_then(|key| usage(&value, key, session, Some(id)))
             {
                 out.push(event);
             }
-            let Some(line) = claude_line(&value) else {
-                return;
-            };
-            let line = slim(line);
-            fresh.extend(entries(&line));
-            details.extend(call_details(&line));
+            let (entries, found) = marks(&value);
+            fresh.extend(entries);
+            details.extend(found);
         });
         self.cursors.insert(path.to_path_buf(), end);
         let writer = Writer {
@@ -115,6 +111,7 @@ impl Scanner {
                 && wants_backfill(self.markers.as_deref(), session, &path)
             {
                 self.backfills.push(BackfillRequest {
+                    harness: Harness::Pi,
                     key,
                     session: session.clone(),
                     dir: path.clone(),
@@ -129,12 +126,9 @@ impl Scanner {
             let mut fresh = Vec::new();
             let mut details = Vec::new();
             let end = raw_lines(&path, from, |value| {
-                let Some(line) = claude_line(&value) else {
-                    return;
-                };
-                let line = slim(line);
-                fresh.extend(entries(&line));
-                details.extend(call_details(&line));
+                let (entries, found) = marks(&value);
+                fresh.extend(entries);
+                details.extend(found);
             });
             self.pi.cursors.insert(path.clone(), end);
             let writer = Writer {

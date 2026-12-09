@@ -37,8 +37,11 @@ The scan emits `Usage` for new lines, `ChildObserved` for flat agents, and
 
 ## Subprocess
 
-`switchboard backfill --pid <pid> --start <starttime> --boot <boot> --session
-<session-id> <session-dir> [<run-dir>]`
+`switchboard backfill --harness <harness> --pid <pid> --start <starttime> --boot <boot>
+--session <session-id> <session-dir> [<run-dir>]`
+
+- `harness` picks the reader: `claude` reads the layout below, `pi` reads one
+  session file, and other harnesses emit nothing.
 
 - `session-dir` is `<proj>/<session-id>` under `~/.claude/projects`. The root
   transcript is `<session-dir>.jsonl` beside it.

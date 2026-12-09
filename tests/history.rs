@@ -681,7 +681,7 @@ fn should_replace_legacy_rows_with_bursts_and_add_waits_when_rebuilding_from_tra
         .unwrap();
     }
     let mut conn = history::open(&path).unwrap();
-    let report = history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    let report = rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     assert_eq!(
         (
             report.sessions,
@@ -737,9 +737,9 @@ fn should_change_nothing_when_rebuilding_twice() {
     let t = 1_793_880_000_000;
     let mut conn = history::open(&path).unwrap();
     conn.execute("INSERT INTO subagents (session, id, type, start, end, legacy) VALUES ('s', 'kid', 'x', ?1, ?2, 1)", [t, t + 1_000_000]).unwrap();
-    history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     let once = history::read(&conn, 0, i64::MAX).unwrap();
-    let again = history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    let again = rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     assert_eq!(again.children, 0);
     assert_eq!(history::read(&conn, 0, i64::MAX).unwrap(), once);
 }
@@ -781,7 +781,7 @@ fn should_clear_legacy_without_rewriting_when_the_transcript_is_a_workflow_worke
     .unwrap();
     let mut conn = history::open(&path).unwrap();
     conn.execute("INSERT INTO subagents (session, id, type, start, end, legacy) VALUES ('s', 'worker', 'w', 100, 9000, 1)", []).unwrap();
-    let report = history::rebuild::rebuild(&mut conn, &projects, 10_000).unwrap();
+    let report = rebuild(&mut conn, &projects, 10_000).unwrap();
     assert_eq!((report.workers, report.missing), (1, 0));
     assert_eq!(
         history::read(&conn, 0, i64::MAX).unwrap(),
@@ -791,7 +791,8 @@ fn should_clear_legacy_without_rewriting_when_the_transcript_is_a_workflow_worke
 }
 
 #[test]
-fn should_replace_stored_tool_waits_and_purge_journaled_ones_when_rebuilding() {
+fn should_replace_stored_tool_waits_and_purge_only_the_rebuilt_sessions_journaled_ones_when_rebuilding()
+ {
     let path = db_path("rebuild-waits");
     let projects = path.parent().unwrap().join("projects");
     let project = projects.join("-tmp-project");
@@ -825,7 +826,31 @@ fn should_replace_stored_tool_waits_and_purge_journaled_ones_when_rebuilding() {
         [],
     )
     .unwrap();
-    history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    for session in ["s", "codex-session"] {
+        let wait = switchboard::model::events::Event {
+            at: 1,
+            kind: switchboard::model::events::EventKind::ToolWaitObserved(
+                switchboard::model::events::ToolWait {
+                    key: switchboard::process::ProcessKey {
+                        pid: 1,
+                        starttime: 2,
+                        boot: 3,
+                    }
+                    .into(),
+                    session: session.into(),
+                    writer: String::new(),
+                    start: t,
+                    end: Some(t + 1),
+                },
+            ),
+        };
+        conn.execute(
+            "INSERT INTO events (at, kind, key, bytes) VALUES (1, 14, NULL, ?1)",
+            [switchboard::wire::encode(&wait).unwrap()],
+        )
+        .unwrap();
+    }
+    rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     let waits: Vec<_> = history::read_stored(&conn, 0, i64::MAX)
         .unwrap()
         .tool_waits
@@ -838,7 +863,10 @@ fn should_replace_stored_tool_waits_and_purge_journaled_ones_when_rebuilding() {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(journaled, 0);
+    assert_eq!(
+        journaled, 1,
+        "a session the rebuild never read keeps its journaled waits"
+    );
 }
 
 fn tool_call(
@@ -1042,7 +1070,7 @@ fn should_replace_stored_tool_calls_with_those_from_root_and_subagent_transcript
         &[tool_call("", "stale", t, t + 1_000_000, "old")],
     )
     .unwrap();
-    let report = history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    let report = rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     assert_eq!(report.calls, 2);
     let rows = stored_calls(&conn);
     assert_eq!(
@@ -1062,7 +1090,7 @@ fn should_replace_stored_tool_calls_with_those_from_root_and_subagent_transcript
         )
         .unwrap();
     assert_eq!(category, "cargo test");
-    history::rebuild::rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
+    rebuild(&mut conn, &projects, t + 86_400_000).unwrap();
     assert_eq!(stored_calls(&conn), rows);
 }
 
@@ -1156,4 +1184,14 @@ fn should_return_empty_wait_inputs_when_the_history_file_is_missing() {
     let path = db_path("wait-inputs-missing");
     let inputs = history::read_wait_inputs_file(&path, 0, 1000);
     assert!(inputs.calls.is_empty());
+}
+
+fn rebuild(
+    conn: &mut Connection,
+    projects: &Path,
+    now: i64,
+) -> rusqlite::Result<history::rebuild::Report> {
+    let mut report = history::rebuild::Report::default();
+    switchboard::claude::rebuild::rebuild(conn, projects, now, &mut report)?;
+    Ok(report)
 }

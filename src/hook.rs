@@ -23,8 +23,7 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         .get("tool_name")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let user_input =
-        tool == "AskUserQuestion" || tool == "request_user_input" || tool == "ExitPlanMode";
+    let user_input = payload.get("user_input").and_then(Value::as_bool) == Some(true);
     if event == "Usage" {
         return usage(payload, key, session, at);
     }
@@ -130,6 +129,11 @@ fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
         return None;
     }
     let provider = identity(payload, "provider");
+    let child = payload
+        .get("agent_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty() && id.len() <= 256)
+        .map(str::to_owned);
     let model: String = payload
         .get("model")
         .and_then(Value::as_str)
@@ -150,6 +154,7 @@ fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
             key: AgentKey::Process(key?),
             session,
             message: message.to_owned(),
+            child,
             model,
             provider,
             tokens: [

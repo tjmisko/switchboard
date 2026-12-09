@@ -40,7 +40,14 @@ fn parse_all(
 fn whitelist_provider_payload_and_keep_call_ownership() {
     let payload = json!({"session_id":"test", "agent_id":"child", "tool_name":"AskUserQuestion", "tool_use_id":"call",
         "prompt":"PRIVATE PROMPT", "tool_input":{"secret":"PRIVATE INPUT"}, "tool_response":"PRIVATE RESPONSE"});
-    let record = parse(&payload, "PreToolUse", None, 10).unwrap();
+    let record = switchboard::adapter::hook_events(
+        switchboard::Harness::Claude,
+        &payload,
+        "PreToolUse",
+        None,
+        10,
+    )
+    .remove(0);
     let bytes = switchboard::wire::encode(&record).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
     let EventKind::Hook(h) = record.kind else {
@@ -982,4 +989,42 @@ fn should_report_bedrock_when_claude_code_use_bedrock_is_set() {
         switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "")])),
         "anthropic"
     );
+}
+
+#[test]
+fn should_raise_user_input_only_when_the_tool_is_that_harness_own_question_tool() {
+    let user_input = |harness, tool: &str| {
+        let payload = json!({"session_id":"s", "tool_name":tool, "tool_use_id":"call"});
+        match &switchboard::adapter::hook_events(harness, &payload, "PreToolUse", None, 10)[0].kind
+        {
+            EventKind::Hook(h) => (h.action.clone(), h.user_input),
+            _ => panic!(),
+        }
+    };
+    assert_eq!(
+        user_input(Harness::Claude, "ExitPlanMode"),
+        (Action::AttentionRaise, true)
+    );
+    assert_eq!(
+        user_input(Harness::Codex, "request_user_input"),
+        (Action::AttentionRaise, true)
+    );
+    assert_eq!(
+        user_input(Harness::Pi, "ExitPlanMode"),
+        (Action::ToolStart, false)
+    );
+    assert_eq!(
+        user_input(Harness::Codex, "AskUserQuestion"),
+        (Action::ToolStart, false)
+    );
+}
+
+#[test]
+fn should_raise_user_input_when_a_payload_names_it_in_the_neutral_field() {
+    let payload =
+        json!({"session_id":"s", "tool_name":"ask", "tool_use_id":"call", "user_input":true});
+    let EventKind::Hook(h) = parse(&payload, "PreToolUse", None, 10).unwrap().kind else {
+        panic!()
+    };
+    assert_eq!((h.action, h.user_input), (Action::AttentionRaise, true));
 }
