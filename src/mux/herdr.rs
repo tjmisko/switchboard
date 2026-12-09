@@ -1,5 +1,6 @@
 //! Herdr terminal multiplexer support.
 
+pub use crate::mux::ss::{SockState, UnixSocket, parse_ss};
 use crate::{
     route::WindowHint,
     terminal::{OnFailure, Pane, PaneHandle, Spec, Terminal, tty_number},
@@ -44,21 +45,6 @@ pub struct HerdrPane {
     pub agent: Option<String>,
     pub status: String,
     pub title: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SockState {
-    Listen,
-    Estab,
-    Other,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnixSocket {
-    pub inode: u64,
-    pub peer: u64,
-    pub state: SockState,
-    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,37 +154,6 @@ pub fn tty_from_info(result: &Value, resolve: impl Fn(&str) -> Option<i32>) -> O
     let pid = i32::try_from(info["shell_pid"].as_u64()?).ok()?;
     let stat = crate::sys::stat(pid).ok()??;
     (stat.tty != 0).then_some(stat.tty)
-}
-
-pub fn parse_ss(text: &str) -> Vec<UnixSocket> {
-    let mut out = Vec::new();
-    for line in text.lines() {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let [netid, state, _, _, local, local_inode, _, peer_inode] = words[..] else {
-            continue;
-        };
-        let (Ok(inode), Ok(peer)) = (local_inode.parse(), peer_inode.parse()) else {
-            continue;
-        };
-        if netid != "u_str" {
-            continue;
-        }
-        out.push(UnixSocket {
-            inode,
-            peer,
-            state: match state {
-                "LISTEN" => SockState::Listen,
-                "ESTAB" => SockState::Estab,
-                _ => SockState::Other,
-            },
-            name: if local == "*" {
-                "".into()
-            } else {
-                local.into()
-            },
-        });
-    }
-    out
 }
 
 pub fn client_socket_for(api: &Path) -> Option<PathBuf> {
@@ -394,9 +349,7 @@ async fn sockets(procs: &[HerdrProc]) -> io::Result<Vec<UnixSocket>> {
     {
         return Ok(table.clone());
     }
-    let table = parse_ss(&String::from_utf8_lossy(
-        &crate::terminal::command("ss", &["-xanH"]).await?,
-    ));
+    let table = crate::mux::ss::table().await?;
     *SOCKETS.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, table.clone()));
     Ok(table)
 }
