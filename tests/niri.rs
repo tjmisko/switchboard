@@ -185,7 +185,7 @@ fn focus(id: Option<&str>) -> NiriUpdate {
 }
 
 #[test]
-fn should_parse_windows_when_given_a_captured_niri_windows_reply() {
+fn should_parse_windows_when_given_a_niri_windows_reply() {
     let windows = fixture_windows();
     assert_eq!(windows.len(), 5);
     let by = |id: &str| windows.iter().find(|w| w.address == id).unwrap();
@@ -214,14 +214,16 @@ fn should_use_the_workspace_index_when_the_window_names_a_workspace_id() {
 }
 
 #[test]
-fn should_fill_defaults_when_a_window_lacks_a_layout_pid_or_app_id() {
+fn should_fill_defaults_when_a_window_lacks_a_position_pid_or_app_id() {
     let windows = fixture_windows();
     let by = |id: &str| windows.iter().find(|w| w.address == id).unwrap();
     assert_eq!(by("19").at, (0, 0));
     let xwayland = by("21");
     assert_eq!((xwayland.pid, xwayland.class.as_str()), (0, ""));
-    assert_eq!(xwayland.at, (0, 0));
+    assert_eq!(xwayland.at, (1, 1));
     assert_eq!(xwayland.tag, None);
+    let bare = parse_niri_windows(&json!([{"id": 4, "workspace_id": 1}]), &json!([]));
+    assert_eq!(bare[0].at, (0, 0));
 }
 
 #[test]
@@ -242,7 +244,7 @@ fn should_skip_entries_when_the_niri_reply_is_malformed() {
 }
 
 #[test]
-fn should_confirm_focus_when_reading_a_captured_event_stream() {
+fn should_confirm_focus_when_reading_a_niri_event_stream() {
     let updates = updates(&fixture_bytes("events.jsonl"));
     let focus_events: Vec<Option<String>> =
         updates.iter().filter_map(|u| u.focus.clone()).collect();
