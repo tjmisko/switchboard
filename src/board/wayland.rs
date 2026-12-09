@@ -2,8 +2,8 @@
 //! frame, with fontdue for the chip labels.
 
 use super::{
-    Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Item, Label, Poll, SCALE, Shape, hit,
-    menu_in, render_in, wire,
+    Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Item, Label, Model, Poll, SCALE, Shape,
+    hit, render_in, wire,
 };
 use crate::bar::palette::{Palette, Style};
 use crate::{config, keys};
@@ -55,7 +55,13 @@ use smithay_client_toolkit::{
     },
     shm::{Shm, ShmHandler, slot::SlotPool},
 };
-use std::{io, process::Command, rc::Rc, sync::mpsc};
+use std::{
+    io,
+    process::Command,
+    rc::Rc,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 // From linux/input-event-codes.h.
 const BUTTON_LEFT: u32 = 0x110;
@@ -77,10 +83,14 @@ const PAD_Y: f64 = 5.;
 const DOT: f64 = 9.;
 const POPUP_RADIUS: f64 = 6.;
 const MENU_MIN: f64 = 140.;
+const POPUP_MAX: f64 = 360.;
 const POPUP_GAP: i32 = 4;
 // Text alpha of a card's later lines and of a disabled menu item.
 const SECONDARY: u8 = 170;
 const DISABLED: u8 = 102;
+// How long to wait before showing the bar again on an output whose surface the
+// compositor closed.
+const REOPEN: Duration = Duration::from_secs(2);
 
 // The sans-serif font fontconfig picks, from one `fc-match` call.
 fn load_font() -> io::Result<Font> {
@@ -263,6 +273,80 @@ fn wants(chosen: &[String], name: Option<&str>) -> bool {
         .any(|choice| choice == "all" || Some(choice.as_str()) == name)
 }
 
+// The config's output names that matched none of `found`, as a warning.
+fn unmatched(chosen: &[String], found: &[Option<String>]) -> Option<String> {
+    if chosen.is_empty() || found.iter().any(|name| wants(chosen, name.as_deref())) {
+        return None;
+    }
+    let names: Vec<&str> = found.iter().flatten().map(String::as_str).collect();
+    let here = if names.is_empty() {
+        "none with a name".to_owned()
+    } else {
+        names.join(", ")
+    };
+    Some(format!(
+        "switchboard ui: no output matches board-output {}; outputs here: {here}",
+        chosen.join(", ")
+    ))
+}
+
+#[derive(Debug, PartialEq)]
+enum AfterClose {
+    Exit,
+    Reopen,
+    Forget,
+}
+
+// What to do when the compositor closes a panel.
+fn after_close(chosen: &[String], output_present: bool) -> AfterClose {
+    match (chosen.is_empty(), output_present) {
+        (true, _) => AfterClose::Exit,
+        (false, true) => AfterClose::Reopen,
+        (false, false) => AfterClose::Forget,
+    }
+}
+
+// The menu entries the Board built, with dots in this palette.
+fn recolor(entries: &[Entry], model: &Model, palette: &Palette) -> Vec<Entry> {
+    entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Item(item @ Item { dot: Some(_), .. }) => {
+                let Some(Action::Focus(selector)) = &item.action else {
+                    return entry.clone();
+                };
+                let Some(session) = model.sessions.iter().find(|s| &s.selector == selector) else {
+                    return entry.clone();
+                };
+                Entry::Item(Item {
+                    dot: Some(palette.style(session.status, session.focused)),
+                    ..item.clone()
+                })
+            }
+            _ => entry.clone(),
+        })
+        .collect()
+}
+
+#[derive(Debug, PartialEq)]
+enum MenuChange {
+    Keep,
+    Swap,
+    Close,
+}
+
+// What an open menu does when a new frame brings `fresh`. A popup keeps the size
+// it opened with, so a menu that changes size closes.
+fn menu_change(shown: &Sheet, fresh: &Sheet) -> MenuChange {
+    if shown == fresh {
+        return MenuChange::Keep;
+    }
+    if shown.width == fresh.width && shown.height == fresh.height {
+        return MenuChange::Swap;
+    }
+    MenuChange::Close
+}
+
 fn palette(colors: &[(String, Vec<String>)]) -> io::Result<Palette> {
     let mut palette = Palette::DEFAULT;
     for (role, values) in colors {
@@ -292,6 +376,21 @@ struct Sheet {
     rows: Vec<Row>,
 }
 
+// `text` cut with an ellipsis to fit in `max` points.
+fn elide(text: &str, max: f64, measure: &dyn Fn(&str) -> f64) -> String {
+    if measure(text) <= max {
+        return text.to_owned();
+    }
+    let mut kept: String = text.to_owned();
+    while kept.pop().is_some() {
+        let cut = format!("{}…", kept.trim_end());
+        if measure(&cut) <= max {
+            return cut;
+        }
+    }
+    String::new()
+}
+
 // The hover card: one row per tooltip line, the first in full color.
 fn card_sheet(text: &str, palette: &Palette, measure: &dyn Fn(&str) -> f64) -> Sheet {
     let [r, g, b] = palette.text;
@@ -299,14 +398,15 @@ fn card_sheet(text: &str, palette: &Palette, measure: &dyn Fn(&str) -> f64) -> S
     let mut width: f64 = 0.;
     let mut rows = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        width = width.max(measure(line));
+        let line = elide(line, POPUP_MAX - 2. * PAD_X, measure);
+        width = width.max(measure(&line));
         let alpha = if index == 0 { 255 } else { SECONDARY };
         rows.push(Row {
             top,
             height: LINE,
             label: Some(Label {
                 x: PAD_X,
-                text: line.to_owned(),
+                text: line,
                 color: [r, g, b, alpha],
             }),
             dot: None,
@@ -342,14 +442,15 @@ fn menu_sheet(entries: &[Entry], palette: &Palette, measure: &dyn Fn(&str) -> f6
                 rule: true,
             },
             Entry::Item(item) => {
-                width = width.max(text_x + measure(&item.title) + PAD_X);
+                let title = elide(&item.title, POPUP_MAX - text_x - PAD_X, measure);
+                width = width.max(text_x + measure(&title) + PAD_X);
                 let alpha = if item.action.is_some() { 255 } else { DISABLED };
                 Row {
                     top,
                     height: ROW,
                     label: Some(Label {
                         x: text_x,
-                        text: item.title.clone(),
+                        text: title,
                         color: [r, g, b, alpha],
                     }),
                     dot: item.dot,
@@ -588,6 +689,8 @@ struct Bar {
     // Output names from the config; empty leaves the choice to the compositor.
     chosen: Vec<String>,
     panels: Vec<Panel>,
+    // Outputs whose panel the compositor closed, and when.
+    reopen: Vec<(wl_output::WlOutput, Instant)>,
     pointer: Option<wl_pointer::WlPointer>,
     seat: Option<wl_seat::WlSeat>,
     font: Rc<Font>,
@@ -679,6 +782,7 @@ impl Bar {
     }
 
     fn refresh(&mut self, qh: &QueueHandle<Self>) {
+        self.reopen_due(qh);
         let Some(frame) = (self.poll)() else {
             return;
         };
@@ -686,7 +790,49 @@ impl Bar {
         for index in 0..self.panels.len() {
             self.present(index);
         }
+        self.update_menu();
         self.update_card(qh);
+    }
+
+    fn reopen_due(&mut self, qh: &QueueHandle<Self>) {
+        let now = Instant::now();
+        let (due, waiting) = std::mem::take(&mut self.reopen)
+            .into_iter()
+            .partition(|(_, at)| now.duration_since(*at) >= REOPEN);
+        self.reopen = waiting;
+        for (output, _) in due {
+            self.sync_output(qh, output);
+        }
+    }
+
+    fn menu_for(&self, frame: &Frame) -> Sheet {
+        let entries = recolor(&frame.menu, &frame.model, &self.palette);
+        menu_sheet(&entries, &self.palette, &|title| {
+            text_width(&self.font, title)
+        })
+    }
+
+    // Bring an open menu up to date with the frame, or close it.
+    fn update_menu(&mut self) {
+        if !self.menu_open() {
+            return;
+        }
+        let Some(frame) = &self.frame else {
+            return;
+        };
+        let fresh = self.menu_for(frame);
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        match menu_change(&open.sheet, &fresh) {
+            MenuChange::Keep => {}
+            MenuChange::Swap => {
+                open.sheet = fresh;
+                open.hover = None;
+                self.present_popup();
+            }
+            MenuChange::Close => self.open = None,
+        }
     }
 
     fn present(&mut self, index: usize) {
@@ -781,10 +927,7 @@ impl Bar {
         let Some(frame) = &self.frame else {
             return;
         };
-        let entries = menu_in(&self.palette, &frame.model, frame.mode, None, false);
-        let sheet = menu_sheet(&entries, &self.palette, &|title| {
-            text_width(&self.font, title)
-        });
+        let sheet = self.menu_for(frame);
         self.open_popup(qh, surface, (x, 1.), sheet, Shown::Menu, Some(serial));
     }
 
@@ -923,11 +1066,18 @@ impl Bar {
 
 impl LayerShellHandler for Bar {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
-        if let Some(index) = self.panels.iter().position(|panel| &panel.layer == layer) {
-            self.remove_panel(index);
-        }
-        if self.chosen.is_empty() {
-            self.closed = true;
+        let Some(index) = self.panels.iter().position(|panel| &panel.layer == layer) else {
+            return;
+        };
+        let output = self.panels[index].output.clone();
+        self.remove_panel(index);
+        let present = output
+            .as_ref()
+            .is_some_and(|output| self.outputs.outputs().any(|known| &known == output));
+        match (after_close(&self.chosen, present), output) {
+            (AfterClose::Exit, _) => self.closed = true,
+            (AfterClose::Reopen, Some(output)) => self.reopen.push((output, Instant::now())),
+            _ => {}
         }
     }
 
@@ -1159,6 +1309,7 @@ impl OutputHandler for Bar {
         if let Some(index) = found {
             self.remove_panel(index);
         }
+        self.reopen.retain(|(waiting, _)| waiting != &output);
     }
 }
 
@@ -1282,6 +1433,7 @@ pub fn run() -> io::Result<()> {
         edge: anchor(),
         chosen: settings.outputs,
         panels: Vec::new(),
+        reopen: Vec::new(),
         pointer: None,
         seat: None,
         font,
@@ -1297,6 +1449,18 @@ pub fn run() -> io::Result<()> {
     };
     if bar.chosen.is_empty() {
         bar.add_panel(&qh, None);
+    }
+    // Output names come with wl_output, or with xdg_output one roundtrip later.
+    for _ in 0..2 {
+        queue.roundtrip(&mut bar).map_err(io::Error::other)?;
+    }
+    let found: Vec<Option<String>> = bar
+        .outputs
+        .outputs()
+        .map(|output| bar.outputs.info(&output).and_then(|info| info.name))
+        .collect();
+    if let Some(warning) = unmatched(&bar.chosen, &found) {
+        eprintln!("{warning}");
     }
     while !bar.closed {
         bar.refresh(&qh);
@@ -1325,7 +1489,7 @@ pub fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{Mode, Model, Session, render};
+    use crate::board::{Mode, Model, Session, menu_in, render};
     use crate::model::status::Status;
 
     fn frame(mode: Mode, labels: &[&str]) -> Frame {
@@ -1814,5 +1978,160 @@ mod tests {
         // the border row is untouched by text
         let width = drawn.width;
         assert_eq!(drawn.rgba[..width * 4], plain.rgba[..width * 4]);
+    }
+
+    #[test]
+    fn should_keep_a_line_whole_when_it_fits() {
+        assert_eq!(elide("abc", 18., &six), "abc");
+        assert_eq!(elide("", 0., &six), "");
+    }
+
+    #[test]
+    fn should_cut_with_an_ellipsis_when_a_line_is_too_wide() {
+        // six points a character, the ellipsis included
+        assert_eq!(elide("abcdefgh", 30., &six), "abcd…");
+        // trailing spaces before the cut go
+        assert_eq!(elide("ab   cdefgh", 24., &six), "ab…");
+        assert_eq!(elide("abcdef", 5., &six), "");
+        assert_eq!(elide("ééééé", 18., &six), "éé…");
+    }
+
+    #[test]
+    fn should_stay_within_the_maximum_width_when_a_card_line_is_long() {
+        let text = format!("project\n{}", "y".repeat(500));
+        let sheet = card_sheet(&text, &Palette::DEFAULT, &six);
+        assert!(sheet.width <= POPUP_MAX, "{}", sheet.width);
+        let long = &sheet.rows[1].label.as_ref().unwrap().text;
+        assert!(long.ends_with('…'), "{long}");
+        assert_eq!(sheet.rows[0].label.as_ref().unwrap().text, "project");
+    }
+
+    #[test]
+    fn should_stay_within_the_maximum_width_when_a_menu_title_is_long() {
+        let model = frame(Mode::Circles, &[&"z".repeat(300)]).model;
+        let entries = menu_in(&Palette::DEFAULT, &model, Mode::Circles, None, false);
+        let sheet = menu_sheet(&entries, &Palette::DEFAULT, &six);
+        assert!(sheet.width <= POPUP_MAX, "{}", sheet.width);
+        assert!(sheet.rows[0].label.as_ref().unwrap().text.ends_with("…"));
+        // the action still focuses the whole selector
+        assert_eq!(
+            sheet.rows[0].action,
+            Some(Action::Focus(format!("sel-{}", "z".repeat(300))))
+        );
+    }
+
+    #[test]
+    fn should_warn_when_no_output_matches_the_config() {
+        let chosen = ["DP-9".to_owned(), "HDMI-A-9".to_owned()];
+        let found = [Some("eDP-1".to_owned()), None, Some("DP-1".to_owned())];
+        let warning = unmatched(&chosen, &found).unwrap();
+        assert!(warning.contains("board-output DP-9, HDMI-A-9"), "{warning}");
+        assert!(warning.contains("outputs here: eDP-1, DP-1"), "{warning}");
+        let nameless = unmatched(&chosen, &[None, None]).unwrap();
+        assert!(nameless.contains("none with a name"), "{nameless}");
+        assert!(unmatched(&chosen, &[]).is_some());
+    }
+
+    #[test]
+    fn should_not_warn_when_an_output_matches_or_the_config_names_none() {
+        let found = [Some("eDP-1".to_owned()), Some("DP-1".to_owned())];
+        assert_eq!(unmatched(&["DP-1".to_owned()], &found), None);
+        assert_eq!(unmatched(&["all".to_owned()], &[None]), None);
+        assert_eq!(unmatched(&[], &found), None);
+        assert_eq!(unmatched(&[], &[]), None);
+    }
+
+    #[test]
+    fn should_exit_when_the_compositor_closes_the_only_bar() {
+        assert_eq!(after_close(&[], false), AfterClose::Exit);
+        assert_eq!(after_close(&[], true), AfterClose::Exit);
+    }
+
+    #[test]
+    fn should_reopen_when_a_chosen_output_is_still_there_after_a_close() {
+        let chosen = ["all".to_owned()];
+        assert_eq!(after_close(&chosen, true), AfterClose::Reopen);
+        assert_eq!(after_close(&chosen, false), AfterClose::Forget);
+    }
+
+    #[test]
+    fn should_use_the_palette_and_keep_the_board_items_when_recoloring_the_menu() {
+        let mut model = frame(Mode::Circles, &["a", "b"]).model;
+        model.sessions[1].status = Status::Working;
+        model.sessions[1].focused = true;
+        let built = crate::board::menu(&model, Mode::Circles, Some("super+a"), true);
+        let mut palette = Palette::DEFAULT;
+        palette
+            .set("idle", &["010101", "020202", "030303"])
+            .unwrap();
+        palette
+            .set("working", &["040404", "050505", "060606"])
+            .unwrap();
+        let recolored = recolor(&built, &model, &palette);
+        assert_eq!(
+            recolored,
+            menu_in(&palette, &model, Mode::Circles, Some("super+a"), true)
+        );
+        let dot = |entry: &Entry| match entry {
+            Entry::Item(item) => item.dot,
+            Entry::Separator => None,
+        };
+        assert_eq!(dot(&recolored[0]).unwrap().fill, [1; 3]);
+        assert_eq!(dot(&recolored[1]).unwrap().border, [6; 3]);
+        let titles: Vec<_> = recolored
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Item(item) => Some(item.title.as_str()),
+                Entry::Separator => None,
+            })
+            .collect();
+        assert!(titles.contains(&"Attention  (super+a)"), "{titles:?}");
+        assert!(titles.contains(&"Open dashboard"), "{titles:?}");
+    }
+
+    #[test]
+    fn should_leave_an_entry_alone_when_its_session_is_gone() {
+        let model = frame(Mode::Circles, &["a"]).model;
+        let built = crate::board::menu(&model, Mode::Circles, None, false);
+        let mut palette = Palette::DEFAULT;
+        palette
+            .set("idle", &["010101", "020202", "030303"])
+            .unwrap();
+        let empty = Model {
+            up: true,
+            sessions: vec![],
+        };
+        assert_eq!(recolor(&built, &empty, &palette), built);
+        assert_eq!(recolor(&[], &model, &palette), Vec::<Entry>::new());
+    }
+
+    #[test]
+    fn should_keep_swap_or_close_the_menu_when_a_new_frame_arrives() {
+        let sheet = |labels: &[&str]| {
+            let model = frame(Mode::Circles, labels).model;
+            menu_sheet(
+                &menu_in(&Palette::DEFAULT, &model, Mode::Circles, None, false),
+                &Palette::DEFAULT,
+                &six,
+            )
+        };
+        let shown = sheet(&["a", "b"]);
+        assert_eq!(menu_change(&shown, &sheet(&["a", "b"])), MenuChange::Keep);
+        // same rows, other sessions: the popup keeps its size
+        assert_eq!(menu_change(&shown, &sheet(&["c", "d"])), MenuChange::Swap);
+        // a session came or went: the popup would change size
+        assert_eq!(menu_change(&shown, &sheet(&["a"])), MenuChange::Close);
+        assert_eq!(
+            menu_change(&shown, &sheet(&["a", "b", "c"])),
+            MenuChange::Close
+        );
+        let mut working = frame(Mode::Circles, &["a", "b"]).model;
+        working.sessions[0].status = Status::Working;
+        let recolored = menu_sheet(
+            &menu_in(&Palette::DEFAULT, &working, Mode::Circles, None, false),
+            &Palette::DEFAULT,
+            &six,
+        );
+        assert_eq!(menu_change(&shown, &recolored), MenuChange::Swap);
     }
 }

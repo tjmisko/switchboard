@@ -14,8 +14,9 @@ least built in.
   a surface of its own at the top of the screen, or the bottom with
   `SWITCHBOARD_BOARD_ANCHOR=bottom`. A click focuses the session, a right click
   opens the menu, which also switches between circles and chips, and the wheel
-  moves to the next or previous session. Hovering a session shows its card. It needs a compositor with wlr-layer-shell, such as Hyprland or sway;
-  GNOME has none. Labels are drawn one glyph per character with no text shaping,
+  moves to the next or previous session. Hovering a session shows its card. It
+  needs a compositor with wlr-layer-shell, such as Hyprland or sway; GNOME has
+  none. Labels are drawn one glyph per character with no text shaping,
   so ligatures, combining marks and right-to-left text come out wrong.
   The config file picks the outputs and colors; see below.
 - **Menu bar** (macOS): `switchboard ui`, which the installer runs. See
@@ -33,6 +34,8 @@ output, including ones plugged in later:
 board-output DP-1
 board-output HDMI-A-1
 ```
+
+When no output matches, `switchboard ui` prints the names it found to stderr.
 
 `board-color` sets one color role, in `rrggbb` with no `#`, since `#` starts a
 comment. `working`, `idle`, `attention` and `muted` take a fill, a border and a
