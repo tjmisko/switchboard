@@ -103,3 +103,58 @@ fn should_name_the_price_source_when_the_config_has_a_prices_line() {
             .contains("prices is set twice")
     );
 }
+
+#[test]
+fn should_list_the_board_outputs_when_the_config_names_them() {
+    let board = switchboard::config::resolve_board;
+    let settings = board(Some(
+        "board-output DP-1\nboard-output HDMI-A-1  # the side screen\nboard-output DP-1\n",
+    ))
+    .unwrap();
+    assert_eq!(settings.outputs, ["DP-1", "HDMI-A-1"]);
+    assert!(board(None).unwrap().outputs.is_empty());
+    for bad in ["board-output\n", "board-output DP-1 DP-2\n"] {
+        assert!(
+            board(Some(bad))
+                .unwrap_err()
+                .to_string()
+                .contains("board-output needs one output name"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn should_keep_each_board_color_role_when_the_config_sets_colors() {
+    let board = switchboard::config::resolve_board;
+    let settings = board(Some(
+        "board-color working 225830 3fb950 8cd596\nboard-color text dcdeea\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        settings.colors,
+        [
+            (
+                "working".to_owned(),
+                vec![
+                    "225830".to_owned(),
+                    "3fb950".to_owned(),
+                    "8cd596".to_owned()
+                ]
+            ),
+            ("text".to_owned(), vec!["dcdeea".to_owned()]),
+        ]
+    );
+    assert!(
+        board(Some("board-color text 000000\nboard-color text ffffff\n"))
+            .unwrap_err()
+            .to_string()
+            .contains("board-color text is set twice")
+    );
+    assert!(board(Some("board-color\n")).is_err());
+    // the daemon reads the same file and must accept the lines
+    assert!(
+        switchboard::config::resolve_terminal(Some("board-output all\nboard-color text 000000\n"))
+            .is_ok()
+    );
+}
