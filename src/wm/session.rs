@@ -2,7 +2,7 @@
 
 use super::Wm;
 
-const SESSION_VARS: [&str; 7] = [
+const SESSION_VARS: [&str; 8] = [
     "HYPRLAND_INSTANCE_SIGNATURE",
     "SWAYSOCK",
     "I3SOCK",
