@@ -226,15 +226,16 @@ fn should_name_the_desktop_and_warn_when_focus_is_not_supported_there() {
 #[test]
 fn should_name_the_missing_desktop_extension_and_warn_when_focus_needs_it() {
     let facts = Facts {
-        desktop_missing: Some("the Window Calls GNOME Shell extension".into()),
+        desktop_missing: Some("gdbus, from GLib".into()),
         ..healthy()
     };
     let findings = evaluate(&facts);
     assert_eq!(level_of(&facts, "desktop"), [Level::Warn]);
     assert!(!failed(&findings));
-    assert!(switchboard::setup::report(&findings).contains(
-        "warn desktop   focus needs the Window Calls GNOME Shell extension; install and enable it\n"
-    ));
+    assert!(
+        switchboard::setup::report(&findings)
+            .contains("warn desktop   focus needs gdbus, from GLib\n")
+    );
 }
 
 #[test]

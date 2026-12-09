@@ -97,7 +97,7 @@ pub fn evaluate(facts: &Facts) -> Vec<Finding> {
         out.push(finding("desktop", Level::Warn, detail));
     }
     if let Some(missing) = &facts.desktop_missing {
-        let detail = format!("focus needs {missing}; install and enable it");
+        let detail = format!("focus needs {missing}");
         out.push(finding("desktop", Level::Warn, detail));
     }
     out
@@ -405,13 +405,15 @@ fn unsupported_desktop() -> Option<String> {
     None
 }
 
+#[doc(hidden)]
 #[cfg(target_os = "linux")]
-async fn desktop_missing() -> Option<String> {
+pub async fn desktop_missing() -> Option<String> {
     crate::wm::Wm::detect()?.missing().await.map(String::from)
 }
 
+#[doc(hidden)]
 #[cfg(not(target_os = "linux"))]
-async fn desktop_missing() -> Option<String> {
+pub async fn desktop_missing() -> Option<String> {
     None
 }
 

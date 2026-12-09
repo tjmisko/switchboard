@@ -32,7 +32,7 @@ dir=${0%/*}
 for arg; do last=$arg; done
 case "$*" in
   *Windows.List*) while IFS= read -r line; do printf '%s\n' "$line"; done < "$dir/list" ;;
-  *Windows.GetTitle*) printf "('title of %s',)\n" "$last" ;;
+  *Windows.GetTitle*) printf '%s\n' "$last" >> "$dir/titled"; printf "('title of %s',)\n" "$last" ;;
   *Windows.Activate*) printf '%s\n' "$last" >> "$dir/activated"; printf '()\n' ;;
   *) exit 1 ;;
 esac
@@ -88,6 +88,10 @@ impl Session {
 
     fn list(&self, reply: &str) {
         std::fs::write(self.dir.join("list"), reply).unwrap();
+    }
+
+    fn titled(&self) -> String {
+        std::fs::read_to_string(self.dir.join("titled")).unwrap_or_default()
     }
 
     fn activated(&self) -> String {
@@ -335,5 +339,113 @@ fn should_accept_only_decimal_window_ids_that_fit_the_activate_argument() {
     assert_eq!(parse_window_id("4294967295"), Some(u32::MAX));
     for bad in ["", "+1", "-1", "0x1", "4294967296", "1 2"] {
         assert_eq!(parse_window_id(bad), None, "{bad}");
+    }
+}
+
+fn untitled(ids: std::ops::Range<u32>) -> serde_json::Value {
+    ids.map(|id| json!({"id": id, "pid": 700, "wm_class": "kitty", "window_type": 0}))
+        .collect()
+}
+
+fn failing_gdbus(stderr: &str) -> String {
+    format!("#!/bin/sh\necho '{stderr}' >&2\nexit 1\n")
+}
+
+#[test]
+fn should_list_no_windows_when_the_extension_is_missing() {
+    let session = Session::wayland("list-no-extension");
+    session.gdbus(&failing_gdbus(
+        "Error: GDBus.Error:org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path",
+    ));
+    let rt = runtime();
+    assert_eq!(rt.block_on(Wm::Gnome.windows()).unwrap(), []);
+    assert_eq!(rt.block_on(Wm::Gnome.active_address()).unwrap(), None);
+}
+
+#[test]
+fn should_list_no_windows_when_gdbus_is_not_installed() {
+    let _session = Session::wayland("list-no-gdbus");
+    let rt = runtime();
+    assert_eq!(rt.block_on(Wm::Gnome.windows()).unwrap(), []);
+    assert_eq!(rt.block_on(Wm::Gnome.active_address()).unwrap(), None);
+}
+
+#[test]
+fn should_list_no_windows_and_name_nothing_missing_when_the_session_bus_is_unreachable() {
+    let session = Session::wayland("no-bus");
+    session.gdbus(&failing_gdbus(
+        "Error connecting: Could not connect: No such file or directory",
+    ));
+    let rt = runtime();
+    assert_eq!(rt.block_on(Wm::Gnome.windows()).unwrap(), []);
+    assert_eq!(rt.block_on(Wm::Gnome.missing()), None);
+}
+
+#[test]
+fn should_fail_listing_and_name_nothing_missing_when_the_shell_errors_otherwise() {
+    let session = Session::wayland("timeout");
+    session.gdbus(&failing_gdbus("Error: Timeout was reached"));
+    let rt = runtime();
+    assert!(rt.block_on(Wm::Gnome.windows()).is_err());
+    assert_eq!(rt.block_on(Wm::Gnome.missing()), None);
+}
+
+#[test]
+fn should_name_the_extension_in_the_setup_report_when_the_shell_does_not_answer() {
+    let session = Session::wayland("setup-glue");
+    session.gdbus(&failing_gdbus(
+        "Error: GDBus.Error:org.freedesktop.DBus.Error.UnknownMethod: No such interface",
+    ));
+    let missing = runtime().block_on(switchboard::setup::desktop_missing());
+    assert_eq!(missing.as_deref(), Some(gnome::EXTENSION));
+    let facts = switchboard::setup::Facts {
+        desktop_missing: missing,
+        ..Default::default()
+    };
+    let report = switchboard::setup::report(&switchboard::setup::evaluate(&facts));
+    assert!(
+        report.contains(&format!(
+            "warn desktop   focus needs {}\n",
+            gnome::EXTENSION
+        )),
+        "{report}"
+    );
+}
+
+#[test]
+fn should_name_nothing_missing_in_setup_when_the_desktop_is_not_gnome() {
+    let session = Session::new("setup-x11", &[("DISPLAY", ":0")]);
+    session.gdbus(&failing_gdbus("UnknownMethod"));
+    assert_eq!(
+        runtime().block_on(switchboard::setup::desktop_missing()),
+        None
+    );
+}
+
+#[test]
+fn should_reuse_window_titles_when_the_windows_have_not_changed() {
+    let session = Session::wayland("title-cache");
+    session.gdbus(FAKE_GDBUS);
+    session.list(&list_reply(&untitled(501..503)));
+    let rt = runtime();
+    let first = rt.block_on(Wm::Gnome.windows()).unwrap();
+    let second = rt.block_on(Wm::Gnome.windows()).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(second[1].title, "title of 502");
+    assert_eq!(session.titled(), "501\n502\n");
+    session.list(&list_reply(&untitled(501..504)));
+    rt.block_on(Wm::Gnome.windows()).unwrap();
+    assert_eq!(session.titled(), "501\n502\n503\n");
+}
+
+#[test]
+fn should_keep_each_title_with_its_window_when_many_windows_need_one() {
+    let session = Session::wayland("many-titles");
+    session.gdbus(FAKE_GDBUS);
+    session.list(&list_reply(&untitled(600..640)));
+    let windows = runtime().block_on(Wm::Gnome.windows()).unwrap();
+    assert_eq!(windows.len(), 40);
+    for window in &windows {
+        assert_eq!(window.title, format!("title of {}", window.address));
     }
 }

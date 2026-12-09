@@ -1,8 +1,14 @@
 //! GNOME Shell on Wayland, through the Window Calls extension.
 
 use super::{Window, session::session_var};
+use futures_util::StreamExt;
 use serde_json::Value;
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    io,
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant},
+};
 
 const DEST: &str = "org.gnome.Shell";
 const OBJECT: &str = "/org/gnome/Shell/Extensions/Windows";
@@ -11,8 +17,21 @@ const CALL_TIMEOUT: Duration = Duration::from_millis(1500);
 const WATCH_POLL: Duration = Duration::from_secs(2);
 const MAX_WINDOWS: usize = 128;
 const NORMAL_WINDOW: i64 = 0;
+const TITLE_TTL: Duration = Duration::from_secs(10);
+const TITLE_CALLS: usize = 4;
+const ABSENT: [&str; 5] = [
+    "UnknownMethod",
+    "UnknownObject",
+    "UnknownInterface",
+    "ServiceUnknown",
+    "No such interface",
+];
 
-pub const EXTENSION: &str = "the Window Calls GNOME Shell extension (window-calls@domandoman.xyz)";
+static TITLES: LazyLock<Mutex<HashMap<String, (String, Instant)>>> =
+    LazyLock::new(Default::default);
+
+pub const EXTENSION: &str =
+    "the Window Calls GNOME Shell extension (window-calls@domandoman.xyz), installed and enabled";
 pub const GDBUS: &str = "gdbus, from GLib";
 
 pub fn gnome_desktop() -> bool {
@@ -49,10 +68,11 @@ async fn call(method: &str, args: &[&str]) -> io::Result<String> {
     }
     let output = tokio::time::timeout(CALL_TIMEOUT, command.output()).await??;
     if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "gnome {method} failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(io::Error::new(
+            failure_kind(&stderr),
+            format!("gnome {method} failed: {}", stderr.trim()),
+        ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -68,27 +88,71 @@ async fn list() -> io::Result<Value> {
     serde_json::from_str(&text).map_err(io::Error::other)
 }
 
+fn failure_kind(stderr: &str) -> io::ErrorKind {
+    if ABSENT.iter().any(|marker| stderr.contains(marker)) {
+        return io::ErrorKind::Unsupported;
+    }
+    if stderr.contains("Error connecting") {
+        return io::ErrorKind::NotConnected;
+    }
+    io::ErrorKind::Other
+}
+
+fn absent(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::Unsupported | io::ErrorKind::NotConnected
+    )
+}
+
 pub async fn missing() -> Option<&'static str> {
-    match call("List", &[]).await {
-        Ok(_) => None,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Some(GDBUS),
-        Err(_) => Some(EXTENSION),
+    let error = call("List", &[]).await.err()?;
+    match error.kind() {
+        io::ErrorKind::NotFound => Some(GDBUS),
+        io::ErrorKind::Unsupported => Some(EXTENSION),
+        _ => None,
     }
 }
 
 pub async fn windows() -> io::Result<Vec<Window>> {
-    let mut windows = parse_windows(&list().await?);
+    let list = match list().await {
+        Ok(list) => list,
+        Err(error) if absent(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut windows = parse_windows(&list);
     windows.truncate(MAX_WINDOWS);
-    let titles = futures_util::future::join_all(
-        windows
-            .iter()
-            .filter(|window| window.title.is_empty())
-            .map(|window| title(window.address.clone())),
-    )
-    .await;
-    let untitled = windows.iter_mut().filter(|window| window.title.is_empty());
-    for (window, title) in untitled.zip(titles) {
-        window.title = title.unwrap_or_default();
+    let now = Instant::now();
+    let stale: Vec<String> = {
+        let mut cache = TITLES.lock().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|id, _| windows.iter().any(|window| window.address == *id));
+        let mut stale = Vec::new();
+        for window in windows.iter_mut().filter(|window| window.title.is_empty()) {
+            match cache.get(&window.address) {
+                Some((title, at)) if now.duration_since(*at) < TITLE_TTL => {
+                    window.title = title.clone();
+                }
+                _ => stale.push(window.address.clone()),
+            }
+        }
+        stale
+    };
+    let fetched: Vec<(String, String)> = futures_util::stream::iter(stale)
+        .map(|address| async move {
+            let title = title(address.clone()).await.unwrap_or_default();
+            (address, title)
+        })
+        .buffered(TITLE_CALLS)
+        .collect()
+        .await;
+    let mut cache = TITLES.lock().unwrap_or_else(|e| e.into_inner());
+    for (address, title) in fetched {
+        if let Some(window) = windows.iter_mut().find(|w| w.address == address) {
+            window.title = title.clone();
+        }
+        if !title.is_empty() {
+            cache.insert(address, (title, now));
+        }
     }
     Ok(windows)
 }
@@ -98,7 +162,12 @@ async fn title(address: String) -> io::Result<String> {
 }
 
 pub async fn active_address() -> io::Result<Option<String>> {
-    Ok(parse_windows(&list().await?)
+    let list = match list().await {
+        Ok(list) => list,
+        Err(error) if absent(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(parse_windows(&list)
         .into_iter()
         .find(|window| window.focused)
         .map(|window| window.address))
