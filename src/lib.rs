@@ -20,6 +20,7 @@
 //!
 //! `docs/design/` has the glossary and the design notes.
 
+pub mod adapter;
 pub mod announce;
 pub mod backfill;
 pub mod bar;
