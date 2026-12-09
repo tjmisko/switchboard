@@ -175,11 +175,11 @@ fn should_report_unsupported_when_the_session_type_is_wayland() {
     let vars = [
         ("DISPLAY", ":0"),
         ("XDG_SESSION_TYPE", "wayland"),
-        ("XDG_CURRENT_DESKTOP", "KDE"),
+        ("XDG_CURRENT_DESKTOP", "GNOME"),
     ];
     assert_eq!(
         detect_with("session-type", &vars),
-        (None, Some("KDE on Wayland".into()))
+        (None, Some("GNOME on Wayland".into()))
     );
 }
 
@@ -261,4 +261,84 @@ fn should_use_the_strategy_of_the_desktop_that_appears_after_the_daemon_starts()
         found.focus_strategy(),
         switchboard::nav::focus::FocusStrategy::ExactWindowUnreported
     );
+}
+
+#[test]
+fn should_detect_kwin_when_plasma_runs_on_wayland() {
+    let by_type = [
+        ("DISPLAY", ":0"),
+        ("XDG_SESSION_TYPE", "wayland"),
+        ("XDG_CURRENT_DESKTOP", "KDE"),
+    ];
+    assert_eq!(
+        detect_with("kde-session-type", &by_type),
+        (Some(Wm::Kwin), None)
+    );
+    let by_display = [
+        ("WAYLAND_DISPLAY", "wayland-0"),
+        ("XDG_CURRENT_DESKTOP", "Custom:kde"),
+    ];
+    assert_eq!(
+        detect_with("kde-display", &by_display),
+        (Some(Wm::Kwin), None)
+    );
+}
+
+#[test]
+fn should_report_kwin_in_capabilities_when_plasma_runs_on_wayland() {
+    let _sandbox = Sandbox::new("kde-capabilities", "exit 1");
+    // Safe: the sandbox holds LOCK.
+    unsafe {
+        std::env::set_var("WAYLAND_DISPLAY", "wayland-0");
+        std::env::set_var("XDG_CURRENT_DESKTOP", "KDE");
+    }
+    assert_eq!(switchboard::feed::capabilities()["wm"], "kwin");
+    assert_eq!(Wm::Kwin.name(), "kwin");
+    assert_eq!(
+        Wm::Kwin.focus_strategy(),
+        switchboard::nav::focus::FocusStrategy::ExactWindowUnreported
+    );
+}
+
+#[test]
+fn should_keep_x11_when_plasma_runs_on_x11() {
+    let vars = [
+        ("DISPLAY", ":0"),
+        ("XDG_SESSION_TYPE", "x11"),
+        ("XDG_CURRENT_DESKTOP", "KDE"),
+    ];
+    assert_eq!(detect_with("kde-x11", &vars), (Some(Wm::X11), None));
+}
+
+#[test]
+fn should_not_detect_kwin_when_the_desktop_only_contains_kde_in_a_longer_name() {
+    let vars = [
+        ("WAYLAND_DISPLAY", "wayland-0"),
+        ("XDG_CURRENT_DESKTOP", "NotKDE"),
+    ];
+    assert_eq!(
+        detect_with("kde-lookalike", &vars),
+        (None, Some("NotKDE on Wayland".into()))
+    );
+}
+
+#[test]
+fn should_detect_kwin_when_the_manager_environment_names_plasma_on_wayland() {
+    let _sandbox = Sandbox::new(
+        "kde-imported",
+        "echo WAYLAND_DISPLAY=wayland-0; echo XDG_CURRENT_DESKTOP=KDE",
+    );
+    let found = runtime().block_on(run_watcher_and_detect(Duration::from_secs(3)));
+    assert_eq!(found, Some(Wm::Kwin));
+}
+
+#[test]
+fn should_name_the_desktop_from_the_manager_environment_when_reporting_it_unsupported() {
+    let _sandbox = Sandbox::new(
+        "gnome-imported",
+        "echo WAYLAND_DISPLAY=wayland-0; echo XDG_CURRENT_DESKTOP=GNOME",
+    );
+    let found = runtime().block_on(run_watcher_and_detect(Duration::from_millis(400)));
+    assert_eq!(found, None);
+    assert_eq!(unsupported_desktop(), Some("GNOME on Wayland".into()));
 }

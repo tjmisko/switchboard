@@ -53,6 +53,7 @@ herdr are Linux only.
 | sway / i3 (i3 IPC) | yes |
 | niri (niri IPC) | yes |
 | X11 / EWMH | yes |
+| KWin on Plasma Wayland (scripts over D-Bus via `busctl`) | yes |
 | Accessibility on macOS (with app activation) | yes |
 | none detected | sessions and status only; focus commands answer `no desktop session yet` |
 
