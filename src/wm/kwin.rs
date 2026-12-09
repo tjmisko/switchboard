@@ -20,8 +20,9 @@ use tokio::{
 const SCRIPT: &str = include_str!("kwin.js");
 const INTERFACE: &str = "org.switchboard.KWin";
 const READY: &str = "ready";
-const WATCH_PLUGIN: &str = "switchboard-watch";
+const KWIN: &str = "org.kde.KWin";
 const EXCHANGE: Duration = Duration::from_millis(1500);
+const LIVENESS: Duration = Duration::from_secs(30);
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 static LATEST: Mutex<Option<Value>> = Mutex::new(None);
@@ -34,12 +35,24 @@ pub fn kde_session() -> bool {
 
 pub(super) fn kwin_available() -> bool {
     use std::os::unix::fs::PermissionsExt;
-    std::env::var_os("PATH").is_some_and(|paths| {
+    let found = std::env::var_os("PATH").is_some_and(|paths| {
         std::env::split_paths(&paths).any(|dir| {
             std::fs::metadata(dir.join("busctl"))
                 .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         })
-    })
+    });
+    found && busctl_blocking(&["status", KWIN])
+}
+
+fn busctl_blocking(args: &[&str]) -> bool {
+    std::process::Command::new("busctl")
+        .args(["--user", "--timeout=1"])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 pub fn valid_kwin_address(address: &str) -> bool {
@@ -68,6 +81,15 @@ fn payload(line: &str, tag: &str) -> Option<String> {
         return None;
     }
     data[1].as_str().map(String::from)
+}
+
+pub fn kwin_owner_changed(line: &str) -> bool {
+    let Ok(message) = serde_json::from_str::<Value>(line) else {
+        return false;
+    };
+    message["interface"] == "org.freedesktop.DBus"
+        && message["member"] == "NameOwnerChanged"
+        && message["payload"]["data"][0] == KWIN
 }
 
 pub fn parse_kwin_report(line: &str, tag: &str) -> Option<Value> {
@@ -136,13 +158,7 @@ async fn busctl(args: &[&str]) -> io::Result<String> {
 }
 
 async fn scripting(method: &str, args: &[&str]) -> io::Result<String> {
-    let mut call = vec![
-        "call",
-        "org.kde.KWin",
-        "/Scripting",
-        "org.kde.kwin.Scripting",
-        method,
-    ];
+    let mut call = vec!["call", KWIN, "/Scripting", "org.kde.kwin.Scripting", method];
     call.extend_from_slice(args);
     busctl(&call).await
 }
@@ -161,6 +177,47 @@ async fn load(path: &str, plugin: &str) -> io::Result<()> {
 
 async fn unload(plugin: &str) {
     let _ = scripting("unloadScript", &["s", plugin]).await;
+}
+
+async fn loaded(plugin: &str) -> io::Result<bool> {
+    let reply = scripting("isScriptLoaded", &["s", plugin]).await?;
+    Ok(reply.trim() == "b true")
+}
+
+// Unloads the watcher when the task ends, also when the runtime drops it at shutdown.
+struct Loaded(Option<String>);
+
+impl Loaded {
+    async fn release(mut self) {
+        if let Some(plugin) = self.0.take() {
+            unload(&plugin).await;
+        }
+    }
+}
+
+impl Drop for Loaded {
+    fn drop(&mut self) {
+        let Some(plugin) = self.0.take() else {
+            return;
+        };
+        busctl_blocking(&[
+            "call",
+            KWIN,
+            "/Scripting",
+            "org.kde.kwin.Scripting",
+            "unloadScript",
+            "s",
+            &plugin,
+        ]);
+    }
+}
+
+// One name per daemon instance, so a restart replaces its own leftover and no other.
+fn watch_plugin() -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    crate::config::runtime_dir().hash(&mut hasher);
+    format!("switchboard-watch-{:016x}", hasher.finish())
 }
 
 struct Script(PathBuf);
@@ -198,8 +255,11 @@ impl Monitor {
         let rule = format!(
             "--match=type='method_call',interface='{INTERFACE}',member='Report',arg0='{tag}'"
         );
+        let owner = format!(
+            "--match=type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{KWIN}'"
+        );
         let mut child = Command::new("busctl")
-            .args(["--user", "monitor", "--json=short", &rule])
+            .args(["--user", "monitor", "--json=short", &rule, &owner])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -240,6 +300,9 @@ impl Monitor {
             let Some(line) = self.lines.next_line().await? else {
                 return Err(io::Error::other("busctl monitor exited"));
             };
+            if kwin_owner_changed(&line) {
+                return Err(io::Error::other("kwin left the bus"));
+            }
             if let Some(report) = parse_kwin_report(&line, &self.tag) {
                 return Ok(report);
             }
@@ -291,8 +354,17 @@ pub(super) async fn watch_kwin(
     changed: Arc<tokio::sync::Notify>,
     active: tokio::sync::watch::Sender<Option<String>>,
 ) {
+    watch_kwin_checking(changed, active, LIVENESS).await
+}
+
+#[doc(hidden)]
+pub async fn watch_kwin_checking(
+    changed: Arc<tokio::sync::Notify>,
+    active: tokio::sync::watch::Sender<Option<String>>,
+    every: Duration,
+) {
     loop {
-        let _ = watch_once(&changed, &active).await;
+        let _ = watch_once(&changed, &active, every).await;
         remember(None);
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
@@ -301,12 +373,28 @@ pub(super) async fn watch_kwin(
 async fn watch_once(
     changed: &tokio::sync::Notify,
     active: &tokio::sync::watch::Sender<Option<String>>,
+    every: Duration,
 ) -> io::Result<()> {
     let tag = next_tag();
+    let plugin = watch_plugin();
     let script = Script::write(&tag, &kwin_script(&tag, None, true))?;
     let mut monitor = tokio::time::timeout(EXCHANGE, Monitor::open(&tag)).await??;
-    unload(WATCH_PLUGIN).await;
-    tokio::time::timeout(EXCHANGE, load(script.path()?, WATCH_PLUGIN)).await??;
+    unload(&plugin).await;
+    let guard = Loaded(Some(plugin.clone()));
+    let result = follow(&mut monitor, &plugin, script, changed, active, every).await;
+    guard.release().await;
+    result
+}
+
+async fn follow(
+    monitor: &mut Monitor,
+    plugin: &str,
+    script: Script,
+    changed: &tokio::sync::Notify,
+    active: &tokio::sync::watch::Sender<Option<String>>,
+    every: Duration,
+) -> io::Result<()> {
+    tokio::time::timeout(EXCHANGE, load(script.path()?, plugin)).await??;
     let first = tokio::time::timeout(EXCHANGE, monitor.report()).await;
     // KWin has read the file once it reports.
     drop(script);
@@ -320,7 +408,14 @@ async fn watch_once(
         });
         remember(Some(report));
         changed.notify_one();
-        report = monitor.report().await?;
+        report = loop {
+            // A quiet watcher may have been unloaded by someone else.
+            match tokio::time::timeout(every, monitor.report()).await {
+                Ok(next) => break next?,
+                Err(_) if loaded(plugin).await? => continue,
+                Err(_) => return Err(io::Error::other("kwin dropped the watcher")),
+            }
+        };
     }
 }
 

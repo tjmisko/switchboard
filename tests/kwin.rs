@@ -12,8 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 use switchboard::wm::{
-    Wm, clear_kwin_report, kwin_active, kwin_script, parse_kwin_report, parse_kwin_windows,
-    valid_kwin_address,
+    Wm, clear_kwin_report, kwin_active, kwin_owner_changed, kwin_script, parse_kwin_report,
+    parse_kwin_windows, valid_kwin_address, watch_kwin_checking,
 };
 
 const TAG: &str = "sbfixture";
@@ -22,8 +22,10 @@ const MISSING: &str = "{00000000-0000-4000-8000-000000000000}";
 const FAKE_BUSCTL: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
 [ "$1" = --user ] && shift
+case "$1" in --timeout=*) shift ;; esac
 echo "$*" >> "$dir/calls"
 case "$1" in
+status) [ ! -f "$dir/nokwin" ] ;;
 monitor)
   tag=$(printf '%s' "$3" | sed -n "s/.*arg0='\([^']*\)'.*/\1/p")
   while [ ! -f "$dir/pinged" ]; do sleep 0.02; done
@@ -34,6 +36,7 @@ monitor)
   grep -q '"focus":"{' "$dir/script.js" && line=3
   grep -q '"focus":"{00000000' "$dir/script.js" && line=4
   sed -n "${line}p" "$dir/monitor.jsonl" | sed "s/sbfixture/$tag/"
+  if [ -f "$dir/restart" ]; then rm "$dir/restart"; sed -n 5p "$dir/monitor.jsonl"; fi
   exec sleep 5
   ;;
 call)
@@ -42,6 +45,7 @@ call)
   loadScript) cp "$7" "$dir/script.js"; echo "i 3" ;;
   start) touch "$dir/started" ;;
   unloadScript) echo "b true" ;;
+  isScriptLoaded) if [ -f "$dir/unloaded" ]; then echo "b false"; else echo "b true"; fi ;;
   esac
   ;;
 esac
@@ -84,7 +88,7 @@ impl Fake {
         std::fs::write(dir.join("monitor.jsonl"), fixture_lines().join("\n") + "\n").unwrap();
         let tools = dir.join("tools");
         std::fs::create_dir_all(&tools).unwrap();
-        for tool in ["sed", "sleep", "cp", "touch", "grep", "dirname"] {
+        for tool in ["sed", "sleep", "cp", "touch", "grep", "dirname", "rm"] {
             let found = ["/usr/bin", "/bin"]
                 .iter()
                 .map(|d| Path::new(d).join(tool))
@@ -123,6 +127,24 @@ impl Fake {
             .lines()
             .map(String::from)
             .collect()
+    }
+
+    fn watch_loads(&self) -> usize {
+        self.calls()
+            .iter()
+            .filter(|c| c.contains(" loadScript ") && c.contains(" switchboard-watch-"))
+            .count()
+    }
+
+    async fn until(&self, wait: Duration, done: impl Fn(&Fake) -> bool) -> bool {
+        let begun = Instant::now();
+        while begun.elapsed() < wait {
+            if done(self) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        done(self)
     }
 
     fn leftover_scripts(&self) -> usize {
@@ -347,18 +369,131 @@ fn should_publish_the_active_window_and_cache_windows_when_the_watcher_reports()
         assert_eq!(fake.calls().len(), before);
         task.abort();
     });
+    drop(rt);
     let calls = fake.calls();
     let unload = calls
         .iter()
-        .position(|c| c.ends_with("unloadScript s switchboard-watch"))
+        .position(|c| c.contains("unloadScript s switchboard-watch-"))
         .unwrap();
     let load = calls
         .iter()
-        .position(|c| c.contains(" loadScript ") && c.ends_with(" switchboard-watch"))
+        .position(|c| c.contains(" loadScript ") && c.contains(" switchboard-watch-"))
         .unwrap();
     assert!(unload < load, "{calls:?}");
+    let plugin = calls[load].rsplit(' ').next().unwrap();
+    assert!(
+        calls[load..]
+            .iter()
+            .any(|c| c.ends_with(&format!("unloadScript s {plugin}"))),
+        "{calls:?}"
+    );
     let script = std::fs::read_to_string(fake.dir.join("script.js")).unwrap();
     assert!(script.contains(r#""watch":true"#));
     assert_eq!(fake.leftover_scripts(), 0);
+    clear_kwin_report();
+}
+
+#[test]
+fn should_see_kwin_leave_the_bus_when_its_name_changes_owner() {
+    let lines = fixture_lines();
+    assert!(kwin_owner_changed(&lines[4]));
+    let mut other: Value = serde_json::from_str(&lines[4]).unwrap();
+    other["payload"]["data"][0] = json!("org.kde.plasmashell");
+    assert!(!kwin_owner_changed(&other.to_string()));
+    for line in &lines[..4] {
+        assert!(!kwin_owner_changed(line));
+    }
+    assert!(!kwin_owner_changed("not json"));
+}
+
+#[test]
+fn should_not_report_kwin_available_when_kwin_is_not_on_the_bus() {
+    let fake = Fake::new(&[]);
+    std::fs::write(fake.dir.join("nokwin"), "").unwrap();
+    assert!(!Wm::Kwin.available());
+    std::fs::remove_file(fake.dir.join("nokwin")).unwrap();
+    assert!(Wm::Kwin.available());
+    assert!(fake.calls().iter().any(|c| c == "status org.kde.KWin"));
+}
+
+#[test]
+fn should_reload_the_watcher_when_kwin_restarts() {
+    let fake = Fake::new(&[]);
+    std::fs::write(fake.dir.join("restart"), "").unwrap();
+    let rt = runtime();
+    rt.block_on(async {
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let (active, _seen) = tokio::sync::watch::channel(None);
+        let task = tokio::spawn(watch_kwin_checking(
+            changed.clone(),
+            active,
+            Duration::from_secs(30),
+        ));
+        tokio::time::timeout(Duration::from_secs(4), changed.notified())
+            .await
+            .unwrap();
+        assert!(
+            fake.until(Duration::from_secs(6), |f| f.watch_loads() >= 2)
+                .await,
+            "{:?}",
+            fake.calls()
+        );
+        task.abort();
+    });
+    drop(rt);
+    let calls = fake.calls();
+    let first = calls
+        .iter()
+        .position(|c| c.contains(" loadScript ") && c.contains(" switchboard-watch-"))
+        .unwrap();
+    let plugin = calls[first].rsplit(' ').next().unwrap();
+    let second = first
+        + 1
+        + calls[first + 1..]
+            .iter()
+            .position(|c| c.contains(" loadScript ") && c.contains(" switchboard-watch-"))
+            .unwrap();
+    let unloads = calls[first..second]
+        .iter()
+        .filter(|c| c.ends_with(&format!("unloadScript s {plugin}")))
+        .count();
+    assert_eq!(unloads, 2, "{calls:?}");
+    clear_kwin_report();
+}
+
+#[test]
+fn should_reload_the_watcher_when_kwin_no_longer_has_it_loaded() {
+    let fake = Fake::new(&[]);
+    let rt = runtime();
+    rt.block_on(async {
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let (active, _seen) = tokio::sync::watch::channel(None);
+        let task = tokio::spawn(watch_kwin_checking(
+            changed.clone(),
+            active,
+            Duration::from_millis(200),
+        ));
+        tokio::time::timeout(Duration::from_secs(4), changed.notified())
+            .await
+            .unwrap();
+        let checked = |f: &Fake| {
+            f.calls()
+                .iter()
+                .filter(|c| c.contains(" isScriptLoaded "))
+                .count()
+                >= 2
+        };
+        assert!(fake.until(Duration::from_secs(3), checked).await);
+        assert_eq!(fake.watch_loads(), 1, "{:?}", fake.calls());
+        std::fs::write(fake.dir.join("unloaded"), "").unwrap();
+        assert!(
+            fake.until(Duration::from_secs(6), |f| f.watch_loads() >= 2)
+                .await,
+            "{:?}",
+            fake.calls()
+        );
+        task.abort();
+    });
+    drop(rt);
     clear_kwin_report();
 }
