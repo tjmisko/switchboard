@@ -91,7 +91,10 @@ impl Session {
     }
 
     fn titled(&self) -> String {
-        std::fs::read_to_string(self.dir.join("titled")).unwrap_or_default()
+        let text = std::fs::read_to_string(self.dir.join("titled")).unwrap_or_default();
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.sort();
+        lines.iter().map(|line| format!("{line}\n")).collect()
     }
 
     fn activated(&self) -> String {
