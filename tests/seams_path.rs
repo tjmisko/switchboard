@@ -356,3 +356,85 @@ fn should_return_an_error_when_a_tmux_command_exceeds_the_timeout() {
     );
     assert!(start.elapsed() < Duration::from_secs(4));
 }
+
+#[cfg(target_os = "linux")]
+fn zellij_handle() -> PaneHandle {
+    PaneHandle::Zellij {
+        session: "work".into(),
+        pane: 4,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn should_focus_the_pane_by_id_in_its_session_when_activating_a_zellij_pane_with_a_fake() {
+    let sb = Sandbox::new();
+    sb.fake("zellij", "");
+    let rt = runtime();
+    rt.block_on(Terminal::Zellij.activate(&zellij_handle()))
+        .unwrap();
+    let log = std::fs::read_to_string(sb.log()).unwrap();
+    assert_eq!(
+        log.trim(),
+        "zellij --session work action focus-pane-id terminal_4"
+    );
+    assert!(Terminal::Zellij.available());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn should_report_active_only_when_a_zellij_client_has_the_pane_focused() {
+    let sb = Sandbox::new();
+    let rt = runtime();
+    sb.fake(
+        "zellij",
+        "CLIENT_ID  ZELLIJ_PANE_ID RUNNING_COMMAND\n1          terminal_4     N/A",
+    );
+    assert!(
+        rt.block_on(Terminal::Zellij.is_active(&zellij_handle()))
+            .unwrap()
+    );
+    let log = std::fs::read_to_string(sb.log()).unwrap();
+    assert_eq!(log.trim(), "zellij --session work action list-clients");
+    for answer in [
+        "CLIENT_ID ZELLIJ_PANE_ID RUNNING_COMMAND\n1 terminal_14 N/A",
+        "CLIENT_ID ZELLIJ_PANE_ID RUNNING_COMMAND\n1 plugin_4 N/A",
+        "",
+    ] {
+        sb.fake("zellij", answer);
+        assert!(
+            !rt.block_on(Terminal::Zellij.is_active(&zellij_handle()))
+                .unwrap()
+        );
+    }
+    sb.script("zellij", "exit 1", 0o755);
+    assert!(
+        rt.block_on(Terminal::Zellij.is_active(&zellij_handle()))
+            .is_err()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn should_refuse_a_zellij_handle_when_activating_another_terminal() {
+    let sb = Sandbox::new();
+    sb.fake("zellij", "");
+    sb.fake("tmux", "");
+    let rt = runtime();
+    assert!(
+        rt.block_on(Terminal::Tmux.activate(&zellij_handle()))
+            .is_err()
+    );
+    assert!(
+        rt.block_on(Terminal::Zellij.activate(&tmux_handle()))
+            .is_err()
+    );
+    assert!(!sb.log().exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn should_report_unavailable_when_the_zellij_binary_is_missing() {
+    let _sb = Sandbox::new();
+    assert!(!Terminal::Zellij.available());
+}

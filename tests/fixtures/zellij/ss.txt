@@ -1,0 +1,8 @@
+u_str LISTEN 0      4096                       /run/user/1000/zellij/0.46.1/work 9001 * 0
+u_str ESTAB  0      0                          /run/user/1000/zellij/0.46.1/work 9002 * 9003
+u_str ESTAB  0      0                                                          * 9003 * 9002
+u_str ESTAB  0      0                          /run/user/1000/zellij/0.46.1/work 9004 * 9005
+u_str ESTAB  0      0                                                          * 9005 * 9004
+u_str LISTEN 0      4096                       /run/user/1000/zellij/0.46.1/idle 9101 * 0
+u_str ESTAB  0      0                              /run/user/1000/bus 7001 * 7002
+u_str ESTAB  0      0                                                          * 7002 * 7001
