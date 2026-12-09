@@ -305,3 +305,14 @@ fn should_detect_kwin_when_the_manager_environment_names_plasma_on_wayland() {
     let found = runtime().block_on(run_watcher_and_detect(Duration::from_secs(3)));
     assert_eq!(found, Some(Wm::Kwin));
 }
+
+#[test]
+fn should_name_the_desktop_from_the_manager_environment_when_reporting_it_unsupported() {
+    let _sandbox = Sandbox::new(
+        "gnome-imported",
+        "echo WAYLAND_DISPLAY=wayland-0; echo XDG_CURRENT_DESKTOP=GNOME",
+    );
+    let found = runtime().block_on(run_watcher_and_detect(Duration::from_millis(400)));
+    assert_eq!(found, None);
+    assert_eq!(unsupported_desktop(), Some("GNOME on Wayland".into()));
+}

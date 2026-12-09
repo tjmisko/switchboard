@@ -68,6 +68,9 @@ pub fn unsupported_desktop() -> Option<String> {
     if Wm::detect().is_some() || !wayland() {
         return None;
     }
-    let name = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| "this desktop".into());
+    let name = session_var("XDG_CURRENT_DESKTOP").map_or_else(
+        || "this desktop".into(),
+        |d| d.to_string_lossy().into_owned(),
+    );
     Some(format!("{name} on Wayland"))
 }
