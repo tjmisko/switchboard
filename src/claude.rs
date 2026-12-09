@@ -2,6 +2,8 @@
 
 pub mod idle;
 pub mod paths;
+#[cfg(feature = "history")]
+pub mod rebuild;
 pub mod scan;
 pub mod tasks;
 pub mod transcript;

@@ -160,14 +160,26 @@ async fn send(command: &str) -> io::Result<()> {
 
 #[cfg(feature = "history")]
 fn history_rebuild() -> io::Result<()> {
-    let projects = crate::claude::paths::projects();
+    type Rebuild = fn(
+        &mut rusqlite::Connection,
+        &std::path::Path,
+        i64,
+        &mut crate::history::rebuild::Report,
+    ) -> rusqlite::Result<()>;
+    let rebuilds: [(Rebuild, std::path::PathBuf); 2] = [
+        (
+            crate::claude::rebuild::rebuild,
+            crate::claude::paths::projects(),
+        ),
+        (crate::pi::rebuild::rebuild, crate::pi::paths::sessions()),
+    ];
     let mut conn = crate::history::open(&config::history_path()).map_err(io::Error::other)?;
     conn.busy_timeout(std::time::Duration::from_secs(10))
         .map_err(io::Error::other)?;
-    let mut report =
-        crate::history::rebuild::rebuild(&mut conn, &projects, now()).map_err(io::Error::other)?;
-    crate::pi::rebuild::rebuild(&mut conn, &crate::pi::paths::sessions(), now(), &mut report)
-        .map_err(io::Error::other)?;
+    let mut report = crate::history::rebuild::Report::default();
+    for (rebuild, base) in rebuilds {
+        rebuild(&mut conn, &base, now(), &mut report).map_err(io::Error::other)?;
+    }
     println!(
         "rebuilt {} sessions: {} subagents into {} bursts, {} tool waits; {} workflow workers kept; {} legacy rows left without a transcript",
         report.sessions,
