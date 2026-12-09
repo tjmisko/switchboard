@@ -6,7 +6,11 @@ use std::{io, time::Duration};
 #[cfg(target_os = "macos")]
 pub mod apple_terminal;
 pub mod applescript;
+#[cfg(target_os = "macos")]
+pub mod ghostty;
 pub mod herdr_app;
+#[cfg(target_os = "macos")]
+pub mod iterm2;
 mod kitty;
 #[cfg(target_os = "linux")]
 mod pty_owner;
@@ -65,6 +69,10 @@ pub enum Terminal {
     /// macOS Terminal.app, driven over AppleScript.
     #[cfg(target_os = "macos")]
     AppleTerminal,
+    #[cfg(target_os = "macos")]
+    Ghostty,
+    #[cfg(target_os = "macos")]
+    ITerm2,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +107,14 @@ pub enum PaneHandle {
     #[cfg(target_os = "macos")]
     AppleTerminal {
         window: u64,
+        tty: String,
+    },
+    #[cfg(target_os = "macos")]
+    Ghostty {
+        tty: String,
+    },
+    #[cfg(target_os = "macos")]
+    ITerm2 {
         tty: String,
     },
 }
@@ -250,6 +266,10 @@ impl Terminal {
         Terminal::HerdrApp,
         #[cfg(target_os = "macos")]
         Terminal::AppleTerminal,
+        #[cfg(target_os = "macos")]
+        Terminal::Ghostty,
+        #[cfg(target_os = "macos")]
+        Terminal::ITerm2,
     ];
 
     fn spec(self) -> &'static Spec {
@@ -266,6 +286,10 @@ impl Terminal {
             Terminal::HerdrApp => &herdr_app::SPEC,
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => &apple_terminal::SPEC,
+            #[cfg(target_os = "macos")]
+            Terminal::Ghostty => &ghostty::SPEC,
+            #[cfg(target_os = "macos")]
+            Terminal::ITerm2 => &iterm2::SPEC,
         }
     }
 
@@ -316,6 +340,10 @@ impl Terminal {
             Terminal::HerdrApp => herdr_app::running(),
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => apple_terminal::running().is_some(),
+            #[cfg(target_os = "macos")]
+            Terminal::Ghostty => ghostty::running().is_some(),
+            #[cfg(target_os = "macos")]
+            Terminal::ITerm2 => iterm2::running().is_some(),
         }
     }
 
@@ -382,6 +410,10 @@ impl Terminal {
             Terminal::HerdrApp => Ok(herdr_app::scan().await?.panes),
             #[cfg(target_os = "macos")]
             Terminal::AppleTerminal => apple_terminal::panes().await,
+            #[cfg(target_os = "macos")]
+            Terminal::Ghostty => ghostty::panes().await,
+            #[cfg(target_os = "macos")]
+            Terminal::ITerm2 => iterm2::panes().await,
         }
     }
 
@@ -454,6 +486,10 @@ impl Terminal {
             (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tty, .. }) => {
                 apple_terminal::focus(*window, tty).await
             }
+            #[cfg(target_os = "macos")]
+            (Terminal::Ghostty, PaneHandle::Ghostty { tty }) => ghostty::focus(tty).await,
+            #[cfg(target_os = "macos")]
+            (Terminal::ITerm2, PaneHandle::ITerm2 { tty }) => iterm2::focus(tty).await,
             _ => Err(io::Error::other("pane handle does not match terminal")),
         }
     }
@@ -524,6 +560,10 @@ impl Terminal {
             (Terminal::AppleTerminal, PaneHandle::AppleTerminal { window, tty, .. }) => {
                 apple_terminal::is_selected(*window, tty).await
             }
+            #[cfg(target_os = "macos")]
+            (Terminal::Ghostty, PaneHandle::Ghostty { tty }) => ghostty::is_focused(tty).await,
+            #[cfg(target_os = "macos")]
+            (Terminal::ITerm2, PaneHandle::ITerm2 { tty }) => iterm2::is_focused(tty).await,
             _ => Err(io::Error::other("pane handle does not match terminal")),
         }
     }
@@ -572,6 +612,16 @@ pub fn running_apps() -> Vec<TerminalApp> {
     apps.extend(apple_terminal::running().map(|pid| TerminalApp {
         pid,
         class: "terminal",
+        windows: AppWindows::Scripted,
+    }));
+    apps.extend(ghostty::running().map(|pid| TerminalApp {
+        pid,
+        class: "ghostty",
+        windows: AppWindows::Scripted,
+    }));
+    apps.extend(iterm2::running().map(|pid| TerminalApp {
+        pid,
+        class: "iterm2",
         windows: AppWindows::Scripted,
     }));
     apps
