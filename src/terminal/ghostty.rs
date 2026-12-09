@@ -20,6 +20,7 @@ const LIST_TIMEOUT: Duration = Duration::from_millis(1500);
 const FOCUS_TIMEOUT: Duration = Duration::from_millis(1600);
 const CHECK_TIMEOUT: Duration = Duration::from_millis(1000);
 const UNSUPPORTED_BACKOFF: Duration = Duration::from_secs(600);
+const NO_TTY_BACKOFF: Duration = Duration::from_secs(5);
 
 static GRANT: Grant = Grant::new("Ghostty");
 
@@ -27,7 +28,8 @@ static GRANT: Grant = Grant::new("Ghostty");
 const LIST_SCRIPT: &str = "(() => { const g = Application('com.mitchellh.ghostty'); \
     if (!g.running()) return '{}'; \
     const q = f => { try { return f(); } catch (e) { return null; } }; \
-    return JSON.stringify({id: g.windows.tabs.terminals.id(), \
+    return JSON.stringify({version: q(() => g.version()), \
+    id: q(() => g.windows.tabs.terminals.id()), \
     tty: q(() => g.windows.tabs.terminals.tty()), \
     current: q(() => g.frontWindow.selectedTab.focusedTerminal.id())}); })()";
 
@@ -56,7 +58,32 @@ pub fn running() -> Option<i32> {
 }
 
 pub fn unsupported(list: &Value) -> bool {
-    list.get("tty").is_some_and(Value::is_null)
+    let Some(version) = list["version"].as_str() else {
+        return false;
+    };
+    let mut parts = version.split(['.', '-', '+']).map(str::parse::<u64>);
+    match (parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) => (major, minor) < (1, 4),
+        _ => false,
+    }
+}
+
+pub fn listing_hold(list: &Value) -> Option<(Duration, io::ErrorKind, &'static str)> {
+    if unsupported(list) {
+        return Some((
+            UNSUPPORTED_BACKOFF,
+            io::ErrorKind::Unsupported,
+            "Ghostty 1.4 or later is needed",
+        ));
+    }
+    if list.get("tty").is_some_and(Value::is_null) {
+        return Some((
+            NO_TTY_BACKOFF,
+            io::ErrorKind::Other,
+            "Ghostty listed no ttys",
+        ));
+    }
+    None
 }
 
 pub fn parse_panes(list: &Value, app: i32) -> Vec<Pane> {
@@ -77,14 +104,9 @@ pub async fn panes() -> io::Result<Vec<Pane>> {
     )
     .await?;
     let list: Value = serde_json::from_slice(&list).map_err(io::Error::other)?;
-    if unsupported(&list) {
-        let message = "Ghostty 1.4 or later is needed".to_string();
-        GRANT.hold(
-            Instant::now() + UNSUPPORTED_BACKOFF,
-            io::ErrorKind::Unsupported,
-            message.clone(),
-        );
-        return Err(io::Error::new(io::ErrorKind::Unsupported, message));
+    if let Some((backoff, kind, message)) = listing_hold(&list) {
+        GRANT.hold(Instant::now() + backoff, kind, message.into());
+        return Err(io::Error::new(kind, message));
     }
     Ok(parse_panes(&list, app))
 }
