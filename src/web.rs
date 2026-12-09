@@ -585,7 +585,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
             include_bytes!("../web/backend.js"),
         ),
         "/favicon.svg" => ("image/svg+xml", include_bytes!("../web/favicon.svg")),
-        // The retrospective chart: a finished run charted from preserved CSVs (FRONTEND.md).
+        // The retrospective chart: a finished run charted from preserved CSVs (docs/design/dashboard.md).
         "/retro.html" => (
             "text/html; charset=utf-8",
             include_bytes!("../web/retro.html"),
@@ -617,7 +617,6 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         _ => return None,
     })
 }
-
 
 async fn respond(
     stream: &mut TcpStream,
