@@ -30,18 +30,27 @@ const KEY: ProcessKey = ProcessKey {
 const NOON: i64 = 1_793_880_000_000;
 
 fn child_lines() -> Vec<String> {
-    let entry = |id: &str, time: &str, message: serde_json::Value| {
-        json!({"type": "message", "id": id, "parentId": null, "timestamp": time, "message": message})
+    child_lines_at(NOON)
+}
+
+fn child_lines_at(base: i64) -> Vec<String> {
+    let time = |offset: i64| {
+        chrono::DateTime::from_timestamp_millis(base + offset)
+            .unwrap()
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    };
+    let entry = |id: &str, offset: i64, message: serde_json::Value| {
+        json!({"type": "message", "id": id, "parentId": null, "timestamp": time(offset), "message": message})
             .to_string()
     };
     let usage = |input: u64, cost: f64| json!({"input": input, "output": 20, "cacheRead": 0, "cacheWrite": 0, "cost": {"total": cost}});
     vec![
-        json!({"type": "session", "version": 3, "id": CHILD, "timestamp": "2026-11-05T12:01:00.000Z", "cwd": "/home/user/project"}).to_string(),
-        json!({"type": "session_info", "id": "c1", "parentId": null, "timestamp": "2026-11-05T12:01:00.100Z", "name": "implementer: Write the parser"}).to_string(),
-        entry("c2", "2026-11-05T12:01:01.000Z", json!({"role": "user", "content": [{"type": "text", "text": "Task: write the parser"}], "timestamp": NOON + 61_000})),
-        entry("c3", "2026-11-05T12:01:30.000Z", json!({"role": "assistant", "content": [{"type": "toolCall", "id": "toolu_kid", "name": "bash", "arguments": {"command": "cargo build"}}], "provider": "anthropic", "model": "claude-haiku-4-5", "responseId": "msg_kid_one", "stopReason": "toolUse", "usage": usage(100, 0.5), "timestamp": NOON + 90_000})),
-        entry("c4", "2026-11-05T12:03:30.000Z", json!({"role": "toolResult", "toolCallId": "toolu_kid", "toolName": "bash", "content": [{"type": "text", "text": "ok"}], "isError": false, "timestamp": NOON + 210_000})),
-        entry("c5", "2026-11-05T12:04:00.000Z", json!({"role": "assistant", "content": [{"type": "text", "text": "Done."}], "provider": "anthropic", "model": "claude-haiku-4-5", "responseId": "msg_kid_two", "stopReason": "stop", "usage": usage(200, 0.25), "timestamp": NOON + 240_000})),
+        json!({"type": "session", "version": 3, "id": CHILD, "timestamp": time(60_000), "cwd": "/home/user/project"}).to_string(),
+        json!({"type": "session_info", "id": "c1", "parentId": null, "timestamp": time(60_100), "name": "implementer: Write the parser"}).to_string(),
+        entry("c2", 61_000, json!({"role": "user", "content": [{"type": "text", "text": "Task: write the parser"}], "timestamp": base + 61_000})),
+        entry("c3", 90_000, json!({"role": "assistant", "content": [{"type": "toolCall", "id": "toolu_kid", "name": "bash", "arguments": {"command": "cargo build"}}], "provider": "anthropic", "model": "claude-haiku-4-5", "responseId": "msg_kid_one", "stopReason": "toolUse", "usage": usage(100, 0.5), "timestamp": base + 90_000})),
+        entry("c4", 210_000, json!({"role": "toolResult", "toolCallId": "toolu_kid", "toolName": "bash", "content": [{"type": "text", "text": "ok"}], "isError": false, "timestamp": base + 210_000})),
+        entry("c5", 240_000, json!({"role": "assistant", "content": [{"type": "text", "text": "Done."}], "provider": "anthropic", "model": "claude-haiku-4-5", "responseId": "msg_kid_two", "stopReason": "stop", "usage": usage(200, 0.25), "timestamp": base + 240_000})),
     ]
 }
 
@@ -380,6 +389,28 @@ fn should_skip_sessions_of_other_harnesses_when_rebuilding_pi_children() {
         .unwrap();
     assert_eq!(report, history::rebuild::Report::default());
     assert!(history::read(&conn, 0, i64::MAX).unwrap().is_empty());
+}
+
+#[test]
+fn should_leave_a_child_open_when_backfilling_while_it_still_works() {
+    let path = parent(&dir("running"));
+    let base = chrono::Utc::now().timestamp_millis() - 220_000;
+    write(&child_path(&path), &child_lines_at(base)[..5]);
+    let kids = observed(&backfilled(&path));
+    assert_eq!(kids.len(), 1);
+    assert_eq!(kids[0].end, None);
+}
+
+#[test]
+fn should_close_a_recent_child_at_its_last_reply_when_backfilling_after_it_finished() {
+    let path = parent(&dir("finished"));
+    let base = chrono::Utc::now().timestamp_millis() - 245_000;
+    write(&child_path(&path), &child_lines_at(base));
+    let ends: Vec<_> = observed(&backfilled(&path))
+        .into_iter()
+        .map(|c| c.end.map(|end| end - base))
+        .collect();
+    assert_eq!(ends, [Some(240_000)]);
 }
 
 #[test]

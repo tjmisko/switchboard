@@ -145,7 +145,10 @@ pub struct Child {
     pub entries: Vec<crate::model::bursts::Entry>,
     pub details: HashMap<String, CallDetail>,
     pub usage: Vec<Event>,
+    pub finished: bool,
 }
+
+const CHILD_STALE_MS: i64 = 30 * 60_000;
 
 pub fn read_child(path: &Path, key: ProcessKey, session: &str, id: &str) -> Child {
     let prefix = format!("{id}:");
@@ -154,6 +157,7 @@ pub fn read_child(path: &Path, key: ProcessKey, session: &str, id: &str) -> Chil
         entries: Vec::new(),
         details: HashMap::new(),
         usage: Vec::new(),
+        finished: false,
     };
     raw_lines(path, 0, |value| {
         if let Some(name) = session_name(&value) {
@@ -162,6 +166,10 @@ pub fn read_child(path: &Path, key: ProcessKey, session: &str, id: &str) -> Chil
         }
         if let Some(event) = usage(&value, key, session, &prefix) {
             child.usage.push(event);
+        }
+        if value["type"] == "message" {
+            let message = &value["message"];
+            child.finished = message["role"] == "assistant" && message["stopReason"] != "toolUse";
         }
         let Some(line) = claude_line(&value) else {
             return;
@@ -195,7 +203,13 @@ fn child_backfill(request: &BackfillRequest, id: &str, path: &Path, send: &mut i
             send(event);
             continue;
         };
-        let end = Some(burst.end.unwrap_or(burst.last_activity));
+        // A child still running is left open for the hook to close.
+        let running = !child.finished && at - burst.last_activity <= CHILD_STALE_MS;
+        let end = if running {
+            burst.end
+        } else {
+            Some(burst.end.unwrap_or(burst.last_activity))
+        };
         send(Event {
             at,
             kind: EventKind::ChildObserved(ChildObservation { end, ..burst }),
