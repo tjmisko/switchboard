@@ -56,6 +56,7 @@ pub struct HarnessRules {
     pub tool_runner: Option<ToolRunner>,
     pub session_env: Option<&'static str>,
     pub roots_by_cwd: bool,
+    pub transcript_scan: bool,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -97,6 +98,7 @@ impl Harness {
                 tool_runner: None,
                 session_env: Some("CODEX_THREAD_ID"),
                 roots_by_cwd: false,
+                transcript_scan: true,
             },
             Harness::Claude => HarnessRules {
                 binds_on_closing_hook: true,
@@ -107,6 +109,7 @@ impl Harness {
                 tool_runner: Some(ToolRunner::Snapshot),
                 session_env: Some("CLAUDE_CODE_SESSION_ID"),
                 roots_by_cwd: true,
+                transcript_scan: true,
             },
             Harness::Pi => HarnessRules {
                 binds_on_closing_hook: true,
@@ -117,6 +120,7 @@ impl Harness {
                 tool_runner: Some(ToolRunner::Script),
                 session_env: Some("PI_SESSION_ID"),
                 roots_by_cwd: true,
+                transcript_scan: true,
             },
             Harness::Opencode => HarnessRules {
                 binds_on_closing_hook: true,
@@ -147,6 +151,7 @@ impl Harness {
                 tool_runner: None,
                 session_env: Some("OPENCODE_SESSION_ID"),
                 roots_by_cwd: true,
+                transcript_scan: false,
             },
             Harness::External(_) => HarnessRules {
                 binds_on_closing_hook: true,
@@ -157,6 +162,7 @@ impl Harness {
                 tool_runner: None,
                 session_env: None,
                 roots_by_cwd: true,
+                transcript_scan: false,
             },
         }
     }
