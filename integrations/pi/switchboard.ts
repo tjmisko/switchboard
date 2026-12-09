@@ -68,6 +68,7 @@ type Line = {
   begun?: number;
   start?: number;
   end?: number;
+  hidden?: boolean;
   seen: number;
   reported: number;
   timer?: ReturnType<typeof setTimeout>;
@@ -99,6 +100,14 @@ function finished(result: any): boolean {
   if (typeof result?.status === "string")
     return result.status === "completed" || result.status === "failed" || result.status === "aborted";
   return typeof result?.exitCode === "number" && result.exitCode !== -1;
+}
+
+// A child that failed before its first reply never started, so it gets no line.
+function stillborn(result: any): boolean {
+  if (!finished(result)) return false;
+  const ok = result.status === "completed" || (result.status === undefined && result.exitCode === 0);
+  const spoke = Array.isArray(result.messages) && result.messages.some((m: any) => m?.role === "assistant");
+  return !ok && !spoke;
 }
 
 function sessionOf(result: any): string {
@@ -167,7 +176,8 @@ export default function (pi) {
     failure = "";
   });
 
-  const calls = new Map<string, { chain: boolean; lines: Line[]; ctx: any }>();
+  type Call = { chain: boolean; lines: Line[]; ctx: any; start: number };
+  const calls = new Map<string, Call>();
   let heartbeat: ReturnType<typeof setInterval> | undefined;
 
   function report(line: Line, ctx: any, now: number): void {
@@ -229,7 +239,12 @@ export default function (pi) {
 
   pi.on("tool_execution_start", (event, ctx) => {
     if (!interactive || event?.toolName !== "subagent") return;
-    const call = { chain: Boolean(event.args?.chain?.length), lines: lines(event.toolCallId, event.args), ctx };
+    const call = {
+      chain: Boolean(event.args?.chain?.length),
+      lines: lines(event.toolCallId, event.args),
+      ctx,
+      start: Date.now(),
+    };
     if (!call.lines.length) return;
     calls.set(event.toolCallId, call);
     if (!heartbeat) {
@@ -239,23 +254,28 @@ export default function (pi) {
   });
 
   // A child closes on a final status, or on a numeric exitCode other than -1 from older extensions.
-  function update(call: { chain: boolean; lines: Line[] }, results: unknown, ctx: any, now: number): void {
+  function update(call: Call, results: unknown, ctx: any, now: number): void {
     if (!Array.isArray(results)) return;
+    if (call.chain)
+      for (let i = 0; i < results.length - 1 && i < call.lines.length; i++) close(call.lines[i], ctx, now);
     results.forEach((result: any, i: number) => {
       const line = call.lines[i];
-      if (!line || !result || result.status === "pending") return;
+      if (!line || line.hidden || !result || result.status === "pending") return;
       const done = finished(result);
+      if (done && line.start === undefined && stillborn(result)) {
+        line.hidden = true;
+        return;
+      }
       const session = sessionOf(result);
-      if (!done) line.begun ??= now;
+      // A child seen only once it finished started no later than its call or the previous step.
+      line.begun ??= done ? (call.chain && i > 0 ? (call.lines[i - 1].end ?? now) : call.start) : now;
       // The child's session id names its saved session, so wait for it or for a first message.
       if (line.start === undefined && session) line.id = session;
       const known = Boolean(session) || (Array.isArray(result.messages) && result.messages.length > 0);
-      const opened = line.begun !== undefined && (known || done) && open(line, ctx, now);
+      const opened = (known || done) && open(line, ctx, now);
       if (take(line, result, ctx) && !done && !opened) touch(line, ctx, now);
       if (done) close(line, ctx, now);
     });
-    if (call.chain)
-      for (let i = 0; i < results.length - 1 && i < call.lines.length; i++) close(call.lines[i], ctx, now);
   }
 
   pi.on("tool_execution_update", (event, ctx) => {
@@ -269,11 +289,15 @@ export default function (pi) {
     if (!call) return;
     calls.delete(event.toolCallId);
     const now = Date.now();
-    update(call, event?.result?.details?.results, ctx, now);
-    for (const line of call.lines) {
+    const results = event?.result?.details?.results;
+    update(call, results, ctx, now);
+    // With no results at all, a call shows what it ran: every parallel child, or a chain's first step.
+    call.lines.forEach((line, i) => {
+      if (line.hidden) return;
+      if (!Array.isArray(results) && (!call.chain || i === 0)) line.begun ??= call.start;
       if (line.begun !== undefined) open(line, ctx, now);
       close(line, ctx, now);
-    }
+    });
     if (!calls.size && heartbeat) {
       clearInterval(heartbeat);
       heartbeat = undefined;

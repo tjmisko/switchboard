@@ -339,3 +339,100 @@ test("should not show a child when it fails before it starts", async () => {
   await settle();
   assert.deepEqual(logged(), []);
 });
+
+test("should open a child at the call start and close it when its first result is already completed", async () => {
+  const realNow = Date.now;
+  try {
+    at(1_000);
+    const tasks = [{ agent: "implementer", task: "a" }, { agent: "implementer", task: "b" }];
+    const { handlers, ctx } = await started({ tasks });
+    at(4_000);
+    const fast = child("implementer", "completed", { exitCode: 0, messages: [prompt, assistant("r1", 0.1)] });
+    progress(handlers, ctx, [fast, child("implementer", "pending")]);
+    const events = await sent(3);
+    const shown = children(events);
+    assert.deepEqual(
+      shown.map((p) => [p.agent_id, p.start, p.end ?? 0]).sort(),
+      [["call#0", 1_000, 0], ["call#0", 1_000, 4_000]],
+    );
+    assert.deepEqual(events.filter(([e]) => e === "Usage").map(([, p]) => p.message_id), ["call#0:r1"]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("should show a single call from its start to its end when the extension sends no updates", async () => {
+  const realNow = Date.now;
+  try {
+    at(1_000);
+    const { handlers, ctx } = await started({ agent: "reviewer", task: "Review" });
+    at(7_000);
+    handlers.tool_execution_end({ toolCallId: "call", result: { content: [] } }, ctx);
+    const shown = children(await sent(2));
+    assert.deepEqual(
+      shown.map((p) => [p.agent_id, p.label, p.start, p.end ?? 0]).sort(),
+      [["call#0", "reviewer", 1_000, 0], ["call#0", "reviewer", 1_000, 7_000]],
+    );
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("should show a single call and send its usage when only the final result carries it", async () => {
+  const realNow = Date.now;
+  try {
+    at(1_000);
+    const { handlers, ctx } = await started({ agent: "reviewer", task: "Review" });
+    at(7_000);
+    const done = child("reviewer", "completed", { exitCode: 0, messages: [prompt, assistant("r9", 0.2)] });
+    handlers.tool_execution_end({ toolCallId: "call", result: { details: { results: [done] } } }, ctx);
+    const events = await sent(3);
+    assert.equal(ending(children(events), "call#0"), 7_000);
+    assert.deepEqual(events.filter(([e]) => e === "Usage").map(([, p]) => p.message_id), ["call#0:r9"]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("should start a chain step at the previous step's end when it is first seen finished", async () => {
+  const realNow = Date.now;
+  try {
+    at(1_000);
+    const chain = [{ agent: "scout", task: "look" }, { agent: "planner", task: "plan" }, { agent: "writer", task: "write" }];
+    const { handlers, ctx } = await started({ chain });
+    progress(handlers, ctx, [child("scout", "running")]);
+    await sent(1);
+    at(5_000);
+    const done = (agent) => child(agent, "completed", { exitCode: 0 });
+    progress(handlers, ctx, [done("scout"), done("planner"), child("writer", "running")]);
+    const shown = children(await sent(4));
+    assert.equal(ending(shown, "call#0"), 5_000);
+    assert.deepEqual(
+      shown.filter((p) => p.agent_id === "call#1").map((p) => [p.start, p.end ?? 0]).sort(),
+      [[5_000, 0], [5_000, 5_000]],
+    );
+    assert.equal(shown.find((p) => p.agent_id === "call#2").start, 5_000);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("should keep the call id for a child's line and usage when its session id arrives after its first message", async () => {
+  const realNow = Date.now;
+  try {
+    at(1_000);
+    const { handlers, ctx } = await started({ agent: "worker", task: "go" });
+    progress(handlers, ctx, [child("worker", "running")]);
+    assert.equal(children(await sent(1))[0].agent_id, "call#0");
+    at(9_000);
+    const session = "019aaaaa-0000-7000-8000-00000000000d";
+    progress(handlers, ctx, [child("worker", "running", { sessionId: session, messages: [prompt, assistant("r1", 0.1)] })]);
+    const events = await sent(2);
+    assert.deepEqual(events.filter(([e]) => e === "Usage").map(([, p]) => p.message_id), ["call#0:r1"]);
+    at(10_000);
+    handlers.tool_execution_end({ toolCallId: "call" }, ctx);
+    assert.deepEqual(children(await sent(1)).map((p) => [p.agent_id, p.end]), [["call#0", 10_000]]);
+  } finally {
+    Date.now = realNow;
+  }
+});
