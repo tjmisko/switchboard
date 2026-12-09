@@ -5,6 +5,7 @@ use std::{io, time::Duration};
 
 #[cfg(target_os = "macos")]
 pub mod apple_terminal;
+pub mod applescript;
 pub mod herdr_app;
 mod kitty;
 #[cfg(target_os = "linux")]
