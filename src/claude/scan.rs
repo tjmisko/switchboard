@@ -307,6 +307,7 @@ impl Scanner {
                     };
                     if let Some(key) = root.key.process() {
                         self.backfills.push(BackfillRequest {
+                            harness: Harness::Claude,
                             key,
                             session: session.clone(),
                             dir: session_dir.clone(),
@@ -552,6 +553,7 @@ impl Scanner {
                 && self.wants_full_backfill(session, &transcript, &session_dir)
             {
                 self.backfills.push(BackfillRequest {
+                    harness: Harness::Claude,
                     key,
                     session: session.clone(),
                     dir: session_dir,

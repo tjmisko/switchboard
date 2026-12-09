@@ -111,6 +111,7 @@ impl Scanner {
                 && wants_backfill(self.markers.as_deref(), session, &path)
             {
                 self.backfills.push(BackfillRequest {
+                    harness: Harness::Pi,
                     key,
                     session: session.clone(),
                     dir: path.clone(),

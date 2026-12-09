@@ -629,6 +629,7 @@ fn should_produce_the_same_usage_as_backfill_when_both_read_the_same_transcripts
         })
         .collect();
     let request = switchboard::backfill::BackfillRequest {
+        harness: switchboard::Harness::Claude,
         key: targets[0].key.process().unwrap(),
         session: "session".into(),
         dir: session,
