@@ -726,6 +726,25 @@ fn boot_from(blob: Vec<u8>) -> u128 {
     u128::from_le_bytes(blob.try_into().unwrap_or([0; 16]))
 }
 
+// The first process that ran a session, from its runs.
+pub fn session_process(
+    conn: &Connection,
+    session: &str,
+) -> rusqlite::Result<Option<crate::process::ProcessKey>> {
+    conn.query_row(
+        "SELECT pid, starttime, boot FROM runs WHERE session = ?1 ORDER BY start LIMIT 1",
+        params![session],
+        |row| {
+            Ok(crate::process::ProcessKey {
+                pid: row.get(0)?,
+                starttime: u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+                boot: boot_from(row.get(2)?),
+            })
+        },
+    )
+    .optional()
+}
+
 fn focus_columns(target: &Focus) -> (i64, i64, i64, Vec<u8>, String, String) {
     match target {
         Focus::None => (0, 0, 0, Vec::new(), String::new(), String::new()),

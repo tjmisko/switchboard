@@ -2,13 +2,14 @@
 
 use crate::{
     backfill::{self, BackfillRequest},
-    claude::scan::{Run, Segmented},
+    claude::scan::Run,
     codex::rollout::Rollouts,
     harness::Harness,
     model::agents::AgentKey,
     model::events::Event,
     model::live::LiveView,
     model::status::Status,
+    transcript::Segmented,
 };
 use std::{
     collections::HashMap,
