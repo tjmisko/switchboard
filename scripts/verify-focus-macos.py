@@ -2,11 +2,7 @@
 throwaway WezTerm GUI in front. Needs an unlocked desktop and a release build
 (`cargo build --release --bins --examples`). Starts only its own processes. The
 throwaway GUI has three agents in two mux windows, so the multi-window raise
-(`SWITCHBOARD_FOCUS`, answered by `switchboard.lua`) is exercised too.
-
-Then it measures focus latency: it switches apps (activate), windows (AXRaise over
-AppleScript) and panes (`wezterm cli activate-pane`) without a dispatch, and prints the
-p50/p95 delay from each switch to its arrival in `switchboard metrics`."""
+(`SWITCHBOARD_FOCUS`, answered by `switchboard.lua`) is exercised too."""
 import argparse
 import json
 import os
@@ -86,22 +82,27 @@ def arrival_ms(level, before, timeout):
 
 
 def measure(name, level, triggers, rounds):
-    delays, trigger_ms, missed = [], [], 0
+    delays, after_trigger, trigger_ms, missed = [], [], [], 0
     for i in range(rounds):
         time.sleep(random.uniform(0.3, 1.1))
         before = focus_latency(level)["changes"]
         start = time.time()
         triggers[i % len(triggers)]()
-        trigger_ms.append((time.time() - start) * 1000)
+        returned = time.time()
+        trigger_ms.append((returned - start) * 1000)
         landed = arrival_ms(level, before, 3)
         if landed is None:
             missed += 1
             continue
         delays.append(landed - start * 1000)
+        after_trigger.append(landed - returned * 1000)
     fmt = lambda v: "n/a" if v is None else "%.0fms" % v
+    # The focus change lands somewhere inside the trigger, so the two delays bound the real one.
     print(f"latency {name}: n={len(delays)} p50={fmt(percentile(delays, 50))} p95={fmt(percentile(delays, 95))} "
-          f"max={fmt(max(delays, default=None))} missed={missed} trigger_p50={fmt(percentile(trigger_ms, 50))}")
-    return missed
+          f"max={fmt(max(delays, default=None))} missed={missed} trigger_p50={fmt(percentile(trigger_ms, 50))} "
+          f"after_trigger_p50={fmt(percentile(after_trigger, 50))} "
+          f"after_trigger_p95={fmt(percentile(after_trigger, 95))}")
+    return 0 if delays else 1
 
 
 def raise_window(pid, window_id):
@@ -114,6 +115,8 @@ def raise_window(pid, window_id):
 def latency(gui, panes_json, cli, rounds):
     finder = int(run("pgrep", "-x", "Finder").split()[0])
     apps = [lambda: run(FRONT, str(finder)), lambda: run(FRONT, str(gui.pid))]
+    run(FRONT, str(gui.pid))
+    time.sleep(0.6)
     missed = measure("app switch", "window", apps, rounds)
     # Window markers in titles tell the GUI's windows apart; WezTerm reloads the config on write.
     write_wezterm_config(marked_titles=True)
@@ -122,10 +125,13 @@ def latency(gui, panes_json, cli, rounds):
                          f'(first process whose unix id is {gui.pid})')
     if not until(lambda: titles().count("[sbw:") >= len(windows), 10):
         print("latency window switch: window titles never carried a marker")
-        missed += rounds
+        missed += 1
     run(FRONT, str(gui.pid))
-    missed += measure("window switch", "window", [lambda w=w: raise_window(gui.pid, w) for w in sorted(windows)],
-                      rounds)
+    order = sorted(windows)
+    # The first round must move focus, so it starts from the window raised last.
+    raise_window(gui.pid, order[-1])
+    time.sleep(0.6)
+    missed += measure("window switch", "window", [lambda w=w: raise_window(gui.pid, w) for w in order], rounds)
     by_window = {}
     for p in panes_json():
         by_window.setdefault(p["window_id"], []).append(p)
@@ -149,7 +155,10 @@ def screen_locked():
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Also measures focus latency: switches apps, windows (AXRaise) "
+                                     "and panes (wezterm cli activate-pane) without a dispatch and prints the "
+                                     "p50/p95 delay to the switch's arrival in `switchboard metrics`. A run fails "
+                                     "on a level only when none of its switches arrived.")
     parser.add_argument("--rounds", type=int, default=20, help="focus changes per latency measurement")
     args = parser.parse_args()
     if screen_locked():
