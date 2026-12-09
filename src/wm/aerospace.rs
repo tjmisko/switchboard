@@ -1,5 +1,4 @@
 // AeroSpace: windows on its virtual workspaces, through the `aerospace` CLI.
-// Its window id is the CGWindowID: AeroSpace reads it with `_AXUIElementGetWindow`.
 
 use crate::route::Marker;
 use serde_json::Value;
@@ -51,26 +50,45 @@ pub fn parse_aerospace_focused(json: &Value) -> Option<AeroWindow> {
     }
 }
 
-// The AeroSpace window behind a desktop address, when exactly one fits.
+// The AeroSpace window behind a desktop address. A marker must fit exactly one window;
+// an app-level address takes the app's first listed window, so its workspace comes forward.
 pub fn aerospace_window_for(windows: &[AeroWindow], address: &str) -> Option<u32> {
-    let fits: Vec<u32> = if let Some((pid, marker)) = super::parse_ax_address(address) {
-        let marker = Marker::parse(marker)?;
-        windows
-            .iter()
-            .filter(|w| w.pid == pid && Marker::trailing(&w.title) == Some(marker))
-            .map(|w| w.id)
-            .collect()
-    } else {
+    let Some((pid, marker)) = super::parse_ax_address(address) else {
         let pid = super::parse_app_address(address)?;
-        windows
-            .iter()
-            .filter(|w| w.pid == pid)
-            .map(|w| w.id)
-            .collect()
+        return windows.iter().find(|w| w.pid == pid).map(|w| w.id);
     };
+    let marker = Marker::parse(marker)?;
+    let fits: Vec<u32> = windows
+        .iter()
+        .filter(|w| w.pid == pid && Marker::trailing(&w.title) == Some(marker))
+        .map(|w| w.id)
+        .collect();
     match fits[..] {
         [id] => Some(id),
         _ => None,
+    }
+}
+
+// Publishes the active address after each event line; returns when the stream ends.
+pub async fn follow_aerospace_events<R, F>(
+    mut lines: tokio::io::Lines<R>,
+    mut active_address: impl FnMut() -> F,
+    changed: &tokio::sync::Notify,
+    active: &tokio::sync::watch::Sender<Option<String>>,
+) where
+    R: tokio::io::AsyncBufRead + Unpin,
+    F: std::future::Future<Output = Option<String>>,
+{
+    while let Ok(Some(_)) = lines.next_line().await {
+        let address = active_address().await;
+        active.send_if_modified(|old| {
+            if *old == address {
+                return false;
+            }
+            *old = address;
+            true
+        });
+        changed.notify_one();
     }
 }
 
@@ -239,18 +257,9 @@ mod macos {
         changed: std::sync::Arc<tokio::sync::Notify>,
         active: tokio::sync::watch::Sender<Option<String>>,
     ) {
-        if let Ok((_child, mut lines)) = aerospace_subscribe() {
-            while let Ok(Some(_)) = lines.next_line().await {
-                let address = aerospace_active_address().await;
-                active.send_if_modified(|old| {
-                    if *old == address {
-                        return false;
-                    }
-                    *old = address;
-                    true
-                });
-                changed.notify_one();
-            }
+        if let Ok((_child, lines)) = aerospace_subscribe() {
+            super::follow_aerospace_events(lines, aerospace_active_address, &changed, &active)
+                .await;
         }
         crate::wm::watch_frontmost(changed, active).await
     }

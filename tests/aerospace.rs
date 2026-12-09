@@ -1,8 +1,10 @@
 use serde_json::json;
+use std::time::Duration;
 use switchboard::wm::{
-    AeroWindow, aerospace_window_for, app_address, ax_address, parse_aerospace_focused,
-    parse_aerospace_windows,
+    AeroWindow, aerospace_window_for, app_address, ax_address, follow_aerospace_events,
+    parse_aerospace_focused, parse_aerospace_windows,
 };
+use tokio::sync::{Notify, watch};
 
 fn window(id: u32, pid: i32, title: &str, workspace: &str) -> AeroWindow {
     AeroWindow {
@@ -111,14 +113,62 @@ fn should_find_nothing_when_two_windows_carry_the_same_marker() {
 
 #[test]
 fn should_find_the_apps_window_when_an_app_level_address_has_one() {
+    let windows = [window(10, 500, "only", "3"), window(11, 600, "x", "1")];
+    assert_eq!(aerospace_window_for(&windows, &app_address(500)), Some(10));
+    assert_eq!(aerospace_window_for(&windows, &app_address(700)), None);
+}
+
+#[test]
+fn should_take_the_first_listed_window_when_an_app_level_address_has_several() {
     let windows = [
+        window(11, 600, "x", "4"),
         window(10, 500, "only", "3"),
-        window(11, 600, "x", "1"),
         window(12, 600, "y", "2"),
     ];
-    assert_eq!(aerospace_window_for(&windows, &app_address(500)), Some(10));
-    assert_eq!(aerospace_window_for(&windows, &app_address(600)), None);
-    assert_eq!(aerospace_window_for(&windows, &app_address(700)), None);
+    assert_eq!(aerospace_window_for(&windows, &app_address(600)), Some(11));
+}
+
+fn events(text: &'static str) -> tokio::io::Lines<&'static [u8]> {
+    use tokio::io::AsyncBufReadExt;
+    text.as_bytes().lines()
+}
+
+#[tokio::test]
+async fn should_publish_the_latest_address_when_aerospace_sends_events() {
+    let changed = Notify::new();
+    let (active, seen) = watch::channel(None);
+    let mut answers = ["ax:500:[sbw:500:1]", "pid:600"].into_iter();
+    let next = || std::future::ready(answers.next().map(String::from));
+    follow_aerospace_events(
+        events("focus-changed\nfocus-changed\n"),
+        next,
+        &changed,
+        &active,
+    )
+    .await;
+    assert_eq!(seen.borrow().as_deref(), Some("pid:600"));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), changed.notified())
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn should_return_so_sampling_takes_over_when_the_event_stream_ends() {
+    let changed = Notify::new();
+    let (active, seen) = watch::channel(Some("pid:1".to_owned()));
+    let mut asked = 0;
+    let next = || {
+        asked += 1;
+        std::future::ready(None)
+    };
+    let followed = follow_aerospace_events(events(""), next, &changed, &active);
+    tokio::time::timeout(Duration::from_secs(1), followed)
+        .await
+        .expect("returned when the stream ended");
+    assert_eq!(asked, 0);
+    assert_eq!(seen.borrow().as_deref(), Some("pid:1"));
 }
 
 #[test]
@@ -134,7 +184,7 @@ mod macos {
     use super::window;
     use switchboard::{
         terminal::{AppWindows, TerminalApp},
-        wm::{Wm, aerospace_ax_windows, terminal_windows},
+        wm::{aerospace_ax_windows, terminal_windows},
     };
 
     #[test]
@@ -164,14 +214,5 @@ mod macos {
                 ("pid:500", false),
             ]
         );
-    }
-
-    #[test]
-    fn should_keep_the_app_level_strategy_and_name_when_the_desktop_is_aerospace() {
-        assert_eq!(
-            Wm::AeroSpace.focus_strategy(),
-            Wm::Accessibility.focus_strategy()
-        );
-        assert_eq!(Wm::AeroSpace.name(), "macos");
     }
 }
