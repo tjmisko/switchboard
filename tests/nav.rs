@@ -171,13 +171,39 @@ fn should_parse_pane_state_when_the_command_is_well_formed() {
             gui: 4321,
             window: 9,
             pane: 3,
-            focused: true
+            focused: true,
+            seen_ms: None,
         })
     );
     assert_eq!(
         parse_pane_state("pane-state 4321 9 3 false").map(|s| s.focused),
         Some(false)
     );
+}
+
+#[test]
+fn should_parse_seen_ms_when_pane_state_carries_a_fifth_word() {
+    use switchboard::nav::parse_pane_state;
+    assert_eq!(
+        parse_pane_state("pane-state 4321 9 3 true 1700000000250").and_then(|s| s.seen_ms),
+        Some(1_700_000_000_250)
+    );
+}
+
+#[test]
+fn should_reject_pane_state_when_seen_ms_is_not_a_plain_number() {
+    use switchboard::nav::parse_pane_state;
+    for bad in [
+        "pane-state 1 2 3 true -5",
+        "pane-state 1 2 3 true +5",
+        "pane-state 1 2 3 true 1.5",
+        "pane-state 1 2 3 true 1e3",
+        "pane-state 1 2 3 true ",
+        "pane-state 1 2 3 true 5 6",
+        "pane-state 1 2 3 true 99999999999999999999",
+    ] {
+        assert_eq!(parse_pane_state(bad), None, "{bad}");
+    }
 }
 
 #[test]
@@ -211,6 +237,7 @@ fn should_find_the_tty_when_pane_state_names_a_routed_pane() {
         window,
         pane,
         focused: true,
+        seen_ms: None,
     };
     assert_eq!(pane_tty(&routes, &state(100, 0, 3)), Some(tty));
     assert_eq!(pane_tty(&routes, &state(200, 0, 3)), None);

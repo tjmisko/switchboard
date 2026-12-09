@@ -3,6 +3,8 @@ local ran = {}
 local logs = {}
 local warnings = {}
 local fail_run = false
+local fail_stamped = false
+local clock = nil
 
 package.preload['wezterm'] = function()
   return {
@@ -11,10 +13,20 @@ package.preload['wezterm'] = function()
     run_child_process = function(argv)
       table.insert(ran, argv)
       if fail_run then return false, '', 'failed' end
+      if fail_stamped and argv[2] == 'pane-state' and #argv == 7 then return false, '', 'usage' end
       return true, '', ''
     end,
     log_error = function(message) table.insert(logs, message) end,
     log_warn = function(message) table.insert(warnings, message) end,
+    time = {
+      now = function()
+        if not clock then error('no wezterm.time') end
+        return { format = function(_, fmt)
+          assert(fmt == '%s%3f')
+          return tostring(clock)
+        end }
+      end,
+    },
   }
 end
 
@@ -81,6 +93,22 @@ assert(#ran == 6, 'a failed report is retried')
 
 callbacks['update-status'](nil, nil)
 assert(#ran == 6)
+
+clock = 1700000000000
+callbacks['update-status'](window(7, true), pane(1))
+assert(#ran == 7 and #ran[7] == 6, 'the first report of a window carries no SEEN_MS')
+clock = 1700000000250
+callbacks['update-status'](window(7, true), pane(1))
+assert(#ran == 7)
+clock = 1700000001250
+callbacks['update-status'](window(7, true), pane(2))
+assert(#ran == 8 and ran[8][7] == '1700000000250', 'a change carries the time the window was last seen unchanged')
+fail_stamped = true
+clock = 1700000002000
+callbacks['update-status'](window(7, true), pane(1))
+assert(#ran == 10 and #ran[9] == 7 and #ran[10] == 6, 'an older daemon gets the report without SEEN_MS')
+fail_stamped = false
+assert(#logs == 1)
 local before = #ran
 callbacks['user-var-changed'](window(9, true), pane(3), 'OTHER', 'x')
 callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_SESSION', '')

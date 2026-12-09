@@ -134,15 +134,18 @@ async fn watch_frontmost(
     changed: std::sync::Arc<tokio::sync::Notify>,
     active: tokio::sync::watch::Sender<Option<String>>,
 ) {
+    let mut previous_read = std::time::Instant::now();
     loop {
         let wait = if hot() { 100 } else { 500 };
         tokio::select! {
             _ = tokio::time::sleep(std::time::Duration::from_millis(wait)) => {}
             _ = HOT.notified() => {}
         }
+        let read = std::time::Instant::now();
         let Ok(address) = tokio::task::spawn_blocking(frontmost_address).await else {
             continue;
         };
+        let since_unchanged = std::mem::replace(&mut previous_read, read);
         let modified = active.send_if_modified(|old| {
             if *old == address {
                 return false;
@@ -152,6 +155,8 @@ async fn watch_frontmost(
         });
         if modified {
             changed.notify_one();
+            crate::counters::FOCUS_WINDOW
+                .arrived(Some(since_unchanged.elapsed().as_micros() as u64));
         }
     }
 }

@@ -22,7 +22,7 @@ use crate::{
 use std::{
     io,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -253,11 +253,17 @@ impl Nav {
             "routes": routes,
             "received": crate::collector::RECEIVED.load(Relaxed), "dropped": crate::collector::DROPPED.load(Relaxed), "malformed": crate::collector::MALFORMED.load(Relaxed),
             "report_received": crate::report::RECEIVED.load(Relaxed), "report_rejected": crate::report::REJECTED.load(Relaxed),
-            "counters": crate::counters::json()})
+            "counters": crate::counters::json(), "focus_latency": crate::counters::focus_latency_json()})
         )
     }
 
     fn on_pane_state(&mut self, state: &PaneState, view: &LiveView) {
+        if state.focused {
+            let delay_us = state
+                .seen_ms
+                .and_then(|ms| crate::counters::us_since_unix_ms(ms, SystemTime::now()));
+            crate::counters::FOCUS_PANE.arrived(delay_us);
+        }
         if let Some(tty) = pane_tty(&self.map.routes, state) {
             let key = Self::key_at(view, Some(tty));
             let current = self.selected.and_then(|k| {
@@ -482,6 +488,7 @@ impl Nav {
                     window,
                     pane,
                     focused: false,
+                    seen_ms: None,
                 };
                 route_for_command(
                     &self.map.routes,

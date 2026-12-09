@@ -588,6 +588,31 @@ fn should_keep_the_next_cursor_on_the_latest_target_when_pane_state_lands_mid_bu
 }
 
 #[test]
+fn should_report_pane_focus_latency_in_metrics_when_pane_state_carries_seen_ms() {
+    let mut session = Session::new("panelatency");
+    let first = session.agent();
+    desktop(&session, &[&first], "0");
+    let rt = runtime();
+    let _compositor = compositor(&rt, &session, clients(&[&first]));
+    let daemon = daemon(&rt, &session, &[&first]);
+    rt.block_on(async {
+        wait_for_routes(&daemon.socket, 1).await;
+        let seen_ms = switchboard::counters::unix_ms(std::time::SystemTime::now()) - 300;
+        let command = format!("pane-state {} 1 10 true {seen_ms}", first.gui);
+        assert_eq!(nav::client(&daemon.socket, &command).await.unwrap(), "ok\n");
+        let metrics = nav::client(&daemon.socket, "metrics").await.unwrap();
+        let metrics: serde_json::Value = serde_json::from_str(&metrics).unwrap();
+        let pane = &metrics["focus_latency"]["pane"];
+        assert!(pane["changes"].as_u64().unwrap() >= 1, "{pane}");
+        assert!(pane["samples"].as_u64().unwrap() >= 1, "{pane}");
+        assert!(pane["max_us"].as_u64().unwrap() >= 300_000, "{pane}");
+        assert!(pane["last_at_ms"].as_u64().unwrap() >= seen_ms, "{pane}");
+        assert!(metrics["focus_latency"]["window"]["changes"].is_u64());
+    });
+    rt.shutdown_background();
+}
+
+#[test]
 fn should_keep_the_next_cursor_on_the_latest_target_when_a_map_refresh_lands_mid_burst() {
     let mut session = Session::new("refresh");
     let first = session.agent();

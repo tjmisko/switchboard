@@ -115,6 +115,16 @@ function M.raise(window, pane, value, token_file)
   return focused
 end
 
+local function now_ms()
+  local ok, ms = pcall(function()
+    return tonumber(wezterm.time.now():format('%s%3f'))
+  end)
+  if ok then
+    return ms
+  end
+  return nil
+end
+
 function M.setup(opts)
   if installed then
     return
@@ -126,6 +136,7 @@ function M.setup(opts)
   installed = true
 
   local last = {}
+  local seen = {}
   local focused_pane = nil
 
   local function report(window, pane)
@@ -140,12 +151,20 @@ function M.setup(opts)
     local pane_id = tostring(pane:pane_id())
     local focused = window:is_focused() and 'true' or 'false'
     local signature = pane_id .. ':' .. focused
+    local seen_before = seen[window_id]
+    seen[window_id] = now_ms()
     if last[window_id] == signature then
       return
     end
-    local called, success = pcall(wezterm.run_child_process, {
-      bin, 'pane-state', tostring(GUI_PID), window_id, pane_id, focused,
-    })
+    local argv = { bin, 'pane-state', tostring(GUI_PID), window_id, pane_id, focused }
+    if seen_before then
+      argv[#argv + 1] = string.format('%d', seen_before)
+    end
+    local called, success = pcall(wezterm.run_child_process, argv)
+    if seen_before and (not called or not success) then
+      -- An older daemon refuses the SEEN_MS word.
+      called, success = pcall(wezterm.run_child_process, { table.unpack(argv, 1, #argv - 1) })
+    end
     if not called or not success then
       wezterm.log_error('switchboard pane-state failed')
       return

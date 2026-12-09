@@ -187,6 +187,7 @@ pub struct PaneState {
     pub window: u64,
     pub pane: u64,
     pub focused: bool,
+    pub seen_ms: Option<u64>,
 }
 
 pub fn parse_pane_state(command: &str) -> Option<PaneState> {
@@ -199,6 +200,11 @@ pub fn parse_pane_state(command: &str) -> Option<PaneState> {
             "true" => true,
             "false" => false,
             _ => return None,
+        },
+        seen_ms: match words.next() {
+            None => None,
+            Some(ms) if ms.bytes().all(|b| b.is_ascii_digit()) => Some(ms.parse().ok()?),
+            Some(_) => return None,
         },
     };
     words.next().is_none().then_some(state)

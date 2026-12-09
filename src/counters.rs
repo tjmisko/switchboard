@@ -1,7 +1,9 @@
 //! Process-wide counters, printed by `switchboard metrics`.
 
+use std::collections::VecDeque;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub static PROC_WALKS: AtomicU64 = AtomicU64::new(0);
 pub static PROC_WALK_PIDS: AtomicU64 = AtomicU64::new(0);
@@ -65,6 +67,87 @@ pub fn json() -> serde_json::Value {
         .map(|(k, v)| (k.to_string(), v.load(Relaxed).into()))
         .collect::<serde_json::Map<_, _>>()
         .into()
+}
+
+pub static FOCUS_WINDOW: Latency = Latency::new();
+pub static FOCUS_PANE: Latency = Latency::new();
+
+const LATENCY_KEPT: usize = 256;
+
+pub struct Latency {
+    changes: AtomicU64,
+    last_at_ms: AtomicU64,
+    recent: Mutex<VecDeque<u64>>,
+}
+
+impl Latency {
+    pub const fn new() -> Latency {
+        Latency {
+            changes: AtomicU64::new(0),
+            last_at_ms: AtomicU64::new(0),
+            recent: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    pub fn arrived(&self, delay_us: Option<u64>) {
+        self.changes.fetch_add(1, Relaxed);
+        self.last_at_ms.store(unix_ms(SystemTime::now()), Relaxed);
+        let Some(delay_us) = delay_us else {
+            return;
+        };
+        let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        if recent.len() == LATENCY_KEPT {
+            recent.pop_front();
+        }
+        recent.push_back(delay_us);
+    }
+
+    pub fn json(&self) -> serde_json::Value {
+        let mut sorted: Vec<u64> = self
+            .recent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .copied()
+            .collect();
+        sorted.sort_unstable();
+        serde_json::json!({
+            "changes": self.changes.load(Relaxed),
+            "last_at_ms": self.last_at_ms.load(Relaxed),
+            "samples": sorted.len(),
+            "p50_us": percentile(&sorted, 50),
+            "p95_us": percentile(&sorted, 95),
+            "max_us": sorted.last(),
+        })
+    }
+}
+
+impl Default for Latency {
+    fn default() -> Latency {
+        Latency::new()
+    }
+}
+
+pub fn percentile(sorted: &[u64], p: usize) -> Option<u64> {
+    if sorted.is_empty() {
+        return None;
+    }
+    let rank = (p * sorted.len()).div_ceil(100).clamp(1, sorted.len());
+    Some(sorted[rank - 1])
+}
+
+pub fn unix_ms(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+pub fn us_since_unix_ms(earlier_ms: u64, now: SystemTime) -> Option<u64> {
+    let now_ms = unix_ms(now);
+    (earlier_ms <= now_ms).then(|| (now_ms - earlier_ms) * 1000)
+}
+
+pub fn focus_latency_json() -> serde_json::Value {
+    serde_json::json!({"window": FOCUS_WINDOW.json(), "pane": FOCUS_PANE.json()})
 }
 
 static UPTIME_S: AtomicU64 = AtomicU64::new(0);
