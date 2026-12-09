@@ -59,7 +59,8 @@ pub fn parse(text: &str) -> Result<Command, &'static str> {
         _ => {}
     }
     if text.starts_with("pane-state ") {
-        let state = parse_pane_state(text).ok_or("usage: pane-state GUI WINDOW PANE true|false")?;
+        let state = parse_pane_state(text)
+            .ok_or("usage: pane-state GUI WINDOW PANE true|false [SEEN_MS]")?;
         return Ok(Command::PaneState(state));
     }
     if text.starts_with("pane-bind ") {
