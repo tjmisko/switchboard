@@ -1,10 +1,13 @@
 # Dashboard
 
-The dashboard is one page, `web/index.html`, with `model.js`, `backend.js` and
-`app.js` loaded in that order. There is no build step; the daemon compiles the
-files in and serves them on the `listen` address.
+The dashboard is one page, `web/index.html`, which loads `app.js` as an ES
+module; `app.js` imports `model.js` and `backend.js`. The sources are strict
+TypeScript (`web/*.ts`). `tsc` compiles them into `web/dist/`, which is
+committed, so a cargo build needs no Node; the daemon compiles `web/dist/` in
+and serves it on the `listen` address. `web/types.ts` holds the payload types,
+written by hand from the Rust that builds each payload.
 
-`backend.js` adapts the compact timeline envelope to the render model:
+`backend.ts` adapts the compact timeline envelope to the render model:
 millisecond offsets become timestamps and display durations, child spans
 become sub-bars, and live tails clamp to the reader's clock. The HTTP contract
 stays compact. Conditional requests reuse ETags while open tails keep growing.
@@ -41,7 +44,7 @@ optional and come from `/api/summaries`; see
   submit to the target if sooner; a project target has no submits, so it pays
   all 60 s. A submit is the lane going to working from a status that was not
   running. The daemon's rule is `src/model/operator.rs`; its rows reach
-  `backend.js` as `operator`. The dashboard still renders from `contextSwitches`,
+  `backend.ts` as `operator`. The dashboard still renders from `contextSwitches`,
   which applies the session part to the focus data.
 - Presence is activity plus focus arrivals, each extended by `awayAfterMs`. With
   no activity stream nobody is assumed away. With no focus stream, steering and
@@ -59,11 +62,21 @@ optional and come from `/api/summaries`; see
   direction of travel. A response for a day no longer on screen is dropped.
 - Missing cost stays unknown, never $0. Cost is not clipped at a suspect tail.
 
-Validation:
+Validation, from `web/` (Node 22.18 or later runs the tests as TypeScript):
 
 ```sh
-node --test web/*.test.js
+npm ci
+npm run check   # tsc --noEmit, strict
+npm run build   # rewrites web/dist; commit it with the source
+npm test
 ```
+
+CI fails when `web/dist` differs from what `npm run build` writes.
+`tests/web_payloads.rs` renders each payload from the Rust serializers into
+`web/fixtures/`, where `satisfies` checks it against `web/types.ts`; the Rust
+test fails when a serializer changes, and `npm run check` fails when the types
+no longer fit. Regenerate the fixtures with `SWITCHBOARD_WRITE_FIXTURES=1`
+(`--features attention` for `attention.ts`).
 
 ## Retrospectives (`/retro.html`)
 
@@ -84,7 +97,8 @@ shipped run, `example`, is synthetic.
   `scripts/export-retro <id> <out.html> [by=…] [metric=…] [range=…]` writes the
   same file with node.
 
-`web/retro-model.js` is the DOM-free half (CSV parsing, series folding,
-stacking, the standalone builder), covered by `web/retro-model.test.js`, which
+`web/retro-model.ts` is the DOM-free half (CSV parsing, series folding,
+stacking, the standalone builder), covered by `web/retro-model.test.ts`, which
 also checks that every column a shipped descriptor names exists in its CSV.
-`web/retro.js` is the DOM.
+`web/retro.ts` is the DOM. The export inlines the compiled model and view as
+one module script.
