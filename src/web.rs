@@ -695,11 +695,9 @@ mod asset_tests {
                 );
                 let script = std::str::from_utf8(bytes).unwrap();
                 assert!(!script.contains("require("), "{path} is not an ES module");
-                pending.extend(
-                    quoted_after(script, " from \"./")
-                        .iter()
-                        .map(|m| format!("/{m}")),
-                );
+                for marker in [" from \"./", "import \"./", "import(\"./"] {
+                    pending.extend(quoted_after(script, marker).iter().map(|m| format!("/{m}")));
+                }
                 checked += 1;
             }
         }
