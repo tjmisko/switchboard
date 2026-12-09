@@ -218,11 +218,11 @@ fn focus_macos(address: &str) -> io::Result<()> {
 
 /// The one window standing for a terminal that focuses its own windows and tabs (over
 /// AppleScript), so panes join it by pid and focus only activates the app.
-pub fn scripted_app_window(pid: i32, frontmost: Option<i32>) -> Window {
+pub fn scripted_app_window(pid: i32, class: &str, frontmost: Option<i32>) -> Window {
     Window {
         address: app_address(pid),
         pid,
-        class: "terminal".into(),
+        class: class.into(),
         title: String::new(),
         tag: None,
         workspace: 0,
@@ -241,7 +241,7 @@ pub fn terminal_windows(
     for app in apps {
         let pid = app.pid;
         if app.windows == AppWindows::Scripted {
-            out.push(scripted_app_window(pid, frontmost));
+            out.push(scripted_app_window(pid, app.class, frontmost));
             continue;
         }
         let ax = ax(pid);

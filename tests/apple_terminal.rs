@@ -78,8 +78,8 @@ fn should_skip_tabs_when_the_listing_is_malformed_or_ragged() {
 fn should_join_terminal_tabs_to_the_scripted_app_window() {
     let panes = parse_panes(&terminal_list(), 500);
     let windows = vec![
-        scripted_app_window(500, Some(500)),
-        scripted_app_window(501, None),
+        scripted_app_window(500, "terminal", Some(500)),
+        scripted_app_window(501, "terminal", None),
     ];
     let routes = join(&panes, &windows);
     assert_eq!(routes.len(), 3);
@@ -95,7 +95,7 @@ fn should_join_terminal_tabs_to_the_scripted_app_window() {
 #[test]
 fn should_focus_no_terminal_route_when_terminal_is_not_front_most() {
     let panes = parse_panes(&terminal_list(), 500);
-    let routes = join(&panes, &[scripted_app_window(500, Some(42))]);
+    let routes = join(&panes, &[scripted_app_window(500, "terminal", Some(42))]);
     assert!(routes.values().all(|r| !r.focused()));
 }
 
