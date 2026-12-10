@@ -255,6 +255,239 @@ export const timeline = {
   "window_end": 1000000
 } satisfies TimelineEnvelope;
 
+export const unpriced = {
+  "activity": [
+    [
+      20000,
+      580000,
+      1
+    ],
+    [
+      600000,
+      null,
+      0
+    ]
+  ],
+  "detail": {
+    "agents": {
+      "child": {
+        "name": "Explore"
+      },
+      "ghost": {
+        "name": "Explore"
+      },
+      "worker": {
+        "name": "workflow-subagent"
+      }
+    },
+    "sessions": {
+      "s": {
+        "name": "Port the dashboard",
+        "usage": [
+          {
+            "model": "claude-opus-5-5",
+            "tokens": {
+              "cache_create": 400,
+              "cache_read": 30000,
+              "input": 100,
+              "output": 2000
+            }
+          },
+          {
+            "model": "unlisted-model",
+            "tokens": {
+              "cache_create": 400,
+              "cache_read": 30000,
+              "input": 100,
+              "output": 2000
+            }
+          }
+        ]
+      }
+    }
+  },
+  "focus_remote": [],
+  "generated_at": 950000,
+  "lanes": [
+    {
+      "agent": "claude",
+      "before": 1,
+      "children": [
+        {
+          "activity": [
+            [
+              100000,
+              100000
+            ]
+          ],
+          "attention": [
+            [
+              150000,
+              10000,
+              1
+            ]
+          ],
+          "id": "child",
+          "suspect": false,
+          "tool_calls": [
+            [
+              110000,
+              30000,
+              "test",
+              "cargo test",
+              "run the suite"
+            ]
+          ],
+          "tool_waits": [
+            [
+              110000,
+              30000
+            ]
+          ],
+          "type": "Explore"
+        },
+        {
+          "activity": [
+            [
+              210000,
+              10000
+            ]
+          ],
+          "attention": [],
+          "id": "ghost",
+          "suspect": true,
+          "suspect_reason": "End time estimated from incomplete history",
+          "tool_calls": [],
+          "tool_waits": [],
+          "type": "Explore"
+        },
+        {
+          "activity": [
+            [
+              360000,
+              100000
+            ]
+          ],
+          "attention": [],
+          "description": "impl:task",
+          "id": "worker",
+          "phase": "Implement",
+          "suspect": false,
+          "tool_calls": [],
+          "tool_waits": [],
+          "type": "workflow-subagent",
+          "workflow_id": "wf_build"
+        }
+      ],
+      "end": 800000,
+      "focus": [
+        [
+          30000,
+          370000
+        ]
+      ],
+      "id": "s",
+      "pid": 42,
+      "project": "dashboard",
+      "segments": [
+        [
+          50000,
+          5
+        ],
+        [
+          250000,
+          1
+        ],
+        [
+          50000,
+          3
+        ],
+        [
+          150000,
+          4
+        ],
+        [
+          300000,
+          2
+        ]
+      ],
+      "services": [],
+      "source": "local",
+      "start": 0,
+      "starttime": 7,
+      "suspect": false,
+      "tasks": [],
+      "tool_calls": [
+        [
+          60000,
+          40000,
+          "test",
+          "cargo test",
+          "run the suite"
+        ]
+      ],
+      "tool_waits": [
+        [
+          60000,
+          40000
+        ]
+      ],
+      "workflows": [
+        {
+          "end": 500000,
+          "id": "wf_build",
+          "name": "build-and-review",
+          "start": 350000,
+          "status": "completed"
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "attention_fanout": 50000,
+    "attention_union": 50000,
+    "by_status": {
+      "0": 0,
+      "1": 250000,
+      "2": 300000,
+      "3": 50000,
+      "4": 150000,
+      "5": 50000,
+      "6": 0,
+      "7": 0,
+      "8": 0
+    },
+    "from": 0,
+    "sessions": 1,
+    "suspect": 0,
+    "suspect_lanes": 0,
+    "to": 900000
+  },
+  "t0": 100000,
+  "totals": {
+    "plan": {
+      "limits": [
+        {
+          "at": 400000,
+          "id": "claude:weekly_all",
+          "label": "Weekly",
+          "percent": 42.5,
+          "provider": "claude",
+          "resets_at": null
+        }
+      ]
+    },
+    "tok_cache_create": 800,
+    "tok_cache_read": 60000,
+    "tok_in": 200,
+    "tok_out": 4000
+  },
+  "v": 1,
+  "version": 3,
+  "window": "2026-11-05",
+  "window_end": 1000000
+} satisfies TimelineEnvelope;
+
 export const settings = {
   "away_after_ms": 90000,
   "excursion_limit_ms": 600000,

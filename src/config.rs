@@ -159,6 +159,7 @@ struct Lines {
     terminal: Option<String>,
     plan: Option<String>,
     prices: Option<String>,
+    pricing: Option<String>,
     billing: Vec<crate::pricing::Billing>,
     server: Vec<String>,
     work: Vec<String>,
@@ -292,6 +293,7 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             "terminal" => &mut lines.terminal,
             "plan" => &mut lines.plan,
             "prices" => &mut lines.prices,
+            "pricing" => &mut lines.pricing,
             _ => {
                 return Err(io::Error::other(format!(
                     "config line {number}: unknown key {key}"
@@ -306,6 +308,11 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
         if key == "record" {
             record_name(value)
                 .map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
+        }
+        if key == "pricing" && !matches!(value, "on" | "off") {
+            return Err(io::Error::other(format!(
+                "config line {number}: pricing must be on or off, not {value:?}"
+            )));
         }
         *slot = Some(value.to_owned());
     }
@@ -469,6 +476,7 @@ pub fn prices() -> io::Result<Option<String>> {
 pub fn resolve_pricing(file: Option<&str>) -> io::Result<crate::pricing::Settings> {
     let lines = parse_lines(file.unwrap_or_default())?;
     Ok(crate::pricing::Settings {
+        off: lines.pricing.as_deref() == Some("off"),
         billing: lines.billing,
     })
 }

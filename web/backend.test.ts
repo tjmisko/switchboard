@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { adaptSwitchboardTimeline, serviceChip, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption, planLimitLines, planShareLines } from "./backend.ts";
+import { adaptSwitchboardTimeline, serviceChip, intersect, subtract, switchboardSessionSummary, switchboardTokenTotals, reportedCost, estimatedCost, costCaption, planLimitLines, planShareLines, pricingShown } from "./backend.ts";
 import { buildBars, workIntervalsMs, concurrencyProfile } from "./model.ts";
 
 function fixture(): any {
@@ -303,6 +303,21 @@ test("the cost caption names the route and any unpriced models in it", () => {
   assert.equal(costCaption(totals, "plan"), "plan usage at API prices · excludes mystery, unknown model");
   assert.equal(costCaption({}, "plan"), "plan usage at API prices · no price list yet");
   assert.equal(costCaption({}, "metered"), "billed per token");
+});
+
+test("should show cost only when the totals carry a spend or plan figure", () => {
+  assert.equal(pricingShown({ spend_usd: null, plan_usd: null }), true);
+  assert.equal(pricingShown({ spend_usd: 1.5 }), true);
+  assert.equal(pricingShown({ tok_in: 1, plan: { limits: [] } }), false);
+  assert.equal(pricingShown({}), false);
+  assert.equal(pricingShown(null), false);
+});
+
+test("should leave a lane with no cost when pricing is off and usage has no route", () => {
+  const usage = [{ model: "m", tokens: { input: 1, output: 2, cache_read: 0, cache_create: 0 } }];
+  assert.equal(reportedCost(usage), null);
+  assert.equal(estimatedCost(usage, "plan"), null);
+  assert.equal(estimatedCost(usage, "metered"), null);
 });
 
 test("plan limits read as provider, label, percent and time to reset", () => {

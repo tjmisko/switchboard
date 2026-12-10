@@ -293,10 +293,14 @@ pub fn envelope_priced(
         &stored.tool_calls,
         &stored.workflows,
         &stored.workers,
-        prices,
+        prices.filter(|_| !settings.off),
         &settings.billing,
         plan,
     );
+    let value = match settings.off {
+        true => without_cost(value),
+        false => value,
+    };
     with_operator(value, stored, window)
 }
 
@@ -780,6 +784,37 @@ fn owner(lanes: &[LaneRuns], at: i64) -> AgentKey {
 }
 
 pub use crate::pricing::{Route, route};
+
+fn without_cost(mut value: Value) -> Value {
+    if let Some(totals) = value["totals"].as_object_mut() {
+        for key in [
+            "cost_usd",
+            "spend_usd",
+            "plan_usd",
+            "unpriced_models",
+            "prices_fetched_at",
+        ] {
+            totals.remove(key);
+        }
+        if let Some(plan) = totals.get_mut("plan").and_then(Value::as_object_mut) {
+            plan.remove("unattributed");
+        }
+    }
+    let sessions = value["detail"]["sessions"].as_object_mut();
+    for session in sessions.into_iter().flat_map(|s| s.values_mut()) {
+        let Some(session) = session.as_object_mut() else {
+            continue;
+        };
+        session.remove("plan_share");
+        let usage = session.get_mut("usage").and_then(Value::as_array_mut);
+        for report in usage.into_iter().flatten().filter_map(Value::as_object_mut) {
+            for key in ["cost_usd", "estimated_usd", "route"] {
+                report.remove(key);
+            }
+        }
+    }
+    value
+}
 
 #[allow(clippy::too_many_arguments)]
 fn build(

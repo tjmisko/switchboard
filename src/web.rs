@@ -484,6 +484,10 @@ impl Prices {
     }
 
     async fn refresh(self, cold: bool) {
+        let settings = tokio::task::spawn_blocking(crate::pricing::settings).await;
+        if settings.is_ok_and(|settings| settings.off) {
+            return self.publish(None, true);
+        }
         let path = crate::pricing::cache_path();
         let url = crate::pricing::source();
         let file = crate::pricing::file(&url).is_some();

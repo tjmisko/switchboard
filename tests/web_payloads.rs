@@ -326,12 +326,54 @@ fn should_match_the_committed_fixture_when_the_serializers_render_each_payload()
                 "TimelineEnvelope",
                 without_attention(timeline()),
             ),
+            (
+                "unpriced",
+                "TimelineEnvelope",
+                without_attention(timeline_with(&pricing_off())),
+            ),
             ("settings", "SettingsPayload", settings()),
             ("summaries", "SummariesPayload", summaries()),
             ("waits", "WaitsPayload", waits()),
         ],
     );
     check("payloads.ts", &text);
+}
+
+fn pricing_off() -> switchboard::pricing::Settings {
+    switchboard::pricing::Settings {
+        off: true,
+        billing: Vec::new(),
+    }
+}
+
+#[test]
+fn should_carry_no_cost_or_route_when_pricing_is_off() {
+    let data = timeline_with(&pricing_off());
+    let totals = &data["totals"];
+    for key in [
+        "cost_usd",
+        "spend_usd",
+        "plan_usd",
+        "unpriced_models",
+        "prices_fetched_at",
+    ] {
+        assert!(totals.get(key).is_none(), "totals carry {key}: {totals}");
+    }
+    assert!(totals["plan"].get("unattributed").is_none());
+    assert!(!totals["plan"]["limits"].as_array().unwrap().is_empty());
+    assert_eq!(totals["tok_out"], 4_000);
+    let session = &data["detail"]["sessions"]["s"];
+    assert!(session.get("plan_share").is_none(), "{session}");
+    let usage = session["usage"].as_array().unwrap();
+    assert_eq!(usage.len(), 2);
+    for report in usage {
+        for key in ["cost_usd", "estimated_usd", "route"] {
+            assert!(report.get(key).is_none(), "usage carries {key}: {report}");
+        }
+        assert!(report["tokens"]["output"].is_number());
+    }
+    let text = data.to_string();
+    assert!(!text.contains("cost") && !text.contains("usd"), "{text}");
 }
 
 #[test]

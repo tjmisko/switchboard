@@ -620,8 +620,35 @@ pub fn session_stats_cached(conn: &Connection, session: &str) -> Value {
 }
 
 pub fn session_stats_cached_as(conn: &Connection, session: &str, v: u32) -> Value {
-    let prices = pricing::load_cached(&pricing::cache_path());
-    session_stats_as(conn, session, prices.as_ref(), v)
+    session_stats_with(conn, session, &pricing::settings(), v)
+}
+
+pub fn session_stats_with(
+    conn: &Connection,
+    session: &str,
+    settings: &pricing::Settings,
+    v: u32,
+) -> Value {
+    if !settings.off {
+        let prices = pricing::load_cached(&pricing::cache_path());
+        return session_stats_as(conn, session, prices.as_ref(), v);
+    }
+    let mut value = session_stats_as(conn, session, None, v);
+    let Some(usage) = value.get_mut("usage") else {
+        return value;
+    };
+    let strip = |object: &mut Value| {
+        if let Some(object) = object.as_object_mut() {
+            for key in ["cost_micros", "cost_complete", "reported_messages"] {
+                object.remove(key);
+            }
+        }
+    };
+    if let Some(models) = usage.get_mut("models").and_then(Value::as_array_mut) {
+        models.iter_mut().for_each(strip);
+    }
+    strip(usage);
+    value
 }
 
 #[derive(Default, Clone, Debug)]

@@ -293,3 +293,28 @@ fn should_reject_a_second_billing_line_for_the_same_harness_and_directory() {
                 billing plan codex /home/user/a\nbilling plan claude\n";
     assert_eq!(billing(fine).len(), 4);
 }
+
+#[test]
+fn should_read_pricing_on_by_default_and_off_only_when_set() {
+    assert!(!resolve_pricing(None).unwrap().off);
+    assert!(!resolve_pricing(Some("pricing on\n")).unwrap().off);
+    assert!(
+        resolve_pricing(Some("pricing off  # no costs\n"))
+            .unwrap()
+            .off
+    );
+    assert!(!resolve_pricing(Some("prices off\n")).unwrap().off);
+}
+
+#[test]
+fn should_reject_a_pricing_line_when_the_value_is_not_on_or_off() {
+    for text in ["pricing\n", "pricing no\n", "pricing Off\n"] {
+        let error = rejection(text);
+        assert!(
+            error.contains("line 1: pricing must be on or off"),
+            "{text}: {error}"
+        );
+    }
+    let error = rejection("pricing off\npricing on\n");
+    assert!(error.contains("line 2: pricing is set twice"), "{error}");
+}

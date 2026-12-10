@@ -195,6 +195,7 @@ pub struct Billing {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
+    pub off: bool,
     pub billing: Vec<Billing>,
 }
 

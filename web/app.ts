@@ -9,7 +9,7 @@ import type {
   SettingsPayload, Subagent, SummariesPayload, Summary, TimelineData, WaitsPayload, WireTotals,
 } from "./types.ts";
 import {
-  costCaption, planLimitLines, planShareLines, serviceChip, switchboardCapabilities,
+  costCaption, planLimitLines, planShareLines, pricingShown, serviceChip, switchboardCapabilities,
   switchboardFetchTimeline, switchboardSessionSummary, switchboardTokenTotals,
 } from "./backend.ts";
 import {
@@ -3621,6 +3621,7 @@ function officialPlanGaugeHTML(label: string, pct: number | null, bucket: PlanBu
 }
 
 function renderCostCard(data: TimelineData, plan: PlanPayload | null) {
+  el.cardCost.hidden = false;
   if (data.switchboard) return renderSwitchboardCostCard(data);
   const totals = data.totals || {};
   const pw = data.plan_window || null;
@@ -4408,9 +4409,14 @@ function renderSwitchboardCostCard(data: TimelineData) {
   const totals = data.totals || {};
   const figure = (amount: number | null | undefined, route: "plan" | "metered") => `<div class="headline"><div class="hv">${Number.isFinite(amount) ? fmtUSD(amount) : "—"}</div><div class="hk">${escapeHTML(costCaption(totals, route))}</div></div>`;
   const limits = planLimitLines(totals, Date.now()).map((line) => `<div class="plan-limit${line.high ? " high" : ""}">${escapeHTML(line.text)}</div>`).join("");
-  el.cardCost.innerHTML = `<div class="card-label">cost</div><div class="headline-row">${figure(totals.spend_usd, "metered")}${figure(totals.plan_usd, "plan")}</div>${limits ? `<div class="plan-limits">${limits}</div>` : ""}`;
   el.cardTokens.innerHTML = tokensBlockHTML(data.totals || {});
   attachFormulaTips(el.cardTokens);
+  if (!pricingShown(totals)) {
+    el.cardCost.hidden = !limits;
+    el.cardCost.innerHTML = limits ? `<div class="card-label">plan</div><div class="plan-limits">${limits}</div>` : "";
+    return;
+  }
+  el.cardCost.innerHTML = `<div class="card-label">cost</div><div class="headline-row">${figure(totals.spend_usd, "metered")}${figure(totals.plan_usd, "plan")}</div>${limits ? `<div class="plan-limits">${limits}</div>` : ""}`;
 }
 
 function switchboardSessionPopoutHTML(data: TimelineData, lane: Lane, record: SessionInfo | null | undefined): string {
