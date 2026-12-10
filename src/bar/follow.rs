@@ -8,7 +8,7 @@ use crate::{
     },
     process,
 };
-use std::{io, os::unix::fs::DirBuilderExt, path::Path};
+use std::{io, path::Path};
 
 pub async fn run(
     path: &Path,
@@ -17,10 +17,7 @@ pub async fn run(
     mut emit: impl FnMut(&str) -> io::Result<()>,
 ) -> io::Result<()> {
     if let Some(dir) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
+        crate::sys::private_dirs_create(dir)?;
     }
     let mut changes = FeedWatch::new(path)?;
     let mut publisher = None;

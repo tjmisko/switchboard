@@ -175,7 +175,7 @@ async fn should_signal_the_watch_within_a_second_when_the_process_is_killed() {
     let starttime = sys::stat(pid).unwrap().unwrap().starttime;
     let watch = sys::watch_exit(pid, starttime).unwrap();
     child.kill().unwrap();
-    let ready = tokio::time::timeout(Duration::from_secs(1), watch.readable()).await;
+    let ready = tokio::time::timeout(Duration::from_secs(1), watch.exited()).await;
     child.wait().unwrap();
     assert!(ready.is_ok_and(|ready| ready.is_ok()));
 }
@@ -197,7 +197,7 @@ async fn should_refuse_or_fire_a_watch_when_the_child_is_an_unreaped_zombie() {
     std::thread::sleep(Duration::from_millis(200));
     let watch = sys::watch_exit(pid, starttime);
     if let Some(watch) = &watch {
-        let ready = tokio::time::timeout(Duration::from_secs(1), watch.readable()).await;
+        let ready = tokio::time::timeout(Duration::from_secs(1), watch.exited()).await;
         assert!(ready.is_ok_and(|ready| ready.is_ok()));
     }
     child.wait().unwrap();

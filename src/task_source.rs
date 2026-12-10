@@ -2,8 +2,9 @@
 
 use crate::model::events::{Event, EventKind, SourceTask};
 use crate::model::tasks::{Role, ServiceState};
+use crate::sys::{FileStamp as Stamp, file_stamp as stamp};
 use serde_json::Value;
-use std::{io::Read, os::unix::fs::MetadataExt, path::PathBuf, time::Duration};
+use std::{io::Read, path::PathBuf, time::Duration};
 use tokio::sync::mpsc;
 
 pub const MAX_BYTES: u64 = 256 * 1024;
@@ -89,22 +90,6 @@ fn entry(entry: &Value) -> Option<SourceTask> {
             .and_then(Value::as_u64)
             .and_then(|port| u16::try_from(port).ok()),
         state: state(entry.get("state")?.as_str()?)?,
-    })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stamp {
-    ino: u64,
-    mtime: (i64, i64),
-    len: u64,
-}
-
-fn stamp(path: &std::path::Path) -> Option<Stamp> {
-    let meta = std::fs::metadata(path).ok()?;
-    Some(Stamp {
-        ino: meta.ino(),
-        mtime: (meta.mtime(), meta.mtime_nsec()),
-        len: meta.len(),
     })
 }
 

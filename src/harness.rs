@@ -331,12 +331,8 @@ pub fn read_customs(path: &std::path::Path) -> std::io::Result<(Vec<Custom>, Ski
 
 fn read_capped(path: &std::path::Path) -> std::io::Result<Option<String>> {
     use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        // Non-blocking, so a FIFO at the path cannot stall startup; the value differs by OS.
-        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
-        .open(path)?;
+    // Non-blocking, so a FIFO at the path cannot stall startup.
+    let file = crate::sys::open_nonblocking(path)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }

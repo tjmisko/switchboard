@@ -6,7 +6,7 @@ use crate::{
     process::{self, ProcessKey},
 };
 use serde_json::Value;
-use std::{io, os::unix::fs::PermissionsExt, path::Path};
+use std::{io, path::Path};
 
 pub mod watch;
 
@@ -248,8 +248,8 @@ pub fn display_name(row: &Row, projects: &Projects) -> (String, String, String) 
         .then(|| crate::names::lookup(Path::new(cwd)))
         .flatten()
         .unwrap_or_default();
-    let home = std::env::var_os("HOME");
-    let fallback = fallback_name(project, cwd, row.remote, home.as_deref().map(Path::new));
+    let home = crate::sys::home_dir();
+    let fallback = fallback_name(project, cwd, row.remote, home.as_deref());
     let short = own
         .short
         .or_else(|| {
@@ -361,8 +361,7 @@ pub fn mode() -> io::Result<String> {
 
 pub fn set_mode(requested: &str) -> io::Result<String> {
     let dir = config::state_dir();
-    std::fs::create_dir_all(&dir)?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    crate::sys::private_dir(&dir)?;
     let lock = std::fs::File::create(dir.join("display-mode.lock"))?;
     lock.lock()?;
     let next = match requested {

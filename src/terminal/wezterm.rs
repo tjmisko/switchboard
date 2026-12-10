@@ -179,10 +179,10 @@ pub fn wezterm_socket_dir() -> Option<std::path::PathBuf> {
 /// Where WezTerm keeps its `gui-sock-PID` sockets when `WEZTERM_UNIX_SOCKET` is unset.
 fn default_socket_dir() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "linux")]
-    let (var, dir) = ("XDG_RUNTIME_DIR", "wezterm");
-    #[cfg(target_os = "macos")]
-    let (var, dir) = ("HOME", ".local/share/wezterm");
-    Some(std::path::PathBuf::from(std::env::var_os(var)?).join(dir))
+    return Some(std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("wezterm"));
+    // macOS and Windows keep them under the home directory.
+    #[cfg(not(target_os = "linux"))]
+    return Some(crate::sys::home_dir()?.join(".local/share/wezterm"));
 }
 
 #[cfg(target_os = "macos")]

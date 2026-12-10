@@ -50,7 +50,7 @@ pub fn home() -> Option<PathBuf> {
     if let Some(home) = std::env::var_os("HERDR_APP_HOME") {
         return Some(home.into());
     }
-    Some(PathBuf::from(std::env::var_os("HOME")?).join(".config/herdr-app"))
+    Some(crate::sys::home_dir()?.join(".config/herdr-app"))
 }
 
 pub fn socket() -> Option<PathBuf> {

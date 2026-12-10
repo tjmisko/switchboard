@@ -1,10 +1,6 @@
 //! The daemon and CLI entry point.
 
-use std::{
-    fs::File, io, os::unix::fs::PermissionsExt, path::Path, process::ExitCode, sync::Arc,
-    time::Duration,
-};
-use switchboard::ipc::{self, CommandListener, Datagram};
+use std::{fs::File, io, path::Path, process::ExitCode, sync::Arc, time::Duration};
 #[cfg(feature = "dashboard")]
 use switchboard::web;
 use switchboard::{
@@ -15,6 +11,10 @@ use switchboard::{
     model::live::LiveView,
     model::switchboard::Switchboard,
     nav, process, scan, utils, wm,
+};
+use switchboard::{
+    ipc::{self, CommandListener, Datagram},
+    sys,
 };
 #[cfg(feature = "dashboard")]
 use tokio::net::TcpListener;
@@ -169,7 +169,7 @@ async fn daemon() -> io::Result<()> {
         result = &mut worker => {
             return Err(io::Error::other(format!("store stopped: {result:?}")));
         }
-        _ = shutdown_signal() => {}
+        _ = sys::shutdown_signal() => {}
     }
     drain(worker, sources, events).await?;
     utils::restore_terminal();
@@ -236,8 +236,7 @@ fn rebuild_operator(started: i64) {
 }
 
 fn claim(dir: &Path) -> io::Result<File> {
-    std::fs::create_dir_all(dir)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    sys::private_dir(dir)?;
     let lock = File::create(dir.join("daemon.lock"))?;
     lock.try_lock().map_err(|_| {
         io::Error::other(format!(
@@ -393,15 +392,6 @@ async fn record_focus(mut edges: watch::Receiver<Focus>, events: mpsc::WeakSende
         if edges.changed().await.is_err() {
             return;
         }
-    }
-}
-
-async fn shutdown_signal() {
-    let mut term =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {},
-        _ = term.recv() => {},
     }
 }
 

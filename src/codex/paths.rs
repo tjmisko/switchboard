@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 fn dot_codex() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex")
+    crate::sys::home_dir().unwrap_or_default().join(".codex")
 }
 
 pub fn home() -> PathBuf {

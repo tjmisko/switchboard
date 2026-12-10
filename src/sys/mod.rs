@@ -1,8 +1,9 @@
 //! The OS boundary. Process and desktop facts come from here and nowhere else:
 //! procfs, pidfd and inotify on Linux; sysctl, libproc, kqueue, CoreGraphics, the
-//! Carbon process manager and Accessibility on macOS. Each OS answers the whole API.
-//! A capability the OS lacks answers `None`, an empty list or `Unsupported`, so no
-//! caller carries a `#[cfg]`.
+//! Carbon process manager and Accessibility on macOS; a stub on Windows for now.
+//! What Linux and macOS share (users, file modes, process groups, signals) is in
+//! `unix`. Each OS answers the whole API. A capability the OS lacks answers `None`,
+//! an empty list or `Unsupported`, so no caller carries a `#[cfg]`.
 
 #[cfg(all(target_os = "linux", feature = "attention"))]
 pub mod idle;
@@ -10,17 +11,67 @@ pub mod idle;
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
 
 #[cfg(target_os = "linux")]
 use linux as os;
 #[cfg(target_os = "macos")]
 use macos as os;
+#[cfg(windows)]
+use windows as os;
 
 use os::read_boot_id;
 pub use os::{
-    ExitWatch, cmdline, cwd, environ, hostname, listening, lower_thread_priority, runtime_base,
-    started_ms, stat, tty_path, uid, watch_exit,
+    cmdline, cwd, environ, hostname, listening, lower_thread_priority, runtime_base, started_ms,
+    stat, tty_path, uid,
 };
+pub use shared::{
+    ProcessGroup, exec, file_identity, home_dir, is_executable, is_socket, open_nonblocking,
+    open_own_tty, own_uid, parent_pid, path_bytes, path_from_bytes, private_dir,
+    private_dirs_create, private_file, random_bytes, same_user, shell_command, shutdown_signal,
+    spawn_detached, spawn_group, tty_number,
+};
+#[cfg(unix)]
+use unix as shared;
+#[cfg(windows)]
+use windows as shared;
+
+/// Readiness for one process's exit.
+pub struct ExitWatch(os::ExitWatch);
+
+impl ExitWatch {
+    /// Resolves once the process has exited.
+    pub async fn exited(&self) -> std::io::Result<()> {
+        shared::exited(&self.0).await
+    }
+}
+
+/// Watch a process for exit. None when the process is gone, no longer has
+/// `starttime`, or the OS cannot watch it.
+pub fn watch_exit(pid: i32, starttime: u64) -> Option<ExitWatch> {
+    os::watch_exit(pid, starttime).map(ExitWatch)
+}
+
+/// What changes when a file is replaced or rewritten: its identity (the inode on
+/// Unix), modification time and length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    pub identity: u64,
+    pub modified: std::time::SystemTime,
+    pub len: u64,
+}
+
+pub fn file_stamp(path: &std::path::Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(FileStamp {
+        identity: file_identity(&meta),
+        modified: meta.modified().ok()?,
+        len: meta.len(),
+    })
+}
 
 static LAST: std::sync::Mutex<Option<(std::time::Instant, std::sync::Arc<[Stat]>)>> =
     std::sync::Mutex::new(None);

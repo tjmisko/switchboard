@@ -4,7 +4,7 @@ use std::{io, path::Path};
 
 pub async fn exited(publisher: Option<&crate::sys::ExitWatch>) {
     match publisher {
-        Some(publisher) => drop(publisher.readable().await),
+        Some(publisher) => drop(publisher.exited().await),
         None => std::future::pending().await,
     }
 }
@@ -31,15 +31,13 @@ impl FeedWatch {
 #[cfg(not(target_os = "linux"))]
 pub struct FeedWatch {
     path: std::path::PathBuf,
-    stamp: Option<(std::time::SystemTime, u64, u64)>,
+    stamp: Option<crate::sys::FileStamp>,
 }
 
 #[cfg(not(target_os = "linux"))]
 impl FeedWatch {
-    fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64, u64)> {
-        use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::metadata(path).ok()?;
-        Some((meta.modified().ok()?, meta.len(), meta.ino()))
+    fn stamp(path: &Path) -> Option<crate::sys::FileStamp> {
+        crate::sys::file_stamp(path)
     }
 
     pub fn new(path: &Path) -> io::Result<FeedWatch> {

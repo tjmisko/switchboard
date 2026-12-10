@@ -77,7 +77,6 @@ pub fn tmux_sockets(
     environ: impl Fn(i32) -> Option<Vec<u8>>,
     default_dir: Option<&std::path::Path>,
 ) -> Vec<std::path::PathBuf> {
-    use std::os::unix::fs::FileTypeExt;
     let mut out = Vec::new();
     let mut running = false;
     // A pane's process is a child of its server and carries `TMUX=socket,pid,session`.
@@ -100,7 +99,11 @@ pub fn tmux_sockets(
                 .into_iter()
                 .flatten()
                 .flatten()
-                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_socket()))
+                .filter(|entry| {
+                    entry
+                        .file_type()
+                        .is_ok_and(|kind| crate::sys::is_socket(&kind))
+                })
                 .map(|entry| entry.path()),
         );
         out.sort();
