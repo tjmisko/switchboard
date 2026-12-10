@@ -10,14 +10,12 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     io,
-    path::PathBuf,
     process::Stdio,
     sync::Arc,
     time::Duration,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
-    net::UnixStream,
     process::Command,
     sync::{mpsc, watch},
 };
@@ -459,8 +457,31 @@ where
     }
 }
 
-fn socket() -> PathBuf {
+#[cfg(unix)]
+fn socket() -> std::path::PathBuf {
     paths::home().join("app-server-control/app-server-control.sock")
+}
+
+/// Whether an app server may be there to connect to.
+#[cfg(unix)]
+fn reachable() -> bool {
+    socket().exists()
+}
+
+// WINDOWS-TODO(W6): Windows has no control socket; the stdio proxy is tried
+// whenever a Codex session is live. Confirm `codex app-server proxy` on Windows.
+#[cfg(windows)]
+fn reachable() -> bool {
+    true
+}
+
+/// The program whose `app-server proxy` speaks JSON-RPC on stdio. Unix connects
+/// to the control socket unless `SWITCHBOARD_CODEX` names one.
+fn proxy() -> Option<std::ffi::OsString> {
+    let configured = std::env::var_os("SWITCHBOARD_CODEX");
+    #[cfg(windows)]
+    let configured = configured.or_else(|| Some("codex".into()));
+    configured
 }
 
 async fn connect(
@@ -468,7 +489,7 @@ async fn connect(
     tx: &mpsc::Sender<Event>,
     observer: &mut Observer,
 ) -> io::Result<()> {
-    if let Some(binary) = std::env::var_os("SWITCHBOARD_CODEX") {
+    if let Some(binary) = proxy() {
         let mut child = Command::new(binary)
             .args(["app-server", "proxy"])
             .stdin(Stdio::piped())
@@ -485,9 +506,16 @@ async fn connect(
     session_transport(WebSocketTransport(websocket), views, tx, observer, POLL).await
 }
 
-async fn websocket() -> io::Result<WebSocketStream<UnixStream>> {
+// WINDOWS-TODO(W6): find how Codex exposes its app-server control endpoint on Windows.
+#[cfg(windows)]
+async fn websocket() -> io::Result<WebSocketStream<tokio::io::DuplexStream>> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(unix)]
+async fn websocket() -> io::Result<WebSocketStream<tokio::net::UnixStream>> {
     tokio::time::timeout(HANDSHAKE, async {
-        let stream = UnixStream::connect(socket()).await?;
+        let stream = tokio::net::UnixStream::connect(socket()).await?;
         let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
             .max_message_size(Some(MAX_LINE as usize))
             .max_frame_size(Some(MAX_LINE as usize));
@@ -505,7 +533,7 @@ pub async fn run(mut views: watch::Receiver<Arc<LiveView>>, tx: mpsc::Sender<Eve
     let mut observer = Observer::default();
     let mut backoff = Duration::from_secs(2);
     loop {
-        if roots(&views).is_empty() || !socket().exists() {
+        if roots(&views).is_empty() || !reachable() {
             tokio::select! {
                 changed = views.changed() => if changed.is_err() { return; },
                 _ = tokio::time::sleep(Duration::from_secs(30)) => {},

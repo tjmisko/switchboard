@@ -9,11 +9,6 @@ use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
-    time::Duration,
-};
-use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::UnixStream,
 };
 
 pub(crate) const SPEC: Spec = Spec {
@@ -24,7 +19,9 @@ pub(crate) const SPEC: Spec = Spec {
     raises_own_window: false,
 };
 
-const CALL_TIMEOUT: Duration = Duration::from_millis(750);
+#[cfg(unix)]
+const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(750);
+#[cfg(unix)]
 const MAX_RESPONSE: u64 = 1 << 20;
 
 pub const WORKING: u8 = 1;
@@ -70,9 +67,11 @@ pub fn parse_response(line: &[u8]) -> io::Result<Value> {
     Ok(response)
 }
 
+#[cfg(unix)]
 pub async fn call(socket: &Path, request: Value) -> io::Result<Value> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     tokio::time::timeout(CALL_TIMEOUT, async {
-        let mut stream = UnixStream::connect(socket).await?;
+        let mut stream = tokio::net::UnixStream::connect(socket).await?;
         stream.write_all(format!("{request}\n").as_bytes()).await?;
         let mut line = String::new();
         BufReader::new(stream.take(MAX_RESPONSE))
@@ -81,6 +80,12 @@ pub async fn call(socket: &Path, request: Value) -> io::Result<Value> {
         parse_response(line.as_bytes())
     })
     .await?
+}
+
+/// herdr-app listens on a Unix socket only.
+#[cfg(windows)]
+pub async fn call(_socket: &Path, _request: Value) -> io::Result<Value> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 pub fn parse_ls(ls: &Value) -> Vec<AppTerminal> {
