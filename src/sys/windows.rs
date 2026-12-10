@@ -81,7 +81,14 @@ pub fn environ(_pid: i32) -> Option<Vec<u8>> {
     None
 }
 
-// WINDOWS-TODO(W1): a per-boot identity, e.g. derived from the boot time. Zero until then.
+// WINDOWS-TODO(W1): a per-boot identity, e.g. derived from the boot time. Zero until then
+// (an `Err` would panic in `boot_id()`).
+//
+// W1 constraint: ingest compares `key.boot != boot_id()` to tell a process from one
+// that held the same pid before a reboot. With a constant boot id that check no
+// longer distinguishes reboots, so `Stat::starttime` on Windows must be the absolute
+// process creation time (FILETIME), which differs across boots, or the real boot id
+// must land in the same change. Neither may land alone.
 pub(super) fn read_boot_id() -> io::Result<String> {
     Ok("00000000-0000-0000-0000-000000000000".into())
 }
