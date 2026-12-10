@@ -2,7 +2,7 @@ use crate::{
     backfill::{BackfillRequest, now},
     claude::transcript::{agent_label, agent_transcripts, call_details, entries, lines, usage},
     model::bursts::Segments,
-    model::events::{ChildObservation, Event, EventKind},
+    model::events::{ChildKind, ChildObservation, Event, EventKind},
     transcript::{Writer, call_events, epoch, safe_id, segment_events},
 };
 use std::{
@@ -109,6 +109,7 @@ fn agents(request: &BackfillRequest, dir: &Path, send: &mut impl FnMut(Event)) {
             end: Some(last_activity),
             blocking: false,
             in_flight: false,
+            kind: ChildKind::Plain,
         };
         if let Some(run) = run_id {
             let mut worker = crate::claude::workflows::metadata(dir, &request.session, run, &id);

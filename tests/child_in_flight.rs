@@ -26,6 +26,7 @@ fn child(last: i64, end: Option<i64>, in_flight: bool) -> ChildObservation {
         end: end.map(|end| end * MIN),
         blocking: false,
         in_flight,
+        kind: switchboard::model::events::ChildKind::Plain,
     }
 }
 

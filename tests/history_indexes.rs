@@ -79,10 +79,10 @@ fn should_keep_the_indexes_and_the_data_when_the_schema_is_applied_twice() {
 }
 
 #[test]
-fn should_report_schema_version_11_when_a_fresh_database_is_opened() {
+fn should_report_schema_version_12_when_a_fresh_database_is_opened() {
     let conn = open("indexes-version");
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 11);
+    assert_eq!(version, 12);
 }

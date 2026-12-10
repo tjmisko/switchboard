@@ -65,6 +65,7 @@ fn child(
             start: burst.start,
             end: burst.end.unwrap_or(last.max(burst.start)),
             suspect: false,
+            kind: crate::model::events::ChildKind::Plain,
         })
         .collect();
     let calls = tool_calls(&out, &found.details, &HashSet::new(), session, id);

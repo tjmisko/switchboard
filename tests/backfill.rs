@@ -259,6 +259,7 @@ async fn should_accept_a_child_observed_datagram_and_reject_other_kinds_in_the_c
         end: Some(2),
         blocking: false,
         in_flight: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     }));
     for event in [&tick, &death, &child] {
         client
@@ -298,6 +299,7 @@ fn observed(id: &str, start: i64, last: i64, end: Option<i64>) -> ChildObservati
         end,
         blocking: false,
         in_flight: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     }
 }
 

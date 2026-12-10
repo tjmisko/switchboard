@@ -146,6 +146,7 @@ fn inferred_child_expiry_keeps_observed_attention() {
         end: None,
         blocking: false,
         in_flight: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     });
     spans.apply(&hook("child", Action::AttentionRaise, Some("call")), 30);
     spans.expire(200_000);
@@ -510,6 +511,7 @@ fn should_delegate_while_a_blocking_child_runs() {
         end,
         blocking,
         in_flight: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     };
     let mut spans = Spans::default();
     spans.apply(&hook("", Action::RunStart, None), 10);

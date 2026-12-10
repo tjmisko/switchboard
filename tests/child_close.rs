@@ -18,6 +18,7 @@ fn observation(id: &str, start: i64, last_activity: i64, end: Option<i64>) -> Ch
         end,
         blocking: false,
         in_flight: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     }
 }
 

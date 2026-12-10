@@ -4,7 +4,7 @@ pub mod emit;
 
 use crate::{
     model::agents::AgentKey,
-    model::events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
+    model::events::{Action, ChildKind, ChildObservation, Event, EventKind, Hook, Usage},
     process::ProcessKey,
 };
 use serde_json::Value;
@@ -119,6 +119,7 @@ fn child(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
             end,
             blocking: payload.get("blocking").and_then(Value::as_bool) == Some(true),
             in_flight: false,
+            kind: ChildKind::Plain,
         }),
     })
 }

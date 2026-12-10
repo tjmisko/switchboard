@@ -145,6 +145,7 @@ fn should_stay_delegating_when_a_child_agent_still_runs_after_the_shell_ends() {
             end: None,
             blocking: false,
             in_flight: false,
+            kind: switchboard::model::events::ChildKind::Plain,
         }),
     });
     board.apply(hook(Action::RunEnd, 20));

@@ -132,6 +132,7 @@ fn observe(
             end: end.map(|end| T + end),
             blocking: false,
             in_flight: false,
+            kind: switchboard::model::events::ChildKind::Plain,
         }),
     }
 }
@@ -1076,7 +1077,7 @@ fn should_add_the_journal_tables_when_a_version_4_database_is_opened() {
     old.execute_batch("CREATE TABLE activity_edges (at INTEGER NOT NULL, active INTEGER NOT NULL, UNIQUE (at, active)); INSERT INTO activity_edges VALUES (1, 1); PRAGMA user_version = 4;").unwrap();
     drop(old);
     let mut conn = history::open(&path).unwrap();
-    assert_eq!(count(&conn, "PRAGMA user_version"), 11);
+    assert_eq!(count(&conn, "PRAGMA user_version"), 12);
     assert_eq!(count(&conn, "SELECT count(*) FROM activity_edges"), 1);
     journal::write(&mut conn, &run(vec![detect(42, 0)]).entries).unwrap();
     assert_eq!(count(&conn, "SELECT count(*) FROM live"), 1);

@@ -452,6 +452,7 @@ fn should_admit_the_live_run_when_the_children_map_is_full_of_stale_children() {
                 end: None,
                 blocking: false,
                 in_flight: false,
+                kind: switchboard::model::events::ChildKind::Plain,
             }),
         });
     }

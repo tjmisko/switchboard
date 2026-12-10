@@ -96,6 +96,7 @@ fn worker(id: &str, start: i64, end: Option<i64>, phase: &str) -> Event {
                 end,
                 blocking: false,
                 in_flight: false,
+                kind: switchboard::model::events::ChildKind::Plain,
             },
             worker: Worker {
                 session: "s".into(),
@@ -278,6 +279,7 @@ fn replaying_legacy_workflow_children_keeps_status_without_creating_work() {
             end: None,
             blocking: false,
             in_flight: false,
+            kind: switchboard::model::events::ChildKind::Workflow,
         }),
     };
     let mut entries = Vec::new();
@@ -311,6 +313,7 @@ fn legacy_completion_closes_the_run_and_unrelated_worker_hooks_do_not_reopen_it(
             end: Some(80),
             blocking: false,
             in_flight: false,
+            kind: switchboard::model::events::ChildKind::Workflow,
         }),
     });
     assert_eq!(
@@ -404,6 +407,7 @@ fn legacy_saved_workflows_become_workflow_records_without_losing_worker_history(
             start: 10,
             end: 100,
             suspect: false,
+            kind: switchboard::model::events::ChildKind::Workflow,
         }],
     )
     .unwrap();

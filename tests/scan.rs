@@ -722,6 +722,7 @@ fn board_with_run(
             end: None,
             blocking: false,
             in_flight: false,
+            kind: switchboard::model::events::ChildKind::Workflow,
         }),
     });
     for id in ["a0123456789abcdef", "agent"] {
@@ -738,6 +739,7 @@ fn board_with_run(
                     end: Some(1_000),
                     blocking: false,
                     in_flight: false,
+                    kind: switchboard::model::events::ChildKind::Plain,
                 },
                 worker: switchboard::model::workflows::Worker {
                     session: "session".into(),
@@ -844,6 +846,7 @@ fn child(key: switchboard::process::ProcessKey, id: &str, last: i64, end: Option
             end,
             blocking: false,
             in_flight: false,
+            kind: switchboard::model::events::ChildKind::Plain,
         }),
     }
 }

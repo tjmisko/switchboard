@@ -22,6 +22,7 @@ fn burst(start: i64, last: i64, end: Option<i64>) -> ChildObservation {
         end: end.map(|end| end * MIN),
         blocking: false,
         in_flight: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     }
 }
 

@@ -204,7 +204,7 @@ fn should_count_tool_calls_waits_and_children_when_a_session_has_them() {
         "INSERT INTO tool_calls VALUES ('s','w1','a',0,50,'ls','d','shell');
          INSERT INTO tool_calls VALUES ('s','w1','b',50,60,'cat','d','read');
          INSERT INTO tool_waits VALUES ('s','w1',0,30);
-         INSERT INTO subagents VALUES ('s','c1','label',5,15,0,0);",
+         INSERT INTO subagents VALUES ('s','c1','label',5,15,0,0,'plain');",
     )
     .unwrap();
     let stats = query::session_stats(&conn, "s", None);
@@ -427,10 +427,10 @@ fn should_treat_a_non_numeric_argument_as_a_session_id() {
 #[test]
 fn should_refuse_a_schema_newer_than_it_understands() {
     let (conn, path) = db("query-newer");
-    conn.pragma_update(None, "user_version", 12).unwrap();
+    conn.pragma_update(None, "user_version", 13).unwrap();
     drop(conn);
     let error = query::open_read_only(&path).unwrap_err();
-    assert!(error.contains("v12") && error.contains("newer"), "{error}");
+    assert!(error.contains("v13") && error.contains("newer"), "{error}");
 }
 
 #[test]

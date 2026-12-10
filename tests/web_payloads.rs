@@ -103,6 +103,7 @@ fn stored() -> Stored {
             start: 200_000,
             end: 300_000,
             suspect: false,
+            kind: switchboard::model::events::ChildKind::Plain,
         },
         Closed {
             session: "s".into(),
@@ -111,6 +112,7 @@ fn stored() -> Stored {
             start: 310_000,
             end: 320_000,
             suspect: true,
+            kind: switchboard::model::events::ChildKind::Plain,
         },
         Closed {
             session: "s".into(),
@@ -119,6 +121,7 @@ fn stored() -> Stored {
             start: 460_000,
             end: 560_000,
             suspect: false,
+            kind: switchboard::model::events::ChildKind::Plain,
         },
     ]);
     stored.attention.push(ClosedAttention {
