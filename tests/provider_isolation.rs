@@ -35,8 +35,8 @@ const CLAUDE_MARKERS: [&str; 14] = [
     "AskUserQuestion",
 ];
 
-// The rules table and the hook installer list each harness's names by design.
-const PER_HARNESS_DATA: [&str; 2] = ["src/harness.rs", "src/setup.rs"];
+// The rules table lists each harness's names by design.
+const PER_HARNESS_DATA: [&str; 1] = ["src/harness.rs"];
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

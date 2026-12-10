@@ -2,7 +2,7 @@ mod common;
 use common::imports::rust_files;
 use std::fs;
 use std::path::Path;
-use switchboard::harness::{Harness, HarnessRules, Source, ToolRunner};
+use switchboard::harness::{Harness, HarnessRules, HookMarker, Setup, Source, ToolRunner};
 
 fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
@@ -120,6 +120,11 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 roots_by_cwd: true,
                 transcript_scan: true,
                 metered: false,
+                setup: Some(Setup {
+                    label: "Claude Code",
+                    config_dir: ".claude",
+                    hook: HookMarker::Contains(".claude/settings.json", "switchboard-hook"),
+                }),
             },
             Harness::Codex => HarnessRules {
                 binds_on_closing_hook: false,
@@ -142,6 +147,11 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 roots_by_cwd: false,
                 transcript_scan: true,
                 metered: false,
+                setup: Some(Setup {
+                    label: "Codex",
+                    config_dir: ".codex",
+                    hook: HookMarker::Contains(".codex/hooks.json", "switchboard-hook"),
+                }),
             },
             Harness::Pi => HarnessRules {
                 binds_on_closing_hook: true,
@@ -155,6 +165,11 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 roots_by_cwd: true,
                 transcript_scan: true,
                 metered: true,
+                setup: Some(Setup {
+                    label: "Pi",
+                    config_dir: ".pi",
+                    hook: HookMarker::Exists(".pi/agent/extensions/switchboard.ts"),
+                }),
             },
             Harness::Opencode => HarnessRules {
                 binds_on_closing_hook: true,
@@ -187,6 +202,7 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 roots_by_cwd: true,
                 transcript_scan: false,
                 metered: true,
+                setup: None,
             },
             Harness::External(_) => HarnessRules {
                 binds_on_closing_hook: true,
@@ -200,6 +216,7 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 roots_by_cwd: true,
                 transcript_scan: false,
                 metered: true,
+                setup: None,
             },
         };
         assert_eq!(harness.rules(), rules, "{}", harness.name());
