@@ -229,6 +229,7 @@ fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn should_accept_a_child_observed_datagram_and_reject_other_kinds_in_the_collector() {
     let (server, client) = tokio::net::UnixDatagram::pair().unwrap();

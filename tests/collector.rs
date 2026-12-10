@@ -1,3 +1,4 @@
+#![cfg(unix)]
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use switchboard::collector::{self, DROPPED, MALFORMED};

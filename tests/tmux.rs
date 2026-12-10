@@ -48,6 +48,7 @@ fn should_find_each_tmux_socket_when_a_pane_process_carries_tmux() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn should_find_a_tmux_socket_in_the_default_socket_directory_when_the_process_table_gives_none() {
     let dir = common::scratch_dir(format!("sb-tmux-{}", std::process::id()));
@@ -61,6 +62,7 @@ fn should_find_a_tmux_socket_in_the_default_socket_directory_when_the_process_ta
     assert!(tmux_sockets(&stats, |_| None, None).is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn should_leave_the_default_socket_directory_alone_when_no_tmux_runs_or_a_pane_names_the_socket() {
     let dir = common::scratch_dir(format!("sb-tmux-idle-{}", std::process::id()));

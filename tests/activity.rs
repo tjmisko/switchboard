@@ -149,6 +149,7 @@ fn should_return_nothing_when_no_edges_exist() {
     assert!(activity_spans(&[], &window(0, 1000), 1000).is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn should_send_a_datagram_when_the_cli_reports_activity() {
     let dir = common::scratch(format!("switchboard-activity-{}", std::process::id()));

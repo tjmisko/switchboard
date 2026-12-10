@@ -443,6 +443,7 @@ fn should_resolve_a_task_started_with_no_key_by_its_session_when_journaling() {
     assert_eq!(entries[1].0, None);
 }
 
+#[cfg(unix)]
 async fn receive(rx: &mut tokio::sync::mpsc::Receiver<Event>) -> Event {
     tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
         .await
@@ -450,6 +451,7 @@ async fn receive(rx: &mut tokio::sync::mpsc::Receiver<Event>) -> Event {
         .unwrap()
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn should_accept_task_started_and_task_snapshot_when_they_arrive_over_the_collector_socket() {
     let (server, client) = tokio::net::UnixDatagram::pair().unwrap();
@@ -467,6 +469,7 @@ async fn should_accept_task_started_and_task_snapshot_when_they_arrive_over_the_
     task.abort();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn should_reject_process_tree_observed_when_it_arrives_over_the_collector_socket() {
     let (server, client) = tokio::net::UnixDatagram::pair().unwrap();

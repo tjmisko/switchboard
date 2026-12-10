@@ -10,7 +10,9 @@ use switchboard::{
 };
 
 mod common;
-use common::{Pty, Tool, temp};
+use common::temp;
+#[cfg(unix)]
+use common::{Pty, Tool};
 use std::{
     io::Write,
     process::{Command, Stdio},
@@ -348,11 +350,13 @@ fn should_not_match_a_custom_comm_when_the_customs_are_empty() {
     assert!(hook::emit::pick_root(chain.into_iter(), custom_harness(&customs), &[]).is_none());
 }
 
+#[cfg(unix)]
 struct Rig {
     root: std::path::PathBuf,
     socket: std::os::unix::net::UnixDatagram,
 }
 
+#[cfg(unix)]
 impl Rig {
     fn new(name: &str, harnesses: &str) -> Rig {
         let root = temp(name);
@@ -405,14 +409,17 @@ impl Rig {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Rig {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
+#[cfg(unix)]
 const PAYLOAD: &str = r#"{"session_id":"abc","cwd":"/nonexistent-switchboard-cwd"}"#;
 
+#[cfg(unix)]
 #[test]
 fn should_exit_silently_without_sending_when_the_name_is_unconfigured_miscased_or_malformed() {
     let rig = Rig::new("hook-silent", "pbtool pbcomm\n");
@@ -435,6 +442,7 @@ fn should_exit_silently_without_sending_when_the_name_is_unconfigured_miscased_o
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn should_send_a_prefixed_session_without_a_key_when_no_custom_ancestor_or_cwd_match_exists() {
     let rig = Rig::new("hook-nokey", "pbtool pbcomm\n");
@@ -444,6 +452,7 @@ fn should_send_a_prefixed_session_without_a_key_when_no_custom_ancestor_or_cwd_m
     assert!(hook.key.is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn should_keep_the_session_unprefixed_when_the_name_is_built_in() {
     let rig = Rig::new("hook-builtin", "pbtool pbcomm\n");
@@ -451,6 +460,7 @@ fn should_keep_the_session_unprefixed_when_the_name_is_built_in() {
     assert_eq!(rig.receive().unwrap().session, "abc");
 }
 
+#[cfg(unix)]
 #[test]
 fn should_send_an_unprefixed_session_when_the_name_is_opencode_and_no_harness_is_listed() {
     let rig = Rig::new("hook-opencode", "");
@@ -458,6 +468,7 @@ fn should_send_an_unprefixed_session_when_the_name_is_opencode_and_no_harness_is
     assert_eq!(rig.receive().unwrap().session, "abc");
 }
 
+#[cfg(unix)]
 #[test]
 fn should_pick_the_opencode_tui_when_its_plugin_spawned_the_hook() {
     let chain = vec![
@@ -470,6 +481,7 @@ fn should_pick_the_opencode_tui_when_its_plugin_spawned_the_hook() {
     assert_eq!(key.pid, 30);
 }
 
+#[cfg(unix)]
 #[test]
 fn should_drop_the_event_when_the_prefixed_session_id_exceeds_256_bytes() {
     let rig = Rig::new("hook-long", "pbtool pbcomm\n");
@@ -481,6 +493,7 @@ fn should_drop_the_event_when_the_prefixed_session_id_exceeds_256_bytes() {
     assert!(rig.receive().is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn should_send_nothing_when_the_payload_is_hostile_for_a_custom_name() {
     let rig = Rig::new("hook-hostile", "pbtool pbcomm\n");
@@ -503,6 +516,7 @@ fn should_send_nothing_when_the_payload_is_hostile_for_a_custom_name() {
     }
 }
 
+#[cfg(unix)]
 // Needs a process renamed to an arbitrary comm, which macOS cannot make (strategy log row 11).
 #[cfg(target_os = "linux")]
 #[test]

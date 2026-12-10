@@ -1,3 +1,4 @@
+#![cfg(unix)]
 // Helpers for the Linux-only renamed-process tests are unused elsewhere.
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
 use switchboard::{Event, model::events::EventKind, wire};

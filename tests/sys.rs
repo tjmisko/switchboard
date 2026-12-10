@@ -1,3 +1,4 @@
+#![cfg(unix)]
 mod common;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::MetadataExt;

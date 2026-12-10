@@ -479,6 +479,7 @@ fn known_implementers_keep_work_credit_when_their_transcript_exceeds_three_hours
     assert_eq!(data["lanes"][0]["children"][0]["suspect"], false);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn collector_accepts_workflow_and_worker_events_from_backfill() {
     let (server, client) = tokio::net::UnixDatagram::pair().unwrap();

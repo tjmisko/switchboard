@@ -119,6 +119,7 @@ fn should_keep_the_agent_unchanged_when_only_usage_arrives() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn should_forward_usage_when_the_collector_receives_it() {
     let (tx, rx) = tokio::net::UnixDatagram::pair().unwrap();

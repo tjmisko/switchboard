@@ -152,6 +152,7 @@ fn should_bound_every_field_when_the_command_prints_oversized_values() {
     assert_eq!(record.summary.chars().count(), 2001);
 }
 
+#[cfg(unix)]
 #[test]
 fn should_serve_a_stored_record_under_its_session_id_and_skip_foreign_files() {
     let dir = dir("store");
