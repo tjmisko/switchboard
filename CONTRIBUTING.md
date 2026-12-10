@@ -1,45 +1,41 @@
 # Contributing
 
-Issues and pull requests are both welcome.
+Issues and pull requests welcome.
 
-## Issues
+## Issues Templates
 
-Most problems are one of a few kinds, and each has a template that asks for what
-is needed to reproduce it:
-
-| Kind | Example |
+| Issue Type | Example |
 |---|---|
-| Wrong status | A session shows working after it stopped, or idle while a tool runs. |
+| Incorrect status | A session shows working after it stopped, or idle while a tool runs. |
 | Session missing or doubled | An agent is running and has no row, or has two. |
 | Navigation | `next` or `attention` focuses the wrong window, or nothing. |
 | Harness update | A new Claude Code, Codex or Pi release changed what Switchboard reads. |
 | Dashboard | Times, cost or the timeline are wrong or drawn badly. |
 | Feature or integration | A harness, terminal, window manager or bar that is not supported. |
 
-Every report needs `switchboard --version`, your OS, and the output of
-`switchboard setup --check`. A status report also needs
-`switchboard explain PID`, taken while the status is wrong: it prints the
-evidence that decided it.
+Reports should contain:
+1. `switchboard --version`
+2.  OS, Window Manager, and Terminal/Multiplexer setup.
+3.  Output of `switchboard setup --check`
+4.  Context / steps to reproduce
 
-That output holds project paths and session titles. Remove what you would
-not publish.
+An **incorrect status** report would ideally also contain the output of `switchboard explain PID`, 
+taken while the status is incorrect. This will help debug the root cause. *Note that the output 
+will contain project and session titles, so strip it of any sensitive information you do not want
+to disclose publicly on the internet before submitting.*
 
 ## Pull requests
-
 Fixes are welcome without asking first. So are extensions: another harness,
-terminal, window manager or bar. For a bigger change, it helps
-to open an issue first, so we can talk through the approach before you put the
-time in.
+terminal, window manager or bar. For a bigger change, it helps to open an 
+issue first, so we can talk through the approach before you put the time in.
 
 A pull request should:
-
 - Change one thing. Use a conventional commit title (`fix:`, `feat:`, `docs:`).
 - Come with tests, named `should [behavior] when [condition]`. Backends are tested
-  from captured output in `tests/fixtures/`, never against live windows.
+  from captured output in `tests/fixtures/`.
 - Pass the checks below.
-- Say what you ran it on. Code for macOS must be tested on a Mac; a Linux run
-  proves nothing there.
-- Stay simple. Backends are `match` arms on an enum, not traits or plugins.
+- Include which OSes have been tested thoroughly, and which remain to be tested before merging.
+- Stay as simple as possible.
 - Hold no personal information: no real host names, home paths or project names
   in code, fixtures or commit messages.
 
@@ -48,7 +44,6 @@ Design notes are in `docs/design/`; start with
 [glossary.md](docs/design/glossary.md).
 
 ## Checks
-
 ```sh
 cargo test
 cargo clippy --all-targets -- -D warnings
@@ -70,4 +65,4 @@ client-to-verification, receipt-to-dispatch, and receipt-to-verification
 percentiles separately.
 
 The crate is not formatted with rustfmt as a whole. Format only the files you
-change.
+change
