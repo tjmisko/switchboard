@@ -29,7 +29,6 @@ pub use state::{Done, Nav};
 use focus::FocusStrategy;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
     sync::{mpsc, oneshot, watch},
 };
 
@@ -567,13 +566,13 @@ pub struct Publish {
 }
 
 async fn accept(
-    listener: UnixListener,
+    listener: crate::ipc::CommandListener,
     tx: mpsc::Sender<Request>,
     queries: mpsc::Sender<crate::model::ingest::Query>,
     classifier: Arc<crate::model::tasks::Classifier>,
 ) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
+        let Ok(stream) = listener.accept().await else {
             return;
         };
         let tx = tx.clone();
@@ -647,7 +646,7 @@ fn spawn_desktop_setup(desktop: &watch::Receiver<Option<Wm>>) {
 }
 
 pub async fn serve(
-    listener: UnixListener,
+    listener: impl Into<crate::ipc::CommandListener>,
     mut views: watch::Receiver<Arc<LiveView>>,
     publish: Publish,
     events: mpsc::WeakSender<crate::model::events::Event>,
@@ -662,7 +661,7 @@ pub async fn serve(
     } = publish;
     let (desktop_tx, desktop) = watch::channel(None::<Wm>);
     let (tx, mut rx) = mpsc::channel::<Request>(256);
-    tokio::spawn(accept(listener, tx, queries, classifier));
+    tokio::spawn(accept(listener.into(), tx, queries, classifier));
     let (maps_tx, mut maps_rx) = watch::channel(Arc::new(Map {
         sampled: Instant::now(),
         routes: HashMap::new(),
@@ -820,12 +819,12 @@ fn remote_bound(link: &Link, pane: federation::PaneId) -> Option<RemoteKey> {
 
 pub async fn client(path: &Path, command: &str) -> io::Result<String> {
     use tokio::io::AsyncReadExt;
-    let mut stream = UnixStream::connect(path).await?;
-    stream.write_all(format!("{command}\n").as_bytes()).await?;
+    let (mut reader, mut writer) = crate::ipc::command_client(path).await?.into_split();
+    writer.write_all(format!("{command}\n").as_bytes()).await?;
     let mut response = String::new();
     tokio::time::timeout(
         Duration::from_secs(10),
-        stream.read_to_string(&mut response),
+        reader.read_to_string(&mut response),
     )
     .await??;
     Ok(response)

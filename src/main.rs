@@ -4,6 +4,7 @@ use std::{
     fs::File, io, os::unix::fs::PermissionsExt, path::Path, process::ExitCode, sync::Arc,
     time::Duration,
 };
+use switchboard::ipc::{self, CommandListener, Datagram};
 #[cfg(feature = "dashboard")]
 use switchboard::web;
 use switchboard::{
@@ -18,7 +19,6 @@ use switchboard::{
 #[cfg(feature = "dashboard")]
 use tokio::net::TcpListener;
 use tokio::{
-    net::{UnixDatagram, UnixListener},
     sync::{Notify, mpsc, watch},
     task::{AbortHandle, JoinHandle},
 };
@@ -76,9 +76,9 @@ async fn daemon() -> io::Result<()> {
     let customs: &'static [switchboard::harness::Custom] = Box::leak(customs.into_boxed_slice());
     let _runtime_lock = claim(&config::runtime_dir())?;
     let _state_lock = claim(&config::state_dir())?;
-    let hooks = bind_datagram(&config::hooks_socket())?;
-    let reports = bind_datagram(&config::events_socket())?;
-    let commands = bind_listener(&config::commands_socket())?;
+    let hooks = ipc::bind_datagram(&config::hooks_socket())?;
+    let reports = ipc::bind_datagram(&config::events_socket())?;
+    let commands = ipc::bind_commands(&config::commands_socket())?;
     let record = config::record()?;
     let (history, board) = recover(record).await?;
     #[cfg(feature = "attention")]
@@ -248,34 +248,8 @@ fn claim(dir: &Path) -> io::Result<File> {
     Ok(lock)
 }
 
-fn bind_datagram(path: &Path) -> io::Result<UnixDatagram> {
-    remove_stale(path)?;
-    let socket = UnixDatagram::bind(path)?;
-    // Best effort: the kernel may clamp it, and the default still works for hooks.
-    let _ = rustix::net::sockopt::set_socket_recv_buffer_size(
-        &socket,
-        switchboard::wire::RECEIVE_BUFFER,
-    );
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(socket)
-}
-
-fn bind_listener(path: &Path) -> io::Result<UnixListener> {
-    remove_stale(path)?;
-    let listener = UnixListener::bind(path)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
-}
-
-fn remove_stale(path: &Path) -> io::Result<()> {
-    match std::fs::remove_file(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
-    }
-}
-
 fn spawn_sources(
-    hooks: UnixDatagram,
+    hooks: Datagram,
     board: &Switchboard,
     events: &mpsc::Sender<Event>,
     live: &watch::Receiver<Arc<LiveView>>,
@@ -351,7 +325,7 @@ async fn clock(events: mpsc::Sender<Event>) {
 
 #[allow(clippy::too_many_arguments)]
 async fn spawn_readers(
-    commands: UnixListener,
+    commands: CommandListener,
     live: &watch::Receiver<Arc<LiveView>>,
     queries: mpsc::Sender<ingest::Query>,
     events: &mpsc::Sender<Event>,

@@ -37,6 +37,7 @@ pub mod feed;
 pub mod harness;
 pub mod history;
 pub mod hook;
+pub mod ipc;
 pub mod journal;
 pub mod keys;
 pub mod limit;

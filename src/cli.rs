@@ -94,10 +94,9 @@ fn activity(state: &str) -> io::Result<()> {
     let event =
         crate::model::events::Event::now(crate::model::events::EventKind::Activity { active });
     let bytes = crate::wire::encode(&event)?;
-    let socket = std::os::unix::net::UnixDatagram::unbound()?;
-    socket.set_nonblocking(true)?;
-    socket.send_to(&bytes, config::hooks_socket())?;
-    Ok(())
+    let sender = crate::ipc::record_sender()?;
+    sender.set_nonblocking(true)?;
+    sender.send(&bytes, &config::hooks_socket())
 }
 
 fn read_feed() -> io::Result<present::Feed> {

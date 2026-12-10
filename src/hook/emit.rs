@@ -118,7 +118,7 @@ pub fn main() {
         let cwd = payload.get("cwd")?.as_str()?;
         root_by_cwd(harness, std::path::Path::new(cwd), &customs)
     });
-    let Ok(socket) = crate::wire::record_sender() else {
+    let Ok(socket) = crate::ipc::record_sender() else {
         return;
     };
     let _ = socket.set_nonblocking(true);
@@ -132,7 +132,7 @@ pub fn main() {
         let Ok(bytes) = wire::encode(&record) else {
             continue;
         };
-        let _ = crate::wire::send_record(
+        let _ = crate::ipc::send_record(
             &socket,
             &bytes,
             &crate::config::hooks_socket(),
