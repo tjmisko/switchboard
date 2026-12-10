@@ -58,8 +58,10 @@ python3 scripts/verify-focus.py
 ```
 
 `scripts/check-linux`, `scripts/check-macos` and `scripts/check-windows` type-check
-and lint for another OS from any host; `scripts/check-features` checks each Cargo
-feature set. The Windows port's seams and stubs are mapped in
+and lint for another OS from any host; each needs its Rust target installed
+(`rustup target add x86_64-pc-windows-gnu` for Windows; `release-check` skips the
+Windows check with a warning when it is missing). `scripts/check-features` checks
+each Cargo feature set. The Windows port's seams and stubs are mapped in
 [docs/windows-port.md](docs/windows-port.md).
 `scripts/release-check` runs all of it and the smoke tests; run it on a Linux
 machine and on a Mac before any tag.
