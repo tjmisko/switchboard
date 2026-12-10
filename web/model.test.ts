@@ -2696,7 +2696,7 @@ test("fmtToplineDuration should show 0m when the duration is negative", () => {
   assert.deepEqual(fmtToplineDuration(-5 * 60000), { hours: null, minutes: "0m" });
 });
 
-const GUIDE_IDS = ["status", "sessions", "evidence", "definitions"];
+const GUIDE_IDS = ["status", "sessions", "evidence", "hooks", "definitions"];
 const EVIDENCE_IDS = ["claude", "codex", "pi"];
 
 test("should fall back to the first tab when the stored value is unknown", () => {
