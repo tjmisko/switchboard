@@ -136,7 +136,7 @@ pub fn home_dir() -> Option<PathBuf> {
 fn private_roots() -> Vec<PathBuf> {
     ["LOCALAPPDATA", "USERPROFILE"]
         .iter()
-        .filter_map(|name| std::env::var_os(name))
+        .filter_map(std::env::var_os)
         .map(PathBuf::from)
         .collect()
 }
