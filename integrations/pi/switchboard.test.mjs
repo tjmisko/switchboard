@@ -66,6 +66,19 @@ test("should carry provider and model on session start", async () => {
   assert.equal(payload.provider, "p-start");
 });
 
+test("should raise attention when a prompt opens and clear it when the prompt closes", async () => {
+  const { handlers, ctx } = load();
+  handlers.session_start({}, ctx);
+  await sent(1);
+  handlers.ui_prompt_start({}, ctx);
+  const [[raised, payload]] = await sent(1);
+  assert.equal(raised, "AttentionRaise");
+  assert.equal(payload.tool_use_id, "pi-dialog");
+  handlers.ui_prompt_end({}, ctx);
+  const [[cleared]] = await sent(1);
+  assert.equal(cleared, "AttentionClear");
+});
+
 test("should carry provider and model on model select", async () => {
   const { handlers, ctx } = load();
   handlers.session_start({}, ctx);

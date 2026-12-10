@@ -74,7 +74,7 @@ test("should send nothing when no session is on screen", async () => {
   assert.equal(fs.existsSync(log), false);
 });
 
-test("should report the run when the selected session starts, ends and fails", async () => {
+test("should report the run when the selected session starts, ends, is interrupted and fails", async () => {
   const { dispose, emit } = load({ s1: { status: "running" } }, { type: "session", sessionID: "s1" });
   assert.deepEqual(events(await sent(2)), ["RunStart", "SessionStart"]);
   emit("session.execution.succeeded", { sessionID: "s1" });
@@ -82,7 +82,7 @@ test("should report the run when the selected session starts, ends and fails", a
   emit("session.execution.started", { sessionID: "s1" });
   assert.deepEqual(events(await sent(1)), ["RunStart"]);
   emit("session.execution.interrupted", { sessionID: "s1", reason: "user" });
-  assert.deepEqual(events(await sent(1)), ["RunEnd"]);
+  assert.deepEqual(events(await sent(1)), ["RunInterrupted"]);
   emit("session.execution.failed", { sessionID: "s1", error: { message: "rate limit" } });
   const [[, event, payload]] = await sent(1);
   assert.equal(event, "RunFailed");
@@ -108,7 +108,7 @@ test("should report a child session's dialog on the root and ignore the child's 
   assert.equal(raised[0][2].tool_use_id, "opencode-dialog");
   emit("permission.replied", { sessionID: "c1", requestID: "p1" });
   emit("form.cancelled", { sessionID: "s1", id: "f1" });
-  assert.deepEqual(events(await sent(1)), ["PermissionResolved"]);
+  assert.deepEqual(events(await sent(1)), ["AttentionClear"]);
   dispose();
   await sent(1);
 });
