@@ -6,7 +6,7 @@ use std::{future::Future, io};
 /// Focus strategy: how a desktop brings a session forward and how the result is known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusStrategy {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     ExactWindow,
     #[cfg(target_os = "linux")]
     ExactWindowUnreported,
@@ -27,7 +27,7 @@ pub const NO_DESKTOP: &str = "error: no desktop session yet\n";
 impl FocusStrategy {
     pub fn confirm(self) -> Confirm {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             FocusStrategy::ExactWindow => Confirm::ActiveWindowEvent,
             #[cfg(target_os = "linux")]
             FocusStrategy::ExactWindowUnreported => Confirm::Assume,
@@ -40,6 +40,8 @@ impl FocusStrategy {
         match self {
             #[cfg(target_os = "linux")]
             FocusStrategy::ExactWindow | FocusStrategy::ExactWindowUnreported => false,
+            #[cfg(windows)]
+            FocusStrategy::ExactWindow => false,
             #[cfg(target_os = "macos")]
             FocusStrategy::AppLevel => true,
         }
@@ -50,6 +52,13 @@ impl FocusStrategy {
         match self {
             #[cfg(target_os = "linux")]
             FocusStrategy::ExactWindow | FocusStrategy::ExactWindowUnreported => {
+                exact_window_with(route, activate_pane, |address| async move {
+                    wm.focus(&address).await
+                })
+                .await
+            }
+            #[cfg(windows)]
+            FocusStrategy::ExactWindow => {
                 exact_window_with(route, activate_pane, |address| async move {
                     wm.focus(&address).await
                 })

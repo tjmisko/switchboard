@@ -13,12 +13,16 @@ mod hyprland;
 mod i3;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod session;
+#[cfg(windows)]
+mod win32;
 #[cfg(target_os = "linux")]
 pub mod x11;
 
 #[cfg(target_os = "macos")]
 pub use accessibility::*;
 pub use ax::*;
+#[cfg(windows)]
+pub use win32::*;
 #[cfg(target_os = "linux")]
 pub use {hyprland::*, i3::*, session::*};
 #[cfg(not(target_os = "linux"))]
