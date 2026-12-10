@@ -3,13 +3,13 @@
 Switchboard finds the coding agents running on your machine(s), displays their
 status from a menu bar, and provides custom bindings so you can jump to any of them with a keypress.
 
-Since we're already recording status, you can optionally turn on a status recording,
-which presents a timeline of every session served over a local dashboard. Your status
+Since Switchboard already records status, you opt into status recording, which 
+presents a timeline of your session data served over a local dashboard. Your status
 data never leaves your machine.
 
 Switchboard integrates with Claude Code, Codex, Pi and OpenCode terminal harnesses currently,
 with more integrations on the way. It also supports parsing status datagrams
-from any harness or tool over a socket.
+from any harness or similar tool sent over socket.
 
 ## Install
 
