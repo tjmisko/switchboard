@@ -443,7 +443,6 @@ fn should_resolve_a_task_started_with_no_key_by_its_session_when_journaling() {
     assert_eq!(entries[1].0, None);
 }
 
-#[cfg(unix)]
 async fn receive(rx: &mut tokio::sync::mpsc::Receiver<Event>) -> Event {
     tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
         .await
