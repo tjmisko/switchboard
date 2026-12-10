@@ -392,14 +392,9 @@ pub fn lookup_as(conn: &Connection, target: &str, v: u32) -> Value {
     lookup_inner(conn, target, v).unwrap_or_else(|e| error_as(v, e))
 }
 
-fn harness_of(identity: &Value) -> Option<Harness> {
-    Harness::from_name(identity["process"]["harness"].as_str()?)
-}
-
 fn usage_value(
     conn: &Connection,
     session: &str,
-    harness: Option<Harness>,
     prices: Option<&Catalog>,
     v: u32,
     session_provider: Option<&str>,
@@ -460,7 +455,7 @@ fn usage_value(
             tokens: tokens.map(|t| t.max(0) as u64),
             cost_micros: cost.map(|c| c.max(0) as u64),
         };
-        let estimate = pricing::estimate(prices, &report, harness, session_provider);
+        let estimate = pricing::estimate(prices, &report, session_provider);
         sum.messages += 1;
         for (total, t) in sum.tokens.iter_mut().zip(tokens) {
             *total += t;
@@ -590,19 +585,11 @@ fn session_stats_inner(
         return Ok(not_found(session, v));
     }
     let mut value = identity(conn, session, v).map_err(sql)?;
-    let harness = harness_of(&value);
     let session_provider = value["provider"].as_str().map(String::from);
     let fields = [
         (
             "usage",
-            usage_value(
-                conn,
-                session,
-                harness,
-                prices,
-                v,
-                session_provider.as_deref(),
-            ),
+            usage_value(conn, session, prices, v, session_provider.as_deref()),
         ),
         ("tools", tools_value(conn, session)),
         ("children", children_value(conn, session)),

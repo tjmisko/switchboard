@@ -174,6 +174,10 @@ fn stored() -> Stored {
 }
 
 fn timeline() -> Value {
+    timeline_with(&Default::default())
+}
+
+fn timeline_with(settings: &switchboard::pricing::Settings) -> Value {
     let history = History {
         version: 3,
         generated_at: 950_000,
@@ -210,7 +214,14 @@ fn timeline() -> Value {
             resets_at: None,
         },
     ];
-    switchboard::view::envelope_priced(history, &window(), &stored(), Some(&prices), &plan)
+    switchboard::view::envelope_priced(
+        history,
+        &window(),
+        &stored(),
+        Some(&prices),
+        settings,
+        &plan,
+    )
 }
 
 fn settings() -> Value {
@@ -324,6 +335,53 @@ fn should_match_the_committed_fixture_when_the_serializers_render_each_payload()
 }
 
 #[test]
+fn should_route_each_session_by_its_billing_line_when_pricing_is_on() {
+    let settings = switchboard::config::resolve_pricing(Some("billing metered claude\n")).unwrap();
+    let data = timeline_with(&settings);
+    let usage = data["detail"]["sessions"]["s"]["usage"].as_array().unwrap();
+    assert!(
+        usage.iter().all(|report| report["route"] == "metered"),
+        "{usage:?}"
+    );
+    assert!(data["totals"]["spend_usd"].is_number());
+    assert_eq!(data["totals"]["plan_usd"], 0.0);
+    let data = timeline();
+    let usage = data["detail"]["sessions"]["s"]["usage"].as_array().unwrap();
+    assert!(
+        usage.iter().all(|report| report["route"] == "plan"),
+        "{usage:?}"
+    );
+}
+
+#[test]
+fn should_route_a_stored_session_by_its_directory_when_the_agent_is_a_ghost() {
+    let settings =
+        switchboard::config::resolve_pricing(Some("billing metered claude /home/user/work\n"))
+            .unwrap();
+    let history = |stored: &Stored| {
+        let history = History {
+            version: 3,
+            generated_at: 950_000,
+            agents: Vec::new(),
+            usage: vec![usage("claude-opus-5-5", 300_000, None)],
+            activity: Vec::new(),
+            focus: Vec::new(),
+        };
+        switchboard::view::envelope_priced(history, &window(), stored, None, &settings, &[])
+    };
+    let mut stored = stored();
+    stored.agents[0].cwd = Some("/home/user/work/app".into());
+    let data = history(&stored);
+    assert_eq!(
+        data["detail"]["sessions"]["s"]["usage"][0]["route"],
+        "metered"
+    );
+    stored.agents[0].cwd = Some("/home/user/workshop".into());
+    let data = history(&stored);
+    assert_eq!(data["detail"]["sessions"]["s"]["usage"][0]["route"], "plan");
+}
+
+#[test]
 fn should_fill_every_lane_field_when_the_sample_timeline_renders() {
     let data = timeline();
     let lane = &data["lanes"][0];
@@ -431,7 +489,14 @@ fn should_match_the_committed_attention_fixture_when_the_serializers_render_oper
         activity: Vec::new(),
         focus: Vec::new(),
     };
-    let data = switchboard::view::envelope_priced(history, &window(), &stored, None, &[]);
+    let data = switchboard::view::envelope_priced(
+        history,
+        &window(),
+        &stored,
+        None,
+        &Default::default(),
+        &[],
+    );
     assert!(!data["operator"]["switches"].as_array().unwrap().is_empty());
     assert!(!data["readers"].as_array().unwrap().is_empty());
     let text = render(

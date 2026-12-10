@@ -198,9 +198,17 @@ async fn connection(
                 window.start - PLAN_LOOKBACK_MS,
                 window.end,
             );
-            view::envelope_priced(history, &window, &stored, prices.as_deref(), &plan)
-                .to_string()
-                .into_bytes()
+            let settings = crate::pricing::settings();
+            view::envelope_priced(
+                history,
+                &window,
+                &stored,
+                prices.as_deref(),
+                &settings,
+                &plan,
+            )
+            .to_string()
+            .into_bytes()
         })
         .await
         .map_err(io::Error::other)?

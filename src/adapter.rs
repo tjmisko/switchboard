@@ -8,6 +8,13 @@ pub fn prepare_hook(harness: Harness, payload: &mut Value) {
     }
 }
 
+pub fn metered_backend(harness: Harness, provider: Option<&str>, model: &str) -> bool {
+    match harness {
+        Harness::Claude => claude::metered_backend(provider, model),
+        Harness::Codex | Harness::Pi | Harness::Opencode | Harness::External(_) => false,
+    }
+}
+
 pub fn hook_events(
     harness: Harness,
     payload: &Value,

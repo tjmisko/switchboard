@@ -12,18 +12,31 @@ pub mod workflows;
 
 use crate::limit::hit_limit;
 
+// The only variables the hook reads to tell how Claude Code is billed.
+pub const BACKEND_FLAGS: [(&str, &str); 2] = [
+    ("CLAUDE_CODE_USE_BEDROCK", "bedrock"),
+    ("CLAUDE_CODE_USE_VERTEX", "vertex"),
+];
+
 pub fn claude_provider(var: impl Fn(&str) -> Option<String>) -> &'static str {
     let set = |name: &str| var(name).is_some_and(|v| !v.is_empty() && v != "0");
-    if set("CLAUDE_CODE_USE_BEDROCK") {
-        return "bedrock";
+    BACKEND_FLAGS
+        .into_iter()
+        .find(|(flag, _)| set(flag))
+        .map_or("anthropic", |(_, provider)| provider)
+}
+
+pub fn metered_backend(provider: Option<&str>, model: &str) -> bool {
+    if BACKEND_FLAGS
+        .iter()
+        .any(|(_, backend)| provider == Some(*backend))
+    {
+        return true;
     }
-    if set("CLAUDE_CODE_USE_VERTEX") {
-        return "vertex";
-    }
-    if set("CLAUDE_CODE_USE_FOUNDRY") {
-        return "foundry";
-    }
-    "anthropic"
+    let model = model.to_ascii_lowercase();
+    let bedrock = model.contains("anthropic.claude-");
+    let vertex = model.starts_with("claude-") && model.contains('@');
+    bedrock || vertex
 }
 
 pub fn limit(error: &str, message: &str) -> bool {

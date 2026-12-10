@@ -95,6 +95,7 @@ fn should_keep_the_dashboard_cost_figures_when_a_mixed_history_is_priced() {
         &window,
         &Default::default(),
         Some(&prices),
+        &Default::default(),
         &[],
     );
     assert_eq!(data["totals"]["plan_usd"], 3.00008);
