@@ -464,7 +464,7 @@ fn should_keep_the_session_unprefixed_when_the_name_is_built_in() {
 }
 
 #[test]
-fn should_route_a_claude_session_as_metered_when_the_hook_sees_a_bedrock_or_vertex_flag() {
+fn should_route_a_claude_session_as_metered_when_the_hook_sees_a_backend_flag() {
     let rig = Rig::new("hook-backend", "");
     let route = |extra: &[(&str, &str)]| {
         assert!(rig.run_with("claude", PAYLOAD, extra).status.success());
@@ -497,7 +497,8 @@ fn should_route_a_claude_session_as_metered_when_the_hook_sees_a_bedrock_or_vert
     assert_eq!(route(&[("CLAUDE_CODE_USE_VERTEX", "1")]), Route::Metered);
     assert_eq!(route(&[]), Route::Plan);
     assert_eq!(route(&[("CLAUDE_CODE_USE_BEDROCK", "0")]), Route::Plan);
-    assert_eq!(route(&[("CLAUDE_CODE_USE_FOUNDRY", "1")]), Route::Plan);
+    assert_eq!(route(&[("CLAUDE_CODE_USE_FOUNDRY", "1")]), Route::Metered);
+    assert_eq!(route(&[("CLAUDE_CODE_USE_OTHER", "1")]), Route::Plan);
 }
 
 #[test]
@@ -1020,7 +1021,7 @@ fn should_report_bedrock_when_claude_code_use_bedrock_is_set() {
     );
     assert_eq!(
         switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_FOUNDRY", "1")])),
-        "anthropic"
+        "foundry"
     );
     assert_eq!(switchboard::claude::claude_provider(env(&[])), "anthropic");
     assert_eq!(
@@ -1034,7 +1035,7 @@ fn should_report_bedrock_when_claude_code_use_bedrock_is_set() {
 }
 
 #[test]
-fn should_ask_only_for_the_bedrock_and_vertex_flags_when_reading_the_provider() {
+fn should_ask_only_for_the_backend_flags_when_reading_the_provider() {
     let asked = std::cell::RefCell::new(Vec::new());
     switchboard::claude::claude_provider(|name| {
         asked.borrow_mut().push(name.to_owned());
@@ -1042,7 +1043,11 @@ fn should_ask_only_for_the_bedrock_and_vertex_flags_when_reading_the_provider() 
     });
     assert_eq!(
         asked.into_inner(),
-        ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"]
+        [
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_USE_FOUNDRY"
+        ]
     );
 }
 

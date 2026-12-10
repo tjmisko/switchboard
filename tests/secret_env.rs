@@ -4,7 +4,11 @@ use std::fs;
 use std::path::PathBuf;
 
 const SECRET_SUFFIXES: [&str; 3] = ["_KEY", "_TOKEN", "_SECRET"];
-const BACKEND_FLAGS: [&str; 2] = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"];
+const BACKEND_FLAGS: [&str; 3] = [
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+];
 
 fn code(source: &str) -> String {
     source
@@ -101,7 +105,7 @@ fn should_find_no_listing_of_the_environment_when_scanning_the_sources() {
 }
 
 #[test]
-fn should_name_only_the_bedrock_and_vertex_flags_when_scanning_the_sources() {
+fn should_name_only_the_backend_flags_when_scanning_the_sources() {
     let found: Vec<_> = sources()
         .iter()
         .flat_map(|(path, source)| {
@@ -158,11 +162,12 @@ fn should_flag_a_listing_of_the_environment_but_not_a_single_lookup() {
 }
 
 #[test]
-fn should_flag_a_claude_flag_when_it_is_not_bedrock_or_vertex() {
+fn should_flag_a_claude_flag_when_it_is_not_an_allowed_backend_flag() {
     assert_eq!(
-        unlisted_flags("set(\"CLAUDE_CODE_USE_FOUNDRY\")"),
-        ["CLAUDE_CODE_USE_FOUNDRY"]
+        unlisted_flags("set(\"CLAUDE_CODE_USE_OTHER\")"),
+        ["CLAUDE_CODE_USE_OTHER"]
     );
+    assert!(unlisted_flags("[(\"CLAUDE_CODE_USE_FOUNDRY\", \"foundry\")]").is_empty());
     assert!(unlisted_flags("[(\"CLAUDE_CODE_USE_BEDROCK\", \"bedrock\")]").is_empty());
     assert!(unlisted_flags("[(\"CLAUDE_CODE_USE_VERTEX\", \"vertex\")]").is_empty());
 }

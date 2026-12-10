@@ -123,10 +123,10 @@ API and dashboard carry no cost or billing route. Plan limits still show.
 
 Each session's cost counts as plan usage or as metered spend. Claude Code and
 Codex count as plan usage; other harnesses are metered. Claude Code counts as
-metered when `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CODE_USE_VERTEX` is set in its
-environment, or when its model id is a Bedrock or Vertex one.
-`switchboard-hook` reads those two flags and no other variable to decide this;
-it never reads a key.
+metered when `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or
+`CLAUDE_CODE_USE_FOUNDRY` is set in its environment, or when its model id is a
+Bedrock or Vertex one. `switchboard-hook` reads those three flags and no other
+variable to decide this; it never reads a key.
 
 An API key is not detected. A `billing` line says how a harness is billed,
 optionally only under a directory. The line may repeat:

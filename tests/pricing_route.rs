@@ -62,12 +62,12 @@ fn should_route_a_session_with_no_known_harness_by_whether_it_reported_a_cost() 
 }
 
 #[test]
-fn should_route_claude_as_metered_when_the_session_provider_is_bedrock_or_vertex() {
+fn should_route_claude_as_metered_when_the_session_provider_is_a_cloud_backend() {
     for (provider, want) in [
         (Some("bedrock"), Route::Metered),
         (Some("vertex"), Route::Metered),
         (Some("anthropic"), Route::Plan),
-        (Some("foundry"), Route::Plan),
+        (Some("foundry"), Route::Metered),
         (None, Route::Plan),
     ] {
         let session = Session {

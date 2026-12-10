@@ -13,9 +13,10 @@ pub mod workflows;
 use crate::limit::hit_limit;
 
 // The only variables the hook reads to tell how Claude Code is billed.
-pub const BACKEND_FLAGS: [(&str, &str); 2] = [
+pub const BACKEND_FLAGS: [(&str, &str); 3] = [
     ("CLAUDE_CODE_USE_BEDROCK", "bedrock"),
     ("CLAUDE_CODE_USE_VERTEX", "vertex"),
+    ("CLAUDE_CODE_USE_FOUNDRY", "foundry"),
 ];
 
 pub fn claude_provider(var: impl Fn(&str) -> Option<String>) -> &'static str {
