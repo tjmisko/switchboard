@@ -219,5 +219,12 @@ pub fn exec(_command: &mut std::process::Command) -> io::Error {
 // WINDOWS-TODO(W5): also stop on logoff and shutdown (tokio::signal::windows::ctrl_logoff/ctrl_shutdown)
 // once the daemon runs as a logon task.
 pub async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
+    let Ok(mut ctrl_break) = tokio::signal::windows::ctrl_break() else {
+        let _ = tokio::signal::ctrl_c().await;
+        return;
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = ctrl_break.recv() => {}
+    }
 }
