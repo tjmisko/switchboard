@@ -498,6 +498,7 @@ fn should_route_a_claude_session_as_metered_when_the_hook_sees_a_backend_flag() 
     assert_eq!(route(&[]), Route::Plan);
     assert_eq!(route(&[("CLAUDE_CODE_USE_BEDROCK", "0")]), Route::Plan);
     assert_eq!(route(&[("CLAUDE_CODE_USE_FOUNDRY", "1")]), Route::Metered);
+    assert_eq!(route(&[("CLAUDE_CODE_USE_FOUNDRY", "0")]), Route::Plan);
     assert_eq!(route(&[("CLAUDE_CODE_USE_OTHER", "1")]), Route::Plan);
 }
 
