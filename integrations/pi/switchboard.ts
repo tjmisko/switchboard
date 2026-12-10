@@ -125,7 +125,7 @@ export default function (pi) {
 
   function dialogs(ctx: any): void {
     const open = (promptOpen ? 1 : 0) + blocked;
-    send(open > 0 ? "AttentionRaise" : "PermissionResolved", ctx, { tool_use_id: "pi-dialog" });
+    send(open > 0 ? "AttentionRaise" : "AttentionClear", ctx, { tool_use_id: "pi-dialog" });
   }
 
   pi.on("session_start", (_event, ctx) => {

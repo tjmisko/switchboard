@@ -394,3 +394,60 @@ fn should_emit_task_started_from_scan_when_a_background_result_line_is_appended_
         .unwrap();
     assert!(agent.spans.tasks.task(&harness("bnew")).is_some());
 }
+
+fn declared_by_hook_and_scan(
+    hook_at: i64,
+    scan_first: bool,
+) -> Vec<switchboard::model::tasks::Task> {
+    common::default_config();
+    let p = process();
+    let key = p.process_key();
+    let mut board = Switchboard::new();
+    board.apply(Event {
+        at: AT - 10_000,
+        kind: EventKind::ProcessDetect(p),
+    });
+    let prompt = json!({"session_id": "session"});
+    let tool = json!({"session_id": "session", "tool_name": "Bash", "tool_use_id": "toolu_d",
+        "tool_input": {"command": "cargo test"}, "tool_response": {"backgroundTaskId": "bdup"}});
+    let row = json!({"type": "user", "timestamp": T, "toolUseResult": {"backgroundTaskId": "bdup"},
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_d", "content": "x"}]}});
+    let mut events = switchboard::adapter::hook_events(
+        Harness::Claude,
+        &prompt,
+        "RunStart",
+        Some(key),
+        AT - 5_000,
+    );
+    let hook =
+        switchboard::adapter::hook_events(Harness::Claude, &tool, "ToolEnd", Some(key), hook_at);
+    let scan = task_events(&row, key, "session", NOW, &mut HashMap::new());
+    assert_eq!(started(&hook).len(), 1);
+    assert_eq!(started(&scan).len(), 1);
+    if scan_first {
+        events.extend(scan);
+        events.extend(hook);
+    } else {
+        events.extend(hook);
+        events.extend(scan);
+    }
+    for event in events {
+        board.apply(event);
+    }
+    let agent = board
+        .agents()
+        .find(|a| a.process().is_some_and(|p| p.pid == 42))
+        .unwrap();
+    agent.spans.tasks.tasks().to_vec()
+}
+
+#[test]
+fn should_keep_one_task_with_the_earlier_start_when_the_hook_and_a_later_scan_declare_it() {
+    for (hook_at, scan_first) in [(AT + 500, false), (AT - 500, false), (AT + 500, true)] {
+        let tasks = declared_by_hook_and_scan(hook_at, scan_first);
+        assert_eq!(tasks.len(), 1, "{hook_at} {scan_first}");
+        assert_eq!(tasks[0].id, harness("bdup"));
+        assert_eq!(tasks[0].start, hook_at.min(AT), "{hook_at} {scan_first}");
+        assert_eq!(tasks[0].command.as_deref(), Some("cargo test"));
+    }
+}

@@ -338,7 +338,7 @@ fn should_show_waiting_when_a_monitor_is_declared() {
     board.apply(run(Action::RunStart, 10));
     let events = switchboard::claude::tasks::parse_all(
         &json!({"session_id":"s", "tool_name":"Monitor", "tool_use_id":"c", "tool_input":{"command":"until grep -q done log; do sleep 2; done"}, "tool_response":{"backgroundTaskId":"m1"}}),
-        "PostToolUse",
+        "ToolEnd",
         Some(key(AGENT)),
         12,
     );

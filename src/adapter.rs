@@ -1,4 +1,6 @@
-use crate::{claude, harness::Harness, model::events::Event, process::ProcessKey};
+use crate::{
+    claude, codex, harness::Harness, model::events::Event, opencode, pi, process::ProcessKey,
+};
 use serde_json::Value;
 use std::borrow::Cow;
 
@@ -15,6 +17,23 @@ pub fn metered_backend(harness: Harness, provider: Option<&str>, model: &str) ->
     }
 }
 
+pub fn hook_aliases(harness: Harness) -> &'static [(&'static str, &'static str)] {
+    match harness {
+        Harness::Claude => &claude::HOOK_ALIASES,
+        Harness::Codex => &codex::HOOK_ALIASES,
+        Harness::Pi => &pi::HOOK_ALIASES,
+        Harness::Opencode => &opencode::HOOK_ALIASES,
+        Harness::External(_) => &[],
+    }
+}
+
+pub fn neutral_event(harness: Harness, event: &str) -> &str {
+    hook_aliases(harness)
+        .iter()
+        .find(|(native, _)| *native == event)
+        .map_or(event, |(_, neutral)| neutral)
+}
+
 pub fn hook_events(
     harness: Harness,
     payload: &Value,
@@ -22,6 +41,7 @@ pub fn hook_events(
     key: Option<ProcessKey>,
     at: i64,
 ) -> Vec<Event> {
+    let event = neutral_event(harness, event);
     let payload = user_input(harness, payload);
     let payload = payload.as_ref();
     match harness {

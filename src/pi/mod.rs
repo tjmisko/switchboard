@@ -23,6 +23,9 @@ use std::{
     path::Path,
 };
 
+// Names the extension sent before it used neutral ones.
+pub const HOOK_ALIASES: [(&str, &str); 1] = [("PermissionResolved", "AttentionClear")];
+
 fn tool_use(block: &Value) -> Option<(Mark, Option<(String, CallDetail)>)> {
     if block["type"] != "toolCall" {
         return None;
