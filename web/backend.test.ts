@@ -105,6 +105,19 @@ test("workflows group workers without adding work and parents retain their own w
   assert.equal(profile.maxN, 3);
 });
 
+test("should skip a child when its id names a workflow run whatever the id looks like", () => {
+  const raw = fixture(), lane = raw.lanes[0];
+  lane.end = 10000;
+  lane.workflows = [{ id: "run-7", name: "build", status: "running", start: 0, end: null }];
+  lane.children = [
+    { id: "run-7", type: "workflow", activity: [[0, 10000]], attention: [] },
+    { id: "impl", type: "workflow-subagent", workflow_id: "run-7", activity: [[1000, 4000]], attention: [] },
+  ];
+  const data = adaptSwitchboardTimeline(raw, raw.t0 + 10000);
+  assert.deepEqual(data.lanes[0].subagents.map((s) => s.tool_use_id), ["impl"]);
+  assert.equal(data.lanes[0].subagents[0].workflow_name, "build");
+});
+
 test("a running workflow alone leaves the parent delegating without inventing work", () => {
   const raw = fixture(), lane = raw.lanes[0];
   lane.end = 10000;

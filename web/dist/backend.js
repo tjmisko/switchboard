@@ -109,7 +109,7 @@ export function adaptSwitchboardTimeline(input, now = Date.now()) {
         }
         const subagents = [];
         for (const child of source.children || []) {
-            if (child.id.startsWith("wf_"))
+            if ((source.workflows || []).some((run) => run.id === child.id))
                 continue;
             const childDetail = (details.agents || {})[child.id] || {};
             const activity = union((child.activity || []).map(([offset, length]) => [Math.max(t0, t0 + offset), endAt(offset, length)]));
