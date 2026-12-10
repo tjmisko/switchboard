@@ -30,8 +30,11 @@ pub fn watch_exit(_pid: i32, _starttime: u64) -> Option<ExitWatch> {
     None
 }
 
+// WINDOWS-TODO(W1): await the process handle. Never resolves until then: a caller
+// treats any completion as "the process exited", so an error here would read as an
+// exit. `watch_exit` returns `None`, so no caller holds an `ExitWatch` today.
 pub(super) async fn exited(_watch: &ExitWatch) -> io::Result<()> {
-    Err(unsupported("exit watching"))
+    std::future::pending().await
 }
 
 // WINDOWS-TODO(W1): Toolhelp32 snapshot; `tty` carries the pid of the pane's root process.
