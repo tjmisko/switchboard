@@ -17,7 +17,7 @@ pub async fn run(
     mut emit: impl FnMut(&str) -> io::Result<()>,
 ) -> io::Result<()> {
     if let Some(dir) = path.parent() {
-        crate::sys::private_dirs_create(dir)?;
+        crate::config::create_private_dirs(dir)?;
     }
     let mut changes = FeedWatch::new(path)?;
     let mut publisher = None;

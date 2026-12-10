@@ -61,6 +61,11 @@ pub fn events_socket() -> PathBuf {
     runtime_dir().join("events.sock")
 }
 
+/// Create `dir` and its parents; the ones created here are private to this user.
+pub fn create_private_dirs(dir: &Path) -> io::Result<()> {
+    crate::sys::private_dirs_create(dir)
+}
+
 pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("next");
     std::fs::write(&tmp, bytes)?;
