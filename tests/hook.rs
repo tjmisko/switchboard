@@ -468,7 +468,6 @@ fn should_send_an_unprefixed_session_when_the_name_is_opencode_and_no_harness_is
     assert_eq!(rig.receive().unwrap().session, "abc");
 }
 
-#[cfg(unix)]
 #[test]
 fn should_pick_the_opencode_tui_when_its_plugin_spawned_the_hook() {
     let chain = vec![

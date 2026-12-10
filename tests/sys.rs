@@ -1,17 +1,25 @@
-#![cfg(unix)]
+#[cfg(unix)]
 mod common;
+#[cfg(unix)]
 use std::io::{BufRead, BufReader};
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(unix)]
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::time::Duration;
+#[cfg(unix)]
 use switchboard::process;
 use switchboard::sys;
 
+#[cfg(unix)]
 fn me() -> i32 {
     std::process::id() as i32
 }
 
+#[cfg(unix)]
 fn sleeper() -> std::process::Child {
     Command::new("sleep")
         .arg("30")
@@ -20,6 +28,7 @@ fn sleeper() -> std::process::Child {
         .unwrap()
 }
 
+#[cfg(unix)]
 #[test]
 fn should_report_the_parent_and_a_stable_start_when_reading_own_stat() {
     let first = sys::stat(me()).unwrap().unwrap();
@@ -34,6 +43,7 @@ fn should_report_the_parent_and_a_stable_start_when_reading_own_stat() {
     assert!(!first.comm.is_empty());
 }
 
+#[cfg(unix)]
 const PTY_CHILD: &str = "import os, pty, fcntl, termios, time
 _, slave = pty.openpty()
 parent = os.getpid()
@@ -47,6 +57,7 @@ if os.fork() == 0:
 time.sleep(120)
 ";
 
+#[cfg(unix)]
 #[test]
 fn should_match_the_slave_device_when_the_child_has_a_controlling_pty() {
     let mut holder = Command::new("/usr/bin/python3")
@@ -71,6 +82,7 @@ fn should_match_the_slave_device_when_the_child_has_a_controlling_pty() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn should_report_no_tty_when_the_child_started_a_new_session() {
     let mut command = Command::new("sleep");
@@ -86,6 +98,7 @@ fn should_report_no_tty_when_the_child_started_a_new_session() {
     assert_eq!(stat.tty, 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn should_report_a_dead_lifetime_when_the_child_is_an_unreaped_zombie() {
     let mut child = Command::new("true").spawn().unwrap();
@@ -108,11 +121,13 @@ fn should_report_a_dead_lifetime_when_the_child_is_an_unreaped_zombie() {
     child.wait().unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn should_read_the_init_process_when_it_is_not_ours() {
     assert!(sys::stat(1).unwrap().is_some());
 }
 
+#[cfg(unix)]
 #[test]
 fn should_find_nothing_when_the_pid_belongs_to_a_reaped_child() {
     let mut child = Command::new("true").spawn().unwrap();
@@ -121,17 +136,20 @@ fn should_find_nothing_when_the_pid_belongs_to_a_reaped_child() {
     assert!(sys::stat(pid).unwrap().is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn should_list_own_pid_when_listing_processes() {
     assert!(sys::processes().iter().any(|stat| stat.pid == me()));
 }
 
+#[cfg_attr(windows, ignore = "WINDOWS-TODO(W1): boot id is a zero stub")]
 #[test]
 fn should_give_a_nonzero_stable_id_when_reading_the_boot_identity() {
     assert_ne!(sys::boot_id(), 0);
     assert_eq!(sys::boot_id(), sys::boot_id());
 }
 
+#[cfg(unix)]
 #[test]
 fn should_contain_the_test_binary_when_reading_own_cmdline() {
     let args = sys::cmdline(me()).unwrap();
@@ -140,6 +158,7 @@ fn should_contain_the_test_binary_when_reading_own_cmdline() {
     assert!(args[0].ends_with(&name), "{args:?}");
 }
 
+#[cfg(unix)]
 #[test]
 fn should_match_the_working_directory_when_reading_own_cwd() {
     let cwd = sys::cwd(me()).unwrap().canonicalize().unwrap();
@@ -149,6 +168,7 @@ fn should_match_the_working_directory_when_reading_own_cwd() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn should_contain_path_when_reading_own_environ() {
     let environ = sys::environ(me()).unwrap();
@@ -159,6 +179,7 @@ fn should_contain_path_when_reading_own_environ() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn should_hand_back_the_arguments_of_a_child_when_it_is_running() {
     let mut child = sleeper();
@@ -169,6 +190,7 @@ fn should_hand_back_the_arguments_of_a_child_when_it_is_running() {
     assert_eq!(args.unwrap(), ["sleep", "30"]);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn should_signal_the_watch_within_a_second_when_the_process_is_killed() {
     let mut child = sleeper();
@@ -181,6 +203,7 @@ async fn should_signal_the_watch_within_a_second_when_the_process_is_killed() {
     assert!(ready.is_ok_and(|ready| ready.is_ok()));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn should_refuse_a_watch_when_the_pid_is_reaped() {
     let mut child = Command::new("true").spawn().unwrap();
@@ -190,6 +213,7 @@ async fn should_refuse_a_watch_when_the_pid_is_reaped() {
     assert!(sys::watch_exit(pid, starttime).is_none());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn should_refuse_or_fire_a_watch_when_the_child_is_an_unreaped_zombie() {
     let mut child = Command::new("true").spawn().unwrap();
@@ -204,6 +228,7 @@ async fn should_refuse_or_fire_a_watch_when_the_child_is_an_unreaped_zombie() {
     child.wait().unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn should_refuse_a_watch_when_the_start_token_differs() {
     let mut child = sleeper();
@@ -227,6 +252,7 @@ fn should_give_a_host_name_when_asking_for_it() {
     assert!(!sys::hostname().is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn should_lower_only_the_calling_thread_when_lowering_priority() {
     std::thread::spawn(|| {
