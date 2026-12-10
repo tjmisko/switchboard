@@ -38,7 +38,7 @@ pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64)
         };
     }
     let interrupted = payload.get("is_interrupt").and_then(Value::as_bool) == Some(true);
-    if event == "PostToolUseFailure"
+    if event == "ToolFailed"
         && interrupted
         && let Some(mut end) = parse(payload, "RunEnd", key, at)
     {
@@ -59,7 +59,7 @@ pub fn parse_all(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64)
     let Some((key, session, run_end)) = declared else {
         return events;
     };
-    if event == "PostToolUse"
+    if event == "ToolEnd"
         && let Some(task) = started(payload, key, &session, at)
     {
         events.push(Event {

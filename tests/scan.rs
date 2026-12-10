@@ -756,7 +756,7 @@ fn board_with_run(
 
 fn tool_hook(key: switchboard::process::ProcessKey, writer: &str, at: i64) -> Event {
     let payload = serde_json::json!({"session_id": "session", "agent_id": writer, "tool_use_id": "t1", "tool_name": "Bash"});
-    switchboard::hook::parse(&payload, "PreToolUse", Some(key), at).unwrap()
+    switchboard::hook::parse(&payload, "ToolStart", Some(key), at).unwrap()
 }
 
 #[test]

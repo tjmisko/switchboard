@@ -18,7 +18,13 @@ fn key() -> ProcessKey {
 
 fn parse_all(payload: &Value, event: &str) -> Vec<Event> {
     common::default_config();
-    let events = switchboard::claude::tasks::parse_all(payload, event, Some(key()), 1000);
+    let events = switchboard::adapter::hook_events(
+        switchboard::Harness::Claude,
+        payload,
+        event,
+        Some(key()),
+        1000,
+    );
     for event in &events {
         let bytes = switchboard::wire::encode(event).unwrap();
         assert_eq!(
@@ -169,6 +175,14 @@ fn should_emit_no_task_started_when_the_event_is_not_post_tool_use() {
 }
 
 #[test]
+fn should_emit_task_started_on_tool_end_but_not_on_the_attention_clear_older_installs_send() {
+    let payload = json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"c", "tool_response":{"backgroundTaskId":"bg1"}});
+    assert_eq!(started(&parse_all(&payload, "ToolEnd")).len(), 1);
+    assert_eq!(started(&parse_all(&payload, "PostToolUse")).len(), 1);
+    assert!(started(&parse_all(&payload, "AttentionClear")).is_empty());
+}
+
+#[test]
 fn should_emit_no_task_events_when_the_session_is_missing() {
     let payload = json!({"tool_name":"Bash", "tool_response":{"backgroundTaskId":"bg1"}, "background_tasks":[]});
     assert!(parse_all(&payload, "PostToolUse").is_empty());
@@ -281,7 +295,7 @@ fn should_emit_the_hook_first_when_a_task_snapshot_is_also_emitted() {
     assert_eq!(events.len(), 2);
     let alone = hook::parse(
         &json!({"session_id":"s", "background_tasks":tasks}),
-        "Stop",
+        "RunEnd",
         Some(key()),
         1000,
     )

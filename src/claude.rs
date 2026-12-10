@@ -19,6 +19,20 @@ pub const BACKEND_FLAGS: [(&str, &str); 3] = [
     ("CLAUDE_CODE_USE_FOUNDRY", "foundry"),
 ];
 
+// Native hook names, as hooks from older installs still pass them.
+pub const HOOK_ALIASES: [(&str, &str); 10] = [
+    ("UserPromptSubmit", "RunStart"),
+    ("Stop", "RunEnd"),
+    ("StopFailure", "RunFailed"),
+    ("PermissionRequest", "AttentionRaise"),
+    ("PermissionDenied", "ApprovalDenied"),
+    ("PreToolUse", "ToolStart"),
+    ("PostToolUse", "ToolEnd"),
+    ("PostToolUseFailure", "ToolFailed"),
+    ("SubagentStart", "ChildSpawn"),
+    ("SubagentStop", "ChildStop"),
+];
+
 pub fn claude_provider(var: impl Fn(&str) -> Option<String>) -> &'static str {
     let set = |name: &str| var(name).is_some_and(|v| !v.is_empty() && v != "0");
     BACKEND_FLAGS

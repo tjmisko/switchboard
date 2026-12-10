@@ -36,6 +36,16 @@ const MAX_REMEMBERED: usize = 4096;
 const HANDSHAKE: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_secs(5);
 
+// Native hook names, as hooks from older installs still pass them.
+pub const HOOK_ALIASES: [(&str, &str); 6] = [
+    ("UserPromptSubmit", "RunStart"),
+    ("Stop", "RunEnd"),
+    ("Interrupt", "RunInterrupted"),
+    ("PermissionRequest", "AttentionRaise"),
+    ("PreToolUse", "ToolStart"),
+    ("PostToolUse", "ToolEnd"),
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Observation {
     TurnEnd {

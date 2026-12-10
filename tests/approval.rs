@@ -16,7 +16,7 @@ fn feed(spans: &mut Spans, writer: &str, event: &str, call: Option<&str>, tool: 
 
 #[test]
 fn completed_children_do_not_exhaust_permission_matching() {
-    for outcome in ["PostToolUse", "PostToolUseFailure", "PermissionResolved"] {
+    for outcome in ["PostToolUse", "PostToolUseFailure", "AttentionClear"] {
         for tool in ["Bash", "AskUserQuestion"] {
             let mut spans = Spans::default();
             feed(&mut spans, "", "RunStart", None, "", 1);

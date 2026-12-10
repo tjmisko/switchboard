@@ -33,18 +33,16 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
     let action = match event {
         "SessionStart" => Action::SessionStart,
         "SessionEnd" => Action::SessionEnd,
-        "UserPromptSubmit" | "RunStart" => Action::RunStart,
-        "Stop" | "RunEnd" => Action::RunEnd,
-        "Interrupt" => Action::RunEnd,
-        "StopFailure" | "RunFailed" if crate::limit::payload(payload) => Action::RunLimited,
-        "StopFailure" | "RunFailed" => Action::RunFailed,
-        "PermissionRequest" | "AttentionRaise" => Action::AttentionRaise,
-        "PreToolUse" if user_input => Action::AttentionRaise,
-        "PreToolUse" | "ToolStart" => Action::ToolStart,
-        "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" | "AttentionClear"
-        | "PermissionResolved" => Action::AttentionClear,
+        "RunStart" => Action::RunStart,
+        "RunEnd" | "RunInterrupted" => Action::RunEnd,
+        "RunFailed" if crate::limit::payload(payload) => Action::RunLimited,
+        "RunFailed" => Action::RunFailed,
+        "AttentionRaise" => Action::AttentionRaise,
+        "ToolStart" if user_input => Action::AttentionRaise,
+        "ToolStart" => Action::ToolStart,
+        "AttentionClear" | "ToolEnd" | "ToolFailed" | "ApprovalDenied" => Action::AttentionClear,
         "ChildActivity" => Action::RunStart,
-        "ChildSpawn" | "ChildStop" | "SubagentStart" | "SubagentStop" => Action::Rescan,
+        "ChildSpawn" | "ChildStop" => Action::Rescan,
         _ => return None,
     };
     let correlation = payload
