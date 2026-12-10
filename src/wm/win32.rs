@@ -1,5 +1,7 @@
 //! Windows as a window manager: top-level windows through Win32. A stub for now:
-//! the desktop is detected, but it lists no windows and cannot focus one.
+//! no desktop is detected, so `setup --check` and navigation report "no desktop
+//! backend" as on a Linux box with no session. Querying the stub directly fails
+//! with `Unsupported`; it never answers like a working, empty desktop.
 //!
 //! WINDOWS-TODO(W3): EnumWindows for the list (address = the HWND in hex,
 //! `0x...`), GetForegroundWindow for the active window, SetForegroundWindow
@@ -15,7 +17,9 @@ use std::io;
 /// Desktop: the program that owns windows and keyboard focus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wm {
-    /// The Windows shell: every top-level window, addressed by HWND.
+    /// The Windows shell: every top-level window, addressed by HWND. Not
+    /// constructed until W3 lands.
+    #[allow(dead_code)]
     Win32,
 }
 
@@ -27,9 +31,10 @@ fn unsupported() -> io::Error {
 }
 
 impl Wm {
-    /// Windows always has its desktop.
+    // WINDOWS-TODO(W3): `Some(Wm::Win32)` once the backend works. Until then no
+    // desktop is reported, so callers take their "no desktop" path.
     pub fn detect() -> Option<Wm> {
-        Some(Wm::Win32)
+        None
     }
 
     pub fn name(self) -> &'static str {
@@ -50,18 +55,19 @@ impl Wm {
 
     pub fn request_accessibility(self) {}
 
+    // WINDOWS-TODO(W3): true once the backend works.
     pub fn available(self) -> bool {
-        true
+        false
     }
 
     // WINDOWS-TODO(W3): EnumWindows over visible, unowned top-level windows.
     pub async fn windows(self) -> io::Result<Vec<Window>> {
-        Ok(Vec::new())
+        Err(unsupported())
     }
 
     // WINDOWS-TODO(W3): GetForegroundWindow as `0x...`.
     pub async fn active_address(self) -> io::Result<Option<String>> {
-        Ok(None)
+        Err(unsupported())
     }
 
     // WINDOWS-TODO(W3): SetForegroundWindow on the parsed HWND.
@@ -71,7 +77,7 @@ impl Wm {
 }
 
 // WINDOWS-TODO(W3): a SetWinEventHook thread that notifies `changed` and sends the
-// foreground window to `active`. Until then the layout is read only on demand.
+// foreground window to `active`. Until then no desktop is reported.
 pub async fn watch_layout(
     _changed: std::sync::Arc<tokio::sync::Notify>,
     _active: tokio::sync::watch::Sender<Option<String>>,
