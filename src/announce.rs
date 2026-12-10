@@ -2,7 +2,7 @@
 //! user variable to the pane's tty. Also holds the focus token the WezTerm integration checks.
 
 use crate::{model::agents::AgentKey, model::live::LiveView, process::ProcessKey};
-use std::{collections::HashSet, io::Write, path::PathBuf, sync::Arc};
+use std::{collections::HashSet, io::Write, sync::Arc};
 use tokio::sync::watch;
 
 const MAX_VALUE: usize = 512;
@@ -119,7 +119,7 @@ pub fn focus_var(token: &str, nonce: &str) -> Vec<u8> {
 
 pub use crate::sys::tty_path;
 
-pub fn write_to(path: &PathBuf, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_to(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     crate::sys::open_own_tty(path)?.write_all(bytes)
 }
 
