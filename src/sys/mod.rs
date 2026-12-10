@@ -55,6 +55,31 @@ pub fn watch_exit(pid: i32, starttime: u64) -> Option<ExitWatch> {
     os::watch_exit(pid, starttime).map(ExitWatch)
 }
 
+/// Whether `path` lies under one of `roots`, compared by whole components and
+/// ignoring ASCII case (Windows paths are case-insensitive). A path with a `..`
+/// component is never under a root, and neither is a relative path. Lexical only:
+/// links are not resolved. Pure, so it is tested on every OS; only Windows uses it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn is_under_any_root(path: &std::path::Path, roots: &[std::path::PathBuf]) -> bool {
+    use std::path::Component;
+    let parts = |p: &std::path::Path| -> Vec<String> {
+        p.components()
+            .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase())
+            .collect()
+    };
+    if !path.is_absolute() {
+        return false;
+    }
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return false;
+    }
+    let path = parts(path);
+    roots.iter().any(|root| {
+        let root = parts(root);
+        !root.is_empty() && path.starts_with(&root)
+    })
+}
+
 /// What changes when a file is replaced or rewritten: its identity (the inode on
 /// Unix), modification time and length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,4 +207,75 @@ pub fn boot_id() -> u128 {
         let value = read_boot_id().expect("read boot identity");
         u128::from_str_radix(&value.trim().replace('-', ""), 16).expect("parse boot identity")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_under_any_root;
+    use std::path::{Path, PathBuf};
+
+    fn roots() -> Vec<PathBuf> {
+        vec![
+            PathBuf::from("/users/a/appdata/local"),
+            PathBuf::from("/users/a"),
+        ]
+    }
+
+    #[test]
+    fn should_accept_a_path_when_it_is_under_a_root() {
+        assert!(is_under_any_root(
+            Path::new("/users/a/appdata/local/switchboard/x"),
+            &roots()
+        ));
+        assert!(is_under_any_root(
+            Path::new("/users/a/.local/state"),
+            &roots()
+        ));
+        assert!(is_under_any_root(Path::new("/users/a"), &roots()));
+    }
+
+    #[test]
+    fn should_ignore_case_when_comparing_components() {
+        assert!(is_under_any_root(
+            Path::new("/USERS/A/AppData/Local/x"),
+            &roots()
+        ));
+    }
+
+    #[test]
+    fn should_refuse_a_path_when_it_is_outside_every_root() {
+        assert!(!is_under_any_root(
+            Path::new("/users/public/switchboard"),
+            &roots()
+        ));
+        assert!(!is_under_any_root(
+            Path::new("/run/user/1000/switchboard"),
+            &roots()
+        ));
+    }
+
+    #[test]
+    fn should_refuse_a_sibling_when_it_only_shares_a_name_prefix() {
+        assert!(!is_under_any_root(Path::new("/users/ab/x"), &roots()));
+    }
+
+    #[test]
+    fn should_refuse_a_path_when_it_climbs_out_with_parent_components() {
+        assert!(!is_under_any_root(
+            Path::new("/users/a/../public/x"),
+            &roots()
+        ));
+    }
+
+    #[test]
+    fn should_refuse_a_relative_path_when_checking_roots() {
+        assert!(!is_under_any_root(Path::new("users/a/x"), &roots()));
+        assert!(!is_under_any_root(Path::new(""), &roots()));
+    }
+
+    #[test]
+    fn should_refuse_every_path_when_there_are_no_roots_or_an_empty_root() {
+        assert!(!is_under_any_root(Path::new("/users/a"), &[]));
+        assert!(!is_under_any_root(Path::new("/users/a"), &[PathBuf::new()]));
+    }
 }

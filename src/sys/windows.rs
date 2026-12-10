@@ -131,17 +131,48 @@ pub fn home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").map(PathBuf::from)
 }
 
-/// Directories under `%LOCALAPPDATA%` inherit an ACL that admits only this user,
-/// SYSTEM and administrators, so no mode is set.
+/// The directories a secret may live in: the user's local application data and
+/// profile. Unset variables contribute nothing, so with neither set every path is refused.
+fn private_roots() -> Vec<PathBuf> {
+    ["LOCALAPPDATA", "USERPROFILE"]
+        .iter()
+        .filter_map(|name| std::env::var_os(name))
+        .map(PathBuf::from)
+        .collect()
+}
+
+// WINDOWS-TODO(W1): owner-only DACL (protected, no inheritance) on directories and files
+// created here. Until then a path is accepted only under `%LOCALAPPDATA%` or
+// `%USERPROFILE%`, whose inherited ACLs admit this user, SYSTEM and administrators;
+// anything else (a shared `SWITCHBOARD_RUNTIME_DIR`, `XDG_RUNTIME_DIR`, `XDG_STATE_HOME`)
+// is refused rather than holding secrets under an unknown ACL. The check is lexical:
+// it does not resolve junctions or symlinks.
+fn require_private_location(path: &Path) -> io::Result<()> {
+    if super::is_under_any_root(path, &private_roots()) {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!(
+            "refusing {}: private files on Windows must be under %LOCALAPPDATA% or %USERPROFILE% \
+             until owner-only ACLs are implemented",
+            path.display()
+        ),
+    ))
+}
+
 pub fn private_dir(dir: &Path) -> io::Result<()> {
+    require_private_location(dir)?;
     std::fs::create_dir_all(dir)
 }
 
 pub fn private_dirs_create(dir: &Path) -> io::Result<()> {
+    require_private_location(dir)?;
     std::fs::create_dir_all(dir)
 }
 
 pub fn private_file(path: &Path) -> io::Result<File> {
+    require_private_location(path)?;
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
