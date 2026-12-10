@@ -193,3 +193,126 @@ fn should_drop_a_native_name_when_the_harness_has_no_alias_for_it() {
 fn rich() -> Value {
     json!({"session_id":"s", "tool_use_id":"c", "agent_id":"a", "message_id":"m", "start":1})
 }
+
+struct Row {
+    neutral: String,
+    cells: Vec<String>,
+}
+
+fn table() -> Vec<Row> {
+    let text = fs::read_to_string(root().join("docs/hooks.md")).unwrap();
+    let rows: Vec<Row> = text
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .map(|line| {
+            let cells: Vec<String> = line
+                .trim_matches('|')
+                .split(" | ")
+                .map(|cell| cell.trim().to_owned())
+                .collect();
+            assert_eq!(cells.len(), 6, "{line}");
+            Row {
+                neutral: cells[0].trim_matches('`').to_owned(),
+                cells,
+            }
+        })
+        .collect();
+    assert!(rows.len() > 10);
+    rows
+}
+
+fn present(cell: &str) -> bool {
+    cell != "—"
+}
+
+fn quoted(cell: &str) -> Vec<String> {
+    cell.split('`')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn should_accept_every_documented_name_when_the_hook_parses_it() {
+    common::default_config();
+    for row in table() {
+        let parsed = switchboard::hook::parse(&rich(), &row.neutral, Some(KEY), 10);
+        assert_eq!(
+            parsed.is_some(),
+            row.neutral != "Heartbeat",
+            "{}",
+            row.neutral
+        );
+    }
+}
+
+#[test]
+fn should_match_the_report_column_when_report_parses_each_name() {
+    for row in table() {
+        let datagram = json!({"v":1, "source":"aider", "session_id":"a", "event":row.neutral});
+        let accepted = switchboard::report::parse(datagram.to_string().as_bytes(), 0).is_ok();
+        assert_eq!(accepted, present(&row.cells[5]), "{}", row.neutral);
+        if accepted {
+            assert_eq!(quoted(&row.cells[5]), std::slice::from_ref(&row.neutral));
+        }
+    }
+}
+
+#[test]
+fn should_match_the_installers_and_alias_tables_when_reading_the_claude_and_codex_columns() {
+    let rows = table();
+    for (column, file, harness) in [
+        (1, "claude-hooks.json", Harness::Claude),
+        (2, "codex-hooks.json", Harness::Codex),
+    ] {
+        let config = installed(file);
+        for row in &rows {
+            let mut documented = quoted(&row.cells[column]);
+            let mut wired: Vec<String> = config
+                .iter()
+                .filter(|(_, event)| *event == row.neutral)
+                .map(|(native, _)| native.clone())
+                .collect();
+            documented.sort();
+            wired.sort();
+            assert_eq!(documented, wired, "{file} {}", row.neutral);
+        }
+        for (native, neutral) in adapter::hook_aliases(harness) {
+            let row = rows.iter().find(|row| row.neutral == *neutral).unwrap();
+            assert!(
+                quoted(&row.cells[column]).contains(&native.to_string()),
+                "{native}"
+            );
+        }
+    }
+}
+
+#[test]
+fn should_match_the_plugin_sources_when_reading_the_pi_and_opencode_columns() {
+    let rows = table();
+    for (column, file, harness) in [
+        (3, "integrations/pi/switchboard.ts", Harness::Pi),
+        (4, "integrations/opencode/tui.js", Harness::Opencode),
+    ] {
+        let source = fs::read_to_string(root().join(file)).unwrap();
+        for row in &rows {
+            let sent = source.contains(&format!("\"{}\"", row.neutral));
+            assert_eq!(sent, present(&row.cells[column]), "{file} {}", row.neutral);
+        }
+        for (_, neutral) in adapter::hook_aliases(harness) {
+            assert!(rows.iter().any(|row| row.neutral == *neutral), "{neutral}");
+        }
+    }
+}
+
+#[test]
+fn should_parse_the_table_when_a_row_has_dashes_and_lists() {
+    assert!(!present("—"));
+    assert!(present("session selected or renamed"));
+    assert_eq!(
+        quoted("`permission.asked`, `form.created`"),
+        ["permission.asked", "form.created"]
+    );
+    assert!(quoted("—").is_empty());
+}

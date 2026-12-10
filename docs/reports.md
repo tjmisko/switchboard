@@ -18,7 +18,7 @@ Required:
 - `session_id`: 1 to 200 characters, no control characters.
 - `event`: `SessionStart`, `RunStart`, `RunEnd`, `RunInterrupted`, `RunFailed`,
   `AttentionRaise`, `AttentionClear`, `ApprovalDenied`, `SessionEnd` or
-  `Heartbeat`.
+  `Heartbeat`. See `docs/hooks.md`.
 
 Optional:
 
