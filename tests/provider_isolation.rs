@@ -38,15 +38,6 @@ const CLAUDE_MARKERS: [&str; 14] = [
 // The rules table and the hook installer list each harness's names by design.
 const PER_HARNESS_DATA: [&str; 2] = ["src/harness.rs", "src/setup.rs"];
 
-// Shared files that still key workflows on Claude's `wf_` run ids.
-const WF_PENDING: [&str; 5] = [
-    "src/history/sqlite.rs",
-    "src/model/spans.rs",
-    "src/model/switchboard.rs",
-    "src/model/workflows.rs",
-    "src/view.rs",
-];
-
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -164,14 +155,10 @@ fn should_find_no_claude_format_marker_when_scanning_shared_modules() {
 }
 
 #[test]
-fn should_name_wf_run_ids_only_in_claude_or_known_files_when_scanning_shared_modules() {
+fn should_name_wf_run_ids_only_in_claude_when_scanning_shared_modules() {
     let found: Vec<_> = sources()
         .into_iter()
-        .filter(|(path, source)| {
-            owner(path) != Some("claude")
-                && !WF_PENDING.contains(&path.as_str())
-                && names_wf(source)
-        })
+        .filter(|(path, source)| owner(path) != Some("claude") && names_wf(source))
         .map(|(path, _)| path)
         .collect();
     assert!(found.is_empty(), "{}", found.join("\n"));
