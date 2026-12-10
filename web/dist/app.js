@@ -4200,6 +4200,7 @@ function toggleTheme() {
 }
 const GUIDE_TAB_KEY = "switchboard.guideTab";
 const GUIDE_EVIDENCE_KEY = "switchboard.guideEvidenceTab";
+const GUIDE_HOOKS_KEY = "switchboard.guideHooksTab";
 let guideSelect = null;
 let guideStep = null;
 let guideReturnFocus = null;
@@ -4331,6 +4332,7 @@ function initGuideTabs() {
         select(stepGuideTab((current && current.dataset.tab), ids, ev.key === "ArrowRight" ? +1 : -1), true);
     });
     initGuideSubtabs("guide-evidence-tabs", GUIDE_EVIDENCE_KEY, resolveEvidenceTab);
+    initGuideSubtabs("guide-hooks-tabs", GUIDE_HOOKS_KEY, resolveEvidenceTab);
     document.addEventListener("click", (ev) => {
         const target = ev.target;
         const link = target.closest && target.closest('a[href^="#"]');

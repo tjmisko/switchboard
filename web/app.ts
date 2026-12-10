@@ -4151,6 +4151,7 @@ function toggleTheme() {
 
 const GUIDE_TAB_KEY = "switchboard.guideTab";
 const GUIDE_EVIDENCE_KEY = "switchboard.guideEvidenceTab";
+const GUIDE_HOOKS_KEY = "switchboard.guideHooksTab";
 let guideSelect: ((id: string | null, focus: boolean) => void) | null = null;
 let guideStep: ((dir: number) => void) | null = null;
 let guideReturnFocus: Element | null = null;
@@ -4258,6 +4259,7 @@ function initGuideTabs() {
     select(stepGuideTab((current && current.dataset.tab) as string, ids, ev.key === "ArrowRight" ? +1 : -1), true);
   });
   initGuideSubtabs("guide-evidence-tabs", GUIDE_EVIDENCE_KEY, resolveEvidenceTab);
+  initGuideSubtabs("guide-hooks-tabs", GUIDE_HOOKS_KEY, resolveEvidenceTab);
   document.addEventListener("click", (ev) => {
     const target = ev.target as Element;
     const link = target.closest && target.closest('a[href^="#"]');
