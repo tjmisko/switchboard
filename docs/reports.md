@@ -16,8 +16,9 @@ Required:
 - `source`: 1 to 32 characters of `a-z 0-9 _ -`. `claude`, `codex`, `pi` and
   `opencode` are taken.
 - `session_id`: 1 to 200 characters, no control characters.
-- `event`: `SessionStart`, `RunStart`, `RunEnd`, `RunFailed`, `AttentionRaise`,
-  `AttentionClear`, `SessionEnd` or `Heartbeat`.
+- `event`: `SessionStart`, `RunStart`, `RunEnd`, `RunInterrupted`, `RunFailed`,
+  `AttentionRaise`, `AttentionClear`, `ApprovalDenied`, `SessionEnd` or
+  `Heartbeat`.
 
 Optional:
 
