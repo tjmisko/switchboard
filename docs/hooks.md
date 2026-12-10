@@ -28,6 +28,8 @@ report column is the `event` field on `events.sock` (see `docs/reports.md`).
 - `RunInterrupted` ends the run like `RunEnd`.
 - `RunFailed` becomes Limited when the failure is a usage limit.
 - `ApprovalDenied`, `ToolEnd` and `ToolFailed` close the call's request like `AttentionClear`.
+- These three and `RunInterrupted` are kept for reporters and later use, though the board treats them like `AttentionClear` and `RunEnd` today.
+- A Claude Code `ToolEnd` that starts a background task declares it.
 - `ToolStart` for a question tool (`AskUserQuestion`, `ExitPlanMode`, `request_user_input`) raises attention.
 - A Claude Code `ToolFailed` with `is_interrupt` also ends the run.
 - `ChildSpawn` and `ChildStop` rescan transcripts. `ChildActivity` counts as `RunStart`.
