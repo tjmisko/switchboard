@@ -3,7 +3,7 @@ use common::imports::{imports, rust_files};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const PROVIDERS: [&str; 3] = ["claude", "codex", "pi"];
+const PROVIDERS: [&str; 4] = ["claude", "codex", "pi", "opencode"];
 
 // Shared modules that choose a provider by harness.
 const DISPATCHERS: [&str; 8] = [
@@ -33,6 +33,23 @@ const CLAUDE_MARKERS: [&str; 14] = [
     "billing_error",
     "subagents/",
     "AskUserQuestion",
+];
+
+// Native hook names; the shared parser takes only neutral ones.
+const NATIVE_HOOK_NAMES: [&str; 13] = [
+    "UserPromptSubmit",
+    "Stop",
+    "StopFailure",
+    "Interrupt",
+    "PermissionRequest",
+    "PermissionDenied",
+    "PermissionResolved",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "SubagentStart",
+    "SubagentStop",
+    "Notification",
 ];
 
 // The rules table lists each harness's names by design.
@@ -108,6 +125,14 @@ fn markers(path: &str, source: &str) -> Vec<&'static str> {
     CLAUDE_MARKERS
         .into_iter()
         .filter(|marker| code.contains(marker))
+        .collect()
+}
+
+fn native_hook_names(source: &str) -> Vec<&'static str> {
+    let code = code(source);
+    NATIVE_HOOK_NAMES
+        .into_iter()
+        .filter(|name| code.contains(&format!("\"{name}\"")))
         .collect()
 }
 
@@ -217,4 +242,41 @@ fn should_flag_a_claude_marker_when_shared_code_names_one_outside_a_comment() {
 fn should_flag_a_wf_literal_when_it_is_outside_a_comment() {
     assert!(names_wf("if id.starts_with(\"wf_\") {}"));
     assert!(!names_wf("// a \"wf_\" run"));
+}
+
+#[test]
+fn should_find_no_native_hook_name_when_scanning_the_shared_hook_parser() {
+    let source = fs::read_to_string(root().join("src/hook.rs")).unwrap();
+    let found = native_hook_names(&source);
+    assert!(found.is_empty(), "src/hook.rs names {found:?}");
+}
+
+#[test]
+fn should_list_every_aliased_name_as_native_when_a_provider_adds_an_alias() {
+    use switchboard::{Harness, adapter::hook_aliases};
+    for harness in [
+        Harness::Claude,
+        Harness::Codex,
+        Harness::Pi,
+        Harness::Opencode,
+    ] {
+        for (native, _) in hook_aliases(harness) {
+            assert!(NATIVE_HOOK_NAMES.contains(native), "{native}");
+        }
+    }
+}
+
+#[test]
+fn should_flag_a_native_hook_name_when_it_is_a_quoted_literal_outside_a_comment() {
+    assert_eq!(
+        native_hook_names("let a = match e { \"PreToolUse\" => 1, \"Stop\" => 2 };"),
+        vec!["Stop", "PreToolUse"]
+    );
+    assert_eq!(
+        native_hook_names("\"SubagentStart\" | \"StopFailure\" | \"UserPromptSubmit\""),
+        vec!["UserPromptSubmit", "StopFailure", "SubagentStart"]
+    );
+    assert!(native_hook_names("// \"PreToolUse\" was the old name").is_empty());
+    assert!(native_hook_names("\"RunInterrupted\" | \"ToolStart\" | \"RunEnd\"").is_empty());
+    assert!(native_hook_names("let stop = PreToolUse;").is_empty());
 }
