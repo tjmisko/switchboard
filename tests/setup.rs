@@ -1,7 +1,9 @@
+mod common;
+use std::fs;
 use std::path::{Path, PathBuf};
 use switchboard::setup::{
-    Agent, Facts, Harness, Health, Level, daemon_pids, evaluate, failed, parse_health, plist_agent,
-    release_of,
+    Agent, Facts, Harness, Health, Level, daemon_pids, evaluate, failed, harnesses, parse_health,
+    plist_agent, release_of, report,
 };
 
 const VERSION: &str = "0.1.0+abc1234";
@@ -168,6 +170,111 @@ fn should_report_no_hooks_when_no_harness_is_installed() {
         ..healthy()
     };
     assert!(level_of(&facts, "hooks").is_empty());
+}
+
+fn home(name: &str) -> PathBuf {
+    common::scratch_dir(format!("switchboard-setup-{name}-{}", std::process::id()))
+}
+
+fn write(home: &Path, path: &str, text: &str) {
+    let path = home.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn hook_report(home: &Path) -> String {
+    let facts = Facts {
+        harnesses: harnesses(home),
+        ..healthy()
+    };
+    report(&evaluate(&facts))
+        .lines()
+        .filter(|line| line[5..].starts_with("hooks "))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+#[test]
+fn should_report_no_harness_when_the_home_has_no_config_dirs() {
+    let home = home("empty");
+    fs::create_dir_all(home.join(".config/opencode")).unwrap();
+    assert_eq!(harnesses(&home), []);
+    assert_eq!(hook_report(&home), "");
+}
+
+#[test]
+fn should_warn_for_each_harness_when_its_config_dir_has_no_hooks() {
+    let home = home("unhooked");
+    for dir in [".claude", ".codex", ".pi", ".config/opencode"] {
+        fs::create_dir_all(home.join(dir)).unwrap();
+    }
+    assert_eq!(
+        hook_report(&home),
+        "warn hooks     Claude Code has no Switchboard hooks\n\
+         warn hooks     Codex has no Switchboard hooks\n\
+         warn hooks     Pi has no Switchboard hooks\n"
+    );
+}
+
+#[test]
+fn should_report_hooks_installed_when_each_harness_has_its_marker() {
+    let home = home("hooked");
+    write(
+        &home,
+        ".claude/settings.json",
+        r#"{"hooks":{"Stop":[{"hooks":[{"command":"switchboard-hook"}]}]}}"#,
+    );
+    write(
+        &home,
+        ".codex/hooks.json",
+        r#"{"command":"switchboard-hook"}"#,
+    );
+    write(&home, ".pi/agent/extensions/switchboard.ts", "");
+    assert_eq!(
+        hook_report(&home),
+        "ok   hooks     Claude Code hooks installed\n\
+         ok   hooks     Codex hooks installed\n\
+         ok   hooks     Pi hooks installed\n"
+    );
+}
+
+#[test]
+fn should_warn_when_the_hook_file_exists_but_lacks_the_marker() {
+    let home = home("unmarked");
+    write(&home, ".claude/settings.json", r#"{"hooks":{}}"#);
+    fs::create_dir_all(home.join(".codex/hooks.json")).unwrap();
+    write(&home, ".pi/agent/extensions/other.ts", "switchboard-hook");
+    write(&home, ".pi/settings.json", "switchboard-hook");
+    assert_eq!(
+        harnesses(&home),
+        [
+            Harness {
+                name: "Claude Code",
+                hooked: false,
+            },
+            Harness {
+                name: "Codex",
+                hooked: false,
+            },
+            Harness {
+                name: "Pi",
+                hooked: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn should_report_only_the_harnesses_whose_config_dir_exists() {
+    let home = home("partial");
+    write(&home, ".codex/hooks.json", "switchboard-hook");
+    fs::create_dir_all(home.join(".pi")).unwrap();
+    write(&home, ".claude", "not a directory");
+    assert_eq!(
+        hook_report(&home),
+        "ok   hooks     Codex hooks installed\n\
+         warn hooks     Pi has no Switchboard hooks\n"
+    );
 }
 
 #[test]

@@ -59,6 +59,21 @@ pub struct HarnessRules {
     pub roots_by_cwd: bool,
     pub transcript_scan: bool,
     pub metered: bool,
+    pub setup: Option<Setup>,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct Setup {
+    pub label: &'static str,
+    // Relative to the home directory, as are the hook paths.
+    pub config_dir: &'static str,
+    pub hook: HookMarker,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum HookMarker {
+    Contains(&'static str, &'static str),
+    Exists(&'static str),
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -103,6 +118,11 @@ impl Harness {
                 roots_by_cwd: false,
                 transcript_scan: true,
                 metered: false,
+                setup: Some(Setup {
+                    label: "Codex",
+                    config_dir: ".codex",
+                    hook: HookMarker::Contains(".codex/hooks.json", "switchboard-hook"),
+                }),
             },
             Harness::Claude => HarnessRules {
                 binds_on_closing_hook: true,
@@ -116,6 +136,11 @@ impl Harness {
                 roots_by_cwd: true,
                 transcript_scan: true,
                 metered: false,
+                setup: Some(Setup {
+                    label: "Claude Code",
+                    config_dir: ".claude",
+                    hook: HookMarker::Contains(".claude/settings.json", "switchboard-hook"),
+                }),
             },
             Harness::Pi => HarnessRules {
                 binds_on_closing_hook: true,
@@ -129,6 +154,11 @@ impl Harness {
                 roots_by_cwd: true,
                 transcript_scan: true,
                 metered: true,
+                setup: Some(Setup {
+                    label: "Pi",
+                    config_dir: ".pi",
+                    hook: HookMarker::Exists(".pi/agent/extensions/switchboard.ts"),
+                }),
             },
             Harness::Opencode => HarnessRules {
                 binds_on_closing_hook: true,
@@ -162,6 +192,7 @@ impl Harness {
                 roots_by_cwd: true,
                 transcript_scan: false,
                 metered: true,
+                setup: None,
             },
             Harness::External(_) => HarnessRules {
                 binds_on_closing_hook: true,
@@ -175,6 +206,7 @@ impl Harness {
                 roots_by_cwd: true,
                 transcript_scan: false,
                 metered: true,
+                setup: None,
             },
         }
     }
