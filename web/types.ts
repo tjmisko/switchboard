@@ -7,15 +7,15 @@ export type WireSpan = [offset: number, length: number | null];
 export interface WireUsage {
   model: string;
   tokens: { input: number; output: number; cache_read: number; cache_create: number };
-  cost_usd: number | null;
-  estimated_usd: number | null;
-  route: "plan" | "metered";
+  cost_usd?: number | null;
+  estimated_usd?: number | null;
+  route?: "plan" | "metered";
 }
 
 export interface WireSessionDetail {
   name: string;
   usage: WireUsage[];
-  plan_share: Record<string, number> | null;
+  plan_share?: Record<string, number> | null;
 }
 
 export interface WireChild {
@@ -96,12 +96,13 @@ export interface WireTotals {
   tok_out: number;
   tok_cache_read: number;
   tok_cache_create: number;
-  cost_usd: number | null;
-  spend_usd: number | null;
-  plan_usd: number | null;
-  unpriced_models: { plan: string[]; metered: string[] };
-  plan: { limits: WirePlanLimit[]; unattributed: Record<string, number> };
-  prices_fetched_at: number | null;
+  // The cost fields are absent when pricing is off.
+  cost_usd?: number | null;
+  spend_usd?: number | null;
+  plan_usd?: number | null;
+  unpriced_models?: { plan: string[]; metered: string[] };
+  plan: { limits: WirePlanLimit[]; unattributed?: Record<string, number> };
+  prices_fetched_at?: number | null;
 }
 
 export type WireCtx = ["session", string] | ["project", string] | ["elsewhere"];

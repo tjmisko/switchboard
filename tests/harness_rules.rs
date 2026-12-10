@@ -119,6 +119,7 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 session_env: Some("CLAUDE_CODE_SESSION_ID"),
                 roots_by_cwd: true,
                 transcript_scan: true,
+                metered: false,
             },
             Harness::Codex => HarnessRules {
                 binds_on_closing_hook: false,
@@ -140,6 +141,7 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 session_env: Some("CODEX_THREAD_ID"),
                 roots_by_cwd: false,
                 transcript_scan: true,
+                metered: false,
             },
             Harness::Pi => HarnessRules {
                 binds_on_closing_hook: true,
@@ -152,6 +154,7 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 session_env: Some("PI_SESSION_ID"),
                 roots_by_cwd: true,
                 transcript_scan: true,
+                metered: true,
             },
             Harness::Opencode => HarnessRules {
                 binds_on_closing_hook: true,
@@ -183,6 +186,7 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 session_env: Some("OPENCODE_SESSION_ID"),
                 roots_by_cwd: true,
                 transcript_scan: false,
+                metered: true,
             },
             Harness::External(_) => HarnessRules {
                 binds_on_closing_hook: true,
@@ -195,6 +199,7 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 session_env: None,
                 roots_by_cwd: true,
                 transcript_scan: false,
+                metered: true,
             },
         };
         assert_eq!(harness.rules(), rules, "{}", harness.name());

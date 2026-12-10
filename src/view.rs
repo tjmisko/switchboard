@@ -7,7 +7,7 @@ use crate::{
     model::events::{ChildKind, Focus},
     model::spans::{Spans, StatusSpan},
     model::status::Status,
-    pricing::Catalog,
+    pricing::{Catalog, Settings},
     settled::{ClosedAttention, RunRow},
     stored::Stored,
 };
@@ -226,12 +226,13 @@ pub fn envelope_with(history: History, window: &Window, finished: &[Closed]) -> 
         &[],
         None,
         &[],
+        &[],
     );
     with_operator(value, &Stored::default(), window)
 }
 
 pub fn envelope_stored(history: History, window: &Window, stored: &Stored) -> Value {
-    envelope_priced(history, window, stored, None, &[])
+    envelope_priced(history, window, stored, None, &Settings::default(), &[])
 }
 
 pub fn envelope_priced(
@@ -239,6 +240,7 @@ pub fn envelope_priced(
     window: &Window,
     stored: &Stored,
     prices: Option<&Catalog>,
+    settings: &Settings,
     plan: &[crate::plan::Sample],
 ) -> Value {
     let History {
@@ -291,9 +293,14 @@ pub fn envelope_priced(
         &stored.tool_calls,
         &stored.workflows,
         &stored.workers,
-        prices,
+        prices.filter(|_| !settings.off),
+        &settings.billing,
         plan,
     );
+    let value = match settings.off {
+        true => without_cost(value),
+        false => value,
+    };
     with_operator(value, stored, window)
 }
 
@@ -473,7 +480,7 @@ fn ghost(row: &crate::settled::AgentRow, episodes: &Episodes) -> Option<Agent> {
                 ppid: 0,
                 tty: 0,
                 harness,
-                cwd: None,
+                cwd: row.cwd.as_deref().map(std::path::PathBuf::from),
                 state: crate::sys::ProcState::Sleeping,
                 starttime: key.starttime,
                 boot: key.boot,
@@ -482,7 +489,8 @@ fn ghost(row: &crate::settled::AgentRow, episodes: &Episodes) -> Option<Agent> {
             Agent::new(process, row.observed_at)
         }
         (crate::model::agents::AgentKey::Reported { serial }, crate::Harness::External(source)) => {
-            Agent::reported(source, serial, None, row.observed_at)
+            let cwd = row.cwd.as_deref().map(std::path::PathBuf::from);
+            Agent::reported(source, serial, cwd, row.observed_at)
         }
         (crate::model::agents::AgentKey::Reported { .. }, _) => return None,
     };
@@ -777,6 +785,37 @@ fn owner(lanes: &[LaneRuns], at: i64) -> AgentKey {
 
 pub use crate::pricing::{Route, route};
 
+fn without_cost(mut value: Value) -> Value {
+    if let Some(totals) = value["totals"].as_object_mut() {
+        for key in [
+            "cost_usd",
+            "spend_usd",
+            "plan_usd",
+            "unpriced_models",
+            "prices_fetched_at",
+        ] {
+            totals.remove(key);
+        }
+        if let Some(plan) = totals.get_mut("plan").and_then(Value::as_object_mut) {
+            plan.remove("unattributed");
+        }
+    }
+    let sessions = value["detail"]["sessions"].as_object_mut();
+    for session in sessions.into_iter().flat_map(|s| s.values_mut()) {
+        let Some(session) = session.as_object_mut() else {
+            continue;
+        };
+        session.remove("plan_share");
+        let usage = session.get_mut("usage").and_then(Value::as_array_mut);
+        for report in usage.into_iter().flatten().filter_map(Value::as_object_mut) {
+            for key in ["cost_usd", "estimated_usd", "route"] {
+                report.remove(key);
+            }
+        }
+    }
+    value
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build(
     history: History,
@@ -788,6 +827,7 @@ fn build(
     saved_workflows: &[crate::model::workflows::Run],
     saved_workers: &[crate::model::workflows::Worker],
     prices: Option<&Catalog>,
+    billing: &[crate::pricing::Billing],
     plan: &[crate::plan::Sample],
 ) -> Value {
     let mut workflows: std::collections::BTreeMap<(String, String), crate::model::workflows::Run> =
@@ -850,15 +890,15 @@ fn build(
     }
     let mut routes = [(0u64, 0usize, 0usize); 2];
     let mut unpriced: [std::collections::BTreeSet<String>; 2] = Default::default();
-    let harness_of_key: std::collections::HashMap<AgentKey, crate::Harness> = history
+    let agent_of_key: std::collections::HashMap<AgentKey, &Agent> = history
         .agents
         .iter()
-        .map(|agent| (agent.key(), agent.harness))
+        .map(|agent| (agent.key(), agent))
         .collect();
-    let harness_of_session: std::collections::HashMap<&str, crate::Harness> = history
+    let agent_of_session: std::collections::HashMap<&str, &Agent> = history
         .agents
         .iter()
-        .filter_map(|agent| Some((agent.session.as_deref()?, agent.harness)))
+        .filter_map(|agent| Some((agent.session.as_deref()?, agent)))
         .collect();
     let mut usage = std::collections::BTreeMap::<
         String,
@@ -866,12 +906,17 @@ fn build(
     >::new();
     let mut spends = Vec::new();
     for report in &history.usage {
-        let harness = harness_of_key
+        let agent = agent_of_key
             .get(&report.key)
-            .or_else(|| harness_of_session.get(report.session.as_str()))
-            .copied();
-        let priced = crate::pricing::estimate(prices, report, harness, None);
-        let (route, estimate) = (priced.route, priced.micros);
+            .or_else(|| agent_of_session.get(report.session.as_str()));
+        let harness = agent.map(|agent| agent.harness);
+        let session = crate::pricing::Session {
+            harness,
+            cwd: agent.and_then(|agent| agent.cwd.as_deref()),
+            provider: agent.and_then(|agent| agent.provider.as_deref()),
+        };
+        let route = route(billing, &session, report);
+        let estimate = crate::pricing::estimate(prices, report, None).micros;
         for (sum, n) in totals.iter_mut().zip(report.tokens) {
             *sum = sum.saturating_add(n);
         }

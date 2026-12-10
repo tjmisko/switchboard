@@ -322,7 +322,14 @@ fn priced(window: &Window, harness: Option<Harness>, usage: Vec<Usage>) -> serde
         activity: Vec::new(),
         focus: Vec::new(),
     };
-    switchboard::view::envelope_priced(history, window, &Default::default(), Some(&prices), &[])
+    switchboard::view::envelope_priced(
+        history,
+        window,
+        &Default::default(),
+        Some(&prices),
+        &Default::default(),
+        &[],
+    )
 }
 
 fn opus(message: &str, at: i64, output: u64) -> Usage {
@@ -460,8 +467,14 @@ fn should_give_each_session_its_share_of_a_plan_limit_and_list_the_latest_limits
         activity: Vec::new(),
         focus: Vec::new(),
     };
-    let data =
-        switchboard::view::envelope_priced(history, &window, &Default::default(), None, &samples);
+    let data = switchboard::view::envelope_priced(
+        history,
+        &window,
+        &Default::default(),
+        None,
+        &Default::default(),
+        &samples,
+    );
     assert!(data["detail"]["sessions"]["s"]["plan_share"].is_null());
     assert_eq!(
         data["totals"]["plan"]["unattributed"]["claude:weekly_all"],
@@ -482,6 +495,7 @@ fn should_give_each_session_its_share_of_a_plan_limit_and_list_the_latest_limits
         &window,
         &Default::default(),
         Some(&prices),
+        &Default::default(),
         &samples,
     );
     assert_eq!(

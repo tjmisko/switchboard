@@ -244,6 +244,9 @@ export function switchboardTokenTotals(summary) {
     }
     return out;
 }
+export function pricingShown(totals) {
+    return !!totals && ("spend_usd" in totals || "plan_usd" in totals);
+}
 export function costCaption(totals, route) {
     const unpriced = ((totals.unpriced_models || {})[route]) || [];
     const base = route === "plan" ? "plan usage at API prices" : "billed per token";

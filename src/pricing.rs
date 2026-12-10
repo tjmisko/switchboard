@@ -2,7 +2,10 @@
 
 use crate::{Harness, model::events::Usage};
 use serde_json::Value;
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 pub const OPENROUTER_MODELS: &str = "https://openrouter.ai/api/v1/models";
 
@@ -175,15 +178,67 @@ impl Route {
             Route::Metered => "metered",
         }
     }
+
+    pub fn parse(name: &str) -> Option<Route> {
+        [Route::Plan, Route::Metered]
+            .into_iter()
+            .find(|route| route.name() == name)
+    }
 }
 
-pub fn route(harness: Option<Harness>, reported_cost: bool) -> Route {
-    match harness {
-        Some(Harness::Claude | Harness::Codex) => Route::Plan,
-        Some(Harness::Pi | Harness::Opencode | Harness::External(_)) => Route::Metered,
-        None if reported_cost => Route::Metered,
-        None => Route::Plan,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Billing {
+    pub route: Route,
+    pub harness: Harness,
+    pub dir: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub off: bool,
+    pub billing: Vec<Billing>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Session<'a> {
+    pub harness: Option<Harness>,
+    pub cwd: Option<&'a Path>,
+    pub provider: Option<&'a str>,
+}
+
+pub fn configured(billing: &[Billing], harness: Harness, cwd: Option<&Path>) -> Option<Route> {
+    let lines = || billing.iter().filter(move |line| line.harness == harness);
+    let by_dir = lines()
+        .filter_map(|line| {
+            let dir = line.dir.as_deref()?;
+            cwd?.starts_with(dir)
+                .then_some((dir.components().count(), line.route))
+        })
+        .max_by_key(|(depth, _)| *depth);
+    if let Some((_, route)) = by_dir {
+        return Some(route);
     }
+    lines()
+        .find(|line| line.dir.is_none())
+        .map(|line| line.route)
+}
+
+pub fn route(billing: &[Billing], session: &Session, report: &Usage) -> Route {
+    let Some(harness) = session.harness else {
+        return match report.cost_micros {
+            Some(_) => Route::Metered,
+            None => Route::Plan,
+        };
+    };
+    if let Some(route) = configured(billing, harness, session.cwd) {
+        return route;
+    }
+    let provider = report.provider.as_deref().or(session.provider);
+    if crate::adapter::metered_backend(harness, provider, &report.model) || harness.rules().metered
+    {
+        return Route::Metered;
+    }
+    Route::Plan
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,21 +252,13 @@ pub enum Source {
 pub struct Cost {
     pub micros: Option<u64>,
     pub source: Source,
-    pub route: Route,
 }
 
-pub fn estimate(
-    prices: Option<&Catalog>,
-    report: &Usage,
-    harness: Option<Harness>,
-    provider: Option<&str>,
-) -> Cost {
-    let route = route(harness, report.cost_micros.is_some());
+pub fn estimate(prices: Option<&Catalog>, report: &Usage, provider: Option<&str>) -> Cost {
     if let Some(micros) = report.cost_micros {
         return Cost {
             micros: Some(micros),
             source: Source::Reported,
-            route,
         };
     }
     let priced = prices.and_then(|prices| {
@@ -225,12 +272,10 @@ pub fn estimate(
         Some(micros) => Cost {
             micros: Some(micros),
             source: Source::Catalog,
-            route,
         },
         None => Cost {
             micros: None,
             source: Source::Unknown,
-            route,
         },
     }
 }
@@ -250,6 +295,10 @@ pub fn source() -> String {
         .ok()
         .or_else(|| crate::config::prices().unwrap_or_default())
         .unwrap_or_else(|| OPENROUTER_MODELS.into())
+}
+
+pub fn settings() -> Settings {
+    crate::config::pricing().unwrap_or_default()
 }
 
 pub fn file(source: &str) -> Option<&Path> {

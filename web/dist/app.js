@@ -1,4 +1,4 @@
-import { costCaption, planLimitLines, planShareLines, serviceChip, switchboardCapabilities, switchboardFetchTimeline, switchboardSessionSummary, switchboardTokenTotals, } from "./backend.js";
+import { costCaption, planLimitLines, planShareLines, pricingShown, serviceChip, switchboardCapabilities, switchboardFetchTimeline, switchboardSessionSummary, switchboardTokenTotals, } from "./backend.js";
 import { adaptProviderTimeline, agentUptimeMs, alignLiveTail, aloftFlightSpans, apiEquivalentCost, awayIdleMs, billingMismatches, billingProviderLabel, callsOverlappingMs, clampISODate, collapsedStatus, concurrencyProfile, costCoveragePercent, dayViewAction, dayWindowMs, deflickerLanes, fitAloftSpan, fmtBytes, fmtTokens, fmtToplineDuration, formulaRowsHTML, freeBlockStats, freeBucketStats, graphAwareAttention, guideKeyAction, incomingFocus, intersectMs, laneActiveMs, laneFlagKey, laneIdentity, laneInstanceKey, laneMemory, laneProvider, laneReadingMs, localDayBoundsMs, memoryWindow, monthGrid, nameSegments, normalizedCost, normalizeView, operatorTime, outgoingFocus, packLanes, parseISODate, presenceSplitMs, pressureWindow, projectHoursMs, providerLabel, providerLegend, rankWaitCategories, rawSessionId, readersDuring, resolveEvidenceTab, resolveGuideTab, restoreToggle, routeCosts, rulerSegments, scaleGeometry, shownStatus, spanInefficiency, spansToMs, splitLabelMode, stepGuideTab, stepISODate, stepISOMonth, stepView, summaryBodyHTML, summaryHintText, summaryTasks, suspectTailMs, switchArrows, switchReasonsLabel, tokenTotals, toplineTermShown, truncateText, unionMs, visiblePlotCenter, workingSpans, workIntervalsMs, } from "./model.js";
 import { providerAdapter } from "./providers.js";
 // Timeline durations are nanoseconds, costs are nullable dollars, and every v2 field is optional.
@@ -3645,6 +3645,7 @@ function officialPlanGaugeHTML(label, pct, bucket, plan, stacked) {
   </div>`;
 }
 function renderCostCard(data, plan) {
+    el.cardCost.hidden = false;
     if (data.switchboard)
         return renderSwitchboardCostCard(data);
     const totals = data.totals || {};
@@ -4504,9 +4505,14 @@ function renderSwitchboardCostCard(data) {
     const totals = data.totals || {};
     const figure = (amount, route) => `<div class="headline"><div class="hv">${Number.isFinite(amount) ? fmtUSD(amount) : "—"}</div><div class="hk">${escapeHTML(costCaption(totals, route))}</div></div>`;
     const limits = planLimitLines(totals, Date.now()).map((line) => `<div class="plan-limit${line.high ? " high" : ""}">${escapeHTML(line.text)}</div>`).join("");
-    el.cardCost.innerHTML = `<div class="card-label">cost</div><div class="headline-row">${figure(totals.spend_usd, "metered")}${figure(totals.plan_usd, "plan")}</div>${limits ? `<div class="plan-limits">${limits}</div>` : ""}`;
     el.cardTokens.innerHTML = tokensBlockHTML(data.totals || {});
     attachFormulaTips(el.cardTokens);
+    if (!pricingShown(totals)) {
+        el.cardCost.hidden = !limits;
+        el.cardCost.innerHTML = limits ? `<div class="card-label">plan</div><div class="plan-limits">${limits}</div>` : "";
+        return;
+    }
+    el.cardCost.innerHTML = `<div class="card-label">cost</div><div class="headline-row">${figure(totals.spend_usd, "metered")}${figure(totals.plan_usd, "plan")}</div>${limits ? `<div class="plan-limits">${limits}</div>` : ""}`;
 }
 function switchboardSessionPopoutHTML(data, lane, record) {
     const summary = switchboardSessionSummary(data, lane, record);

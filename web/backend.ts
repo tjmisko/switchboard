@@ -283,6 +283,10 @@ export function switchboardTokenTotals(summary: { switchboard_usage?: LooseUsage
   return out;
 }
 
+export function pricingShown(totals: LooseTotals | null | undefined): boolean {
+  return !!totals && ("spend_usd" in totals || "plan_usd" in totals);
+}
+
 export function costCaption(totals: LooseTotals, route: "plan" | "metered"): string {
   const unpriced = ((totals.unpriced_models || {})[route]) || [];
   const base = route === "plan" ? "plan usage at API prices" : "billed per token";

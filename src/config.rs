@@ -159,6 +159,8 @@ struct Lines {
     terminal: Option<String>,
     plan: Option<String>,
     prices: Option<String>,
+    pricing: Option<String>,
+    billing: Vec<crate::pricing::Billing>,
     server: Vec<String>,
     work: Vec<String>,
     wrapper: Vec<String>,
@@ -224,6 +226,24 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             lines.tasks.push((name.to_owned(), path.to_owned()));
             continue;
         }
+        if key == "billing" {
+            let billing = billing_line(value)
+                .map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
+            if lines
+                .billing
+                .iter()
+                .any(|other| other.harness == billing.harness && other.dir == billing.dir)
+            {
+                let dir = billing.dir.as_deref().map(Path::display);
+                let place = dir.map(|dir| format!(" in {dir}")).unwrap_or_default();
+                return Err(io::Error::other(format!(
+                    "config line {number}: billing for {}{place} is set twice",
+                    billing.harness.name()
+                )));
+            }
+            lines.billing.push(billing);
+            continue;
+        }
         if key == "board-output" {
             if value.is_empty() || value.contains(char::is_whitespace) {
                 return Err(io::Error::other(format!(
@@ -273,6 +293,7 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             "terminal" => &mut lines.terminal,
             "plan" => &mut lines.plan,
             "prices" => &mut lines.prices,
+            "pricing" => &mut lines.pricing,
             _ => {
                 return Err(io::Error::other(format!(
                     "config line {number}: unknown key {key}"
@@ -288,9 +309,36 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             record_name(value)
                 .map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
         }
+        if key == "pricing" && !matches!(value, "on" | "off") {
+            return Err(io::Error::other(format!(
+                "config line {number}: pricing must be on or off, not {value:?}"
+            )));
+        }
         *slot = Some(value.to_owned());
     }
     Ok(lines)
+}
+
+fn billing_line(value: &str) -> Result<crate::pricing::Billing, String> {
+    let words: Vec<&str> = value.split_whitespace().collect();
+    let (route, harness, dir) = match words[..] {
+        [route, harness] => (route, harness, None),
+        [route, harness, dir] => (route, harness, Some(dir)),
+        _ => return Err("billing needs a route, a harness and an optional directory".into()),
+    };
+    let route = crate::pricing::Route::parse(route)
+        .ok_or_else(|| format!("billing route must be plan or metered, not {route:?}"))?;
+    let harness = crate::Harness::from_name(harness)
+        .ok_or_else(|| format!("billing names an unknown harness {harness:?}"))?;
+    let dir = dir.map(PathBuf::from);
+    if dir.as_ref().is_some_and(|dir| !dir.is_absolute()) {
+        return Err("billing needs an absolute directory".into());
+    }
+    Ok(crate::pricing::Billing {
+        route,
+        harness,
+        dir,
+    })
 }
 
 fn record_name(value: &str) -> Result<&str, String> {
@@ -423,6 +471,23 @@ pub fn prices() -> io::Result<Option<String>> {
         Err(error) => return Err(error),
     };
     resolve_prices(file.as_deref())
+}
+
+pub fn resolve_pricing(file: Option<&str>) -> io::Result<crate::pricing::Settings> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    Ok(crate::pricing::Settings {
+        off: lines.pricing.as_deref() == Some("off"),
+        billing: lines.billing,
+    })
+}
+
+pub fn pricing() -> io::Result<crate::pricing::Settings> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_pricing(file.as_deref())
 }
 
 pub fn resolve_server_patterns(file: Option<&str>) -> io::Result<ServerPatterns> {

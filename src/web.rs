@@ -198,9 +198,17 @@ async fn connection(
                 window.start - PLAN_LOOKBACK_MS,
                 window.end,
             );
-            view::envelope_priced(history, &window, &stored, prices.as_deref(), &plan)
-                .to_string()
-                .into_bytes()
+            let settings = crate::pricing::settings();
+            view::envelope_priced(
+                history,
+                &window,
+                &stored,
+                prices.as_deref(),
+                &settings,
+                &plan,
+            )
+            .to_string()
+            .into_bytes()
         })
         .await
         .map_err(io::Error::other)?
@@ -476,6 +484,10 @@ impl Prices {
     }
 
     async fn refresh(self, cold: bool) {
+        let settings = tokio::task::spawn_blocking(crate::pricing::settings).await;
+        if settings.is_ok_and(|settings| settings.off) {
+            return self.publish(None, true);
+        }
         let path = crate::pricing::cache_path();
         let url = crate::pricing::source();
         let file = crate::pricing::file(&url).is_some();

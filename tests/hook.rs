@@ -383,11 +383,16 @@ impl Rig {
     }
 
     fn run(&self, name: &str, payload: &str) -> std::process::Output {
+        self.run_with(name, payload, &[])
+    }
+
+    fn run_with(&self, name: &str, payload: &str, extra: &[(&str, &str)]) -> std::process::Output {
         use std::io::Write;
         let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard-hook"))
             .args([name, "RunStart"])
             .env_clear()
             .envs(self.env())
+            .envs(extra.iter().copied())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -456,6 +461,44 @@ fn should_keep_the_session_unprefixed_when_the_name_is_built_in() {
     let rig = Rig::new("hook-builtin", "pbtool pbcomm\n");
     assert!(rig.run("claude", PAYLOAD).status.success());
     assert_eq!(rig.receive().unwrap().session, "abc");
+}
+
+#[test]
+fn should_route_a_claude_session_as_metered_when_the_hook_sees_a_backend_flag() {
+    let rig = Rig::new("hook-backend", "");
+    let route = |extra: &[(&str, &str)]| {
+        assert!(rig.run_with("claude", PAYLOAD, extra).status.success());
+        let hook = rig.receive().unwrap();
+        let session = switchboard::pricing::Session {
+            harness: Some(Harness::Claude),
+            cwd: None,
+            provider: hook.provider.as_deref(),
+        };
+        let report = switchboard::model::events::Usage {
+            at: 1,
+            key: ProcessKey {
+                pid: 1,
+                starttime: 1,
+                boot: 1,
+            }
+            .into(),
+            session: hook.session.clone(),
+            message: "m".into(),
+            child: None,
+            model: "claude-opus-5-5".into(),
+            provider: None,
+            tokens: [1, 0, 0, 0],
+            cost_micros: None,
+        };
+        switchboard::pricing::route(&[], &session, &report)
+    };
+    use switchboard::pricing::Route;
+    assert_eq!(route(&[("CLAUDE_CODE_USE_BEDROCK", "1")]), Route::Metered);
+    assert_eq!(route(&[("CLAUDE_CODE_USE_VERTEX", "1")]), Route::Metered);
+    assert_eq!(route(&[]), Route::Plan);
+    assert_eq!(route(&[("CLAUDE_CODE_USE_BEDROCK", "0")]), Route::Plan);
+    assert_eq!(route(&[("CLAUDE_CODE_USE_FOUNDRY", "1")]), Route::Metered);
+    assert_eq!(route(&[("CLAUDE_CODE_USE_OTHER", "1")]), Route::Plan);
 }
 
 #[test]
@@ -988,6 +1031,23 @@ fn should_report_bedrock_when_claude_code_use_bedrock_is_set() {
     assert_eq!(
         switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "")])),
         "anthropic"
+    );
+}
+
+#[test]
+fn should_ask_only_for_the_backend_flags_when_reading_the_provider() {
+    let asked = std::cell::RefCell::new(Vec::new());
+    switchboard::claude::claude_provider(|name| {
+        asked.borrow_mut().push(name.to_owned());
+        None
+    });
+    assert_eq!(
+        asked.into_inner(),
+        [
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_USE_FOUNDRY"
+        ]
     );
 }
 
