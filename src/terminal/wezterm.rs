@@ -181,6 +181,7 @@ fn default_socket_dir() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "linux")]
     return Some(std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("wezterm"));
     // macOS and Windows keep them under the home directory.
+    // WINDOWS-TODO(W4): confirm the directory against a WezTerm GUI on Windows.
     #[cfg(not(target_os = "linux"))]
     return Some(crate::sys::home_dir()?.join(".local/share/wezterm"));
 }
@@ -226,6 +227,9 @@ fn published_panes(gui: i64) -> Option<(Value, Option<u64>)> {
     panes.is_array().then_some((panes, focused))
 }
 
+// WINDOWS-TODO(W4): a pane's tty is a pty name WezTerm reports; on Windows key the
+// pane by its root process instead (see `Stat::tty`), and join its window by the
+// `[sbw:GUI:WINDOW]` title marker on the HWND's title.
 pub(super) async fn wezterm_panes(windows: &[crate::wm::Window]) -> io::Result<Vec<Pane>> {
     let base = wezterm_socket_dir();
     let mut tasks = tokio::task::JoinSet::new();

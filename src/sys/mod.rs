@@ -163,7 +163,9 @@ impl ProcState {
 }
 
 /// One process read at one instant. `starttime` is an opaque per-lifetime token.
-/// `tty` is the device number of the controlling terminal, 0 for none.
+/// `tty` is the device number of the controlling terminal, 0 for none. Windows has
+/// no tty; there it is to carry the pid of the pane's root process (see
+/// `docs/windows-port.md`).
 #[derive(Debug, Clone)]
 pub struct Stat {
     pub pid: i32,
