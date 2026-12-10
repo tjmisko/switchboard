@@ -19,7 +19,9 @@ fn unsupported() -> io::Error {
 
 pub struct RecordSender(());
 
-// WINDOWS-TODO(W2): open the hooks pipe as a message-mode client.
+// WINDOWS-TODO(W2): `record_sender()` takes no endpoint, so it opens nothing: it returns a
+// handle that opens the pipe lazily, on each `send(bytes, target)` / `send_record(..)`, as a
+// message-mode client of the pipe `target` names.
 pub fn record_sender() -> io::Result<RecordSender> {
     Err(unsupported())
 }
@@ -46,12 +48,31 @@ pub fn send_record(
 
 pub struct Datagram(());
 
+/// The sending end of [`datagram_pair`].
+pub struct DatagramSender(());
+
+impl DatagramSender {
+    pub async fn send(&self, _bytes: &[u8]) -> io::Result<()> {
+        Err(unsupported())
+    }
+}
+
+// WINDOWS-TODO(W2): a connected sender and receiver that need no pipe name (an in-memory
+// channel, or an anonymous message-mode pipe pair).
+pub fn datagram_pair() -> io::Result<(DatagramSender, Datagram)> {
+    Err(unsupported())
+}
+
 // WINDOWS-TODO(W2): a message-mode pipe server with a 4 MiB in-buffer, one instance per sender.
 pub fn bind_datagram(_path: &Path) -> io::Result<Datagram> {
     Err(unsupported())
 }
 
 impl Datagram {
+    // WINDOWS-TODO(W2): a message-mode ReadFile into a too-small buffer fails with
+    // ERROR_MORE_DATA. `recv` must surface that as a length greater than
+    // `wire::MAX_RECORD` (the collector reads into a `MAX_RECORD + 1` buffer), not as an
+    // error, so the collector's oversize detection keeps working as on Unix.
     pub async fn recv(&self, _bytes: &mut [u8]) -> io::Result<usize> {
         Err(unsupported())
     }

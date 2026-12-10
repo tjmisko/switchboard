@@ -352,12 +352,11 @@ fn reject(reason: &str) {
 }
 
 pub async fn listen(
-    socket: impl Into<crate::ipc::Datagram>,
+    socket: crate::ipc::Datagram,
     tx: mpsc::Sender<Event>,
     customs: &'static [Custom],
     #[cfg(feature = "attention")] readers: mpsc::Sender<crate::readers::Report>,
 ) -> io::Result<()> {
-    let socket = socket.into();
     #[cfg(feature = "attention")]
     if let Err(error) = socket.pass_credentials() {
         eprintln!("switchboard: reader credentials unavailable: {error}");

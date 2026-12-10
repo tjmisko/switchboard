@@ -646,7 +646,7 @@ fn spawn_desktop_setup(desktop: &watch::Receiver<Option<Wm>>) {
 }
 
 pub async fn serve(
-    listener: impl Into<crate::ipc::CommandListener>,
+    listener: crate::ipc::CommandListener,
     mut views: watch::Receiver<Arc<LiveView>>,
     publish: Publish,
     events: mpsc::WeakSender<crate::model::events::Event>,
@@ -661,7 +661,7 @@ pub async fn serve(
     } = publish;
     let (desktop_tx, desktop) = watch::channel(None::<Wm>);
     let (tx, mut rx) = mpsc::channel::<Request>(256);
-    tokio::spawn(accept(listener.into(), tx, queries, classifier));
+    tokio::spawn(accept(listener, tx, queries, classifier));
     let (maps_tx, mut maps_rx) = watch::channel(Arc::new(Map {
         sampled: Instant::now(),
         routes: HashMap::new(),

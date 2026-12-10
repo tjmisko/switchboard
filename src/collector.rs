@@ -18,11 +18,10 @@ enum Route {
 }
 
 pub async fn run(
-    socket: impl Into<crate::ipc::Datagram>,
+    socket: crate::ipc::Datagram,
     tx: mpsc::Sender<Event>,
     hints: mpsc::Sender<crate::process::ProcessKey>,
 ) -> std::io::Result<()> {
-    let socket = socket.into();
     let mut bytes = vec![0; wire::MAX_RECORD + 1];
     loop {
         let n = socket.recv(&mut bytes).await?;

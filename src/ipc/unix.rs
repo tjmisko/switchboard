@@ -50,10 +50,21 @@ pub fn send_record(
 /// The receiving end of a datagram endpoint.
 pub struct Datagram(tokio::net::UnixDatagram);
 
-impl From<tokio::net::UnixDatagram> for Datagram {
-    fn from(socket: tokio::net::UnixDatagram) -> Self {
-        Self(socket)
+/// The sending end of [`datagram_pair`].
+pub struct DatagramSender(tokio::net::UnixDatagram);
+
+impl DatagramSender {
+    /// Send one datagram to the paired receiver.
+    pub async fn send(&self, bytes: &[u8]) -> io::Result<()> {
+        self.0.send(bytes).await.map(drop)
     }
+}
+
+/// A connected, unnamed sender and receiver for tests, so they need no socket
+/// file and no OS socket type. Needs a Tokio runtime.
+pub fn datagram_pair() -> io::Result<(DatagramSender, Datagram)> {
+    let (sender, receiver) = tokio::net::UnixDatagram::pair()?;
+    Ok((DatagramSender(sender), Datagram(receiver)))
 }
 
 /// Bind a datagram endpoint, replacing a stale socket file, mode 0600.
@@ -122,12 +133,6 @@ impl Datagram {
 
 /// The commands endpoint: a listening stream socket.
 pub struct CommandListener(tokio::net::UnixListener);
-
-impl From<tokio::net::UnixListener> for CommandListener {
-    fn from(listener: tokio::net::UnixListener) -> Self {
-        Self(listener)
-    }
-}
 
 /// Bind the commands endpoint, replacing a stale socket file, mode 0600.
 pub fn bind_commands(path: &Path) -> io::Result<CommandListener> {

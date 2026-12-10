@@ -23,6 +23,7 @@ use unix as os;
 use windows as os;
 
 pub use os::{
-    CommandListener, CommandReader, CommandStream, CommandWriter, Datagram, RecordSender,
-    bind_commands, bind_datagram, command_client, record_sender, send_record,
+    CommandListener, CommandReader, CommandStream, CommandWriter, Datagram, DatagramSender,
+    RecordSender, bind_commands, bind_datagram, command_client, datagram_pair, record_sender,
+    send_record,
 };

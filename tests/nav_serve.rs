@@ -320,7 +320,7 @@ fn daemon_with_link(
     let socket = session.dir.join("nav.sock");
     let listener = {
         let _enter = rt.enter();
-        UnixListener::bind(&socket).unwrap()
+        switchboard::ipc::bind_commands(&socket).unwrap()
     };
     let view = LiveView {
         version: 1,
