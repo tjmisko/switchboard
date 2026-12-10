@@ -19,6 +19,7 @@ case "$os" in
     Darwin) scripts/check-linux ;;
     *) echo "release-check: unsupported system $os" >&2; exit 1 ;;
 esac
+scripts/check-windows
 
 scripts/check-features
 
