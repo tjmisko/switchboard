@@ -4,7 +4,7 @@ use crate::{
     children::Closed,
     model::agents::Agent,
     model::agents::AgentKey,
-    model::events::Focus,
+    model::events::{ChildKind, Focus},
     model::spans::{Spans, StatusSpan},
     model::status::Status,
     pricing::Catalog,
@@ -795,7 +795,7 @@ fn build(
             .iter()
             .map(|run| ((run.session.clone(), run.id.clone()), run.clone()))
             .collect();
-    for record in finished.iter().filter(|c| c.id.starts_with("wf_")) {
+    for record in finished.iter().filter(|c| c.kind == ChildKind::Workflow) {
         workflows
             .entry((record.session.clone(), record.id.clone()))
             .or_insert_with(|| crate::model::workflows::Run {
@@ -986,9 +986,6 @@ fn build(
             let mut ids: Vec<_> = spans.children.keys().collect();
             ids.sort();
             for id in ids {
-                if id.starts_with("wf_") {
-                    continue;
-                }
                 let child = &spans.children[id];
                 let activity: Vec<_> = spans
                     .activity
@@ -1032,7 +1029,7 @@ fn build(
             for record in finished
                 .iter()
                 .filter(|record| record.session == id && owns(record.start))
-                .filter(|record| !record.id.starts_with("wf_"))
+                .filter(|record| record.kind != ChildKind::Workflow)
             {
                 let in_memory = spans.children.contains_key(&record.id)
                     && spans.activity.iter().any(|s| {

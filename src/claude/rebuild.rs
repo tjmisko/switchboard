@@ -175,6 +175,7 @@ pub fn rebuild(
                     start: burst.start,
                     end: burst.end.unwrap_or(last.max(burst.start)),
                     suspect: false,
+                    kind: crate::model::events::ChildKind::Plain,
                 })
                 .collect();
             report.children += 1;

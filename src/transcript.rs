@@ -370,7 +370,7 @@ pub fn segment_events(
     writer: &Writer,
     now: i64,
 ) -> (crate::model::bursts::Segments, Vec<Event>) {
-    use crate::model::events::{ChildObservation, ToolWait};
+    use crate::model::events::{ChildKind, ChildObservation, ToolWait};
     let next = crate::model::bursts::segment(entries, now);
     let last = next.last.unwrap_or_default();
     let mut out = Vec::new();
@@ -396,6 +396,7 @@ pub fn segment_events(
                     end: burst.end,
                     blocking: false,
                     in_flight,
+                    kind: ChildKind::Plain,
                 }),
             });
         }

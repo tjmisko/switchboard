@@ -79,7 +79,6 @@ impl Run {
         let updated_at = v["updated_at"].as_i64().unwrap_or(0);
         if !safe_id(&session)
             || !safe_id(&id)
-            || !id.starts_with("wf_")
             || label.len() > 512
             || start < 0
             || updated_at < 0
@@ -138,7 +137,6 @@ impl Worker {
         (safe_id(&worker.session)
             && safe_id(&worker.id)
             && safe_id(&worker.workflow)
-            && worker.workflow.starts_with("wf_")
             && worker.description.len() <= 512
             && worker.phase.len() <= 128)
             .then_some(worker)

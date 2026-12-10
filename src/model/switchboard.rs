@@ -330,7 +330,7 @@ impl Switchboard {
                 }) else {
                     return false;
                 };
-                if c.id.starts_with("wf_") {
+                if c.kind == crate::model::events::ChildKind::Workflow {
                     let mut run = crate::model::workflows::Run::legacy(&c);
                     run.updated_at = event.at;
                     agent.spans.observe_workflow(run)
@@ -565,6 +565,7 @@ impl Switchboard {
                     label,
                     start,
                     end,
+                    kind: crate::model::events::ChildKind::Plain,
                 },
             )
             .collect()

@@ -7,7 +7,7 @@ use crate::{
     children::Closed,
     journal,
     model::agents::AgentKey,
-    model::events::{Event, Focus, ToolCall, Usage},
+    model::events::{ChildKind, Event, Focus, ToolCall, Usage},
     settled::{AgentRow, BindingChange, ClosedAttention, RunRow, SessionRow, Settled},
     stored::Stored,
 };
@@ -79,6 +79,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             end INTEGER NOT NULL,
             suspect INTEGER NOT NULL DEFAULT 0,
             legacy INTEGER NOT NULL DEFAULT 0,
+            kind TEXT NOT NULL DEFAULT 'plain',
             PRIMARY KEY (session, id, start)
         );
         CREATE INDEX IF NOT EXISTS subagents_start ON subagents (start);
@@ -329,7 +330,10 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
+
+// Rows stored before the kind column name workflow runs only by their id.
+const LEGACY_WORKFLOW: &str = "id GLOB 'wf_*'";
 
 fn has_suspect_column(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
     conn.query_row(
@@ -440,6 +444,14 @@ fn migrate_in_transaction(conn: &Connection) -> rusqlite::Result<()> {
             DROP TABLE children;",
         )?;
     }
+    if !has_column(conn, "subagents", "kind")? {
+        conn.execute_batch("ALTER TABLE subagents ADD COLUMN kind TEXT NOT NULL DEFAULT 'plain'")?;
+    }
+    if version < 12 {
+        conn.execute_batch(&format!(
+            "UPDATE subagents SET kind = 'workflow' WHERE {LEGACY_WORKFLOW}"
+        ))?;
+    }
     if has_table(conn, "agents")? {
         conn.execute_batch(
             "INSERT OR IGNORE INTO harness_processes
@@ -536,8 +548,8 @@ pub fn write(conn: &mut Connection, closed: &[Closed]) -> rusqlite::Result<()> {
             "DELETE FROM subagents WHERE session = ?1 AND id = ?2 AND start <= ?4 AND end >= ?3",
         )?;
         let mut insert = tx.prepare_cached(
-            "INSERT OR REPLACE INTO subagents (session, id, type, start, end, suspect, legacy)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
+            "INSERT OR REPLACE INTO subagents (session, id, type, start, end, suspect, legacy, kind)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
         )?;
         let mut known = tx.prepare_cached(
             "SELECT type FROM subagents WHERE session = ?1 AND id = ?2 AND type != '' LIMIT 1",
@@ -560,6 +572,7 @@ pub fn write(conn: &mut Connection, closed: &[Closed]) -> rusqlite::Result<()> {
                                 start: row.get(1)?,
                                 end: row.get(2)?,
                                 suspect: row.get(3)?,
+                                kind: child.kind,
                             },
                             row.get::<_, bool>(4)?,
                         ))
@@ -591,7 +604,8 @@ pub fn write(conn: &mut Connection, closed: &[Closed]) -> rusqlite::Result<()> {
                     label,
                     span.start,
                     span.end,
-                    span.suspect
+                    span.suspect,
+                    span.kind.as_str()
                 ])?;
             }
         }
@@ -1143,7 +1157,7 @@ pub fn read_stored(
     let children = read(conn, window_start, window_end)?;
     let mut workflows: HashMap<(String, String), crate::model::workflows::Run> = children
         .iter()
-        .filter(|c| c.id.starts_with("wf_"))
+        .filter(|c| c.kind == ChildKind::Workflow)
         .map(|c| {
             (
                 (c.session.clone(), c.id.clone()),
@@ -1356,7 +1370,7 @@ pub fn read_stored(
         runs,
         children: children
             .into_iter()
-            .filter(|c| !c.id.starts_with("wf_"))
+            .filter(|c| c.kind != ChildKind::Workflow)
             .collect(),
         attention,
         tool_waits,
@@ -1667,8 +1681,13 @@ pub fn read(
     } else {
         "0"
     };
+    let kind = if has_column(conn, table, "kind")? {
+        "kind".to_owned()
+    } else {
+        format!("CASE WHEN {LEGACY_WORKFLOW} THEN 'workflow' ELSE 'plain' END")
+    };
     let mut select = conn.prepare_cached(&format!(
-        "SELECT session, id, {label}, start, end, {suspect} FROM {table}
+        "SELECT session, id, {label}, start, end, {suspect}, {kind} FROM {table}
         WHERE start < ?2 AND end > ?1
         ORDER BY start, session, id"
     ))?;
@@ -1681,6 +1700,7 @@ pub fn read(
                 start: row.get(3)?,
                 end: row.get(4)?,
                 suspect: row.get(5)?,
+                kind: ChildKind::parse(&row.get::<_, String>(6)?),
             })
         })?
         .collect()
@@ -2236,6 +2256,7 @@ mod tests {
             start,
             end,
             suspect,
+            kind: ChildKind::Plain,
         }
     }
 
@@ -2284,7 +2305,8 @@ mod tests {
             conn.execute_batch(
                 "CREATE TABLE subagents (session TEXT NOT NULL, id TEXT NOT NULL, type TEXT NOT NULL,
                 start INTEGER NOT NULL, end INTEGER NOT NULL, suspect INTEGER NOT NULL DEFAULT 0,
-                legacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (session, id, start))",
+                legacy INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'plain',
+                PRIMARY KEY (session, id, start))",
             )
             .unwrap();
             write(&mut conn, std::slice::from_ref(&existing)).unwrap();

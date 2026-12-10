@@ -137,6 +137,7 @@ fn child(end: Option<i64>, in_flight: bool, blocking: bool) -> Event {
             end,
             blocking,
             in_flight,
+            kind: switchboard::model::events::ChildKind::Plain,
         }),
     }
 }

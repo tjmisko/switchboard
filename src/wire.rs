@@ -5,8 +5,8 @@ use crate::{
     harness::Harness,
     model::agents::AgentKey,
     model::events::{
-        Action, ChildObservation, Descendant, Event, EventKind, Hook, TaskDeclared, ToolCall,
-        ToolWait, TreeDiff, Usage,
+        Action, ChildKind, ChildObservation, Descendant, Event, EventKind, Hook, TaskDeclared,
+        ToolCall, ToolWait, TreeDiff, Usage,
     },
     model::tasks::{EndReason, ProcessOrigin, Role, TaskId, TaskKind},
     process::{Process, ProcessKey},
@@ -326,6 +326,9 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             }
             if c.in_flight {
                 field(&mut out, 7, &[])?;
+            }
+            if c.kind == ChildKind::Workflow {
+                field(&mut out, 8, &[])?;
             }
         }
         EventKind::ToolWaitObserved(w) => {
@@ -1033,6 +1036,11 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 end,
                 blocking: fields.contains_key(&6),
                 in_flight: fields.contains_key(&7),
+                kind: if fields.contains_key(&8) {
+                    ChildKind::Workflow
+                } else {
+                    ChildKind::Plain
+                },
             })
         }
         14 => {

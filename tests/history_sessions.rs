@@ -98,7 +98,7 @@ fn history_rows() -> String {
 fn should_keep_every_row_when_a_version_10_database_is_migrated() {
     let path = v10("keep", &history_rows());
     let conn = history::open(&path).unwrap();
-    assert_eq!(count(&conn, "PRAGMA user_version"), 11);
+    assert_eq!(count(&conn, "PRAGMA user_version"), 12);
     assert_eq!(count(&conn, "SELECT count(*) FROM harness_processes"), 4);
     assert_eq!(
         count(
@@ -208,13 +208,13 @@ fn should_change_nothing_when_the_migration_runs_twice() {
     );
     assert_eq!(before, after);
     assert_eq!(before, (5, 4, 4, 2));
-    assert_eq!(count(&conn, "PRAGMA user_version"), 11);
+    assert_eq!(count(&conn, "PRAGMA user_version"), 12);
 }
 
 #[test]
 fn should_migrate_when_a_version_10_database_has_no_runs() {
     let conn = history::open(&v10("empty-runs", "")).unwrap();
-    assert_eq!(count(&conn, "PRAGMA user_version"), 11);
+    assert_eq!(count(&conn, "PRAGMA user_version"), 12);
     assert_eq!(count(&conn, "SELECT count(*) FROM bindings"), 0);
     assert_eq!(count(&conn, "SELECT count(*) FROM harness_sessions"), 0);
     assert_eq!(count(&conn, "SELECT count(*) FROM subagents"), 2);

@@ -156,7 +156,7 @@ export function adaptSwitchboardTimeline(input: unknown, now = Date.now()): Adap
     }
     const subagents: AdaptedSubagent[] = [];
     for (const child of source.children || []) {
-      if (child.id.startsWith("wf_")) continue;
+      if ((source.workflows || []).some((run) => run.id === child.id)) continue;
       const childDetail = (details.agents || {})[child.id] || {};
       const activity = union((child.activity || []).map(([offset, length]): Pair => [Math.max(t0, t0 + offset), endAt(offset, length)]));
       const attention = (child.attention || []).map(([offset, length, reason]) => ({

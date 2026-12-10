@@ -211,6 +211,7 @@ fn should_not_overwrite_a_child_label_when_a_hook_carries_an_agent_type() {
             end: None,
             blocking: false,
             in_flight: false,
+            kind: switchboard::model::events::ChildKind::Plain,
         }),
     });
     board.apply(hook(Action::RunStart, "a1", None, None, Some("Explore")));
@@ -233,6 +234,7 @@ fn should_expose_subagents_with_id_and_type_in_live_json() {
             end: Some(13),
             blocking: false,
             in_flight: false,
+            kind: switchboard::model::events::ChildKind::Plain,
         }),
     });
     let subs = target(&board)["subagents"].clone();
