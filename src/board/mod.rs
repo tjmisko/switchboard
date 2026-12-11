@@ -156,11 +156,7 @@ pub fn model(cells: &[Cell], up: bool) -> Model {
         .take(MAX_SEGMENTS)
         .map(|cell| cell.label.clone())
         .collect();
-    let width = std::env::var("SWITCHBOARD_BOARD_WIDTH")
-        .ok()
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|n| n.is_finite() && *n > 0.)
-        .unwrap_or(BOARD_WIDTH);
+    let width = label_budget(BOARD_WIDTH);
     let mut fitted = present::fit(&labels, width).into_iter();
     let sessions = cells
         .iter()
@@ -176,6 +172,42 @@ pub fn model(cells: &[Cell], up: bool) -> Model {
         })
         .collect();
     Model { up, sessions }
+}
+
+// Points for chip labels: `SWITCHBOARD_BOARD_WIDTH` when set, else `width`.
+fn label_budget(width: f64) -> f64 {
+    std::env::var("SWITCHBOARD_BOARD_WIDTH")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|n| n.is_finite() && *n > 0.)
+        .unwrap_or(width)
+}
+
+// Labels cut with an ellipsis, longest first, until they and `overhead` points per
+// label fit in `width`; none goes below three characters.
+fn fit_measured(
+    labels: &[String],
+    width: f64,
+    overhead: f64,
+    measure: &dyn Fn(&str) -> f64,
+) -> Vec<String> {
+    let mut kept: Vec<Vec<char>> = labels.iter().map(|label| label.chars().collect()).collect();
+    let mut shown: Vec<String> = labels.to_vec();
+    let mut widths: Vec<f64> = shown.iter().map(|label| measure(label)).collect();
+    let room = width - overhead * labels.len() as f64;
+    while widths.iter().sum::<f64>() > room {
+        let longest = (0..kept.len())
+            .filter(|&index| kept[index].len() > 3)
+            .max_by(|&a, &b| widths[a].total_cmp(&widths[b]));
+        let Some(index) = longest else {
+            break;
+        };
+        kept[index].pop();
+        let text: String = kept[index].iter().collect();
+        shown[index] = format!("{}…", text.trim_end());
+        widths[index] = measure(&shown[index]);
+    }
+    shown
 }
 
 /// A horizontal span of the image, in points.
@@ -541,7 +573,7 @@ pub fn render_strip(
     let placeholder = (!model.up)
         .then_some("Switchboard down")
         .or(model.sessions.is_empty().then_some("no sessions"));
-    let cells: Vec<Cell> = match placeholder {
+    let mut cells: Vec<Cell> = match placeholder {
         Some(text) => vec![Cell {
             text: text.into(),
             status: Status::Unknown,
@@ -562,6 +594,19 @@ pub fn render_strip(
             })
             .collect(),
     };
+    if mode == Mode::Chips && placeholder.is_none() {
+        let labels: Vec<String> = model
+            .sessions
+            .iter()
+            .take(MAX_SEGMENTS)
+            .map(|s| s.label.clone())
+            .collect();
+        let overhead = 2. * (STRIP_CHIP_PAD + STRIP_CHIP_EDGE + STRIP_CHIP_MARGIN);
+        let fitted = fit_measured(&labels, label_budget(strip.width), overhead, measure);
+        for (cell, text) in cells.iter_mut().zip(fitted) {
+            cell.text = text;
+        }
+    }
     let any_focused = cells.iter().any(|cell| cell.focused);
     let chip_box = |text: &str| measure(text) + 2. * (STRIP_CHIP_PAD + STRIP_CHIP_EDGE);
     let widths: Vec<f64> = cells
@@ -1701,6 +1746,72 @@ mod tests {
             at(&frame, segment.x + 4., middle),
             opaque(Palette::DEFAULT.background)
         );
+    }
+
+    fn labelled(labels: &[&str]) -> Model {
+        up(labels
+            .iter()
+            .map(|label| {
+                let mut session = session(label, "idle", false);
+                session.short = "x…".into();
+                session
+            })
+            .collect())
+    }
+
+    #[test]
+    fn should_show_whole_labels_when_the_strip_has_room() {
+        let labels = [
+            "switchboard Pre Push Email Check History",
+            "fathom.nvim Plan the fold",
+            "dotfiles",
+            "server Deploy",
+            "notes",
+        ];
+        let frame = render_strip(
+            &Palette::DEFAULT,
+            &labelled(&labels),
+            Mode::Chips,
+            1.,
+            strip(1280.),
+            &chars,
+        );
+        let shown: Vec<&str> = frame.labels.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(shown, labels);
+    }
+
+    #[test]
+    fn should_elide_evenly_and_fit_the_row_when_ten_long_labels_do_not_fit() {
+        let labels: Vec<String> = (0..10)
+            .map(|i| format!("project{i} {}", "a long task name ".repeat(1 + i % 3)))
+            .collect();
+        let names: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let frame = render_strip(
+            &Palette::DEFAULT,
+            &labelled(&names),
+            Mode::Chips,
+            1.,
+            strip(1280.),
+            &chars,
+        );
+        assert!(frame.labels.iter().all(|l| l.text.ends_with('…')));
+        let lengths: Vec<usize> = frame
+            .labels
+            .iter()
+            .map(|l| l.text.chars().count())
+            .collect();
+        let (shortest, longest) = (lengths.iter().min().unwrap(), lengths.iter().max().unwrap());
+        // a cut at a space drops the space too
+        assert!(longest - shortest <= 2, "{lengths:?}");
+        let last = frame.segments[9];
+        assert!(last.x + last.width <= 1280., "{}", last.x + last.width);
+    }
+
+    #[test]
+    fn should_keep_three_characters_when_the_strip_is_too_narrow() {
+        let fitted = fit_measured(&["abcdefgh".to_owned(), "ab".to_owned()], 10., 24., &chars);
+        assert_eq!(fitted, ["abc…", "ab"]);
+        assert_eq!(fit_measured(&[], 0., 24., &chars), Vec::<String>::new());
     }
 
     #[test]

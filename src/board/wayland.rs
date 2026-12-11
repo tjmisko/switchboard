@@ -1997,6 +1997,28 @@ mod tests {
                 std::fs::write(dir.join(name), png(&shown.image)).unwrap();
             }
         }
+        let five = Model {
+            up: true,
+            sessions: vec![
+                shot_session(
+                    "switchboard Pre Push Email Check History",
+                    Status::Working,
+                    true,
+                    false,
+                ),
+                shot_session("fathom.nvim Plan the fold", Status::Idle, false, false),
+                shot_session("dotfiles Waybar colors", Status::Working, false, true),
+                shot_session(
+                    "server Deploy the staging box",
+                    Status::Permission,
+                    false,
+                    false,
+                ),
+                shot_session("notes", Status::Suspended, false, false),
+            ],
+        };
+        let shown = shot_strip(&five, Mode::Chips, 1.5, 1920, &font);
+        std::fs::write(dir.join("five-1920-1.5.png"), png(&shown.image)).unwrap();
     }
 
     #[test]
