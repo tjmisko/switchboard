@@ -654,14 +654,16 @@ mod tests {
             let past = ((last.x + last.width) * scale) as i16 + 1;
             assert_eq!(press(&frame, frame_x(past, 0, scale), BUTTON_LEFT), None);
         }
-        // 30 pixels in is session b at scale 1 and session a at scale 2
-        let at = |scale| {
-            press(
-                &scaled(&["a", "b"], scale),
-                frame_x(30, 0, scale),
-                BUTTON_LEFT,
-            )
+        // 30 pixels into the row is session b at scale 1 and session a at scale 2
+        let at = |scale: f64| {
+            let frame = scaled(&["a", "b"], scale);
+            let start = (frame.segments[0].x * scale) as i16;
+            press(&frame, frame_x(start + 30, 0, scale), BUTTON_LEFT)
         };
+        // the row is centered, so the screen's left edge misses
+        let frame = scaled(&["a", "b"], 1.);
+        assert_eq!(frame.segments[0].x, 936.);
+        assert_eq!(press(&frame, frame_x(10, 0, 1.), BUTTON_LEFT), None);
         assert_eq!(at(1.), Some(Press::Act(Action::Focus("sel-b".into()))));
         assert_eq!(at(2.), Some(Press::Act(Action::Focus("sel-a".into()))));
     }

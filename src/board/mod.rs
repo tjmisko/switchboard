@@ -573,6 +573,15 @@ pub fn bar_height(font: f64) -> f64 {
     (chip_height(font) + 2. * STRIP_CHIP_MARGIN).max(STRIP_HEIGHT)
 }
 
+// Where a row `row` points wide starts so it is centered in `width`, on a whole pixel
+// at `scale`; 0 when it does not fit.
+fn center_offset(width: f64, row: f64, scale: f64) -> f64 {
+    if row >= width || scale <= 0. {
+        return 0.;
+    }
+    ((width - row) / 2. * scale).round() / scale
+}
+
 // The board as the Linux strip: the row on a bar the strip's width, chips and dots
 // styled after the Waybar bars.
 pub fn render_strip(
@@ -636,7 +645,11 @@ pub fn render_strip(
             Mode::Chips => chip_box(&cell.text) + 2. * STRIP_CHIP_MARGIN,
         })
         .collect();
-    let (segments, _) = layout(&widths, 0.);
+    let (mut segments, row) = layout(&widths, 0.);
+    let offset = center_offset(strip.width, row, scale);
+    for segment in &mut segments {
+        segment.x += offset;
+    }
     let mut image = Image::new(
         // less a hair, so float noise does not add a column
         (strip.width * scale - 1e-6).ceil().max(0.) as usize,
@@ -1923,6 +1936,76 @@ mod tests {
         assert_eq!(at(&frame, x, 24.25), edge);
         assert_eq!(at(&frame, x, 14.5), background);
         assert_eq!(at(&frame, x, 25.5), background);
+    }
+
+    #[test]
+    fn should_center_the_row_in_the_strip_when_it_fits() {
+        let model = up(vec![
+            session("ab", "idle", false),
+            session("abcdef", "working", true),
+        ]);
+        let frame = render_strip(
+            &Palette::DEFAULT,
+            &model,
+            Mode::Chips,
+            1.,
+            strip(1920.),
+            &chars,
+        );
+        // 36 and 60 points of chips, centered in 1920
+        let row: f64 = frame.segments.iter().map(|s| s.width).sum();
+        assert_eq!(row, 96.);
+        assert_eq!(frame.segments[0].x, 912.);
+        assert_eq!(frame.segments[1].x, 948.);
+        assert_eq!(
+            frame.labels[0].x,
+            912. + STRIP_CHIP_MARGIN + STRIP_CHIP_EDGE + STRIP_CHIP_PAD
+        );
+        let second = frame.segments[1];
+        assert_eq!(hit(&frame.segments, second.x + second.width / 2.), Some(1));
+        for x in [0., 10., 911.] {
+            assert_eq!(hit(&frame.segments, x), None, "{x}");
+        }
+        // the left margin is bare strip, the chip starts at the offset
+        let background = opaque(Palette::DEFAULT.background);
+        assert_eq!(frame.image.pixel(10, 15), background);
+        assert_eq!(
+            frame.image.pixel(915, 15)[..3],
+            Palette::DEFAULT.idle.border
+        );
+        let dots = render_strip(
+            &Palette::DEFAULT,
+            &model,
+            Mode::Circles,
+            1.,
+            strip(1920.),
+            &chars,
+        );
+        assert_eq!(dots.segments[0].x, 936.);
+    }
+
+    #[test]
+    fn should_round_the_offset_to_whole_pixels_and_start_at_zero_when_the_row_is_too_wide() {
+        assert_eq!(center_offset(1920., 97., 1.), 912.);
+        let fractional = center_offset(1280., 97., 1.5);
+        let pixels = fractional * 1.5;
+        assert!((pixels - pixels.round()).abs() < 1e-9, "{pixels}");
+        assert!((fractional - 591.5).abs() <= 0.5, "{fractional}");
+        assert_eq!(center_offset(100., 150., 1.), 0.);
+        assert_eq!(center_offset(100., 100., 2.), 0.);
+        // ten chips cannot shrink below 100 points, so the row overflows
+        let model = up((0..10).map(|_| session("abcdef", "idle", false)).collect());
+        let wide = render_strip(
+            &Palette::DEFAULT,
+            &model,
+            Mode::Chips,
+            1.,
+            strip(100.),
+            &chars,
+        );
+        let row: f64 = wide.segments.iter().map(|s| s.width).sum();
+        assert!(row > 100., "{row}");
+        assert_eq!(wide.segments[0].x, 0.);
     }
 
     #[test]

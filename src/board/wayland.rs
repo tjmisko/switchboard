@@ -1988,6 +1988,9 @@ mod tests {
             let last = shown.segments[2];
             let past = (last.x + last.width) * zoom + 1.;
             assert_eq!(press(&shown, past, zoom, BUTTON_LEFT), None, "{zoom}");
+            // the row is centered: the strip's empty left side misses
+            assert!(shown.segments[0].x > 0.);
+            assert_eq!(press(&shown, 5., zoom, BUTTON_LEFT), None, "{zoom}");
         }
     }
 
