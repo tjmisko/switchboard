@@ -20,6 +20,7 @@ use smithay_client_toolkit::{
     reexports::{
         client::{
             Connection, QueueHandle,
+            backend::WaylandError,
             globals::registry_queue_init,
             protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
         },
@@ -1408,7 +1409,7 @@ pub fn run() -> io::Result<()> {
     }
     while !bar.closed {
         bar.refresh(&qh);
-        queue.flush().map_err(io::Error::other)?;
+        unless_would_block(queue.flush())?;
         if let Some(guard) = queue.prepare_read() {
             let ready = match poll(
                 &mut [PollFd::from_borrowed_fd(
@@ -1422,12 +1423,21 @@ pub fn run() -> io::Result<()> {
                 Err(error) => return Err(error.into()),
             };
             if ready > 0 {
-                guard.read().map_err(io::Error::other)?;
+                unless_would_block(guard.read())?;
             }
         }
         queue.dispatch_pending(&mut bar).map_err(io::Error::other)?;
     }
     Ok(())
+}
+
+// A non-blocking read or flush that has nothing to do yet is not a failure.
+fn unless_would_block<T>(result: Result<T, WaylandError>) -> io::Result<()> {
+    match result {
+        Ok(_) => Ok(()),
+        Err(WaylandError::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => Ok(()),
+        Err(error) => Err(io::Error::other(error)),
+    }
 }
 
 #[cfg(test)]
@@ -1615,6 +1625,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn should_keep_running_when_a_read_or_flush_would_block() {
+        let io = |kind| Err::<usize, _>(WaylandError::Io(io::Error::from(kind)));
+        assert!(unless_would_block(io(io::ErrorKind::WouldBlock)).is_ok());
+        assert!(unless_would_block(Ok::<usize, WaylandError>(3)).is_ok());
+        assert!(unless_would_block(io(io::ErrorKind::BrokenPipe)).is_err());
     }
 
     #[test]
