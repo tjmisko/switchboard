@@ -4,7 +4,8 @@ use crate::{
     bar::Bar,
     present::{
         self, Feed,
-        watch::{self, FeedWatch},
+        subscribe::{Change, Subscription},
+        watch,
     },
     process,
 };
@@ -22,11 +23,16 @@ pub async fn run(
             .mode(0o700)
             .create(dir)?;
     }
-    let mut changes = FeedWatch::new(path)?;
+    let mut changes = Subscription::new(path);
+    let mut change = changes.next().await?;
     let mut publisher = None;
     let mut shown = None;
     loop {
-        match read(path) {
+        let feed = match change {
+            Change::Line(line) => present::parse(&line),
+            Change::File => read(path),
+        };
+        match feed {
             // Half-written; the next change brings the rest.
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {}
             feed => {
@@ -39,9 +45,9 @@ pub async fn run(
                 }
             }
         }
-        tokio::select! {
-            changed = changes.changed() => changed?,
-            _ = watch::exited(publisher.as_ref()) => {}
-        }
+        change = tokio::select! {
+            change = changes.next() => change?,
+            _ = watch::exited(publisher.as_ref()) => Change::File,
+        };
     }
 }
