@@ -169,6 +169,7 @@ struct Lines {
     readers: Vec<Reader>,
     board_outputs: Vec<String>,
     board_colors: Vec<(String, Vec<String>)>,
+    board_scale: Option<f64>,
 }
 
 #[cfg(feature = "attention")]
@@ -270,6 +271,17 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             lines.board_colors.push((role, words.collect()));
             continue;
         }
+        if key == "board-scale" {
+            if lines.board_scale.is_some() {
+                return Err(io::Error::other(format!(
+                    "config line {number}: board-scale is set twice"
+                )));
+            }
+            let scale = board_scale(value)
+                .map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
+            lines.board_scale = Some(scale);
+            continue;
+        }
         if key == "reader" {
             let [name, comm, class] = value.split_whitespace().collect::<Vec<_>>()[..] else {
                 return Err(io::Error::other(format!(
@@ -339,6 +351,17 @@ fn billing_line(value: &str) -> Result<crate::pricing::Billing, String> {
         harness,
         dir,
     })
+}
+
+const BOARD_SCALE_MAX: f64 = 4.;
+
+fn board_scale(value: &str) -> Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(scale) if scale > 0. && scale <= BOARD_SCALE_MAX => Ok(scale),
+        _ => Err(format!(
+            "board-scale must be a number above 0 and at most {BOARD_SCALE_MAX}, not {value:?}"
+        )),
+    }
 }
 
 fn record_name(value: &str) -> Result<&str, String> {
@@ -523,10 +546,11 @@ pub fn server_patterns() -> io::Result<ServerPatterns> {
     resolve_server_patterns(file.as_deref())
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct BoardSettings {
     pub outputs: Vec<String>,
     pub colors: Vec<(String, Vec<String>)>,
+    pub scale: f64,
 }
 
 pub fn resolve_board(file: Option<&str>) -> io::Result<BoardSettings> {
@@ -534,6 +558,7 @@ pub fn resolve_board(file: Option<&str>) -> io::Result<BoardSettings> {
     Ok(BoardSettings {
         outputs: lines.board_outputs,
         colors: lines.board_colors,
+        scale: lines.board_scale.unwrap_or(1.),
     })
 }
 

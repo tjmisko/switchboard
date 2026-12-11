@@ -158,3 +158,54 @@ fn should_keep_each_board_color_role_when_the_config_sets_colors() {
             .is_ok()
     );
 }
+
+#[test]
+fn should_read_the_board_scale_when_the_config_sets_a_positive_number() {
+    let board = switchboard::config::resolve_board;
+    assert_eq!(board(None).unwrap().scale, 1.);
+    assert_eq!(board(Some("board-output all\n")).unwrap().scale, 1.);
+    for (line, scale) in [
+        ("board-scale 1.5\n", 1.5),
+        ("board-scale 2  # bigger\n", 2.),
+        ("board-scale 1.25\n", 1.25),
+        ("board-scale 0.5\n", 0.5),
+        ("board-scale 4\n", 4.),
+        ("board-scale 1\n", 1.),
+    ] {
+        assert_eq!(board(Some(line)).unwrap().scale, scale, "{line}");
+    }
+    // the daemon reads the same file and must accept the line
+    assert!(switchboard::config::resolve_terminal(Some("board-scale 1.5\n")).is_ok());
+}
+
+#[test]
+fn should_reject_the_board_scale_when_it_is_not_a_sensible_number() {
+    let board = switchboard::config::resolve_board;
+    for bad in [
+        "board-scale\n",
+        "board-scale 0\n",
+        "board-scale -1\n",
+        "board-scale -0\n",
+        "board-scale NaN\n",
+        "board-scale inf\n",
+        "board-scale 4.01\n",
+        "board-scale 100\n",
+        "board-scale big\n",
+        "board-scale 1.5x\n",
+        "board-scale 1,5\n",
+        "board-scale 1.5 2\n",
+    ] {
+        let error = board(Some(bad)).unwrap_err().to_string();
+        assert!(
+            error.contains("config line 1: board-scale must be a number"),
+            "{bad}: {error}"
+        );
+    }
+    let twice = board(Some("board-scale 1.5\nboard-scale 1.5\n")).unwrap_err();
+    assert!(
+        twice
+            .to_string()
+            .contains("config line 2: board-scale is set twice"),
+        "{twice}"
+    );
+}

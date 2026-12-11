@@ -18,7 +18,7 @@ least built in.
   needs a compositor with wlr-layer-shell, such as Hyprland or sway; GNOME has
   none. Labels are drawn one glyph per character with no text shaping,
   so ligatures, combining marks and right-to-left text come out wrong.
-  The config file picks the outputs and colors; see below.
+  The config file picks the outputs, colors and size; see below.
 - **Dock** (Linux, X11): the same `switchboard ui` when `WAYLAND_DISPLAY` is
   unset and `DISPLAY` is set, as under i3. It is a dock window that reserves its
   strip with a strut, at the top or at the bottom with the same anchor variable.
@@ -52,6 +52,13 @@ and menu fill.
 ```
 board-color working 22582f 3fb950 8cd596
 board-color text dcdeea
+```
+
+`board-scale` makes the whole bar, its card and its menu bigger or smaller, from
+above 0 up to 4; the default is 1. It sizes the X11 dock too.
+
+```
+board-scale 1.5
 ```
 
 The bar draws at each output's fractional scale when the compositor offers
