@@ -8,4 +8,5 @@ pub struct Closed {
     pub start: i64,
     pub end: i64,
     pub suspect: bool,
+    pub kind: crate::model::events::ChildKind,
 }

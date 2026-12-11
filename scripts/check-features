@@ -11,4 +11,4 @@ cargo check --all-targets --features bar
 cargo check --all-targets --no-default-features --features bar
 cargo test --no-default-features --test record_config --test history_off
 cargo test --no-default-features --features history --test record_config
-cargo test --features bar --lib board::wayland
+cargo test --features bar --lib board::

@@ -1,6 +1,6 @@
 //! Per agent activity, attention and status spans.
 
-use crate::model::events::{Action, ChildObservation, Hook};
+use crate::model::events::{Action, ChildKind, ChildObservation, Hook};
 use crate::model::status::Status;
 use crate::model::tasks::{Candidate, Classifier, Decided, EndReason, TaskId};
 use std::collections::{HashMap, HashSet};
@@ -700,10 +700,9 @@ impl Spans {
             }
         }
         for (id, child) in self.children.iter_mut() {
-            let run = id.starts_with("wf_");
             if child.placeholder
                 || child.ended
-                || !(run || id == writer)
+                || id != writer
                 || at <= child.last_activity
                 || at - child.last_activity > 30 * 60_000
             {
@@ -726,7 +725,7 @@ impl Spans {
     }
 
     pub fn observe(&mut self, record: ChildObservation) -> bool {
-        if record.id.starts_with("wf_") {
+        if record.kind == ChildKind::Workflow {
             return self.observe_workflow(crate::model::workflows::Run::legacy(&record));
         }
         let before = self.open_children();

@@ -64,6 +64,7 @@ impl Tree {
 
     fn request(&self, run: Option<&str>) -> BackfillRequest {
         BackfillRequest {
+            harness: switchboard::Harness::Claude,
             key: KEY,
             session: "session".into(),
             dir: self.session.clone(),
@@ -174,6 +175,8 @@ fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
     let words = |s: &[&str]| s.iter().map(|w| w.to_string()).collect::<Vec<_>>();
     assert!(
         BackfillRequest::parse(&words(&[
+            "--harness",
+            "claude",
             "--pid",
             "1",
             "--start",
@@ -187,6 +190,8 @@ fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
     );
     assert!(
         BackfillRequest::parse(&words(&[
+            "--harness",
+            "claude",
             "--pid",
             "1",
             "--start",
@@ -199,6 +204,8 @@ fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
     );
     assert!(
         BackfillRequest::parse(&words(&[
+            "--harness",
+            "claude",
             "--pid",
             "x",
             "--start",
@@ -213,6 +220,8 @@ fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
     );
     assert!(
         BackfillRequest::parse(&words(&[
+            "--harness",
+            "claude",
             "--pid",
             "1",
             "--start",
@@ -250,6 +259,7 @@ async fn should_accept_a_child_observed_datagram_and_reject_other_kinds_in_the_c
         end: Some(2),
         blocking: false,
         in_flight: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     }));
     for event in [&tick, &death, &child] {
         client
@@ -289,6 +299,7 @@ fn observed(id: &str, start: i64, last: i64, end: Option<i64>) -> ChildObservati
         end,
         blocking: false,
         in_flight: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     }
 }
 
@@ -446,4 +457,43 @@ fn should_emit_closed_tool_calls_for_root_and_flat_subagents_but_not_workflow_wo
             ),
         ]
     );
+}
+
+#[test]
+fn should_reject_arguments_when_the_harness_is_missing_or_unknown() {
+    let words = |s: &[&str]| s.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+    let rest = [
+        "--pid",
+        "1",
+        "--start",
+        "1",
+        "--boot",
+        "1",
+        "--session",
+        "s",
+        "/d",
+    ];
+    assert!(BackfillRequest::parse(&words(&rest)).is_err());
+    let unknown: Vec<_> = ["--harness", "aider"].into_iter().chain(rest).collect();
+    assert!(BackfillRequest::parse(&words(&unknown)).is_err());
+    let known: Vec<_> = ["--harness", "pi"].into_iter().chain(rest).collect();
+    assert_eq!(
+        BackfillRequest::parse(&words(&known)).unwrap().harness,
+        switchboard::Harness::Pi
+    );
+}
+
+#[test]
+fn should_emit_nothing_when_the_harness_has_no_backfill() {
+    let tree = Tree::new("codex");
+    let mut found = Vec::new();
+    let request = BackfillRequest {
+        harness: switchboard::Harness::Codex,
+        ..tree.request(None)
+    };
+    emit(&request, &mut |event| found.push(event));
+    assert!(found.is_empty());
+    let mut claude = Vec::new();
+    emit(&tree.request(None), &mut |event| claude.push(event));
+    assert!(!claude.is_empty());
 }

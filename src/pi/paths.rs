@@ -54,3 +54,21 @@ pub fn transcript(base: &Path, session: &str, cwd: Option<&Path>) -> Option<Path
         .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
         .find_map(|entry| find(&entry.path(), &suffix))
 }
+
+// A subagent saves its session in `<parent file without .jsonl>/subagents/`, named like any
+// other session file; its session id is its agent id.
+pub fn children(transcript: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(transcript.with_extension("").join("subagents")) else {
+        return Vec::new();
+    };
+    entries
+        .take(4096)
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let (_, id) = name.to_str()?.strip_suffix(".jsonl")?.rsplit_once('_')?;
+            crate::transcript::safe_id(id).then(|| (id.to_owned(), entry.path()))
+        })
+        .collect()
+}

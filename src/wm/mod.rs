@@ -6,11 +6,18 @@ use {crate::nav::focus::FocusStrategy, std::io};
 
 #[cfg(target_os = "macos")]
 mod accessibility;
+mod aerospace;
 mod ax;
+#[cfg(target_os = "linux")]
+pub mod gnome;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod hyprland;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod i3;
+#[cfg(target_os = "linux")]
+mod kwin;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod niri;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod session;
 #[cfg(target_os = "linux")]
@@ -18,13 +25,15 @@ pub mod x11;
 
 #[cfg(target_os = "macos")]
 pub use accessibility::*;
+pub use aerospace::*;
 pub use ax::*;
 #[cfg(target_os = "linux")]
-pub use {hyprland::*, i3::*, session::*};
+pub use {hyprland::*, i3::*, kwin::*, niri::*, session::*};
 #[cfg(not(target_os = "linux"))]
 pub use {
     hyprland::{Tiled, parse_hyprland_windows},
     i3::parse_i3_windows,
+    niri::{NiriEvents, NiriUpdate, parse_niri_windows},
 };
 
 /// Placeholder for the window-manager event source. For now it parks forever
@@ -119,6 +128,9 @@ pub async fn watch_layout(
             Wm::I3 => watch_i3(changed).await,
             Wm::X11 => x11::watch_layout(changed, active).await,
             Wm::Hyprland => watch_hyprland(changed, active).await,
+            Wm::Niri => watch_niri(changed, active).await,
+            Wm::Kwin => watch_kwin(changed, active).await,
+            Wm::Gnome => gnome::watch_layout(changed, active).await,
         }
     };
     let redetect = || async {
@@ -141,6 +153,9 @@ pub enum Wm {
     Hyprland,
     X11,
     I3,
+    Niri,
+    Kwin,
+    Gnome,
 }
 
 #[cfg(target_os = "linux")]
@@ -152,12 +167,18 @@ impl Wm {
         if i3_socket().is_some() {
             return Some(Wm::I3);
         }
+        if niri_socket().is_some_and(|path| path.exists()) {
+            return Some(Wm::Niri);
+        }
         if hyprland_instance().is_some() {
             return Some(Wm::Hyprland);
         }
         // Xwayland sets DISPLAY too, and X11 would see only its windows.
         if wayland() {
-            return None;
+            if kde_session() {
+                return Some(Wm::Kwin);
+            }
+            return gnome::gnome_desktop().then_some(Wm::Gnome);
         }
         if session_var("DISPLAY").is_some() {
             return Some(Wm::X11);
@@ -170,13 +191,16 @@ impl Wm {
             Wm::Hyprland => "hyprland",
             Wm::X11 => "x11",
             Wm::I3 => "i3",
+            Wm::Niri => "niri",
+            Wm::Kwin => "kwin",
+            Wm::Gnome => "gnome",
         }
     }
 
     pub fn focus_strategy(self) -> FocusStrategy {
         match self {
-            Wm::Hyprland => FocusStrategy::ExactWindow,
-            Wm::I3 | Wm::X11 => FocusStrategy::ExactWindowUnreported,
+            Wm::Hyprland | Wm::Niri => FocusStrategy::ExactWindow,
+            Wm::I3 | Wm::X11 | Wm::Kwin | Wm::Gnome => FocusStrategy::ExactWindowUnreported,
         }
     }
 
@@ -193,6 +217,9 @@ impl Wm {
             Wm::Hyprland => event_socket().is_some_and(|path| path.exists()),
             Wm::X11 => x11::available(),
             Wm::I3 => i3_socket().is_some_and(|path| path.exists()),
+            Wm::Niri => niri_socket().is_some_and(|path| path.exists()),
+            Wm::Kwin => kwin_available(),
+            Wm::Gnome => gnome::available(),
         }
     }
 
@@ -216,6 +243,9 @@ impl Wm {
             }
             Wm::X11 => x11::windows().await,
             Wm::I3 => Ok(parse_i3_windows(&i3_tree().await?)),
+            Wm::Niri => niri_windows().await,
+            Wm::Kwin => Ok(parse_kwin_windows(&kwin_report().await?)),
+            Wm::Gnome => gnome::windows().await,
         }
     }
 
@@ -232,6 +262,9 @@ impl Wm {
                 .into_iter()
                 .find(|w| w.focused)
                 .map(|w| w.address)),
+            Wm::Niri => niri_active().await,
+            Wm::Kwin => Ok(kwin_active(&kwin_report().await?)),
+            Wm::Gnome => gnome::active_address().await,
         }
     }
 
@@ -240,6 +273,16 @@ impl Wm {
             Wm::Hyprland => focus_hyprland(address).await,
             Wm::X11 => x11::focus(address).await,
             Wm::I3 => focus_i3(address).await,
+            Wm::Niri => focus_niri(address).await,
+            Wm::Kwin => focus_kwin(address).await,
+            Wm::Gnome => gnome::focus(address).await,
+        }
+    }
+
+    pub async fn missing(self) -> Option<&'static str> {
+        match self {
+            Wm::Gnome => gnome::missing().await,
+            Wm::Hyprland | Wm::X11 | Wm::I3 | Wm::Niri | Wm::Kwin => None,
         }
     }
 }

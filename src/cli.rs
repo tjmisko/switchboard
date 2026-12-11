@@ -5,9 +5,9 @@ use crate::{config, names, nav, present, utils};
 use std::io;
 
 #[cfg(target_os = "linux")]
-pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | dashboard | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN]]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | dashboard | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --harness H --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN]]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 #[cfg(target_os = "macos")]
-pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | dashboard | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
+pub const USAGE: &str = "switchboard [list | next | prev | attention | focus PID:STARTTIME | mode all|attention | pane-state GUI WINDOW PANE true|false | activity idle|active | explain [--tasks] PID | task ID service|work | query whoami [--pid PID] | query session ID|PID[:STARTTIME] [--json] [--v1] | query list [--project P] [--harness H] [--provider PR] [--status S] [--since T] [--until T] [--after CURSOR] [--limit N] [--json] [--v1] | bar [--follow] [--format json|waybar|polybar|text] [--slot 0..9] | watch | pick | stream | attach SELECTOR | pane-bind VALUE GUI WINDOW PANE | names path | config record nothing|history|dashboard | history rebuild | summarize SESSION | metrics | setup --check | setup --wait-accessibility SECONDS | setup --dashboard-url | dashboard | display [status] | display mode chips|circles|toggle | focus-reader PID | rebuild operator --since YYYY-MM-DD | backfill --harness H --pid PID --start STARTTIME --boot BOOT --session ID DIR [RUN] | keys | ui]\nNo arguments starts the daemon. HTTP: 127.0.0.1:8788.";
 
 pub async fn run(args: &[String]) -> io::Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -166,12 +166,26 @@ async fn send(command: &str) -> io::Result<()> {
 
 #[cfg(feature = "history")]
 fn history_rebuild() -> io::Result<()> {
-    let projects = crate::claude::paths::projects();
+    type Rebuild = fn(
+        &mut rusqlite::Connection,
+        &std::path::Path,
+        i64,
+        &mut crate::history::rebuild::Report,
+    ) -> rusqlite::Result<()>;
+    let rebuilds: [(Rebuild, std::path::PathBuf); 2] = [
+        (
+            crate::claude::rebuild::rebuild,
+            crate::claude::paths::projects(),
+        ),
+        (crate::pi::rebuild::rebuild, crate::pi::paths::sessions()),
+    ];
     let mut conn = crate::history::open(&config::history_path()).map_err(io::Error::other)?;
     conn.busy_timeout(std::time::Duration::from_secs(10))
         .map_err(io::Error::other)?;
-    let report =
-        crate::history::rebuild::rebuild(&mut conn, &projects, now()).map_err(io::Error::other)?;
+    let mut report = crate::history::rebuild::Report::default();
+    for (rebuild, base) in rebuilds {
+        rebuild(&mut conn, &base, now(), &mut report).map_err(io::Error::other)?;
+    }
     println!(
         "rebuilt {} sessions: {} subagents into {} bursts, {} tool waits; {} workflow workers kept; {} legacy rows left without a transcript",
         report.sessions,

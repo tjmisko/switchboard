@@ -1,0 +1,13 @@
+{
+  "name": "switchboard-dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test *.test.ts"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}

@@ -52,9 +52,28 @@ pub struct HarnessRules {
     pub rescans_on_run_end: bool,
     pub wakes: bool,
     pub batch_verbs: &'static [&'static str],
+    pub interactive_flags: &'static [&'static str],
+    pub user_input_tools: &'static [&'static str],
     pub tool_runner: Option<ToolRunner>,
     pub session_env: Option<&'static str>,
     pub roots_by_cwd: bool,
+    pub transcript_scan: bool,
+    pub metered: bool,
+    pub setup: Option<Setup>,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct Setup {
+    pub label: &'static str,
+    // Relative to the home directory, as are the hook paths.
+    pub config_dir: &'static str,
+    pub hook: HookMarker,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum HookMarker {
+    Contains(&'static str, &'static str),
+    Exists(&'static str),
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -92,27 +111,54 @@ impl Harness {
                     "doctor",
                     "app-server",
                 ],
+                interactive_flags: &[],
+                user_input_tools: &["request_user_input"],
                 tool_runner: None,
                 session_env: Some("CODEX_THREAD_ID"),
                 roots_by_cwd: false,
+                transcript_scan: true,
+                metered: false,
+                setup: Some(Setup {
+                    label: "Codex",
+                    config_dir: ".codex",
+                    hook: HookMarker::Contains(".codex/hooks.json", "switchboard-hook"),
+                }),
             },
             Harness::Claude => HarnessRules {
                 binds_on_closing_hook: true,
                 rescans_on_run_end: true,
                 wakes: true,
                 batch_verbs: &["mcp", "doctor", "update", "install", "daemon"],
+                interactive_flags: &["-p", "--print"],
+                user_input_tools: &["AskUserQuestion", "ExitPlanMode"],
                 tool_runner: Some(ToolRunner::Snapshot),
                 session_env: Some("CLAUDE_CODE_SESSION_ID"),
                 roots_by_cwd: true,
+                transcript_scan: true,
+                metered: false,
+                setup: Some(Setup {
+                    label: "Claude Code",
+                    config_dir: ".claude",
+                    hook: HookMarker::Contains(".claude/settings.json", "switchboard-hook"),
+                }),
             },
             Harness::Pi => HarnessRules {
                 binds_on_closing_hook: true,
                 rescans_on_run_end: false,
                 wakes: false,
                 batch_verbs: &[],
+                interactive_flags: &[],
+                user_input_tools: &[],
                 tool_runner: Some(ToolRunner::Script),
                 session_env: Some("PI_SESSION_ID"),
                 roots_by_cwd: true,
+                transcript_scan: true,
+                metered: true,
+                setup: Some(Setup {
+                    label: "Pi",
+                    config_dir: ".pi",
+                    hook: HookMarker::Exists(".pi/agent/extensions/switchboard.ts"),
+                }),
             },
             Harness::Opencode => HarnessRules {
                 binds_on_closing_hook: true,
@@ -138,19 +184,29 @@ impl Harness {
                     "pair",
                     "serve",
                 ],
+                interactive_flags: &[],
+                user_input_tools: &[],
                 // Tools run under the background server, not under the TUI process.
                 tool_runner: None,
                 session_env: Some("OPENCODE_SESSION_ID"),
                 roots_by_cwd: true,
+                transcript_scan: false,
+                metered: true,
+                setup: None,
             },
             Harness::External(_) => HarnessRules {
                 binds_on_closing_hook: true,
                 rescans_on_run_end: false,
                 wakes: false,
                 batch_verbs: &[],
+                interactive_flags: &[],
+                user_input_tools: &[],
                 tool_runner: None,
                 session_env: None,
                 roots_by_cwd: true,
+                transcript_scan: false,
+                metered: true,
+                setup: None,
             },
         }
     }

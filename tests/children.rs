@@ -22,6 +22,7 @@ fn observation(id: &str, start: i64, last_activity: i64, end: Option<i64>) -> Ch
         end,
         blocking: false,
         in_flight: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     }
 }
 
@@ -77,6 +78,7 @@ fn child(id: &str, start: i64, end: i64) -> Closed {
         start,
         end,
         suspect: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     }
 }
 
@@ -446,7 +448,10 @@ fn should_not_mark_a_stored_child_suspect_when_its_span_exceeds_three_hours() {
         &[
             child("a", t + 1_000, t + 1_000 + THREE_HOURS + 1),
             child("b", t + 1_000, t + 1_000 + THREE_HOURS),
-            child("wf_c", t + 1_000, t + 1_000 + 2 * THREE_HOURS),
+            Closed {
+                kind: switchboard::model::events::ChildKind::Workflow,
+                ..child("wf_c", t + 1_000, t + 1_000 + 2 * THREE_HOURS)
+            },
         ],
     );
     let data = draw(&lane_board(t), &window, &dir, t + 6_000);

@@ -177,6 +177,33 @@ fn should_open_a_hook_binding_when_a_hook_names_a_session() {
 }
 
 #[test]
+fn should_label_a_snapshot_binding_by_its_evidence_when_any_harness_sends_one() {
+    let mut board = Switchboard::new();
+    board.apply(claude(42));
+    board.apply(at(
+        10,
+        EventKind::SessionSnapshot(crate::model::events::Snapshot {
+            key: process_key(42).into(),
+            session: "s".into(),
+            previous: None,
+            since: 10,
+            status: crate::model::status::Status::Idle,
+            user_input: false,
+        }),
+    ));
+    let sources: Vec<_> = board
+        .take_settled()
+        .bindings
+        .into_iter()
+        .filter_map(|change| match change {
+            BindingChange::Open { source, .. } => Some(source),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sources, vec!["snapshot"]);
+}
+
+#[test]
 fn should_open_a_session_file_binding_when_a_session_link_arrives() {
     let mut board = Switchboard::new();
     board.apply(claude(42));
@@ -335,6 +362,7 @@ fn should_carry_the_model_and_provider_into_the_session_row_when_usage_names_the
         EventKind::Usage(crate::model::events::Usage {
             session: "s".into(),
             message: "m".into(),
+            child: None,
             at: 20,
             key: process_key(42).into(),
             model: "opus".into(),

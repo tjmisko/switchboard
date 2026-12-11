@@ -54,7 +54,7 @@ function setup(api) {
   }
 
   function dialogs() {
-    send(blockers.size ? "AttentionRaise" : "PermissionResolved", selected, {
+    send(blockers.size ? "AttentionRaise" : "AttentionClear", selected, {
       tool_use_id: "opencode-dialog",
     });
   }
@@ -113,8 +113,10 @@ function setup(api) {
         if (id === selected) send("RunStart", id);
         break;
       case "session.execution.succeeded":
-      case "session.execution.interrupted":
         if (id === selected) send("RunEnd", id);
+        break;
+      case "session.execution.interrupted":
+        if (id === selected) send("RunInterrupted", id);
         break;
       case "session.execution.failed":
         if (id === selected) {

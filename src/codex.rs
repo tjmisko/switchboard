@@ -36,6 +36,16 @@ const MAX_REMEMBERED: usize = 4096;
 const HANDSHAKE: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_secs(5);
 
+// Native hook names, as hooks from older installs still pass them.
+pub const HOOK_ALIASES: [(&str, &str); 6] = [
+    ("UserPromptSubmit", "RunStart"),
+    ("Stop", "RunEnd"),
+    ("Interrupt", "RunInterrupted"),
+    ("PermissionRequest", "AttentionRaise"),
+    ("PreToolUse", "ToolStart"),
+    ("PostToolUse", "ToolEnd"),
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Observation {
     TurnEnd {
@@ -261,6 +271,7 @@ impl Observer {
                     key: root.key,
                     session: thread.clone(),
                     message: format!("{turn}:{total}"),
+                    child: None,
                     model: model.unwrap_or_default(),
                     provider,
                     tokens: *tokens,
@@ -538,4 +549,20 @@ pub fn title_blocked(title: &str) -> Option<bool> {
     }
     let title = title.to_lowercase();
     Some(title.contains("action required") || title.contains("waiting for approval"))
+}
+
+pub fn summary_turn(value: &Value) -> Option<(&'static str, String)> {
+    let payload = &value["payload"];
+    if value["type"] != "response_item" || payload["type"] != "message" {
+        return None;
+    }
+    let role = match payload["role"].as_str()? {
+        "user" => "User",
+        "assistant" => "Assistant",
+        _ => return None,
+    };
+    Some((
+        role,
+        crate::summary::text_parts(&payload["content"], &["input_text", "output_text", "text"]),
+    ))
 }

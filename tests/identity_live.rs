@@ -9,11 +9,15 @@ use switchboard::{
 const BOOT: &str = "00000000000000000000000000000001";
 
 fn process() -> Process {
+    process_of(Harness::Claude)
+}
+
+fn process_of(harness: Harness) -> Process {
     Process {
         pid: 42,
         ppid: 1,
         tty: 1,
-        harness: Harness::Claude,
+        harness,
         cwd: Some("/tmp/project".into()),
         state: switchboard::sys::ProcState::Sleeping,
         starttime: 1,
@@ -56,6 +60,7 @@ fn usage(model: &str, provider: Option<&str>, at: i64) -> Event {
             key: process().process_key().into(),
             session: "s".into(),
             message: format!("m{at}"),
+            child: None,
             model: model.into(),
             provider: provider.map(Into::into),
             tokens: [1, 1, 0, 0],
@@ -65,10 +70,14 @@ fn usage(model: &str, provider: Option<&str>, at: i64) -> Event {
 }
 
 fn board() -> Switchboard {
+    board_of(Harness::Claude)
+}
+
+fn board_of(harness: Harness) -> Switchboard {
     let mut board = Switchboard::new();
     board.apply(Event {
         at: 1,
-        kind: EventKind::ProcessDetect(process()),
+        kind: EventKind::ProcessDetect(process_of(harness)),
     });
     board
 }
@@ -202,6 +211,7 @@ fn should_not_overwrite_a_child_label_when_a_hook_carries_an_agent_type() {
             end: None,
             blocking: false,
             in_flight: false,
+            kind: switchboard::model::events::ChildKind::Plain,
         }),
     });
     board.apply(hook(Action::RunStart, "a1", None, None, Some("Explore")));
@@ -224,6 +234,7 @@ fn should_expose_subagents_with_id_and_type_in_live_json() {
             end: Some(13),
             blocking: false,
             in_flight: false,
+            kind: switchboard::model::events::ChildKind::Plain,
         }),
     });
     let subs = target(&board)["subagents"].clone();
@@ -300,6 +311,7 @@ fn subagent_usage(model: &str, provider: Option<&str>, at: i64) -> Event {
     let mut event = usage(model, provider, at);
     if let EventKind::Usage(u) = &mut event.kind {
         u.message = format!("a1:m{at}");
+        u.child = Some("a1".into());
     }
     event
 }
@@ -331,4 +343,64 @@ fn should_fill_a_missing_provider_from_subagent_usage_but_not_change_a_set_one()
     assert_eq!(target(&board)["provider"], "bedrock");
     board.apply(subagent_usage("haiku", Some("vertex"), 30));
     assert_eq!(target(&board)["provider"], "bedrock");
+}
+
+#[test]
+fn should_keep_the_pi_lead_model_and_provider_when_a_pi_child_usage_names_others() {
+    let mut board = board_of(Harness::Pi);
+    board.apply(hook(Action::SessionStart, "", None, None, None));
+    board.apply(usage("lead-model", Some("lead-provider"), 20));
+    let mut child = usage("child-model", Some("child-provider"), 30);
+    if let EventKind::Usage(u) = &mut child.kind {
+        u.message = "019aaaaa-0000-7000-8000-00000000000c:resp-1".into();
+        u.child = Some("019aaaaa-0000-7000-8000-00000000000c".into());
+    }
+    board.apply(child);
+    assert_eq!(target(&board)["model"], "lead-model");
+    assert_eq!(target(&board)["provider"], "lead-provider");
+}
+
+#[test]
+fn should_follow_codex_usage_with_a_colon_when_it_names_no_child() {
+    let mut board = board_of(Harness::Codex);
+    board.apply(hook(Action::SessionStart, "", None, None, None));
+    board.apply(usage("first", None, 20));
+    let mut lead = usage("second", None, 30);
+    if let EventKind::Usage(u) = &mut lead.kind {
+        u.message = "turn:30".into();
+    }
+    board.apply(lead);
+    assert_eq!(target(&board)["model"], "second");
+}
+
+#[test]
+fn should_keep_the_lead_model_when_child_usage_has_no_colon_in_its_id() {
+    let mut board = board_of(Harness::Opencode);
+    board.apply(hook(Action::SessionStart, "", None, None, None));
+    board.apply(usage("lead", None, 20));
+    let mut child = usage("child", None, 30);
+    if let EventKind::Usage(u) = &mut child.kind {
+        u.child = Some("c1".into());
+    }
+    board.apply(child);
+    assert_eq!(target(&board)["model"], "lead");
+}
+
+#[test]
+fn should_follow_the_pi_lead_model_when_its_provider_response_id_contains_a_colon() {
+    let mut board = board_of(Harness::Pi);
+    board.apply(hook(Action::SessionStart, "", None, None, None));
+    board.apply(usage("first", Some("lead-provider"), 20));
+    let line = json!({"type": "message", "message": {"role": "assistant",
+        "responseId": "chatcmpl:abc", "model": "second", "provider": "other-provider",
+        "usage": {"input": 1, "output": 1}, "timestamp": 30}});
+    let lead = switchboard::pi::usage(&line, process().process_key(), "s", None).unwrap();
+    let EventKind::Usage(u) = &lead.kind else {
+        panic!("not usage");
+    };
+    assert_eq!(u.message, "chatcmpl:abc");
+    assert_eq!(u.child, None);
+    board.apply(lead);
+    assert_eq!(target(&board)["model"], "second");
+    assert_eq!(target(&board)["provider"], "other-provider");
 }

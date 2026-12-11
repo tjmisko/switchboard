@@ -4,7 +4,7 @@ pub mod emit;
 
 use crate::{
     model::agents::AgentKey,
-    model::events::{Action, ChildObservation, Event, EventKind, Hook, Usage},
+    model::events::{Action, ChildKind, ChildObservation, Event, EventKind, Hook, Usage},
     process::ProcessKey,
 };
 use serde_json::Value;
@@ -23,8 +23,7 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
         .get("tool_name")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let user_input =
-        tool == "AskUserQuestion" || tool == "request_user_input" || tool == "ExitPlanMode";
+    let user_input = payload.get("user_input").and_then(Value::as_bool) == Some(true);
     if event == "Usage" {
         return usage(payload, key, session, at);
     }
@@ -34,18 +33,16 @@ pub fn parse(payload: &Value, event: &str, key: Option<ProcessKey>, at: i64) -> 
     let action = match event {
         "SessionStart" => Action::SessionStart,
         "SessionEnd" => Action::SessionEnd,
-        "UserPromptSubmit" | "RunStart" => Action::RunStart,
-        "Stop" | "RunEnd" => Action::RunEnd,
-        "Interrupt" => Action::RunEnd,
-        "StopFailure" | "RunFailed" if crate::limit::payload(payload) => Action::RunLimited,
-        "StopFailure" | "RunFailed" => Action::RunFailed,
-        "PermissionRequest" | "AttentionRaise" => Action::AttentionRaise,
-        "PreToolUse" if user_input => Action::AttentionRaise,
-        "PreToolUse" | "ToolStart" => Action::ToolStart,
-        "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" | "AttentionClear"
-        | "PermissionResolved" => Action::AttentionClear,
+        "RunStart" => Action::RunStart,
+        "RunEnd" | "RunInterrupted" => Action::RunEnd,
+        "RunFailed" if crate::limit::payload(payload) => Action::RunLimited,
+        "RunFailed" => Action::RunFailed,
+        "AttentionRaise" => Action::AttentionRaise,
+        "ToolStart" if user_input => Action::AttentionRaise,
+        "ToolStart" => Action::ToolStart,
+        "AttentionClear" | "ToolEnd" | "ToolFailed" | "ApprovalDenied" => Action::AttentionClear,
         "ChildActivity" => Action::RunStart,
-        "ChildSpawn" | "ChildStop" | "SubagentStart" | "SubagentStop" => Action::Rescan,
+        "ChildSpawn" | "ChildStop" => Action::Rescan,
         _ => return None,
     };
     let correlation = payload
@@ -120,6 +117,7 @@ fn child(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
             end,
             blocking: payload.get("blocking").and_then(Value::as_bool) == Some(true),
             in_flight: false,
+            kind: ChildKind::Plain,
         }),
     })
 }
@@ -130,6 +128,11 @@ fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
         return None;
     }
     let provider = identity(payload, "provider");
+    let child = payload
+        .get("agent_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty() && id.len() <= 256)
+        .map(str::to_owned);
     let model: String = payload
         .get("model")
         .and_then(Value::as_str)
@@ -150,6 +153,7 @@ fn usage(payload: &Value, key: Option<ProcessKey>, session: String, at: i64) -> 
             key: AgentKey::Process(key?),
             session,
             message: message.to_owned(),
+            child,
             model,
             provider,
             tokens: [

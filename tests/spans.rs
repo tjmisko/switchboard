@@ -138,6 +138,7 @@ fn scenario() -> Vec<Event> {
                 end: Some(T + 125_000),
                 blocking: false,
                 in_flight: false,
+                kind: switchboard::model::events::ChildKind::Plain,
             }),
         },
         hook(43, "b1", "w1", Action::AttentionRaise, Some("c1"), 125_000),
@@ -530,6 +531,7 @@ fn backdated() -> Vec<Event> {
                 end: Some(T + 600),
                 blocking: false,
                 in_flight: false,
+                kind: switchboard::model::events::ChildKind::Plain,
             }),
         },
         Event {

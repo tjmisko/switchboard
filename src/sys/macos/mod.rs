@@ -11,6 +11,7 @@ mod desktop;
 pub(crate) mod hotkeys;
 mod proc;
 mod spaces;
+mod watch;
 
 pub use appkit::open_url;
 pub use ax::{
@@ -20,6 +21,7 @@ pub use desktop::{activate_app, frontmost_pid};
 pub use hotkeys::run_hotkeys;
 pub use proc::*;
 pub use spaces::{WindowPlace, window_places};
+pub use watch::{DirWatch, watch_dir};
 
 /// One window of an application as the Accessibility API reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]

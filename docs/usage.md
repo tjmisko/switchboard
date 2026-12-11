@@ -102,6 +102,13 @@ Codex sessions, and reconnects with backoff. It never starts the daemon.
 Pi reports through `integrations/pi/switchboard.ts`. Any other tool can report
 through the events socket; see [reports.md](reports.md).
 
+Pi subagents show as children of the session that called the `subagent` tool,
+and their usage counts toward it. Their transcripts are read only when the
+subagent extension saves each child session in place of `--no-session`: pass
+`--session-dir` set to the parent's session file path without `.jsonl`, plus
+`/subagents`, and put the child's session id in its result as `sessionId`. The
+id is the `id` of the `session` line pi prints first in `--mode json`.
+
 OpenCode v2 reports through the TUI plugin in `integrations/opencode`. It is not
 installed for you: add the directory's absolute path to `plugins` in
 `~/.config/opencode/cli.json` and restart OpenCode. `switchboard setup --check`

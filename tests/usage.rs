@@ -46,6 +46,7 @@ fn report(session: &str, message: &str, at: i64, output: u64) -> Usage {
         .into(),
         session: session.into(),
         message: message.into(),
+        child: None,
         model: "test".into(),
         provider: None,
         tokens: [10, output, 0, 0],
@@ -133,7 +134,7 @@ fn should_migrate_an_older_database_when_the_usage_table_is_missing() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 11);
+    assert_eq!(version, 12);
 }
 
 #[tokio::test]
@@ -273,6 +274,7 @@ fn should_not_drop_the_writer_s_records_when_usage_and_children_arrive_together(
             start: 1,
             end: 2,
             suspect: false,
+            kind: switchboard::model::events::ChildKind::Plain,
         }]))
         .unwrap();
     sender
@@ -320,7 +322,14 @@ fn priced(window: &Window, harness: Option<Harness>, usage: Vec<Usage>) -> serde
         activity: Vec::new(),
         focus: Vec::new(),
     };
-    switchboard::view::envelope_priced(history, window, &Default::default(), Some(&prices), &[])
+    switchboard::view::envelope_priced(
+        history,
+        window,
+        &Default::default(),
+        Some(&prices),
+        &Default::default(),
+        &[],
+    )
 }
 
 fn opus(message: &str, at: i64, output: u64) -> Usage {
@@ -458,8 +467,14 @@ fn should_give_each_session_its_share_of_a_plan_limit_and_list_the_latest_limits
         activity: Vec::new(),
         focus: Vec::new(),
     };
-    let data =
-        switchboard::view::envelope_priced(history, &window, &Default::default(), None, &samples);
+    let data = switchboard::view::envelope_priced(
+        history,
+        &window,
+        &Default::default(),
+        None,
+        &Default::default(),
+        &samples,
+    );
     assert!(data["detail"]["sessions"]["s"]["plan_share"].is_null());
     assert_eq!(
         data["totals"]["plan"]["unattributed"]["claude:weekly_all"],
@@ -480,6 +495,7 @@ fn should_give_each_session_its_share_of_a_plan_limit_and_list_the_latest_limits
         &window,
         &Default::default(),
         Some(&prices),
+        &Default::default(),
         &samples,
     );
     assert_eq!(

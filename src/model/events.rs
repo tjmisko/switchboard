@@ -190,6 +190,29 @@ pub struct Place {
     pub row: u64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ChildKind {
+    #[default]
+    Plain,
+    Workflow,
+}
+
+impl ChildKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Plain => "plain",
+            Self::Workflow => "workflow",
+        }
+    }
+
+    pub fn parse(text: &str) -> Self {
+        match text {
+            "workflow" => Self::Workflow,
+            _ => Self::Plain,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ChildObservation {
     pub key: AgentKey,
@@ -201,6 +224,7 @@ pub struct ChildObservation {
     pub end: Option<i64>,
     pub blocking: bool,
     pub in_flight: bool,
+    pub kind: ChildKind,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -230,6 +254,7 @@ pub struct Usage {
     pub key: AgentKey,
     pub session: String,
     pub message: String,
+    pub child: Option<String>,
     pub model: String,
     pub provider: Option<String>,
     pub tokens: [u64; 4],

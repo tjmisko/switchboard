@@ -20,6 +20,7 @@
 //!
 //! `docs/design/` has the glossary and the design notes.
 
+pub mod adapter;
 pub mod announce;
 pub mod app_window;
 pub mod backfill;
@@ -41,10 +42,12 @@ pub mod hook;
 pub mod journal;
 pub mod keys;
 pub mod limit;
+pub mod local;
 pub mod model;
 pub mod mux;
 pub mod names;
 pub mod nav;
+pub mod opencode;
 pub mod pi;
 pub mod plan;
 pub mod present;

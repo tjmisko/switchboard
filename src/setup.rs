@@ -1,6 +1,7 @@
 //! `switchboard setup`: checks an install and reports what is wrong.
 
 use crate::config;
+use crate::harness::HookMarker;
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -75,6 +76,7 @@ pub struct Facts {
     /// The dashboard address and whether it answered; None when no dashboard is configured.
     pub dashboard: Option<(SocketAddr, bool)>,
     pub unsupported_desktop: Option<String>,
+    pub desktop_missing: Option<String>,
 }
 
 pub fn evaluate(facts: &Facts) -> Vec<Finding> {
@@ -93,6 +95,10 @@ pub fn evaluate(facts: &Facts) -> Vec<Finding> {
     }
     if let Some(desktop) = &facts.unsupported_desktop {
         let detail = format!("{desktop}: focus is not supported there yet");
+        out.push(finding("desktop", Level::Warn, detail));
+    }
+    if let Some(missing) = &facts.desktop_missing {
+        let detail = format!("focus needs {missing}");
         out.push(finding("desktop", Level::Warn, detail));
     }
     out
@@ -302,10 +308,12 @@ pub fn release_of(exe: &Path) -> Option<(PathBuf, String)> {
     ))
 }
 
-pub fn hooked(name: &str, config: &Path) -> bool {
-    match name {
-        "Pi" => config.join("agent/extensions/switchboard.ts").exists(),
-        _ => std::fs::read_to_string(config).is_ok_and(|text| text.contains("switchboard-hook")),
+pub fn hooked(home: &Path, marker: HookMarker) -> bool {
+    match marker {
+        HookMarker::Exists(path) => home.join(path).exists(),
+        HookMarker::Contains(path, needle) => {
+            std::fs::read_to_string(home.join(path)).is_ok_and(|text| text.contains(needle))
+        }
     }
 }
 
@@ -386,6 +394,7 @@ async fn gather() -> io::Result<Facts> {
         harnesses: harnesses(&home),
         dashboard,
         unsupported_desktop: unsupported_desktop(),
+        desktop_missing: desktop_missing().await,
     })
 }
 
@@ -396,6 +405,18 @@ fn unsupported_desktop() -> Option<String> {
 
 #[cfg(not(target_os = "linux"))]
 fn unsupported_desktop() -> Option<String> {
+    None
+}
+
+#[doc(hidden)]
+#[cfg(target_os = "linux")]
+pub async fn desktop_missing() -> Option<String> {
+    crate::wm::Wm::detect()?.missing().await.map(String::from)
+}
+
+#[doc(hidden)]
+#[cfg(not(target_os = "linux"))]
+pub async fn desktop_missing() -> Option<String> {
     None
 }
 
@@ -429,22 +450,14 @@ fn shadows(exe: &Path, path: std::ffi::OsString) -> Vec<PathBuf> {
         .collect()
 }
 
-fn harnesses(home: &Path) -> Vec<Harness> {
-    let known = [
-        (
-            "Claude Code",
-            home.join(".claude"),
-            home.join(".claude/settings.json"),
-        ),
-        ("Codex", home.join(".codex"), home.join(".codex/hooks.json")),
-        ("Pi", home.join(".pi"), home.join(".pi")),
-    ];
-    known
+pub fn harnesses(home: &Path) -> Vec<Harness> {
+    crate::harness::Harness::ALL
         .into_iter()
-        .filter(|(_, dir, _)| dir.is_dir())
-        .map(|(name, _, config)| Harness {
-            name,
-            hooked: hooked(name, &config),
+        .filter_map(|harness| harness.rules().setup)
+        .filter(|setup| home.join(setup.config_dir).is_dir())
+        .map(|setup| Harness {
+            name: setup.label,
+            hooked: hooked(home, setup.hook),
         })
         .collect()
 }

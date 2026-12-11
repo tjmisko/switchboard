@@ -2,13 +2,16 @@
 
 use super::Wm;
 
-const SESSION_VARS: [&str; 6] = [
+const SESSION_VARS: [&str; 9] = [
     "HYPRLAND_INSTANCE_SIGNATURE",
     "SWAYSOCK",
     "I3SOCK",
+    "NIRI_SOCKET",
     "DISPLAY",
     "WAYLAND_DISPLAY",
     "XDG_SESSION_TYPE",
+    "XDG_CURRENT_DESKTOP",
+    "DBUS_SESSION_BUS_ADDRESS",
 ];
 pub(super) const SESSION_POLL: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -67,6 +70,9 @@ pub fn unsupported_desktop() -> Option<String> {
     if Wm::detect().is_some() || !wayland() {
         return None;
     }
-    let name = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| "this desktop".into());
+    let name = session_var("XDG_CURRENT_DESKTOP").map_or_else(
+        || "this desktop".into(),
+        |d| d.to_string_lossy().into_owned(),
+    );
     Some(format!("{name} on Wayland"))
 }

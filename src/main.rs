@@ -384,12 +384,18 @@ async fn spawn_readers(
         link.clone(),
         Arc::new(classifier),
     ));
+    let (lines, subscribers) = watch::channel(Arc::<str>::from(""));
+    let socket = switchboard::local::LocalListener::bind(&switchboard::local::socket_for(
+        &config::feed_path(),
+    ))?;
+    tokio::spawn(feed::serve(socket, subscribers));
     tokio::spawn(feed::publish_with(
         live.clone(),
         focus,
         config::feed_path(),
         Some(link.view),
         reader_feed,
+        lines,
     ));
     #[cfg(feature = "dashboard")]
     if let config::Record::Dashboard(address) = record {

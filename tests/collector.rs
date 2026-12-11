@@ -55,6 +55,7 @@ fn usage(message: &str) -> EventKind {
         .into(),
         session: "s".into(),
         message: message.into(),
+        child: None,
         model: String::new(),
         provider: None,
         tokens: [1, 2, 3, 4],

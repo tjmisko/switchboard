@@ -88,6 +88,7 @@ fn child_closed(id: &str, start: i64, end: i64) -> switchboard::children::Closed
         start,
         end,
         suspect: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     }
 }
 

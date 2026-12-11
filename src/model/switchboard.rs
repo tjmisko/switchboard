@@ -330,7 +330,7 @@ impl Switchboard {
                 }) else {
                     return false;
                 };
-                if c.id.starts_with("wf_") {
+                if c.kind == crate::model::events::ChildKind::Workflow {
                     let mut run = crate::model::workflows::Run::legacy(&c);
                     run.updated_at = event.at;
                     agent.spans.observe_workflow(run)
@@ -492,7 +492,7 @@ impl Switchboard {
                     return false;
                 };
                 let mut changed = false;
-                if !usage.model.is_empty() && !from_subagent(agent.harness, &usage.message) {
+                if !usage.model.is_empty() && usage.child.is_none() {
                     agent.model_from_usage = true;
                     if agent.model.as_deref() != Some(&usage.model) {
                         agent.model = Some(usage.model);
@@ -501,7 +501,7 @@ impl Switchboard {
                 }
                 if let Some(provider) = usage.provider.filter(|p| !p.is_empty())
                     && agent.provider.as_deref() != Some(&provider)
-                    && (agent.provider.is_none() || !from_subagent(agent.harness, &usage.message))
+                    && (agent.provider.is_none() || usage.child.is_none())
                 {
                     agent.provider = Some(provider);
                     changed = true;
@@ -565,6 +565,7 @@ impl Switchboard {
                     label,
                     start,
                     end,
+                    kind: crate::model::events::ChildKind::Plain,
                 },
             )
             .collect()
@@ -671,7 +672,7 @@ impl Switchboard {
     fn bind(&mut self, key: AgentKey, session: &str, at: i64, evidence: Evidence) -> Bound {
         let source = match &evidence {
             Evidence::Hook(_) => "hook",
-            Evidence::Snapshot { .. } => "codex_recovery",
+            Evidence::Snapshot { .. } => "snapshot",
             Evidence::Link => {
                 let external = self.index.get(&key).is_some_and(|i| {
                     matches!(
@@ -1215,11 +1216,6 @@ fn drain_waits(
             end,
         });
     }
-}
-
-// Claude subagent usage ids are "{agent_id}:{message_id}"; Codex ids also contain ':'.
-fn from_subagent(harness: crate::harness::Harness, message: &str) -> bool {
-    harness == crate::harness::Harness::Claude && message.contains(':')
 }
 
 #[cfg(test)]

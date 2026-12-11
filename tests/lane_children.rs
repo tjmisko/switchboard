@@ -48,6 +48,7 @@ fn child(stored: &mut Stored, session: &str, id: &str, start: i64) {
         start: T + start,
         end: T + start + 10,
         suspect: false,
+        kind: switchboard::model::events::ChildKind::Plain,
     });
 }
 

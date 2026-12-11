@@ -275,6 +275,7 @@ impl Tasks {
     fn declare(&mut self, declared: &TaskDeclared, evident: bool) {
         if let Some(task) = self.tasks.iter_mut().find(|task| task.id == declared.id) {
             task.evident |= evident;
+            task.start = task.start.min(declared.start);
             if task.command.is_none() {
                 task.command.clone_from(&declared.command);
             }

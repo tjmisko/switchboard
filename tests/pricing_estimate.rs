@@ -2,9 +2,8 @@ mod common;
 
 use serde_json::json;
 use switchboard::{
-    Harness,
     model::events::Usage,
-    pricing::{Catalog, Route, Source, estimate, load_cached},
+    pricing::{Catalog, Source, estimate, load_cached},
     process::ProcessKey,
 };
 
@@ -19,6 +18,7 @@ fn usage(model: &str, tokens: [u64; 4], cost_micros: Option<u64>) -> Usage {
         .into(),
         session: "s".into(),
         message: "m".into(),
+        child: None,
         model: model.into(),
         tokens,
         cost_micros,
@@ -38,21 +38,18 @@ fn catalog(models: serde_json::Value) -> Catalog {
 fn should_prefer_a_reported_cost_over_the_catalog() {
     let prices = catalog(json!([model("anthropic/claude-opus-5.5", "0.000004")]));
     let report = usage("claude-opus-5-5", [1_000_000, 0, 0, 0], Some(123));
-    let cost = estimate(Some(&prices), &report, Some(Harness::Pi), None);
-    assert_eq!(
-        (cost.micros, cost.source, cost.route),
-        (Some(123), Source::Reported, Route::Metered)
-    );
+    let cost = estimate(Some(&prices), &report, None);
+    assert_eq!((cost.micros, cost.source), (Some(123), Source::Reported));
 }
 
 #[test]
 fn should_price_from_the_catalog_when_no_cost_was_reported() {
     let prices = catalog(json!([model("anthropic/claude-opus-5.5", "0.000004")]));
     let report = usage("claude-opus-5-5", [1_000_000, 0, 0, 0], None);
-    let cost = estimate(Some(&prices), &report, Some(Harness::Claude), None);
+    let cost = estimate(Some(&prices), &report, None);
     assert_eq!(
-        (cost.micros, cost.source, cost.route),
-        (Some(4_000_000), Source::Catalog, Route::Plan)
+        (cost.micros, cost.source),
+        (Some(4_000_000), Source::Catalog)
     );
 }
 
@@ -63,7 +60,7 @@ fn should_price_by_provider_and_model_when_the_same_model_has_two_providers() {
         model("azure/gpt-x", "0.000002")
     ]));
     let report = usage("gpt-x", [1_000_000, 0, 0, 0], None);
-    let price = |provider| estimate(Some(&prices), &report, None, provider).micros;
+    let price = |provider| estimate(Some(&prices), &report, provider).micros;
     assert_eq!(price(Some("azure")), Some(2_000_000));
     assert_eq!(price(Some("openai")), Some(1_000_000));
     assert_eq!(price(None), Some(1_000_000));
@@ -74,7 +71,7 @@ fn should_price_by_model_alone_when_the_provider_is_not_in_the_catalog() {
     let prices = catalog(json!([model("openai/gpt-x", "0.000001")]));
     let report = usage("gpt-x", [1_000_000, 0, 0, 0], None);
     assert_eq!(
-        estimate(Some(&prices), &report, None, Some("codex")).micros,
+        estimate(Some(&prices), &report, Some("codex")).micros,
         Some(1_000_000)
     );
 }
@@ -83,26 +80,15 @@ fn should_price_by_model_alone_when_the_provider_is_not_in_the_catalog() {
 fn should_report_unknown_when_the_catalog_has_no_entry() {
     let prices = catalog(json!([model("openai/gpt-x", "0.000001")]));
     let report = usage("mystery", [1, 0, 0, 0], None);
-    let cost = estimate(Some(&prices), &report, Some(Harness::Claude), None);
+    let cost = estimate(Some(&prices), &report, None);
     assert_eq!((cost.micros, cost.source), (None, Source::Unknown));
 }
 
 #[test]
 fn should_report_unknown_when_there_is_no_catalog() {
     let report = usage("claude-opus-5-5", [1, 0, 0, 0], None);
-    let cost = estimate(None, &report, None, None);
-    assert_eq!(
-        (cost.micros, cost.source, cost.route),
-        (None, Source::Unknown, Route::Plan)
-    );
-}
-
-#[test]
-fn should_route_a_session_with_no_known_harness_by_whether_it_reported_a_cost() {
-    let report = usage("m", [1, 0, 0, 0], Some(5));
-    assert_eq!(estimate(None, &report, None, None).route, Route::Metered);
-    let report = usage("m", [1, 0, 0, 0], None);
-    assert_eq!(estimate(None, &report, None, None).route, Route::Plan);
+    let cost = estimate(None, &report, None);
+    assert_eq!((cost.micros, cost.source), (None, Source::Unknown));
 }
 
 #[test]
@@ -139,11 +125,11 @@ fn should_price_by_the_usage_record_s_provider_when_it_carries_one() {
         ..usage("gpt-x", [1_000_000, 0, 0, 0], None)
     };
     assert_eq!(
-        estimate(Some(&prices), &report, None, Some("openai")).micros,
+        estimate(Some(&prices), &report, Some("openai")).micros,
         Some(2_000_000)
     );
     assert_eq!(
-        estimate(Some(&prices), &report, None, None).micros,
+        estimate(Some(&prices), &report, None).micros,
         Some(2_000_000)
     );
 }
@@ -159,7 +145,7 @@ fn should_fall_back_to_model_only_pricing_when_the_provider_is_not_a_catalog_ven
         ..usage("gpt-x", [1_000_000, 0, 0, 0], None)
     };
     assert_eq!(
-        estimate(Some(&prices), &report, None, None).micros,
+        estimate(Some(&prices), &report, None).micros,
         Some(1_000_000)
     );
 }

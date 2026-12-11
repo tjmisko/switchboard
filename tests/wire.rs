@@ -1,6 +1,6 @@
 use switchboard::{
     Harness,
-    model::events::{Action, Event, EventKind, Hook},
+    model::events::{Action, ChildKind, ChildObservation, Event, EventKind, Hook},
     process::{Process, ProcessKey},
     wire,
 };
@@ -483,6 +483,7 @@ fn should_round_trip_the_provider_on_a_usage_record_and_decode_old_ones_as_none(
             .into(),
             session: "s".into(),
             message: "m".into(),
+            child: None,
             model: "x".into(),
             provider: provider.map(str::to_owned),
             tokens: [1, 2, 3, 4],
@@ -500,4 +501,139 @@ fn should_round_trip_the_provider_on_a_usage_record_and_decode_old_ones_as_none(
         Some("openrouter")
     );
     assert_eq!(decode(&usage(None)).provider, None);
+}
+
+#[test]
+fn should_round_trip_the_child_on_a_usage_record_when_one_is_named() {
+    let event = Event {
+        at: 5,
+        kind: EventKind::Usage(switchboard::model::events::Usage {
+            at: 5,
+            key: ProcessKey {
+                pid: 1,
+                starttime: 2,
+                boot: 3,
+            }
+            .into(),
+            session: "s".into(),
+            message: "a1:m".into(),
+            child: Some("a1".into()),
+            model: "x".into(),
+            provider: None,
+            tokens: [1, 2, 3, 4],
+            cost_micros: None,
+        }),
+    };
+    let EventKind::Usage(u) = wire::decode(&wire::encode(&event).unwrap()).unwrap().kind else {
+        panic!("not usage");
+    };
+    assert_eq!(u.child.as_deref(), Some("a1"));
+}
+
+fn child_seen(kind: ChildKind) -> Event {
+    Event {
+        at: 500,
+        kind: EventKind::ChildObserved(ChildObservation {
+            key: ProcessKey {
+                pid: 42,
+                starttime: 100,
+                boot: 1,
+            }
+            .into(),
+            session: "s".into(),
+            id: "run".into(),
+            label: "build".into(),
+            start: 100,
+            last_activity: 200,
+            end: Some(300),
+            blocking: false,
+            in_flight: false,
+            kind,
+        }),
+    }
+}
+
+fn decoded_child(bytes: &[u8]) -> ChildObservation {
+    let EventKind::ChildObserved(c) = wire::decode(bytes).unwrap().kind else {
+        panic!("not a child observation");
+    };
+    c
+}
+
+#[test]
+fn should_round_trip_the_child_kind_when_it_is_workflow_or_plain() {
+    for kind in [ChildKind::Workflow, ChildKind::Plain] {
+        let event = child_seen(kind);
+        let bytes = wire::encode(&event).unwrap();
+        assert_eq!(decoded_child(&bytes).kind, kind);
+        assert_eq!(bytes, wire::encode(&wire::decode(&bytes).unwrap()).unwrap());
+    }
+}
+
+#[test]
+fn should_decode_an_old_child_record_as_plain_when_it_has_no_kind_tag() {
+    let plain = wire::encode(&child_seen(ChildKind::Plain)).unwrap();
+    let workflow = wire::encode(&child_seen(ChildKind::Workflow)).unwrap();
+    assert_eq!(workflow[..plain.len()], plain[..]);
+    assert_eq!(workflow[plain.len()..], [8, 0, 0]);
+    assert_eq!(decoded_child(&plain).kind, ChildKind::Plain);
+}
+
+#[test]
+fn should_keep_the_worker_kind_plain_when_a_worker_record_round_trips() {
+    let EventKind::ChildObserved(child) = child_seen(ChildKind::Plain).kind else {
+        unreachable!()
+    };
+    let event = Event {
+        at: 500,
+        kind: EventKind::WorkerObserved {
+            child,
+            worker: switchboard::model::workflows::Worker {
+                session: "s".into(),
+                id: "run".into(),
+                workflow: "flow".into(),
+                description: String::new(),
+                phase: String::new(),
+            },
+        },
+    };
+    let EventKind::WorkerObserved { child, worker } =
+        wire::decode(&wire::encode(&event).unwrap()).unwrap().kind
+    else {
+        panic!("not a worker");
+    };
+    assert_eq!(child.kind, ChildKind::Plain);
+    assert_eq!(worker.workflow, "flow");
+}
+
+#[test]
+fn should_accept_a_workflow_run_when_its_id_has_no_provider_prefix() {
+    let run = switchboard::model::workflows::Run {
+        session: "s".into(),
+        id: "run-1".into(),
+        label: "build".into(),
+        start: 100,
+        last_activity: 200,
+        end: None,
+        status: "running".into(),
+        updated_at: 200,
+    };
+    let event = Event {
+        at: 500,
+        kind: EventKind::WorkflowObserved {
+            key: ProcessKey {
+                pid: 42,
+                starttime: 100,
+                boot: 1,
+            }
+            .into(),
+            run: run.clone(),
+        },
+    };
+    let EventKind::WorkflowObserved { run: decoded, .. } =
+        wire::decode(&wire::encode(&event).unwrap()).unwrap().kind
+    else {
+        panic!("not a workflow");
+    };
+    assert_eq!(decoded, run);
 }

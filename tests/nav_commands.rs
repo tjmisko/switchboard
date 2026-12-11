@@ -33,7 +33,8 @@ fn should_parse_every_documented_verb_into_a_command() {
             gui: 1,
             window: 2,
             pane: 3,
-            focused: true
+            focused: true,
+            seen_ms: None,
         }))
     );
     assert_eq!(
@@ -55,7 +56,7 @@ fn should_reject_pane_state_when_a_field_is_missing() {
     ] {
         assert_eq!(
             parse(text),
-            Err("usage: pane-state GUI WINDOW PANE true|false"),
+            Err("usage: pane-state GUI WINDOW PANE true|false [SEEN_MS]"),
             "{text:?}"
         );
     }

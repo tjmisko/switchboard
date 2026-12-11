@@ -5,7 +5,9 @@ use switchboard::{model::events::EventKind, model::spans::Spans};
 fn feed(spans: &mut Spans, writer: &str, event: &str, call: Option<&str>, tool: &str, at: i64) {
     let payload = json!({"session_id":"session", "agent_id":writer,
         "tool_name":tool, "tool_use_id":call});
-    for event in switchboard::claude::tasks::parse_all(&payload, event, None, at) {
+    for event in
+        switchboard::adapter::hook_events(switchboard::Harness::Claude, &payload, event, None, at)
+    {
         if let EventKind::Hook(hook) = event.kind {
             spans.apply(&hook, at);
         }
@@ -14,7 +16,7 @@ fn feed(spans: &mut Spans, writer: &str, event: &str, call: Option<&str>, tool: 
 
 #[test]
 fn completed_children_do_not_exhaust_permission_matching() {
-    for outcome in ["PostToolUse", "PostToolUseFailure", "PermissionResolved"] {
+    for outcome in ["PostToolUse", "PostToolUseFailure", "AttentionClear"] {
         for tool in ["Bash", "AskUserQuestion"] {
             let mut spans = Spans::default();
             feed(&mut spans, "", "RunStart", None, "", 1);

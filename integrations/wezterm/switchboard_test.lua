@@ -3,6 +3,8 @@ local ran = {}
 local logs = {}
 local warnings = {}
 local fail_run = false
+local fail_stamped = false
+local clock = nil
 
 package.preload['wezterm'] = function()
   return {
@@ -11,10 +13,22 @@ package.preload['wezterm'] = function()
     run_child_process = function(argv)
       table.insert(ran, argv)
       if fail_run then return false, '', 'failed' end
+      if fail_stamped and argv[2] == 'pane-state' and #argv == 7 then
+        return false, '', 'error: usage: pane-state GUI WINDOW PANE true|false'
+      end
       return true, '', ''
     end,
     log_error = function(message) table.insert(logs, message) end,
     log_warn = function(message) table.insert(warnings, message) end,
+    time = {
+      now = function()
+        if not clock then error('no wezterm.time') end
+        return { format = function(_, fmt)
+          assert(fmt == '%s%3f')
+          return tostring(clock)
+        end }
+      end,
+    },
   }
 end
 
@@ -81,6 +95,34 @@ assert(#ran == 6, 'a failed report is retried')
 
 callbacks['update-status'](nil, nil)
 assert(#ran == 6)
+
+clock = 1700000000000
+callbacks['update-status'](window(7, true), pane(1))
+assert(#ran == 7 and #ran[7] == 6, 'the first report of a window carries no SEEN_MS')
+clock = 1700000000250
+callbacks['update-status'](window(7, true), pane(1))
+assert(#ran == 7)
+clock = 1700000001250
+callbacks['update-status'](window(7, true), pane(2))
+assert(#ran == 8 and ran[8][7] == '1700000000250', 'a change carries the time the window was last seen unchanged')
+fail_run = true
+clock = 1700000002000
+callbacks['update-status'](window(7, true), pane(3))
+assert(#ran == 9 and #ran[9] == 7, 'a daemon that is down is not asked twice')
+assert(#logs == 2)
+fail_run = false
+clock = 1700000003000
+callbacks['update-status'](window(7, true), pane(3))
+assert(#ran == 10 and ran[10][7] == '1700000001250', 'a failed report does not move the last unchanged time')
+fail_stamped = true
+clock = 1700000004000
+callbacks['update-status'](window(7, true), pane(1))
+assert(#ran == 12 and #ran[11] == 7 and #ran[12] == 6, 'an older daemon gets the report without SEEN_MS')
+clock = 1700000005000
+callbacks['update-status'](window(7, true), pane(2))
+assert(#ran == 13 and #ran[13] == 6, 'SEEN_MS is not sent again once a daemon refused it')
+fail_stamped = false
+assert(#logs == 2)
 local before = #ran
 callbacks['user-var-changed'](window(9, true), pane(3), 'OTHER', 'x')
 callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_SESSION', '')
@@ -94,7 +136,7 @@ assert(table.concat(ran[#ran], ' ') == '/bin/switchboard pane-bind box:boot:00:p
 
 fail_run = true
 callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_SESSION', 'box:x')
-assert(#logs == 2 and #ran == before + 2)
+assert(#logs == 3 and #ran == before + 2)
 fail_run = false
 
 callbacks['user-var-changed'](window(9, true), pane(3), 'SWITCHBOARD_FOCUS', 's3cret:1')

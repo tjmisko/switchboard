@@ -15,7 +15,7 @@ Top level:
 | `version` | Counter that increases with every change. |
 | `generated_at` | Milliseconds since the epoch. |
 | `omitted` | Sessions left out because the list is capped at 256. |
-| `capabilities` | `{"terminals": [...], "wm": "hyprland", "fallback": "window"}`. `wm` is `hyprland`, `i3`, `x11` or `macos` (the Accessibility backend), or `none` when no window manager is detected. `fallback` is how a terminal with no pane API is brought forward: `window` on Linux, `app` on macOS. |
+| `capabilities` | `{"terminals": [...], "wm": "hyprland", "fallback": "window"}`. `wm` is `hyprland`, `i3`, `x11`, `kwin`, `gnome` or `macos` (the Accessibility backend), or `none` when no window manager is detected. `fallback` is how a terminal with no pane API is brought forward: `window` on Linux, `app` on macOS. |
 | `publisher_pid`, `publisher_started`, `publisher_boot` | Identity of the daemon that wrote the file. |
 | `targets` | Sessions, in navigation order. |
 
@@ -81,6 +81,15 @@ program and its arguments are appended to. The default is
 ```
 terminal wezterm start --
 ```
+
+## Live socket
+
+The daemon also pushes each view over `live.sock`, a Unix socket beside
+`live.json` (mode 0600, owner only). A subscriber gets the current view as one
+line on connect, then one line per change. Each line is the exact bytes written
+to `live.json`. A slow subscriber skips to the newest view; it never holds up
+the daemon. `bar --follow` and `switchboard stream` use the socket and fall back
+to watching `live.json` while it is absent, retrying it at least every two seconds and on each change to the file.
 
 ## Consumers
 

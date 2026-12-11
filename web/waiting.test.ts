@@ -1,13 +1,12 @@
-"use strict";
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
 
-const read = (name) => fs.readFileSync(path.join(__dirname, name), "utf8");
+const read = (name: string) => fs.readFileSync(path.join(import.meta.dirname, name), "utf8");
 
 const palette = () => {
-  const block = read("app.js").match(/const STATUS_COLORS = \{([^}]*)\}/)[1];
+  const block = read("app.ts").match(/const STATUS_COLORS(?:: [^=]+)? = \{([^}]*)\}/)![1];
   return Object.fromEntries([...block.matchAll(/(\w+):\s*"(#[0-9a-fA-F]{6})"/g)].map((m) => [m[1], m[2].toLowerCase()]));
 };
 
@@ -25,7 +24,7 @@ test("should not use purple for any status or a waiting variable when styling", 
 });
 
 test("should list waiting with working and scheduled with idle when ordering the status key", () => {
-  const order = read("app.js").match(/const STATUS_ORDER = \[([^\]]*)\]/)[1];
+  const order = read("app.ts").match(/const STATUS_ORDER(?:: [^=]+)? = \[([^\]]*)\]/)![1];
   const names = order.split(",").map((s) => s.trim().replace(/"/g, ""));
   assert.ok(names.indexOf("waiting") > names.indexOf("dormant"));
   assert.ok(names.indexOf("waiting") < names.indexOf("idle"));
@@ -53,7 +52,7 @@ test("should rank waiting then scheduled after limited and before idle when show
 });
 
 test("should not draw task lanes under a session when the timeline carries tasks", () => {
-  const app = read("app.js");
+  const app = read("app.ts");
   assert.doesNotMatch(app, /task-bar/);
   assert.doesNotMatch(app, /lane\.tasks/);
 });

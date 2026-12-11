@@ -3,15 +3,16 @@
 use crate::{
     backfill::{self, BackfillRequest},
     claude::paths::project_dir,
+    claude::transcript::{
+        agent_label, agent_transcripts, call_details, entries, lines, task_events, tool_results,
+        usage,
+    },
     harness::Harness,
     model::agents::AgentKey,
-    model::events::{ChildObservation, Event, EventKind},
+    model::events::{ChildKind, ChildObservation, Event, EventKind},
     model::live::Target,
     scan::Scanner,
-    transcript::{
-        Writer, agent_label, agent_transcripts, call_details, call_events, entries, epoch, lines,
-        safe_id, segment_events, task_events, tool_results, usage,
-    },
+    transcript::{Segmented, Writer, epoch, safe_id},
 };
 use serde_json::Value;
 use std::{
@@ -20,69 +21,21 @@ use std::{
     time::SystemTime,
 };
 
-#[derive(Default)]
-pub(crate) struct Segmented {
-    entries: Vec<crate::model::bursts::Entry>,
-    emitted: crate::model::bursts::Segments,
-    details: HashMap<String, crate::transcript::CallDetail>,
-    sent: HashSet<String>,
-}
-
-const SEGMENT_ENTRY_LIMIT: usize = 500_000;
-
-impl Segmented {
-    pub(crate) fn resegment(
-        &mut self,
-        fresh: Vec<crate::model::bursts::Entry>,
-        fresh_details: Vec<(String, crate::transcript::CallDetail)>,
-        writer: &Writer,
-        at: i64,
-    ) -> Vec<Event> {
-        let open = self
-            .emitted
-            .bursts
-            .last()
-            .is_some_and(|burst| burst.end.is_none())
-            || self.emitted.waits.iter().any(|wait| wait.end.is_none())
-            || self.emitted.calls.iter().any(|call| call.end.is_none());
-        if fresh.is_empty() && !open {
-            return Vec::new();
-        }
-        self.entries.extend(fresh);
-        self.details.extend(fresh_details);
-        if self.entries.len() > SEGMENT_ENTRY_LIMIT {
-            let excess = self.entries.len() - SEGMENT_ENTRY_LIMIT;
-            self.entries.drain(..excess);
-        }
-        let (next, mut events) = segment_events(&self.entries, &self.emitted, writer, at);
-        let calls = call_events(&next, &self.details, &self.sent, writer, at);
-        self.sent.extend(
-            next.calls
-                .iter()
-                .filter(|call| call.end.is_some())
-                .map(|call| call.id.clone()),
-        );
-        events.extend(calls);
-        self.emitted = next;
-        if let Some(watermark) = crate::model::bursts::keep_from(&self.entries, at) {
-            self.entries.retain(|entry| entry.at >= watermark);
-        }
-        let listed: HashSet<&str> = self
-            .entries
-            .iter()
-            .filter_map(|entry| match &entry.mark {
-                crate::model::bursts::Mark::ToolUse { id, .. } => Some(id.as_str()),
-                _ => None,
-            })
-            .collect();
-        self.details.retain(|id, _| listed.contains(id.as_str()));
-        self.sent.retain(|id| listed.contains(id.as_str()));
-        events
-    }
-}
-
 const RUN_STALL_MS: i64 = 30 * 60_000;
 const RUN_HEARTBEAT_MS: i64 = 60_000;
+
+#[derive(Default)]
+pub struct State {
+    cursors: HashMap<(AgentKey, PathBuf), u64>,
+    sessions: HashMap<AgentKey, String>,
+    titles: HashMap<AgentKey, String>,
+    runs: HashMap<(AgentKey, String), Run>,
+    workers: HashMap<(AgentKey, String, String), (i64, i64, bool)>,
+    dead: HashMap<(AgentKey, String), (Option<SystemTime>, Option<SystemTime>)>,
+    links: HashMap<AgentKey, (String, i64)>,
+    segmented: HashMap<(AgentKey, PathBuf), Segmented>,
+    task_calls: HashMap<AgentKey, HashMap<String, String>>,
+}
 
 pub(crate) struct Run {
     start: i64,
@@ -212,20 +165,11 @@ fn session_link(dir: &Path, root: &Target) -> Option<(String, Option<i64>)> {
 }
 
 impl Scanner {
-    pub fn with_markers(mut self, dir: PathBuf) -> Self {
-        self.markers = Some(dir);
-        self
-    }
-
-    pub fn take_backfills(&mut self) -> Vec<BackfillRequest> {
-        std::mem::take(&mut self.backfills)
-    }
-
     fn remember_title(&mut self, key: AgentKey, title: String) {
-        if self.titles.len() >= 1024 {
-            self.titles.clear();
+        if self.claude.titles.len() >= 1024 {
+            self.claude.titles.clear();
         }
-        self.titles.insert(key, title);
+        self.claude.titles.insert(key, title);
     }
 
     fn read_new(
@@ -243,14 +187,14 @@ impl Scanner {
         if !meta.is_file() {
             return Vec::new();
         }
-        let from = match self.cursors.get(&id) {
+        let from = match self.claude.cursors.get(&id) {
             Some(cursor) => *cursor,
             None if first => meta.len(),
             None => 0,
         };
         let mut values = Vec::new();
         let end = lines(path, from, |value| values.push(value));
-        self.cursors.insert(id, end);
+        self.claude.cursors.insert(id, end);
         values
     }
 
@@ -263,7 +207,8 @@ impl Scanner {
         at: i64,
     ) -> Vec<Event> {
         let id = (writer.key, path.to_path_buf());
-        self.segmented
+        self.claude
+            .segmented
             .entry(id)
             .or_default()
             .resegment(fresh, fresh_details, writer, at)
@@ -284,7 +229,7 @@ impl Scanner {
         let mut out = Vec::new();
         for root in roots.iter().filter(|r| r.harness == Harness::Claude) {
             let Some(name) =
-                session_name(dir, root).or_else(|| self.titles.get(&root.key).cloned())
+                session_name(dir, root).or_else(|| self.claude.titles.get(&root.key).cloned())
             else {
                 continue;
             };
@@ -300,7 +245,8 @@ impl Scanner {
     }
 
     pub fn links(&mut self, dir: &Path, roots: &[Target], at: i64) -> Vec<Event> {
-        self.links
+        self.claude
+            .links
             .retain(|key, _| roots.iter().any(|r| r.key == *key));
         let mut out = Vec::new();
         for root in roots.iter().filter(|r| r.harness == Harness::Claude) {
@@ -312,10 +258,10 @@ impl Scanner {
             }
             // The file's own write time, so a stale file loses to a newer hook binding.
             let at = updated.map_or(at, |u| u.min(at));
-            if self.links.get(&root.key) == Some(&(session.clone(), at)) {
+            if self.claude.links.get(&root.key) == Some(&(session.clone(), at)) {
                 continue;
             }
-            self.links.insert(root.key, (session.clone(), at));
+            self.claude.links.insert(root.key, (session.clone(), at));
             out.push(Event {
                 at,
                 kind: EventKind::SessionStart {
@@ -356,11 +302,12 @@ impl Scanner {
                 if let Some(snapshot) = snapshot
                     && floor.is_none_or(|f| snapshot >= f)
                 {
-                    let Some(open) = self.runs.remove(&id) else {
+                    let Some(open) = self.claude.runs.remove(&id) else {
                         continue;
                     };
                     if let Some(key) = root.key.process() {
                         self.backfills.push(BackfillRequest {
+                            harness: Harness::Claude,
                             key,
                             session: session.clone(),
                             dir: session_dir.clone(),
@@ -388,8 +335,8 @@ impl Scanner {
                     continue;
                 }
                 let run_dir_time = modified(&run_dir);
-                if !self.runs.contains_key(&id)
-                    && self.dead.get(&id) == Some(&(journal, run_dir_time))
+                if !self.claude.runs.contains_key(&id)
+                    && self.claude.dead.get(&id) == Some(&(journal, run_dir_time))
                 {
                     continue;
                 }
@@ -398,19 +345,19 @@ impl Scanner {
                     continue;
                 };
                 let real = millis(activity);
-                let known = self.runs.get(&id);
+                let known = self.claude.runs.get(&id);
                 let last_activity = run_activity(real, known.map(|r| r.last_activity), at);
                 if known.is_some_and(|r| r.last_activity == last_activity) {
                     continue;
                 }
                 if known.is_none() && at - real > RUN_STALL_MS {
-                    if self.dead.len() >= 8192 {
-                        self.dead.clear();
+                    if self.claude.dead.len() >= 8192 {
+                        self.claude.dead.clear();
                     }
-                    self.dead.insert(id, (journal, run_dir_time));
+                    self.claude.dead.insert(id, (journal, run_dir_time));
                     continue;
                 }
-                self.dead.remove(&id);
+                self.claude.dead.remove(&id);
                 let label = match known {
                     Some(r) => r.label.clone(),
                     None => workflow_label(&session_dir.join("workflows/scripts"), run),
@@ -419,10 +366,10 @@ impl Scanner {
                     || millis(journal.or_else(|| modified(&run_dir)).unwrap_or(activity)),
                     |r| r.start,
                 );
-                if self.runs.len() >= 8192 && known.is_none() {
-                    self.runs.clear();
+                if self.claude.runs.len() >= 8192 && known.is_none() {
+                    self.claude.runs.clear();
                 }
-                self.runs.insert(
+                self.claude.runs.insert(
                     id,
                     Run {
                         start,
@@ -465,9 +412,9 @@ impl Scanner {
                 continue;
             };
             resolved.insert(root.key);
-            let first = self.sessions.get(&root.key) != Some(session);
+            let first = self.claude.sessions.get(&root.key) != Some(session);
             if first {
-                self.sessions.insert(root.key, session.clone());
+                self.claude.sessions.insert(root.key, session.clone());
             }
             let session_dir = project.join(session);
             let transcript = project.join(format!("{session}.jsonl"));
@@ -478,7 +425,9 @@ impl Scanner {
                         latest = Some(title);
                     }
                 });
-                self.cursors.insert((root.key, transcript.clone()), end);
+                self.claude
+                    .cursors
+                    .insert((root.key, transcript.clone()), end);
                 if let Some(title) = latest {
                     self.remember_title(root.key, title);
                 }
@@ -490,7 +439,7 @@ impl Scanner {
                     self.remember_title(root.key, title);
                     continue;
                 }
-                if let Some(event) = usage(&value, root.key, session, "", at) {
+                if let Some(event) = usage(&value, root.key, session, None, at) {
                     out.push(event);
                 }
                 out.extend(tool_results(&value, root.key, session, "", at));
@@ -499,7 +448,7 @@ impl Scanner {
                     root.key,
                     session,
                     at,
-                    self.task_calls.entry(root.key).or_default(),
+                    self.claude.task_calls.entry(root.key).or_default(),
                 ));
                 fresh.extend(entries(&value));
                 fresh_details.extend(call_details(&value));
@@ -526,12 +475,13 @@ impl Scanner {
                 out.extend(self.resegment(&data, fresh, fresh_details, &writer, at));
                 for value in &values {
                     out.extend(tool_results(value, root.key, session, &id, at));
-                    if let Some(event) = usage(value, root.key, session, &format!("{id}:"), at) {
+                    if let Some(event) = usage(value, root.key, session, Some(&id), at) {
                         out.push(event);
                     }
                 }
             }
             let live_runs: Vec<String> = self
+                .claude
                 .runs
                 .keys()
                 .filter(|(key, _)| *key == root.key)
@@ -547,7 +497,7 @@ impl Scanner {
                         .filter_map(|v| epoch(&v["timestamp"]))
                         .collect();
                     let worker_key = (root.key, run.clone(), id.clone());
-                    let previous = self.workers.get(&worker_key).copied();
+                    let previous = self.claude.workers.get(&worker_key).copied();
                     let span = match (times.iter().min(), times.iter().max(), previous) {
                         (Some(start), Some(last), old) => Some((
                             old.map_or(*start, |s| s.0.min(*start)),
@@ -560,7 +510,7 @@ impl Scanner {
                         let ended = journal.get(&id).is_some_and(|entry| entry.ended);
                         let current = (start, last, ended);
                         if previous != Some(current) {
-                            self.workers.insert(worker_key, current);
+                            self.claude.workers.insert(worker_key, current);
                             let mut worker =
                                 crate::claude::workflows::metadata(&dir, session, &run, &id);
                             if let Some(entry) = journal.get(&id) {
@@ -584,6 +534,7 @@ impl Scanner {
                                         end: ended.then_some(last),
                                         blocking: false,
                                         in_flight: false,
+                                        kind: ChildKind::Plain,
                                     },
                                     worker,
                                 },
@@ -592,8 +543,7 @@ impl Scanner {
                     }
                     for value in values {
                         out.extend(tool_results(&value, root.key, session, &id, at));
-                        if let Some(event) = usage(&value, root.key, session, &format!("{id}:"), at)
-                        {
+                        if let Some(event) = usage(&value, root.key, session, Some(&id), at) {
                             out.push(event);
                         }
                     }
@@ -604,6 +554,7 @@ impl Scanner {
                 && self.wants_full_backfill(session, &transcript, &session_dir)
             {
                 self.backfills.push(BackfillRequest {
+                    harness: Harness::Claude,
                     key,
                     session: session.clone(),
                     dir: session_dir,
@@ -611,14 +562,16 @@ impl Scanner {
                 });
             }
         }
-        self.cursors.retain(|id, _| {
+        self.claude.cursors.retain(|id, _| {
             tracked.contains(id) || (seen.contains(&id.0) && !resolved.contains(&id.0))
         });
-        self.segmented.retain(|id, _| self.cursors.contains_key(id));
-        self.sessions.retain(|key, _| seen.contains(key));
-        self.task_calls.retain(|key, _| seen.contains(key));
-        self.workers.retain(|(key, run, _), _| {
-            seen.contains(key) && self.runs.contains_key(&(*key, run.clone()))
+        self.claude
+            .segmented
+            .retain(|id, _| self.claude.cursors.contains_key(id));
+        self.claude.sessions.retain(|key, _| seen.contains(key));
+        self.claude.task_calls.retain(|key, _| seen.contains(key));
+        self.claude.workers.retain(|(key, run, _), _| {
+            seen.contains(key) && self.claude.runs.contains_key(&(*key, run.clone()))
         });
         out
     }

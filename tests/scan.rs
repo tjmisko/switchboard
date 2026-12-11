@@ -629,6 +629,7 @@ fn should_produce_the_same_usage_as_backfill_when_both_read_the_same_transcripts
         })
         .collect();
     let request = switchboard::backfill::BackfillRequest {
+        harness: switchboard::Harness::Claude,
         key: targets[0].key.process().unwrap(),
         session: "session".into(),
         dir: session,
@@ -721,6 +722,7 @@ fn board_with_run(
             end: None,
             blocking: false,
             in_flight: false,
+            kind: switchboard::model::events::ChildKind::Workflow,
         }),
     });
     for id in ["a0123456789abcdef", "agent"] {
@@ -737,6 +739,7 @@ fn board_with_run(
                     end: Some(1_000),
                     blocking: false,
                     in_flight: false,
+                    kind: switchboard::model::events::ChildKind::Plain,
                 },
                 worker: switchboard::model::workflows::Worker {
                     session: "session".into(),
@@ -753,7 +756,7 @@ fn board_with_run(
 
 fn tool_hook(key: switchboard::process::ProcessKey, writer: &str, at: i64) -> Event {
     let payload = serde_json::json!({"session_id": "session", "agent_id": writer, "tool_use_id": "t1", "tool_name": "Bash"});
-    switchboard::hook::parse(&payload, "PreToolUse", Some(key), at).unwrap()
+    switchboard::hook::parse(&payload, "ToolStart", Some(key), at).unwrap()
 }
 
 #[test]
@@ -843,6 +846,7 @@ fn child(key: switchboard::process::ProcessKey, id: &str, last: i64, end: Option
             end,
             blocking: false,
             in_flight: false,
+            kind: switchboard::model::events::ChildKind::Plain,
         }),
     }
 }

@@ -83,6 +83,7 @@ pub fn args(url: &str, profile: &Path) -> Vec<String> {
         "--class=switchboard".into(),
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
+        "--hide-scrollbars".into(),
     ]
 }
 
@@ -222,5 +223,6 @@ mod tests {
         assert!(args.contains(&"--app=http://127.0.0.1:8788".into()));
         assert!(args.contains(&"--user-data-dir=/state/app-window".into()));
         assert!(args.contains(&"--profile-directory=Switchboard".into()));
+        assert!(args.contains(&"--hide-scrollbars".into()));
     }
 }

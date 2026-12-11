@@ -179,14 +179,6 @@
     </div>
   </div>
 
-  <footer class="footer">
-    <div class="footer-item"><span class="fk">durations</span><span class="fv">Nanoseconds (÷1e9)</span></div>
-    <div class="footer-item"><span class="fk">tokens</span><span class="fv">Raw counts</span></div>
-    <div class="footer-item"><span class="fk">cost</span><span class="fv">USD</span></div>
-    <div class="footer-item"><span class="fk">plan %</span><span class="fv">From the <code>plan</code> file, else polled; see <code>docs/configuration.md</code></span></div>
-    <div class="footer-item"><span class="fk">contract</span><span class="fv">Switchboard <code>docs/query.md</code></span></div>
-  </footer>
-
   <dialog id="guide-dialog" class="guide-dialog" aria-label="Guide">
     <button type="button" class="guide-close icon" id="guide-close" title="Close (Esc)" aria-label="Close guide">&times;</button>
     <section class="guide" id="guide" aria-label="Guide">
@@ -194,6 +186,7 @@
         <button type="button" role="tab" id="tab-status" data-tab="status" aria-controls="status" aria-selected="false" tabindex="-1">Status</button>
         <button type="button" role="tab" id="tab-sessions" data-tab="sessions" aria-controls="sessions" aria-selected="false" tabindex="-1">Sessions</button>
         <button type="button" role="tab" id="tab-evidence" data-tab="evidence" aria-controls="evidence" aria-selected="false" tabindex="-1">Evidence</button>
+        <button type="button" role="tab" id="tab-hooks" data-tab="hooks" aria-controls="hooks" aria-selected="false" tabindex="-1">Hooks</button>
         <button type="button" role="tab" id="tab-definitions" data-tab="definitions" aria-controls="definitions" aria-selected="false" tabindex="-1">Definitions</button>
       </nav>
 
@@ -242,7 +235,7 @@
                 <ul>
                   <li class="node"><code class="name">claude</code><span class="mark yes">session</span></li>
                   <li class="node"><code class="name">claude -p</code><span class="mark yes">session</span></li>
-                  <li class="node"><code class="name">codex</code> / <code class="name">pi</code><span class="mark yes">session</span></li>
+                  <li class="node"><code class="name">codex</code> / <code class="name">pi</code> / <code class="name">opencode</code><span class="mark yes">session</span></li>
                   <li class="node"><code class="name">codex exec</code> <code class="name">claude mcp</code> &hellip;<span class="mark no">skipped</span><span class="why">non-interactive verb</span></li>
                   <li class="node"><code class="name">codex app-server</code> <code class="name">--daemon</code><span class="mark no">skipped</span><span class="why">daemon</span></li>
                   <li class="node"><code class="name">claude</code><span class="mark no">skipped</span><span class="why">started by another harness</span></li>
@@ -342,6 +335,90 @@
         </svg>
       </section>
 
+      <section id="hooks" role="tabpanel" aria-labelledby="tab-hooks" hidden>
+        <h2>Hooks</h2>
+        <p class="prose"><code>switchboard-hook &lt;harness&gt; &lt;event&gt;</code> takes the neutral name.</p>
+        <div class="subtabs" id="guide-hooks-tabs" role="tablist" aria-label="Harness">
+          <button type="button" role="tab" id="hooks-subtab-claude" data-sub="claude" aria-controls="hooks-claude" aria-selected="false" tabindex="-1">Claude</button>
+          <button type="button" role="tab" id="hooks-subtab-codex" data-sub="codex" aria-controls="hooks-codex" aria-selected="false" tabindex="-1">Codex</button>
+          <button type="button" role="tab" id="hooks-subtab-pi" data-sub="pi" aria-controls="hooks-pi" aria-selected="false" tabindex="-1">Pi</button>
+          <button type="button" role="tab" id="hooks-subtab-opencode" data-sub="opencode" aria-controls="hooks-opencode" aria-selected="false" tabindex="-1">opencode</button>
+          <button type="button" role="tab" id="hooks-subtab-report" data-sub="report" aria-controls="hooks-report" aria-selected="false" tabindex="-1">Report</button>
+        </div>
+        <div id="hooks-claude" role="tabpanel" aria-labelledby="hooks-subtab-claude" hidden>
+          <table class="kv-table sig hooks">
+            <tr><th>Neutral</th><th>Native</th></tr>
+            <tr><td><code>SessionStart</code></td><td><code>SessionStart</code></td></tr>
+            <tr><td><code>RunStart</code></td><td><code>UserPromptSubmit</code></td></tr>
+            <tr><td><code>RunEnd</code></td><td><code>Stop</code></td></tr>
+            <tr><td><code>RunFailed</code></td><td><code>StopFailure</code></td></tr>
+            <tr><td><code>AttentionRaise</code></td><td><code>PermissionRequest</code></td></tr>
+            <tr><td><code>ApprovalDenied</code></td><td><code>PermissionDenied</code></td></tr>
+            <tr><td><code>ToolStart</code></td><td><code>PreToolUse</code></td></tr>
+            <tr><td><code>ToolEnd</code></td><td><code>PostToolUse</code></td></tr>
+            <tr><td><code>ToolFailed</code></td><td><code>PostToolUseFailure</code></td></tr>
+            <tr><td><code>ChildSpawn</code></td><td><code>SubagentStart</code></td></tr>
+            <tr><td><code>ChildStop</code></td><td><code>SubagentStop</code></td></tr>
+          </table>
+        </div>
+        <div id="hooks-codex" role="tabpanel" aria-labelledby="hooks-subtab-codex" hidden>
+          <table class="kv-table sig hooks">
+            <tr><th>Neutral</th><th>Native</th></tr>
+            <tr><td><code>SessionStart</code></td><td><code>SessionStart</code></td></tr>
+            <tr><td><code>SessionEnd</code></td><td><code>SessionEnd</code></td></tr>
+            <tr><td><code>RunStart</code></td><td><code>UserPromptSubmit</code></td></tr>
+            <tr><td><code>RunEnd</code></td><td><code>Stop</code></td></tr>
+            <tr><td><code>RunInterrupted</code></td><td><code>Interrupt</code></td></tr>
+            <tr><td><code>AttentionRaise</code></td><td><code>PermissionRequest</code></td></tr>
+            <tr><td><code>ToolStart</code></td><td><code>PreToolUse</code></td></tr>
+            <tr><td><code>ToolEnd</code></td><td><code>PostToolUse</code></td></tr>
+          </table>
+        </div>
+        <div id="hooks-pi" role="tabpanel" aria-labelledby="hooks-subtab-pi" hidden>
+          <table class="kv-table sig hooks">
+            <tr><th>Neutral</th><th>Native</th></tr>
+            <tr><td><code>SessionStart</code></td><td><code>session_start</code>, <code>session_info_changed</code>, <code>model_select</code></td></tr>
+            <tr><td><code>SessionEnd</code></td><td><code>session_shutdown</code></td></tr>
+            <tr><td><code>RunStart</code></td><td><code>agent_start</code></td></tr>
+            <tr><td><code>RunEnd</code></td><td><code>agent_settled</code></td></tr>
+            <tr><td><code>RunFailed</code></td><td><code>agent_settled</code> after an error</td></tr>
+            <tr><td><code>AttentionRaise</code></td><td><code>ui_prompt_start</code>, <code>herdr:blocked</code></td></tr>
+            <tr><td><code>AttentionClear</code></td><td><code>ui_prompt_end</code>, <code>herdr:blocked</code></td></tr>
+            <tr><td><code>ChildObserved</code></td><td><code>tool_execution_*</code> of <code>subagent</code></td></tr>
+            <tr><td><code>Usage</code></td><td><code>message_end</code></td></tr>
+          </table>
+        </div>
+        <div id="hooks-opencode" role="tabpanel" aria-labelledby="hooks-subtab-opencode" hidden>
+          <table class="kv-table sig hooks">
+            <tr><th>Neutral</th><th>Native</th></tr>
+            <tr><td><code>SessionStart</code></td><td>session selected or renamed</td></tr>
+            <tr><td><code>SessionEnd</code></td><td>session left or plugin closed</td></tr>
+            <tr><td><code>RunStart</code></td><td><code>session.execution.started</code></td></tr>
+            <tr><td><code>RunEnd</code></td><td><code>session.execution.succeeded</code></td></tr>
+            <tr><td><code>RunInterrupted</code></td><td><code>session.execution.interrupted</code></td></tr>
+            <tr><td><code>RunFailed</code></td><td><code>session.execution.failed</code></td></tr>
+            <tr><td><code>AttentionRaise</code></td><td><code>permission.asked</code>, <code>form.created</code></td></tr>
+            <tr><td><code>AttentionClear</code></td><td><code>permission.replied</code>, <code>form.replied</code>, <code>form.cancelled</code></td></tr>
+          </table>
+        </div>
+        <div id="hooks-report" role="tabpanel" aria-labelledby="hooks-subtab-report" hidden>
+          <p class="prose">Reporters send these as <code>event</code> on <code>events.sock</code>.</p>
+          <ul class="names">
+            <li><code>SessionStart</code></li>
+            <li><code>SessionEnd</code></li>
+            <li><code>RunStart</code></li>
+            <li><code>RunEnd</code></li>
+            <li><code>RunInterrupted</code></li>
+            <li><code>RunFailed</code></li>
+            <li><code>AttentionRaise</code></li>
+            <li><code>AttentionClear</code></li>
+            <li><code>ApprovalDenied</code></li>
+            <li><code>Heartbeat</code></li>
+          </ul>
+        </div>
+        <p class="hint prose">Older installs pass native names. An alias table maps them. Full table: <code>docs/hooks.md</code>.</p>
+      </section>
+
       <section id="definitions" role="tabpanel" aria-labelledby="tab-definitions" hidden>
         <h2>Definitions</h2>
         <h3>Topline</h3>
@@ -372,12 +449,18 @@
           <tr><td>No focus data</td><td>Without a focus record for the day, the three-way split, User steering time and Force multiplier show &mdash;.</td></tr>
         </table>
         <p class="hint prose">The 2 min, 15 s, 60 s, 2 s and 10 min figures are defaults. The dashboard settings file can change them.</p>
+        <h3>Units</h3>
+        <table class="kv-table prose">
+          <tr><td>Durations</td><td>Nanoseconds (÷1e9)</td></tr>
+          <tr><td>Tokens</td><td>Raw counts</td></tr>
+          <tr><td>Cost</td><td>USD</td></tr>
+          <tr><td>Plan %</td><td>From the <code>plan</code> file, else polled; see <code>docs/configuration.md</code></td></tr>
+          <tr><td>Contract</td><td>Switchboard <code>docs/query.md</code></td></tr>
+        </table>
       </section>
     </section>
   </dialog>
 
-  <script src="model.js"></script>
-  <script src="backend.js"></script>
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -1,8 +1,6 @@
-"use strict";
-
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const {
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
   laneIdentity, laneFlagKey, rawSessionId, laneProvider, providerLabel, billingProviderLabel, providerLegend, adaptProviderTimeline,
   normalizedCost, apiEquivalentCost, costCoveragePercent, routeCosts, billingMismatches,
   collapsedStatus, leadLabel, nameSegments, buildBars, spanInefficiency, switchArrivals, contextSwitches, switchArrows, rulerSegments, lastFocusSpanBefore, focusSpanAt, laneInstanceKey, incomingFocus, outgoingFocus, laneUnblocks, switchRecoveries,
@@ -21,14 +19,19 @@ const {
   summaryTasks, summaryBodyHTML, summaryHintText,
   fmtTokens, shortModel, tokenBilled, tokenTotals, tokenRowsHTML,
   callsOverlappingMs, rankWaitCategories, truncateText, toplineTermShown, fmtToplineDuration, resolveGuideTab, resolveEvidenceTab, stepGuideTab, restoreToggle, guideKeyAction,
-} = require("./model.js");
+} from "./model.ts";
+
+import type {
+  ArrowContext, Bar, FlightSpan, FreeBucketStat, OperatorTime, Pair, ProjectHours, SummaryLike, Switch,
+} from "./model.ts";
+import type { CostedRecord, Interval, Lane, Operator, OperatorCtx, Reader, Subagent, TimelineData } from "./types.ts";
 
 const BASE = "2026-06-26T17:00:00-07:00";
 const baseMs = Date.parse(BASE);
-function at(min) {
+function at(min: number): string {
   return new Date(baseMs + min * 60000).toISOString();
 }
-function span(label, fromMin, toMin) {
+function span(label: string, fromMin: number, toMin: number) {
   return { label, start: at(fromMin), end: at(toMin) };
 }
 
@@ -106,7 +109,7 @@ test("two concurrent sessions render as two separate bars, each independently na
   assert.equal(bars.length, 2, "two overlapping sessions -> two bars (never merged)");
   assert.deepEqual(bars.map((x) => x.key), ["A", "B"]);
 
-  const labelsOf = (bar) => bar.segments.filter((s) => s.kind === "name").map((s) => s.label);
+  const labelsOf = (bar: Bar) => bar.segments.filter((s) => s.kind === "name").map((s) => s.label);
   assert.deepEqual(labelsOf(bars[0]), ["alpha"]);
   assert.deepEqual(labelsOf(bars[1]), ["beta"]);
 });
@@ -144,7 +147,7 @@ test("no leading lead segment when the first /name starts at lane.start", () => 
   assert.equal(segs[0].label, "n");
 });
 
-function interval(status, fromMs, toMs) {
+function interval(status: string, fromMs: number, toMs: number): Interval {
   return { status, start: new Date(fromMs).toISOString(), end: new Date(toMs).toISOString() };
 }
 
@@ -205,7 +208,7 @@ test("spanInefficiency should count scheduled as idle and not count waiting when
   assert.equal(spanInefficiency(lane, segStart, segEnd), 0.3);
 });
 
-function focusSpan(fromMs, dwellMs) {
+function focusSpan(fromMs: number, dwellMs: number) {
   return { start: new Date(fromMs).toISOString(), end: new Date(fromMs + dwellMs).toISOString() };
 }
 
@@ -339,7 +342,7 @@ test("presenceSplitMs yields one attended piece when presence covers the whole s
 });
 
 test("presenceSplitMs tiles away/present/away around a mid-span presence window", () => {
-  const present = [[baseMs + 20000, baseMs + 40000]];
+  const present: Pair[] = [[baseMs + 20000, baseMs + 40000]];
   assert.deepEqual(presenceSplitMs(baseMs, baseMs + 60000, present), [
     { s: baseMs, e: baseMs + 20000, away: true },
     { s: baseMs + 20000, e: baseMs + 40000, away: false },
@@ -368,7 +371,7 @@ test("awayIdleMs counts only the idle time the presence union does not cover", (
       interval("working", baseMs + 100000, baseMs + 160000),
     ],
   };
-  const present = [[baseMs, baseMs + 10000], [baseMs + 90000, baseMs + 100000]];
+  const present: Pair[] = [[baseMs, baseMs + 10000], [baseMs + 90000, baseMs + 100000]];
   assert.equal(awayIdleMs(lane, present), 80000);
 });
 
@@ -386,10 +389,10 @@ test("awayIdleMs clips idle at the evidence bound so it subtracts cleanly from b
   assert.equal(awayIdleMs(lane, []), 40000);
 });
 
-function laneSpan(id, fromMin, toMin) {
+function laneSpan(id: string, fromMin: number, toMin: number): Lane {
   return { session_id: id, start: at(fromMin), end: at(toMin) };
 }
-const idsOf = (rows) => rows.map((row) => row.map((l) => l.session_id));
+const idsOf = (rows: Lane[][]) => rows.map((row) => row.map((l) => l.session_id));
 
 test("packLanes packs two time-serializable sessions onto one row", () => {
   const rows = packLanes([laneSpan("A", 0, 10), laneSpan("B", 10, 20)]);
@@ -431,7 +434,7 @@ test("packLanes returns an empty list for no lanes", () => {
   assert.deepEqual(packLanes(null), []);
 });
 
-function ms(min) { return baseMs + min * 60000; }
+function ms(min: number): number { return baseMs + min * 60000; }
 
 test("workIntervalsMs counts only 'working' intervals, not idle/permission/dormant", () => {
   const lanes = [{
@@ -538,7 +541,7 @@ test("alignLiveTail should leave closed spans where they ended", () => {
   ];
   const { intervals, tail } = alignLiveTail(spans, now, true);
   assert.deepEqual(intervals[0], [ms(0), ms(30)], "a finished span is not resurrected");
-  assert.equal(tail.n, 1, "only the open stream counts as aloft");
+  assert.equal(tail!.n, 1, "only the open stream counts as aloft");
 });
 
 test("alignLiveTail should return no tail for a historical window", () => {
@@ -578,12 +581,12 @@ test("concurrencyProfile merges simultaneous starts into one point at the shared
   assert.equal(prof.points[0].n, 3, "coincident starts collapse to one +3 step");
 });
 
-function subagent(fromMs, toMs) {
+function subagent(fromMs: number, toMs: number) {
   return { start: new Date(fromMs).toISOString(), end: new Date(toMs).toISOString() };
 }
 const MIN = 60000;
 
-function totals(rows) {
+function totals(rows: ProjectHours[]) {
   return rows.map(({ project, ms, sessions }) => ({ project, ms, sessions }));
 }
 
@@ -725,12 +728,12 @@ test("projectHoursMs part labels prefer the latest names[] slug, then the lead f
   ];
   const rows = projectHoursMs(lanes);
   assert.deepEqual(
-    rows.find((r) => r.project === "sb").parts.map((p) => p.label),
+    rows.find((r) => r.project === "sb")!.parts.map((p) => p.label),
     ["new", "sb"],
     "renamed session shows its CURRENT slug; an unnamed one falls back to the lead label",
   );
   assert.deepEqual(
-    rows.find((r) => r.project === "(no project)").parts.map((p) => p.label),
+    rows.find((r) => r.project === "(no project)")!.parts.map((p) => p.label),
     ["Claude Code", "session"],
     "projectless lanes fall through to raw labels[], then the generic 'session'",
   );
@@ -801,7 +804,7 @@ test("projectHoursMs parts carry the bare session id for joining to summaries", 
 });
 
 let blockCursor = 0;
-function block(minutes) {
+function block(minutes: number): Pair {
   const s = baseMs + blockCursor;
   blockCursor += minutes * MIN + 1;
   return [s, s + minutes * MIN];
@@ -882,7 +885,7 @@ test("freeBlockStats should report the median rather than let one long block spe
   const s = freeBlockStats([block(1), block(1), block(1), block(1), block(180)]);
   assert.equal(s.medianMs, 1 * MIN, "the typical block is a minute");
   assert.equal(s.longestMs, 180 * MIN);
-  assert.ok(s.meanMs > 30 * MIN, "the mean is the figure that would have lied");
+  assert.ok(s.meanMs! > 30 * MIN, "the mean is the figure that would have lied");
 });
 
 test("freeBlockStats should average the two middle blocks for an even count", () => {
@@ -912,9 +915,9 @@ test("freeBlockStats should drop malformed and non-positive intervals", () => {
   assert.equal(s.totalMs, 10 * MIN);
 });
 
-function lens(...minutes) {
+function lens(...minutes: number[]) {
   const s = freeBucketStats(minutes.map((m) => m * MIN));
-  const by = {};
+  const by: Record<string, FreeBucketStat> = {};
   for (const b of s.buckets) by[b.label] = b;
   return { s, by };
 }
@@ -1128,8 +1131,9 @@ test("normalizedCost should accept canonical pricing provenance and coverage fie
 test("normalizedCost should ignore legacy estimates and preserve structured zero", () => {
   assert.equal(apiEquivalentCost({}), null);
   assert.equal(normalizedCost({}).status, "unknown");
-  assert.equal(apiEquivalentCost({ cost_usd: 0 }), null);
-  assert.equal(normalizedCost({ cost_usd: 0 }).status, "unknown");
+  const legacyTotal = { cost_usd: 0 };
+  assert.equal(apiEquivalentCost(legacyTotal as CostedRecord), null);
+  assert.equal(normalizedCost(legacyTotal as CostedRecord).status, "unknown");
   assert.equal(apiEquivalentCost({ cost: { api_equivalent_usd: 99, status: "partial", legacy: true } }), null);
   assert.equal(normalizedCost({ cost: { api_equivalent_usd: 99, status: "partial", legacy: true } }).status, "unknown");
   assert.equal(apiEquivalentCost({
@@ -1170,7 +1174,7 @@ test("adaptProviderTimeline should project nested Codex threads without duplicat
     start: at(0), end: at(10),
     intervals: [{ status: "working", start: at(0), end: at(10) }],
   };
-  const input = {
+  const input: any = {
     lanes: [claude, codex],
     summary: { by_status: { working: 18 * 60e9, dormant: 2 * 60e9 }, attention_union: 10 * 60e9, attention_per_session: 20 * 60e9, attention_fanout: 20 * 60e9 },
     totals: { subagents: 1 },
@@ -1199,12 +1203,12 @@ test("adaptProviderTimeline should project nested Codex threads without duplicat
   assert.notEqual(got, input, "the wire payload remains untouched");
   assert.equal(got.lanes[0].subagents.length, 1, "Claude keeps only its native legacy projection");
   assert.equal(got.lanes[1].subagents.length, 2, "Codex receives one bar per canonical child activity span");
-  assert.deepEqual(got.lanes[1].subagents.map((child) => child.tool_use_id), ["child-a", "child-b"]);
+  assert.deepEqual(got.lanes[1].subagents.map((child: Subagent) => child.tool_use_id), ["child-a", "child-b"]);
   assert.equal(got.lanes[1].subagents[0].agent_type, "Atlas");
   assert.equal(got.lanes[1].subagents[1].agent_type, "reviewer");
   assert.equal(got.lanes[1].subagents[1].depth, 2, "nested graph depth reaches the sub-bar record");
   assert.equal(got.lanes[1].subagents[0].attention[0].reason, "approval");
-  assert.deepEqual(got.lanes.map((lane) => lane.data_provider), ["claude", "codex"],
+  assert.deepEqual(got.lanes.map((lane: Lane) => lane.data_provider), ["claude", "codex"],
     "mixed roots get provider accents even though their adapter namespace is shared");
 
   assert.deepEqual(got.lanes[1].intervals, codex.intervals,
@@ -1225,7 +1229,7 @@ test("adaptProviderTimeline should project nested Codex threads without duplicat
 });
 
 test("adaptProviderTimeline should degrade without changing accounting when canonical child history is absent", () => {
-  const input = {
+  const input: any = {
     lanes: [{ session_id: "x", agent: "codex", intervals: [] }],
     summary: { attention_fanout: 7 }, totals: { subagents: 0 },
   };
@@ -1246,13 +1250,14 @@ test("adaptProviderTimeline should degrade without changing accounting when cano
 });
 
 test("adaptProviderTimeline should keep a lone Claude feed visually untagged", () => {
-  const got = adaptProviderTimeline({ lanes: [{ session_id: "c", agent: "claude", intervals: [] }] });
+  const input: any = { lanes: [{ session_id: "c", agent: "claude", intervals: [] }] };
+  const got = adaptProviderTimeline(input);
   assert.equal(got.lanes[0].data_provider, undefined);
   assert.deepEqual(providerLegend(got.lanes), []);
 });
 
 test("adaptProviderTimeline should preserve stop-and-restart spans for one exact Codex child", () => {
-  const input = {
+  const input: any = {
     lanes: [{
       session_id: "root", agent: "codex", pid: 7,
       intervals: [{ status: "working", start: at(0), end: at(20) }],
@@ -1272,7 +1277,7 @@ test("adaptProviderTimeline should preserve stop-and-restart spans for one exact
   };
 
   const got = adaptProviderTimeline(input);
-  assert.deepEqual(got.lanes[0].subagents.map((span) => [span.tool_use_id, span.start, span.end]), [
+  assert.deepEqual(got.lanes[0].subagents.map((span: Subagent) => [span.tool_use_id, span.start, span.end]), [
     ["child", at(2), at(12)],
     ["child", at(14), at(18)],
   ], "one child identity may contribute several disjoint activity intervals");
@@ -1281,7 +1286,7 @@ test("adaptProviderTimeline should preserve stop-and-restart spans for one exact
 });
 
 test("adaptProviderTimeline should not infer fanout from topology-only Codex children", () => {
-  const input = {
+  const input: any = {
     lanes: [{ session_id: "root", agent: "codex", pid: 7, intervals: [] }],
     summary: { attention_fanout: 11 },
     agent_timeline: { roots: [{
@@ -1300,7 +1305,7 @@ test("adaptProviderTimeline should not infer fanout from topology-only Codex chi
     "a topology-only node does not opt the headline into inferred accounting");
 });
 
-function ghostLane() {
+function ghostLane(): Lane {
   return {
     session_id: "ghost",
     start: at(0),
@@ -1409,7 +1414,7 @@ test("workIntervalsMs should trim a non-phantom subagent span at the evidence bo
 test("workIntervalsMs should count an unflagged lane's spans in full", () => {
   const lane = ghostLaneWithPhantom();
   lane.suspect = false;
-  lane.subagents[0].suspect = false;
+  lane.subagents![0].suspect = false;
   assert.deepEqual(workIntervalsMs([lane]), [[ms(0), ms(360)], [ms(60), ms(360)]]);
 });
 
@@ -1438,7 +1443,7 @@ test("projectHoursMs should drop a lane whose evidenced work is entirely phantom
 test("projectHoursMs should count an unflagged lane's spans in full", () => {
   const lane = ghostLaneWithPhantom();
   lane.suspect = false;
-  lane.subagents[0].suspect = false;
+  lane.subagents![0].suspect = false;
   assert.equal(projectHoursMs([lane])[0].ms, 360 * MIN + 300 * MIN);
 });
 
@@ -1537,11 +1542,11 @@ test("summaryHintText should sharpen the promise exactly as far as the digest al
     [{ name: "amber-kite", description: "Reworked the gate" }, "click for details"],
   ];
   for (const [sum, want] of cases) {
-    assert.equal(summaryHintText(sum), want, `for ${JSON.stringify(sum)}`);
+    assert.equal(summaryHintText(sum as SummaryLike), want, `for ${JSON.stringify(sum)}`);
   }
 });
 
-function tokensFixture(overrides) {
+function tokensFixture(overrides?: object): any {
   return Object.assign({
     main: {
       responses: 236, inputFresh: 646, cacheCreation: 259595, cacheCreation1h: 259595,
@@ -1586,7 +1591,7 @@ test("tokenTotals should fold delegated spend into the headline while keeping th
       responses: 55, inputFresh: 101, cacheCreation: 352990,
       cacheRead: 2646005, output: 14546, peakTurnInput: 97105,
     },
-  }));
+  }))!;
   assert.equal(t.output, 104821 + 14546);
   assert.equal(t.responses, 236 + 55);
   assert.equal(t.cacheRead, 34532761 + 2646005);
@@ -1597,7 +1602,7 @@ test("tokenTotals should fold delegated spend into the headline while keeping th
 test("tokenTotals should report peak context from the main chain alone", () => {
   const t = tokenTotals(tokensFixture({
     sidechain: { responses: 3, output: 10, cacheRead: 5, peakTurnInput: 999999 },
-  }));
+  }))!;
   assert.equal(t.peakContext, 236518, "peak context is the session's own high-water mark");
 });
 
@@ -1844,7 +1849,7 @@ test("stepISOMonth should clamp to the last day when the target month is shorter
 });
 
 test("monthGrid should return six Sunday-first weeks covering the month", () => {
-  const g = monthGrid("2026-08-05");
+  const g = monthGrid("2026-08-05")!;
   assert.equal(g.year, 2026);
   assert.equal(g.month, 7);
   assert.equal(g.cells.length, 42);
@@ -1857,18 +1862,18 @@ test("monthGrid should return six Sunday-first weeks covering the month", () => 
 });
 
 test("monthGrid should mark exactly the days belonging to the month on display", () => {
-  const g = monthGrid("2026-08-05");
+  const g = monthGrid("2026-08-05")!;
   const inMonth = g.cells.filter((c) => c.inMonth);
   assert.equal(inMonth.length, 31);
   assert.equal(inMonth[0].iso, "2026-08-01");
   assert.equal(inMonth[30].iso, "2026-08-31");
-  assert.equal(g.cells.find((c) => c.iso === "2026-08-05").day, 5);
+  assert.equal(g.cells.find((c) => c.iso === "2026-08-05")!.day, 5);
 });
 
 test("monthGrid should open on Sunday for every month of a year", () => {
   for (let m = 1; m <= 12; m++) {
     const iso = `2026-${String(m).padStart(2, "0")}-15`;
-    const g = monthGrid(iso);
+    const g = monthGrid(iso)!;
     assert.equal(g.cells.length, 42, iso);
     assert.equal(new Date(g.cells[0].iso + "T00:00:00Z").getUTCDay(), 0, `${iso} opens Sunday`);
     assert.ok(g.cells.some((c) => c.iso === iso && c.inMonth), `${iso} is in its own grid`);
@@ -1876,7 +1881,7 @@ test("monthGrid should open on Sunday for every month of a year", () => {
 });
 
 test("monthGrid should include a whole month that begins on a Sunday", () => {
-  const g = monthGrid("2026-02-15");
+  const g = monthGrid("2026-02-15")!;
   assert.equal(g.cells[0].iso, "2026-02-01");
   assert.equal(g.cells.filter((c) => c.inMonth).length, 28);
   assert.equal(g.cells[41].iso, "2026-03-14");
@@ -1965,7 +1970,7 @@ test("spawnedBytes should return nothing when either side was not measured", () 
   assert.equal(spawnedBytes(undefined, undefined), null);
 });
 
-function memoryPayload() {
+function memoryPayload(): any {
   return {
     sessions: {
       ghost: {
@@ -1982,7 +1987,7 @@ function memoryPayload() {
 test("laneMemory should report the producer's peaks and averages when the lane is trusted", () => {
   const lane = ghostLane();
   lane.suspect = false;
-  const mem = laneMemory(lane, memoryPayload());
+  const mem = laneMemory(lane, memoryPayload())!;
   assert.equal(mem.peakAgentBytes, 400 * MB);
   assert.equal(mem.avgAgentBytes, 250 * MB);
   assert.equal(mem.peakTreeBytes, 1500 * MB);
@@ -2010,7 +2015,7 @@ test("laneMemory should keep a real zero apart from a missing figure", () => {
   lane.suspect = false;
   const mem = laneMemory(lane, {
     sessions: { ghost: { peak_agent_bytes: 0, avg_agent_bytes: 0, peak_tree_bytes: 0, avg_tree_bytes: 0 } },
-  });
+  })!;
   assert.equal(mem.peakTreeBytes, 0, "a zero record is data, not absence");
   assert.equal(mem.peakSpawnedBytes, 0);
   assert.equal(fmtBytes(mem.peakTreeBytes), "0 MB");
@@ -2027,7 +2032,7 @@ test("laneMemory should keep the tree alone when the provider reports no agent s
         mem: [{ ts: at(0), agent: null, tree: 2 * GB }],
       },
     },
-  });
+  })!;
   assert.equal(mem.peakTreeBytes, 2 * GB);
   assert.equal(mem.peakAgentBytes, null, "absent, not zero");
   assert.equal(mem.peakSpawnedBytes, null, "no split to report");
@@ -2047,14 +2052,14 @@ test("laneMemory should re-derive the tree alone when a suspect container lane h
         ],
       },
     },
-  });
+  })!;
   assert.equal(mem.clipped, true);
   assert.equal(mem.peakTreeBytes, 2 * GB, "the tail's 4 GB is not evidence");
   assert.equal(mem.peakAgentBytes, null);
   assert.equal(mem.peakSpawnedBytes, null);
 });
 
-function ghostLaneMemory() {
+function ghostLaneMemory(): any {
   return {
     sessions: {
       ghost: {
@@ -2076,7 +2081,7 @@ function ghostLaneMemory() {
 }
 
 test("laneMemory should re-derive at the evidence bound when the lane is suspect", () => {
-  const mem = laneMemory(ghostLane(), ghostLaneMemory());
+  const mem = laneMemory(ghostLane(), ghostLaneMemory())!;
   assert.equal(mem.clipped, true);
   assert.equal(mem.samples.length, 3, "the sample at suspect_since is itself evidence");
   assert.equal(mem.peakAgentBytes, 200 * MB, "the tail's 900 MB spike is not evidence");
@@ -2087,14 +2092,14 @@ test("laneMemory should re-derive at the evidence bound when the lane is suspect
 });
 
 test("laneMemory should keep the producer's scalars when a suspect lane ships no series", () => {
-  const mem = laneMemory(ghostLane(), memoryPayload());
+  const mem = laneMemory(ghostLane(), memoryPayload())!;
   assert.equal(mem.clipped, false);
   assert.equal(mem.peakTreeBytes, 1500 * MB);
 });
 
 test("laneMemory should return nothing when every sample lands in the synthesized tail", () => {
   const payload = ghostLaneMemory();
-  payload.sessions.ghost.mem = payload.sessions.ghost.mem.filter((s) => Date.parse(s.ts) > ms(60));
+  payload.sessions.ghost.mem = payload.sessions.ghost.mem.filter((s: { ts: string }) => Date.parse(s.ts) > ms(60));
   assert.equal(laneMemory(ghostLane(), payload), null, "no evidenced memory is no data");
 });
 
@@ -2102,15 +2107,15 @@ test("laneMemory should join a namespaced lane id and fall back to the bare one"
   const lane = ghostLane();
   lane.provider = "harbor";
   lane.session_id = "harbor:ghost";
-  assert.equal(laneMemory(lane, { sessions: { "harbor:ghost": { peak_tree_bytes: 7 * MB } } }).peakTreeBytes, 7 * MB);
-  assert.equal(laneMemory(lane, { sessions: { ghost: { peak_tree_bytes: 7 * MB } } }).peakTreeBytes, 7 * MB);
+  assert.equal(laneMemory(lane, { sessions: { "harbor:ghost": { peak_tree_bytes: 7 * MB } } })!.peakTreeBytes, 7 * MB);
+  assert.equal(laneMemory(lane, { sessions: { ghost: { peak_tree_bytes: 7 * MB } } })!.peakTreeBytes, 7 * MB);
 });
 
 test("laneMemory should join an unidentified lane to its pid-keyed memory", () => {
   const lane = { pid: 4821, start: at(0), end: at(60), intervals: [] };
   const mem = { sessions: { "pid:4821": { peak_agent_bytes: 500 * MB, peak_tree_bytes: 900 * MB } } };
-  assert.equal(laneMemory(lane, mem).peakTreeBytes, 900 * MB);
-  assert.equal(laneMemory(lane, mem).peakSpawnedBytes, 400 * MB);
+  assert.equal(laneMemory(lane, mem)!.peakTreeBytes, 900 * MB);
+  assert.equal(laneMemory(lane, mem)!.peakSpawnedBytes, 400 * MB);
 });
 
 test("laneMemory should not join an unidentified lane to an unrelated pid", () => {
@@ -2118,7 +2123,7 @@ test("laneMemory should not join an unidentified lane to an unrelated pid", () =
   assert.equal(laneMemory(lane, { sessions: { "pid:9999": { peak_tree_bytes: 900 * MB } } }), null);
 });
 
-function splitPayload() {
+function splitPayload(): any {
   return {
     sessions: {
       ghost: {
@@ -2146,19 +2151,19 @@ function splitPayload() {
   };
 }
 
-function splitLane() {
+function splitLane(): Lane {
   return { session_id: "ghost", pid: 4821, start: at(0), end: at(60), intervals: [] };
 }
 
 test("laneMemory should join an identified lane to its pid-keyed memory too", () => {
-  const mem = laneMemory(splitLane(), splitPayload());
+  const mem = laneMemory(splitLane(), splitPayload())!;
   assert.equal(mem.peakTreeBytes, 1200 * MB, "the peak is the higher of the two stretches");
   assert.equal(mem.peakAgentBytes, 900 * MB);
   assert.equal(mem.samples.length, 4, "both series, not whichever key matched first");
 });
 
 test("laneMemory should weight a blended average by each stretch's own span", () => {
-  const mem = laneMemory(splitLane(), splitPayload());
+  const mem = laneMemory(splitLane(), splitPayload())!;
   assert.equal(mem.avgTreeBytes, 850 * MB, "(400*10 + 1000*30) / 40");
   assert.equal(mem.avgAgentBytes, 675 * MB, "(300*10 + 800*30) / 40");
 });
@@ -2166,7 +2171,7 @@ test("laneMemory should weight a blended average by each stretch's own span", ()
 test("laneMemory should leave a single record's scalars exactly as the producer sent them", () => {
   const lane = ghostLane();
   lane.suspect = false;
-  const mem = laneMemory(lane, memoryPayload());
+  const mem = laneMemory(lane, memoryPayload())!;
   assert.equal(mem.avgTreeBytes, 900 * MB);
   assert.equal(mem.avgAgentBytes, 250 * MB);
 });
@@ -2179,7 +2184,7 @@ test("laneMemory should find the pid bucket under its provider prefix", () => {
       "claude:pid:4821": { peak_tree_bytes: 1200 * MB, mem: [{ ts: at(20), tree: 1200 * MB }] },
     },
   };
-  const joined = laneMemory(lane, mem);
+  const joined = laneMemory(lane, mem)!;
   assert.equal(joined.samples.length, 2, "both halves, found under the namespaced key");
   assert.equal(joined.peakTreeBytes, 1200 * MB);
 });
@@ -2188,18 +2193,18 @@ test("laneMemory should not credit a lane with a pid bucket outside its own span
   const payload = splitPayload();
   payload.sessions["pid:4821"].mem.push({ ts: at(200), agent: 4000 * MB, tree: 4000 * MB });
   payload.sessions["pid:4821"].peak_tree_bytes = 4000 * MB;
-  const mem = laneMemory(splitLane(), payload);
+  const mem = laneMemory(splitLane(), payload)!;
   assert.equal(mem.peakTreeBytes, 1200 * MB, "the out-of-span sample belongs to whoever held the pid next");
   assert.equal(mem.samples.length, 4);
 });
 
 test("memoryWindow should re-derive over both stretches of a split session", () => {
-  const win = memoryWindow(splitLane(), splitPayload(), ms(20), ms(50));
+  const win = memoryWindow(splitLane(), splitPayload(), ms(20), ms(50))!;
   assert.equal(win.samples.length, 2);
   assert.equal(win.peakTreeBytes, 1200 * MB);
 });
 
-function pressureSeries() {
+function pressureSeries(): any[] {
   return [
     { ts: at(0), avail_bytes: 8 * GB, psi_avg10: 0.4, psi_stall_us: 1200 },
     { ts: at(30), avail_bytes: 2 * GB, psi_avg10: 12.5, psi_stall_us: 90000 },
@@ -2208,7 +2213,7 @@ function pressureSeries() {
 }
 
 test("memoryWindow should re-derive over only the samples inside the interval", () => {
-  const win = memoryWindow(ghostLane(), ghostLaneMemory(), ms(0), ms(30));
+  const win = memoryWindow(ghostLane(), ghostLaneMemory(), ms(0), ms(30))!;
   assert.equal(win.samples.length, 2);
   assert.equal(win.peakAgentBytes, 200 * MB);
   assert.equal(win.peakTreeBytes, 500 * MB);
@@ -2220,7 +2225,7 @@ test("memoryWindow should return nothing when no sample falls in the interval", 
 });
 
 test("memoryWindow should stop at the evidence bound when the interval runs into a synthesized tail", () => {
-  const win = memoryWindow(ghostLane(), ghostLaneMemory(), ms(0), ms(300));
+  const win = memoryWindow(ghostLane(), ghostLaneMemory(), ms(0), ms(300))!;
   assert.equal(win.clipped, true);
   assert.equal(win.samples.length, 3, "the sample at suspect_since is itself evidence");
   assert.equal(win.peakAgentBytes, 200 * MB, "the tail's 900 MB spike is not evidence");
@@ -2231,7 +2236,7 @@ test("memoryWindow should return nothing when the whole interval sits past the e
 });
 
 test("pressureWindow should total the stall and report the tightest headroom in the window", () => {
-  const win = pressureWindow({ pressure: pressureSeries() }, ms(0), ms(60));
+  const win = pressureWindow({ pressure: pressureSeries() }, ms(0), ms(60))!;
   assert.equal(win.totalStallUs, 1200 + 90000 + 400);
   assert.equal(win.minAvailBytes, 2 * GB);
   assert.equal(win.peakPsiAvg10, 12.5);
@@ -2242,10 +2247,10 @@ test("pressureWindow should total the stall and report the tightest headroom in 
 test("pressureWindow should not let a missed tick masquerade as a stall spike", () => {
   const dense = pressureWindow({
     pressure: [{ ts: at(0.5), psi_stall_us: 15e6 }, { ts: at(1), psi_stall_us: 15e6 }],
-  }, ms(0), ms(1));
+  }, ms(0), ms(1))!;
   const sparse = pressureWindow({
     pressure: [{ ts: at(1), psi_stall_us: 30e6 }],
-  }, ms(0), ms(1));
+  }, ms(0), ms(1))!;
   assert.equal(dense.totalStallUs, sparse.totalStallUs, "same stall, different cadence");
   assert.equal(dense.stallFraction, sparse.stallFraction);
 });
@@ -2257,7 +2262,7 @@ test("pressureWindow should report the stalled fraction of the window's wall clo
       { ts: at(0.5), psi_stall_us: 10e6 },
       { ts: at(1), psi_stall_us: 10e6 },
     ],
-  }, ms(0), ms(1));
+  }, ms(0), ms(1))!;
   assert.equal(win.totalStallUs, 30e6);
   assert.equal(win.stallFraction, 0.5);
 });
@@ -2265,29 +2270,29 @@ test("pressureWindow should report the stalled fraction of the window's wall clo
 test("pressureWindow should leave the leading-edge overhang uncorrected", () => {
   const win = pressureWindow({
     pressure: [{ ts: at(0), psi_stall_us: 60e6 }, { ts: at(1), psi_stall_us: 60e6 }],
-  }, ms(0), ms(1));
+  }, ms(0), ms(1))!;
   assert.equal(win.totalStallUs, 120e6);
   assert.equal(win.stallFraction, 2, "reported honestly rather than saturated at 1");
 });
 
 test("pressureWindow should keep an absent PSI reading absent rather than reading zero", () => {
-  const win = pressureWindow({ pressure: [{ ts: at(0), avail_bytes: 8 * GB }] }, ms(0), ms(60));
+  const win = pressureWindow({ pressure: [{ ts: at(0), avail_bytes: 8 * GB }] }, ms(0), ms(60))!;
   assert.equal(win.totalStallUs, null);
   assert.equal(win.stallFraction, null);
   assert.equal(win.peakPsiAvg10, null);
   assert.equal(win.minAvailBytes, 8 * GB, "the reading that IS present still lands");
-  const calm = pressureWindow({ pressure: [{ ts: at(0), psi_stall_us: 0 }] }, ms(0), ms(60));
+  const calm = pressureWindow({ pressure: [{ ts: at(0), psi_stall_us: 0 }] }, ms(0), ms(60))!;
   assert.equal(calm.totalStallUs, 0);
   assert.equal(calm.stallFraction, 0);
 });
 
 test("pressureWindow should include only the samples inside the bounds", () => {
   const mem = { pressure: pressureSeries() };
-  const late = pressureWindow(mem, ms(45), ms(90));
+  const late = pressureWindow(mem, ms(45), ms(90))!;
   assert.equal(late.samples, 1);
   assert.equal(late.totalStallUs, 400, "the earlier spike is outside this interval");
   assert.equal(late.minAvailBytes, 5 * GB);
-  const instant = pressureWindow(mem, ms(30), ms(30));
+  const instant = pressureWindow(mem, ms(30), ms(30))!;
   assert.equal(instant.samples, 1);
   assert.equal(instant.totalStallUs, 90000);
   assert.equal(instant.windowMs, 0);
@@ -2307,10 +2312,10 @@ test("pressureWindow should return nothing when the series does not cover the wi
 const ZMIN = 60, ZMAX = 1200, ZSTEP = 1.25;
 const HOUR = 3600e3;
 const SHORT = 100 * 60e3, PLOT = 1110;
-const geo = (span, fitPlotW, px) => scaleGeometry(span, fitPlotW, px, ZMIN, ZMAX);
+const geo = (span: number, fitPlotW: number, px: number) => scaleGeometry(span, fitPlotW, px, ZMIN, ZMAX);
 
 test("scaleGeometry should draw a long window at the requested density", () => {
-  const g = geo(8 * HOUR, PLOT, 240);
+  const g = geo(8 * HOUR, PLOT, 240)!;
   assert.equal(g.plotW, 1920);
   assert.equal(Math.round(g.effective), 240);
   assert.equal(g.atFit, false);
@@ -2318,7 +2323,7 @@ test("scaleGeometry should draw a long window at the requested density", () => {
 });
 
 test("scaleGeometry should report the fit density, not the setting, when the window already fits", () => {
-  const g = geo(SHORT, PLOT, 240);
+  const g = geo(SHORT, PLOT, 240)!;
   assert.equal(g.plotW, PLOT, "a fitting window draws to the plot width");
   assert.equal(Math.round(g.fit), 666);
   assert.equal(Math.round(g.effective), 666, "the readout must show what is drawn");
@@ -2350,7 +2355,7 @@ test("scaleGeometry should hand a zoom-out step back to the floor and stop", () 
 });
 
 test("scaleGeometry should stay zoomable-out above the floor even below the default", () => {
-  const g = geo(24 * HOUR, PLOT, 154);
+  const g = geo(24 * HOUR, PLOT, 154)!;
   assert.equal(g.canZoomOut, true);
   assert.equal(g.atFit, false);
 });
@@ -2361,14 +2366,14 @@ test("scaleGeometry should bound zoom-in at the maximum density", () => {
 });
 
 test("scaleGeometry should freeze both directions when fit alone exceeds the maximum", () => {
-  const g = geo(10 * 60e3, PLOT, 240);
+  const g = geo(10 * 60e3, PLOT, 240)!;
   assert.equal(Math.round(g.fit), 6660);
   assert.equal(g.canZoomIn, false);
   assert.equal(g.canZoomOut, false);
 });
 
 test("scaleGeometry should fall back to the plot width for an empty window", () => {
-  const g = geo(0, PLOT, 240);
+  const g = geo(0, PLOT, 240)!;
   assert.equal(g.plotW, PLOT);
   assert.equal(g.fit, 0);
   assert.equal(g.effective, 240, "with no window, the setting speaks for itself");
@@ -2398,33 +2403,33 @@ test("visiblePlotCenter should fall back to the plot centre when none of the plo
 });
 
 const FLICK_BASE =Date.parse("2026-08-13T12:00:00.000Z");
-function iv(status, fromSec, toSec) {
+function iv(status: string, fromSec: number, toSec: number): Interval {
   return {
     status,
     start: new Date(FLICK_BASE + fromSec * 1000).toISOString(),
     end: new Date(FLICK_BASE + toSec * 1000).toISOString(),
   };
 }
-const spans = (list) => list.map((x) => [x.status, (Date.parse(x.end) - Date.parse(x.start)) / 1000]);
+const spans = (list: Interval[]) => list.map((x) => [x.status, (Date.parse(x.end) - Date.parse(x.start)) / 1000]);
 
 test("deflickerIntervals should absorb a sub-5s idle between two running intervals", () => {
-  const out = deflickerIntervals([iv("working", 0, 600), iv("idle", 600, 602), iv("working", 602, 1800)]);
+  const out = deflickerIntervals([iv("working", 0, 600), iv("idle", 600, 602), iv("working", 602, 1800)])!;
   assert.deepEqual(spans(out), [["working", 1800]],
     "a 2s blip never stopped the agent, so the run is one run");
 });
 
 test("deflickerIntervals should absorb a sub-5s idle between working and waiting", () => {
-  const out = deflickerIntervals([iv("working", 0, 600), iv("idle", 600, 602), iv("waiting", 602, 1800)]);
+  const out = deflickerIntervals([iv("working", 0, 600), iv("idle", 600, 602), iv("waiting", 602, 1800)])!;
   assert.deepEqual(spans(out), [["working", 602], ["waiting", 1198]]);
 });
 
 test("deflickerIntervals should keep a sub-5s idle when it borders scheduled", () => {
-  const out = deflickerIntervals([iv("working", 0, 600), iv("idle", 600, 602), iv("scheduled", 602, 1800)]);
+  const out = deflickerIntervals([iv("working", 0, 600), iv("idle", 600, 602), iv("scheduled", 602, 1800)])!;
   assert.deepEqual(spans(out), [["working", 600], ["idle", 2], ["scheduled", 1198]]);
 });
 
 test("deflickerIntervals should keep an idle at or over the 5s floor", () => {
-  const out = deflickerIntervals([iv("working", 0, 600), iv("idle", 600, 605), iv("working", 605, 1800)]);
+  const out = deflickerIntervals([iv("working", 0, 600), iv("idle", 600, 605), iv("working", 605, 1800)])!;
   assert.deepEqual(spans(out), [["working", 600], ["idle", 5], ["working", 1195]],
     "5s is long enough to have read the screen and reprompted, so it stands");
   assert.equal(FLICKER_MS, 5000);
@@ -2433,24 +2438,24 @@ test("deflickerIntervals should keep an idle at or over the 5s floor", () => {
 test("deflickerIntervals should not absorb a blip that opens or closes a lane", () => {
   const head = deflickerIntervals([iv("idle", 0, 2), iv("working", 2, 600), iv("working", 600, 900)]);
   assert.equal(head[0].status, "idle", "nothing before it to be interrupting");
-  const tail = deflickerIntervals([iv("working", 0, 600), iv("working", 600, 900), iv("idle", 900, 902)]);
+  const tail = deflickerIntervals([iv("working", 0, 600), iv("working", 600, 900), iv("idle", 900, 902)])!;
   assert.equal(tail[tail.length - 1].status, "idle", "nor anything after it");
 });
 
 test("deflickerIntervals should leave a blip alone when a neighbour is not running", () => {
-  const out = deflickerIntervals([iv("permission", 0, 60), iv("idle", 60, 62), iv("working", 62, 600)]);
+  const out = deflickerIntervals([iv("permission", 0, 60), iv("idle", 60, 62), iv("working", 62, 600)])!;
   assert.deepEqual(spans(out), [["permission", 60], ["idle", 2], ["working", 538]],
     "an idle beside a permission stop is part of the stop, not a blip in a run");
 });
 
 test("deflickerIntervals should not absorb a short permission, however brief", () => {
-  const out = deflickerIntervals([iv("working", 0, 600), iv("permission", 600, 601), iv("working", 601, 1200)]);
+  const out = deflickerIntervals([iv("working", 0, 600), iv("permission", 600, 601), iv("working", 601, 1200)])!;
   assert.deepEqual(spans(out), [["working", 600], ["permission", 1], ["working", 599]],
     "a one-second permission is an event that happened and was answered fast");
 });
 
 test("deflickerIntervals should bridge a blip between two DIFFERENT running statuses", () => {
-  const out = deflickerIntervals([iv("working", 0, 600), iv("idle", 600, 601), iv("delegating", 601, 1200)]);
+  const out = deflickerIntervals([iv("working", 0, 600), iv("idle", 600, 601), iv("delegating", 601, 1200)])!;
   assert.deepEqual(spans(out), [["working", 601], ["delegating", 599]],
     "the gap closes into the run that preceded it; both sides stay running");
 });
@@ -2466,7 +2471,7 @@ test("deflickerIntervals should collapse a run broken by several blips into one"
 
 test("deflickerIntervals should pass through unparseable intervals rather than drop them", () => {
   const junk = { status: "idle", start: "not-a-date", end: "also-not" };
-  const out = deflickerIntervals([iv("working", 0, 600), junk, iv("working", 600, 1200)]);
+  const out = deflickerIntervals([iv("working", 0, 600), junk, iv("working", 600, 1200)])!;
   assert.equal(out.length, 3, "a smoothing pass may not delete data it cannot read");
   assert.equal(out[1].start, "not-a-date");
 });
@@ -2482,7 +2487,7 @@ test("deflickerLanes should deflicker every lane and leave the rest of it alone"
     session_id: "s1", project: "p",
     intervals: [iv("working", 0, 600), iv("idle", 600, 602), iv("working", 602, 1800)],
   }];
-  const out = deflickerLanes(lanes);
+  const out = deflickerLanes(lanes)!;
   assert.equal(out[0].session_id, "s1");
   assert.equal(out[0].project, "p");
   assert.deepEqual(spans(out[0].intervals), [["working", 1800]]);
@@ -2541,17 +2546,17 @@ test("localDayBoundsMs should give 25 and 23 hours on New York DST days when the
 });
 
 {
-  const at = (s) => new Date(Date.UTC(2026, 10, 5, 0, 0, s)).toISOString();
-  const iv = (status, a, b, underlying) => ({ status, start: at(a), end: at(b), ...(underlying ? { underlying } : {}) });
+  const at = (s: number) => new Date(Date.UTC(2026, 10, 5, 0, 0, s)).toISOString();
+  const iv = (status: string, a: number, b: number, underlying?: string): Interval => ({ status, start: at(a), end: at(b), ...(underlying ? { underlying } : {}) });
 
   test("deflickerIntervals should keep underlying when it absorbs a blip elsewhere in the lane", () => {
-    const out = deflickerIntervals([iv("working", 0, 10), iv("idle", 10, 12), iv("working", 12, 20), iv("suspended", 20, 30, "working")]);
+    const out = deflickerIntervals([iv("working", 0, 10), iv("idle", 10, 12), iv("working", 12, 20), iv("suspended", 20, 30, "working")])!;
     assert.equal(out.length, 2);
     assert.equal(out[1].underlying, "working");
   });
 
   test("deflickerIntervals should not merge suspended neighbours with different underlying", () => {
-    const out = deflickerIntervals([iv("working", 0, 5), iv("suspended", 5, 10, "working"), iv("suspended", 10, 15, "idle")]);
+    const out = deflickerIntervals([iv("working", 0, 5), iv("suspended", 5, 10, "working"), iv("suspended", 10, 15, "idle")])!;
     assert.equal(out.length, 3);
   });
 
@@ -2691,7 +2696,7 @@ test("fmtToplineDuration should show 0m when the duration is negative", () => {
   assert.deepEqual(fmtToplineDuration(-5 * 60000), { hours: null, minutes: "0m" });
 });
 
-const GUIDE_IDS = ["status", "sessions", "evidence", "definitions"];
+const GUIDE_IDS = ["status", "sessions", "evidence", "hooks", "definitions"];
 const EVIDENCE_IDS = ["claude", "codex", "pi"];
 
 test("should fall back to the first tab when the stored value is unknown", () => {
@@ -2794,7 +2799,7 @@ test("should pass unknown and undefined statuses through when subagents are hidd
 
 const SW_RULES = { switch_engage_ms: 2000, excursion_limit_ms: 600000 };
 
-function swLane(id, focus, intervals) {
+function swLane(id: string, focus: [number, number][], intervals?: Interval[]): Lane {
   return {
     session_id: id,
     intervals: intervals || [],
@@ -2805,11 +2810,11 @@ function swLane(id, focus, intervals) {
   };
 }
 
-function swSummary(list) {
+function swSummary(list: Switch[]) {
   return list.map((s) => [(s.at - baseMs) / 1000, s.fromLane, s.toLane, s.reason]);
 }
 
-const mmss = (m, s) => m * 60 + s;
+const mmss = (m: number, s: number) => m * 60 + s;
 
 test("should count two switches in the 16:00 to 16:12 fixture", () => {
   const com = swLane("builder", [[mmss(2, 46), mmss(3, 31)], [mmss(11, 58), mmss(11, 59)]]);
@@ -2891,7 +2896,7 @@ test("should return no switches when lanes are empty, absent or have no focus", 
 
 test("should ignore unparseable focus spans when finding switches", () => {
   const a = swLane("a", [[0, 60]]);
-  a.focus.push({ start: "nope", end: "nope" });
+  a.focus!.push({ start: "nope", end: "nope" });
   const b = swLane("b", [[70, 100]]);
   assert.deepEqual(swSummary(contextSwitches([a, b], SW_RULES)), [[70, "a", "b", "session"]]);
 });
@@ -2916,7 +2921,7 @@ test("should fall back to default rules when rules are missing", () => {
   assert.deepEqual(swSummary(contextSwitches([a], {})), [[661, "a", "a", "resumed"]]);
 });
 
-const ARROW_CTX = {
+const ARROW_CTX: ArrowContext = {
   laneY: { a: 100, b: 200, c: 300 },
   spanFrom: (key, at) => [at - 100, at - 20],
   spanTo: (key, at) => [at, at + 200],
@@ -2924,7 +2929,7 @@ const ARROW_CTX = {
   t0: 0, t1: 10000,
   halfH: 5,
 };
-const sw = (at, fromLane, toLane, reason = "session") => ({ at, fromLane, toLane, reason });
+const sw = (at: number, fromLane: string | null, toLane: string | null, reason: string | undefined = "session"): Switch => ({ at, fromLane, toLane, reason });
 
 test("should start at the bottom edge midpoint of the source span when the target lane is below", () => {
   const { arrows } = switchArrows([sw(1000, "a", "b")], ARROW_CTX);
@@ -3137,8 +3142,8 @@ test("should pass every other key through when the guide is closed", () => {
   }
 });
 
-function wait(fromMin, toMin) { return { start: at(fromMin), end: at(toMin) }; }
-function level(spans, min) {
+function wait(fromMin: number, toMin: number) { return { start: at(fromMin), end: at(toMin) }; }
+function level(spans: FlightSpan[], min: number) {
   return spans.filter((x) => x.s <= ms(min) && x.e > ms(min)).length;
 }
 
@@ -3235,21 +3240,21 @@ const fitWindow = [baseMs, baseMs + 24 * FIT_H];
 
 test("should fit the aloft span into the plot width with a margin when fitting", () => {
   const spans = [{ s: baseMs + 10 * FIT_H, e: baseMs + 12 * FIT_H }, { s: baseMs + 13 * FIT_H, e: baseMs + 14 * FIT_H }];
-  const fit = fitAloftSpan(spans, fitWindow[0], fitWindow[1], 1000, 0.03, 60, 1200);
+  const fit = fitAloftSpan(spans, fitWindow[0], fitWindow[1], 1000, 0.03, 60, 1200)!;
   assert.ok(Math.abs(fit.pxPerHour - 235) < 1e-9, "4h span fills 94% of the plot");
   assert.ok(Math.abs(fit.scrollLeft - (12 * 235 - 500)) < 1e-9, "the span centre sits at the plot centre");
 });
 
 test("should centre the span when it is narrower than the plot at the minimum zoom", () => {
   const spans = [{ s: baseMs + 11.9 * FIT_H, e: baseMs + 12.1 * FIT_H }];
-  const fit = fitAloftSpan(spans, fitWindow[0], fitWindow[1], 1000, 0.03, 60, 1200);
+  const fit = fitAloftSpan(spans, fitWindow[0], fitWindow[1], 1000, 0.03, 60, 1200)!;
   assert.equal(fit.pxPerHour, 1200, "the zoom stops at its limit");
   assert.ok(Math.abs(fit.scrollLeft - (12 * 1200 - 500)) < 1e-9);
 });
 
 test("should clamp the scroll offset to the drawn plot when fitting a span near the window edge", () => {
   const spans = [{ s: baseMs, e: baseMs + 2 * FIT_H }];
-  const fit = fitAloftSpan(spans, fitWindow[0], fitWindow[1], 1000, 0.03, 60, 1200);
+  const fit = fitAloftSpan(spans, fitWindow[0], fitWindow[1], 1000, 0.03, 60, 1200)!;
   assert.equal(fit.scrollLeft, 0);
 });
 
@@ -3275,24 +3280,24 @@ test("should not anchor an arrow to a span that does not contain the switch time
 test("should find the incoming span on any lane of a resumed session", () => {
   const first = { session_id: "s", pid: 1, start: at(0), focus: [{ start: at(0), end: at(1) }] };
   const second = { session_id: "s", pid: 2, start: at(10), focus: [{ start: at(11), end: at(13) }] };
-  const hit = incomingFocus([first, second], baseMs + 12 * 60000);
+  const hit = incomingFocus([first, second], baseMs + 12 * 60000)!;
   assert.deepEqual(hit.span, [baseMs + 11 * 60000, baseMs + 13 * 60000]);
   assert.equal(hit.laneKey, laneInstanceKey(second));
   assert.notEqual(laneInstanceKey(first), laneInstanceKey(second));
   assert.equal(incomingFocus([first, second], baseMs + 6 * 60000), null);
-  const out = outgoingFocus([first, second], baseMs + 20 * 60000);
+  const out = outgoingFocus([first, second], baseMs + 20 * 60000)!;
   assert.equal(out.laneKey, laneInstanceKey(second));
 });
 
 test("should skip the arrow when the source span is older than the excursion limit", () => {
-  const old = { ...ARROW_CTX, t1: 1e7, excursionLimitMs: 600000, spanFrom: (k, atMs) => [atMs - 900000, atMs - 700000] };
+  const old: ArrowContext = { ...ARROW_CTX, t1: 1e7, excursionLimitMs: 600000, spanFrom: (k, atMs) => [atMs - 900000, atMs - 700000] };
   assert.deepEqual(switchArrows([sw(2000000, "a", "b")], old).arrows, []);
-  const recent = { ...ARROW_CTX, t1: 1e7, excursionLimitMs: 600000, spanFrom: (k, atMs) => [atMs - 500000, atMs - 400000] };
+  const recent: ArrowContext = { ...ARROW_CTX, t1: 1e7, excursionLimitMs: 600000, spanFrom: (k, atMs) => [atMs - 500000, atMs - 400000] };
   assert.equal(switchArrows([sw(2000000, "a", "b")], recent).arrows.length, 1);
 });
 
 test("should place the arrow on the row of the lane that holds the span", () => {
-  const ctx = {
+  const ctx: ArrowContext = {
     ...ARROW_CTX,
     laneY: { a: 100, "a|2": 150, b: 200, "b|9": 250 },
     spanFrom: (k, atMs) => ({ span: [atMs - 100, atMs - 20], laneKey: "a|2" }),
@@ -3322,8 +3327,8 @@ test("should leave the view alone when the day has no aloft time", () => {
   assert.equal(dayViewAction({ isNewDay: true, saved: null, hasAloft: false }), "leave");
 });
 
-function nestedSpan(id, pid, fromMin, toMin, parentPid) {
-  const lane = { ...laneSpan(id, fromMin, toMin), pid, starttime: 7 };
+function nestedSpan(id: string, pid: number, fromMin: number, toMin: number, parentPid?: number | null): Lane {
+  const lane: Lane = { ...laneSpan(id, fromMin, toMin), pid, starttime: 7 };
   if (parentPid != null) lane.parent = { pid: parentPid, starttime: 7 };
   return lane;
 }
@@ -3384,26 +3389,26 @@ test("aloftFlightSpans should count a subagent on top of its lead when the lead 
 });
 
 const OPR_RULES = { awayAfterMs: 120000, switchRecoveryMs: 60000, switchFlickerMs: 500, minEngageMs: 15000, switchEngageMs: 2000, excursionLimitMs: 600000 };
-const sec = (s) => new Date(baseMs + s * 1000).toISOString();
-const secSpan = ([a, b]) => ({ start: sec(a), end: sec(b) });
-function opLane(id, focus, running, extra) {
+const sec = (s: number) => new Date(baseMs + s * 1000).toISOString();
+const secSpan = ([a, b]: number[]) => ({ start: sec(a), end: sec(b) });
+function opLane(id: string, focus: [number, number][], running: [number, number][], extra?: Lane): Lane {
   return {
     session_id: id, pid: 1, start: sec(0), end: sec(3600),
     intervals: running.map(([a, b]) => ({ start: sec(a), end: sec(b), status: "working" })),
     focus: focus.map(secSpan), ...extra,
   };
 }
-const sessionCtx = (id) => ({ kind: "session", who: id + ":1", session_id: id });
-function operatorRows(parts) {
+const sessionCtx = (id: string): OperatorCtx => ({ kind: "session", who: id + ":1", session_id: id });
+function operatorRows(parts: any): Operator {
   return {
-    contexts: (parts.contexts || []).map(([a, b, ctx]) => ({ ...secSpan([a, b]), ctx })),
-    switches: (parts.switches || []).map(([at, from, to, reason]) => ({ at: sec(at), from, to, reason })),
+    contexts: (parts.contexts || []).map(([a, b, ctx]: [number, number, OperatorCtx]) => ({ ...secSpan([a, b]), ctx })),
+    switches: (parts.switches || []).map(([at, from, to, reason]: [number, OperatorCtx, OperatorCtx, string]) => ({ at: sec(at), from, to, reason })),
     recovery: (parts.recovery || []).map(secSpan),
     away: (parts.away || []).map(secSpan),
     since: parts.since === undefined ? sec(0) : parts.since,
   };
 }
-const opSplit = (t) => ({ promptMs: t.promptMs, refocusMs: t.refocusMs, freeMs: t.freeMs, runningMs: t.runningMs, switches: t.switches });
+const opSplit = (t: OperatorTime) => ({ promptMs: t.promptMs, refocusMs: t.refocusMs, freeMs: t.freeMs, runningMs: t.runningMs, switches: t.switches });
 
 test("should give the same split when the operator rows hold only agent focus", () => {
   const a = opLane("a", [[0, 300], [700, 900]], [[0, 1000]]);
@@ -3436,13 +3441,13 @@ test("should keep the fallback path when operator is missing or not an object", 
   const a = opLane("a", [[0, 300]], [[0, 1000]]);
   const plain = operatorTime({ lanes: [a] }, [a], OPR_RULES);
   assert.deepEqual(opSplit(operatorTime({ lanes: [a], operator: null }, [a], OPR_RULES)), opSplit(plain));
-  assert.deepEqual(opSplit(operatorTime({ lanes: [a], operator: "x" }, [a], OPR_RULES)), opSplit(plain));
+  assert.deepEqual(opSplit(operatorTime({ lanes: [a], operator: "x" } as unknown as TimelineData, [a], OPR_RULES)), opSplit(plain));
   assert.equal(plain.promptMs, 300000);
 });
 
 test("should count no attending time when operator rows are empty", () => {
   const a = opLane("a", [[0, 300]], [[0, 1000]]);
-  const t = operatorTime({ lanes: [a], operator: operatorRows({}) }, [a], OPR_RULES);
+  const t = operatorTime({ lanes: [a], operator: operatorRows({}) }, [a], OPR_RULES)!;
   assert.equal(t.promptMs, 0);
   assert.equal(t.freeMs, 1000000);
 });
@@ -3450,7 +3455,7 @@ test("should count no attending time when operator rows are empty", () => {
 test("should count project context time as prompting when agents run", () => {
   const a = opLane("a", [], [[0, 1000]]);
   const operator = operatorRows({ contexts: [[100, 400, { kind: "project", project: "/work/a" }]] });
-  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES)!;
   assert.equal(t.promptMs, 300000);
   assert.equal(t.hasAttention, true);
 });
@@ -3463,7 +3468,7 @@ test("should take prompting as engaged time minus recovery when a switch lands i
     switches: [[100, sessionCtx("a"), proj, "project"]],
     recovery: [[100, 160]],
   });
-  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES)!;
   assert.equal(t.refocusMs, 60000);
   assert.equal(t.promptMs, 240000);
 });
@@ -3471,14 +3476,14 @@ test("should take prompting as engaged time minus recovery when a switch lands i
 test("should leave away time out of prompting when the operator reports away", () => {
   const a = opLane("a", [], [[0, 1000]]);
   const operator = operatorRows({ contexts: [[0, 500, sessionCtx("a")]], away: [[200, 300]] });
-  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES)!;
   assert.equal(t.promptMs, 400000);
   assert.deepEqual(t.present, [[baseMs, baseMs + 200000], [baseMs + 300000, baseMs + 3600000]]);
 });
 
 test("should fail open with no away rows when the operator has no input edges", () => {
   const a = opLane("a", [], [[0, 1000]]);
-  const t = operatorTime({ lanes: [a], operator: operatorRows({ contexts: [[0, 500, sessionCtx("a")]] }) }, [a], OPR_RULES);
+  const t = operatorTime({ lanes: [a], operator: operatorRows({ contexts: [[0, 500, sessionCtx("a")]] }) }, [a], OPR_RULES)!;
   assert.equal(t.promptMs, 500000);
   assert.deepEqual(t.present, [[baseMs, baseMs + 3600000]]);
 });
@@ -3503,7 +3508,7 @@ test("should list no switches when the operator rows are missing or malformed", 
 test("should keep a resumed switch in the list and the count but draw no arrow", () => {
   const a = opLane("a", [[0, 100]], [[0, 1000]]);
   const operator = operatorRows({ switches: [[800, sessionCtx("a"), sessionCtx("a"), "resumed"]] });
-  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES)!;
   assert.equal(t.switches, 1);
   assert.deepEqual(t.switchTimes, [baseMs + 800000]);
   const res = switchArrows([sw(1000, "a", "b", "resumed")], ARROW_CTX);
@@ -3549,7 +3554,7 @@ test("should ignore unknown switch reasons when counting", () => {
 test("should place reader focus on the attached lane when the context is not agent focus", () => {
   const a = opLane("a", [[0, 100]], [[0, 1000]]);
   const operator = operatorRows({ contexts: [[0, 100, sessionCtx("a")], [100, 250, sessionCtx("a")]] });
-  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES)!;
   assert.deepEqual([...t.readerFocus.entries()], [[laneInstanceKey(a), [[baseMs + 100000, baseMs + 250000]]]]);
   assert.equal(t.readMs, 150000);
 });
@@ -3570,7 +3575,7 @@ test("should put reader focus on the lane instance whose span holds it when a se
   const first = opLane("a", [], [[0, 500]], { pid: 1, start: sec(0), end: sec(500) });
   const second = opLane("a", [], [[600, 1000]], { pid: 2, start: sec(600), end: sec(1000) });
   const operator = operatorRows({ contexts: [[700, 800, sessionCtx("a")]] });
-  const t = operatorTime({ lanes: [first, second], operator }, [first, second], OPR_RULES);
+  const t = operatorTime({ lanes: [first, second], operator }, [first, second], OPR_RULES)!;
   assert.deepEqual([...t.readerFocus.keys()], [laneInstanceKey(second)]);
 });
 
@@ -3583,14 +3588,14 @@ test("should ignore reader focus for a context with no matching lane", () => {
 test("should count reading inside prompting and leave it out of recovery", () => {
   const a = opLane("a", [], [[0, 1000]]);
   const operator = operatorRows({ contexts: [[0, 200, sessionCtx("a")]], recovery: [[0, 60]] });
-  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES)!;
   assert.equal(t.promptMs, 140000);
   assert.equal(t.readMs, 140000);
 });
 
 test("should resolve a switch to the lane of the process that held the time when a process has several lanes", () => {
   const early = opLane("s1", [], [[0, 500]], { pid: 7, starttime: 70, start: sec(0), end: sec(500) });
-  const late = opLane("s2", [], [[500, 1000]], { pid: 7, starttime: 70, start: sec(500), end: sec(1000) });
+  const late = opLane("s2", [], [[500, 1000]], { pid: 7, starttime: 70, start: sec(500), end: sec(1000) })!;
   const other = opLane("o", [], [[0, 1000]], { pid: 8, starttime: 80 });
   const here = { kind: "session", who: "7:70", session_id: "s1" };
   const there = { kind: "session", who: "8:80", session_id: "o" };
@@ -3603,10 +3608,10 @@ test("should resolve a switch to the lane of the process that held the time when
 
 test("should not call a process's other lane focus reading when a process has several lanes", () => {
   const early = opLane("s1", [[0, 300]], [[0, 500]], { pid: 7, starttime: 70, start: sec(0), end: sec(500) });
-  const late = opLane("s2", [[500, 800]], [[500, 1000]], { pid: 7, starttime: 70, start: sec(500), end: sec(1000) });
+  const late = opLane("s2", [[500, 800]], [[500, 1000]], { pid: 7, starttime: 70, start: sec(500), end: sec(1000) })!;
   const here = { kind: "session", who: "7:70", session_id: "s1" };
   const operator = operatorRows({ contexts: [[0, 300, here], [500, 800, here], [850, 950, here]] });
-  const t = operatorTime({ lanes: [early, late], operator }, [early, late], OPR_RULES);
+  const t = operatorTime({ lanes: [early, late], operator }, [early, late], OPR_RULES)!;
   assert.deepEqual([...t.readerFocus.entries()], [[laneInstanceKey(late), [[baseMs + 850000, baseMs + 950000]]]]);
 });
 
@@ -3615,7 +3620,7 @@ function straddleLanes() {
   const b = opLane("b", [[300, 700]], [[0, 1000]], { pid: 2 });
   return [a, b];
 }
-function straddleRows(since) {
+function straddleRows(since?: string | null) {
   return operatorRows({
     contexts: [[500, 700, sessionCtx("b")], [700, 900, sessionCtx("a")]],
     switches: [[700, sessionCtx("b"), sessionCtx("a"), "session"]],
@@ -3658,7 +3663,7 @@ test("should give the fallback result when operator rows cover none of the windo
 
 test("should take switches from both sides when the window straddles since", () => {
   const lanes = straddleLanes();
-  const t = operatorTime({ lanes, operator: straddleRows(sec(500)) }, lanes, OPR_RULES);
+  const t = operatorTime({ lanes, operator: straddleRows(sec(500)) }, lanes, OPR_RULES)!;
   assert.deepEqual(t.switchTimes, [baseMs + 300000, baseMs + 700000]);
   assert.deepEqual(t.switchList.map((s) => [s.fromLane, s.toLane]), [["a", "b"], ["b", "a"]]);
   assert.equal(t.switches, 2);
@@ -3680,7 +3685,7 @@ test("should count a switch once when both sides report it at since", () => {
     recovery: [[300, 360], [700, 760]],
     since: sec(300),
   });
-  const t = operatorTime({ lanes, operator }, lanes, OPR_RULES);
+  const t = operatorTime({ lanes, operator }, lanes, OPR_RULES)!;
   assert.deepEqual(t.switchTimes, [baseMs + 300000, baseMs + 700000]);
   assert.equal(t.refocusMs, 120000);
   assert.equal(t.occupiedMs + t.freeMs, t.runningMs);
@@ -3688,7 +3693,7 @@ test("should count a switch once when both sides report it at since", () => {
 
 test("should clip a fallback recovery at since when it runs past the boundary", () => {
   const lanes = straddleLanes();
-  const t = operatorTime({ lanes, operator: straddleRows(sec(330)) }, lanes, OPR_RULES);
+  const t = operatorTime({ lanes, operator: straddleRows(sec(330)) }, lanes, OPR_RULES)!;
   assert.deepEqual(t.switchTimes, [baseMs + 300000, baseMs + 700000]);
   assert.equal(t.refocusMs, 90000);
   assert.equal(t.occupiedMs + t.freeMs, t.runningMs);
@@ -3696,7 +3701,7 @@ test("should clip a fallback recovery at since when it runs past the boundary", 
 
 test("should keep the early span present when the window straddles since and has no activity stream", () => {
   const lanes = straddleLanes();
-  const t = operatorTime({ lanes, operator: straddleRows(sec(500)) }, lanes, OPR_RULES);
+  const t = operatorTime({ lanes, operator: straddleRows(sec(500)) }, lanes, OPR_RULES)!;
   assert.deepEqual(t.present, [[baseMs, baseMs + 3600000]]);
 });
 
@@ -3704,7 +3709,7 @@ test("should take the early span's presence from activity when the window stradd
   const lanes = straddleLanes();
   const data = { lanes, activity: [{ ...secSpan([0, 100]), state: "active" }, { ...secSpan([100, 3600]), state: "idle" }] };
   const operator = { ...straddleRows(sec(500)), away: [secSpan([900, 3600])] };
-  const t = operatorTime({ ...data, operator }, lanes, OPR_RULES);
+  const t = operatorTime({ ...data, operator }, lanes, OPR_RULES)!;
   assert.deepEqual(t.present, [[baseMs, baseMs + 220000], [baseMs + 300000, baseMs + 420000], [baseMs + 500000, baseMs + 900000]]);
   assert.equal(t.promptMs, (220000 + 120000 - 60000) + (400000 - 60000));
   assert.equal(t.occupiedMs + t.freeMs, t.runningMs);
@@ -3713,7 +3718,7 @@ test("should take the early span's presence from activity when the window stradd
 test("should keep served reader focus only after since when the window straddles since", () => {
   const a = opLane("a", [], [[0, 1000]]);
   const operator = operatorRows({ contexts: [[100, 400, sessionCtx("a")]], since: sec(200) });
-  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES);
+  const t = operatorTime({ lanes: [a], operator }, [a], OPR_RULES)!;
   assert.deepEqual([...t.readerFocus.entries()], [[laneInstanceKey(a), [[baseMs + 200000, baseMs + 400000]]]]);
   assert.equal(t.promptMs, 200000);
 });
@@ -3736,8 +3741,8 @@ test("should move labels to a row when a width is not a number", () => {
 });
 
 const READ_T0 = Date.parse("2026-11-05T10:00:00Z");
-const readAt = (ms) => new Date(READ_T0 + ms).toISOString();
-function readSpan(startMs, endMs, extra) {
+const readAt = (ms: number) => new Date(READ_T0 + ms).toISOString();
+function readSpan(startMs: number, endMs: number, extra?: Reader): Reader {
   return { start: readAt(startMs), end: readAt(endMs), pid: 7, window: 1, resource: "/c/abc/answer.md", title: "Answer", session_id: "abc", ...extra };
 }
 

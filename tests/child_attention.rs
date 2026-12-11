@@ -69,6 +69,7 @@ fn worker_seen(at: i64, last_activity: i64, ended: bool) -> Event {
                 end: ended.then_some(last_activity),
                 blocking: false,
                 in_flight: false,
+                kind: switchboard::model::events::ChildKind::Plain,
             },
             worker: Worker {
                 session: SESSION.into(),

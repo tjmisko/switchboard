@@ -159,12 +159,18 @@ struct Lines {
     terminal: Option<String>,
     plan: Option<String>,
     prices: Option<String>,
+    pricing: Option<String>,
+    billing: Vec<crate::pricing::Billing>,
     server: Vec<String>,
     work: Vec<String>,
     wrapper: Vec<String>,
     tasks: Vec<(String, PathBuf)>,
     #[cfg(feature = "attention")]
     readers: Vec<Reader>,
+    board_outputs: Vec<String>,
+    board_colors: Vec<(String, Vec<String>)>,
+    board_scale: Option<f64>,
+    board_font_size: Option<f64>,
 }
 
 #[cfg(feature = "attention")]
@@ -222,6 +228,72 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             lines.tasks.push((name.to_owned(), path.to_owned()));
             continue;
         }
+        if key == "billing" {
+            let billing = billing_line(value)
+                .map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
+            if lines
+                .billing
+                .iter()
+                .any(|other| other.harness == billing.harness && other.dir == billing.dir)
+            {
+                let dir = billing.dir.as_deref().map(Path::display);
+                let place = dir.map(|dir| format!(" in {dir}")).unwrap_or_default();
+                return Err(io::Error::other(format!(
+                    "config line {number}: billing for {}{place} is set twice",
+                    billing.harness.name()
+                )));
+            }
+            lines.billing.push(billing);
+            continue;
+        }
+        if key == "board-output" {
+            if value.is_empty() || value.contains(char::is_whitespace) {
+                return Err(io::Error::other(format!(
+                    "config line {number}: board-output needs one output name, or all"
+                )));
+            }
+            if !lines.board_outputs.iter().any(|name| name == value) {
+                lines.board_outputs.push(value.to_owned());
+            }
+            continue;
+        }
+        if key == "board-color" {
+            let mut words = value.split_whitespace().map(str::to_owned);
+            let Some(role) = words.next() else {
+                return Err(io::Error::other(format!(
+                    "config line {number}: board-color needs a role and its colors"
+                )));
+            };
+            if lines.board_colors.iter().any(|(other, _)| *other == role) {
+                return Err(io::Error::other(format!(
+                    "config line {number}: board-color {role} is set twice"
+                )));
+            }
+            lines.board_colors.push((role, words.collect()));
+            continue;
+        }
+        if key == "board-scale" {
+            if lines.board_scale.is_some() {
+                return Err(io::Error::other(format!(
+                    "config line {number}: board-scale is set twice"
+                )));
+            }
+            let scale = board_scale(value)
+                .map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
+            lines.board_scale = Some(scale);
+            continue;
+        }
+        if key == "board-font-size" {
+            if lines.board_font_size.is_some() {
+                return Err(io::Error::other(format!(
+                    "config line {number}: board-font-size is set twice"
+                )));
+            }
+            let size = board_font_size(value)
+                .map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
+            lines.board_font_size = Some(size);
+            continue;
+        }
         if key == "reader" {
             let [name, comm, class] = value.split_whitespace().collect::<Vec<_>>()[..] else {
                 return Err(io::Error::other(format!(
@@ -245,6 +317,7 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             "terminal" => &mut lines.terminal,
             "plan" => &mut lines.plan,
             "prices" => &mut lines.prices,
+            "pricing" => &mut lines.pricing,
             _ => {
                 return Err(io::Error::other(format!(
                     "config line {number}: unknown key {key}"
@@ -260,9 +333,60 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             record_name(value)
                 .map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
         }
+        if key == "pricing" && !matches!(value, "on" | "off") {
+            return Err(io::Error::other(format!(
+                "config line {number}: pricing must be on or off, not {value:?}"
+            )));
+        }
         *slot = Some(value.to_owned());
     }
     Ok(lines)
+}
+
+fn billing_line(value: &str) -> Result<crate::pricing::Billing, String> {
+    let words: Vec<&str> = value.split_whitespace().collect();
+    let (route, harness, dir) = match words[..] {
+        [route, harness] => (route, harness, None),
+        [route, harness, dir] => (route, harness, Some(dir)),
+        _ => return Err("billing needs a route, a harness and an optional directory".into()),
+    };
+    let route = crate::pricing::Route::parse(route)
+        .ok_or_else(|| format!("billing route must be plan or metered, not {route:?}"))?;
+    let harness = crate::Harness::from_name(harness)
+        .ok_or_else(|| format!("billing names an unknown harness {harness:?}"))?;
+    let dir = dir.map(PathBuf::from);
+    if dir.as_ref().is_some_and(|dir| !dir.is_absolute()) {
+        return Err("billing needs an absolute directory".into());
+    }
+    Ok(crate::pricing::Billing {
+        route,
+        harness,
+        dir,
+    })
+}
+
+const BOARD_SCALE_MAX: f64 = 4.;
+
+fn board_scale(value: &str) -> Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(scale) if scale > 0. && scale <= BOARD_SCALE_MAX => Ok(scale),
+        _ => Err(format!(
+            "board-scale must be a number above 0 and at most {BOARD_SCALE_MAX}, not {value:?}"
+        )),
+    }
+}
+
+const BOARD_FONT_SIZES: std::ops::RangeInclusive<f64> = 8.0..=32.0;
+
+fn board_font_size(value: &str) -> Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(size) if BOARD_FONT_SIZES.contains(&size) => Ok(size),
+        _ => Err(format!(
+            "board-font-size must be a number from {} to {} points, not {value:?}",
+            BOARD_FONT_SIZES.start(),
+            BOARD_FONT_SIZES.end()
+        )),
+    }
 }
 
 fn record_name(value: &str) -> Result<&str, String> {
@@ -397,6 +521,23 @@ pub fn prices() -> io::Result<Option<String>> {
     resolve_prices(file.as_deref())
 }
 
+pub fn resolve_pricing(file: Option<&str>) -> io::Result<crate::pricing::Settings> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    Ok(crate::pricing::Settings {
+        off: lines.pricing.as_deref() == Some("off"),
+        billing: lines.billing,
+    })
+}
+
+pub fn pricing() -> io::Result<crate::pricing::Settings> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_pricing(file.as_deref())
+}
+
 pub fn resolve_server_patterns(file: Option<&str>) -> io::Result<ServerPatterns> {
     let lines = parse_lines(file.unwrap_or_default())?;
     Ok(ServerPatterns {
@@ -428,6 +569,34 @@ pub fn server_patterns() -> io::Result<ServerPatterns> {
         Err(error) => return Err(error),
     };
     resolve_server_patterns(file.as_deref())
+}
+
+#[derive(Debug, PartialEq)]
+pub struct BoardSettings {
+    pub outputs: Vec<String>,
+    pub colors: Vec<(String, Vec<String>)>,
+    pub scale: f64,
+    // Points; 12 unless set.
+    pub font_size: f64,
+}
+
+pub fn resolve_board(file: Option<&str>) -> io::Result<BoardSettings> {
+    let lines = parse_lines(file.unwrap_or_default())?;
+    Ok(BoardSettings {
+        outputs: lines.board_outputs,
+        colors: lines.board_colors,
+        scale: lines.board_scale.unwrap_or(1.),
+        font_size: lines.board_font_size.unwrap_or(12.),
+    })
+}
+
+pub fn board() -> io::Result<BoardSettings> {
+    let file = match std::fs::read_to_string(config_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    resolve_board(file.as_deref())
 }
 
 pub fn resolve_task_sources(file: Option<&str>) -> io::Result<Vec<(String, PathBuf)>> {

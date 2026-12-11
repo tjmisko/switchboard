@@ -2,7 +2,7 @@ mod common;
 use common::imports::rust_files;
 use std::fs;
 use std::path::Path;
-use switchboard::harness::{Harness, HarnessRules, Source, ToolRunner};
+use switchboard::harness::{Harness, HarnessRules, HookMarker, Setup, Source, ToolRunner};
 
 fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
@@ -113,9 +113,18 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                 rescans_on_run_end: true,
                 wakes: true,
                 batch_verbs: &["mcp", "doctor", "update", "install", "daemon"],
+                interactive_flags: &["-p", "--print"],
+                user_input_tools: &["AskUserQuestion", "ExitPlanMode"],
                 tool_runner: Some(ToolRunner::Snapshot),
                 session_env: Some("CLAUDE_CODE_SESSION_ID"),
                 roots_by_cwd: true,
+                transcript_scan: true,
+                metered: false,
+                setup: Some(Setup {
+                    label: "Claude Code",
+                    config_dir: ".claude",
+                    hook: HookMarker::Contains(".claude/settings.json", "switchboard-hook"),
+                }),
             },
             Harness::Codex => HarnessRules {
                 binds_on_closing_hook: false,
@@ -131,18 +140,36 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                     "doctor",
                     "app-server",
                 ],
+                interactive_flags: &[],
+                user_input_tools: &["request_user_input"],
                 tool_runner: None,
                 session_env: Some("CODEX_THREAD_ID"),
                 roots_by_cwd: false,
+                transcript_scan: true,
+                metered: false,
+                setup: Some(Setup {
+                    label: "Codex",
+                    config_dir: ".codex",
+                    hook: HookMarker::Contains(".codex/hooks.json", "switchboard-hook"),
+                }),
             },
             Harness::Pi => HarnessRules {
                 binds_on_closing_hook: true,
                 rescans_on_run_end: false,
                 wakes: false,
                 batch_verbs: &[],
+                interactive_flags: &[],
+                user_input_tools: &[],
                 tool_runner: Some(ToolRunner::Script),
                 session_env: Some("PI_SESSION_ID"),
                 roots_by_cwd: true,
+                transcript_scan: true,
+                metered: true,
+                setup: Some(Setup {
+                    label: "Pi",
+                    config_dir: ".pi",
+                    hook: HookMarker::Exists(".pi/agent/extensions/switchboard.ts"),
+                }),
             },
             Harness::Opencode => HarnessRules {
                 binds_on_closing_hook: true,
@@ -168,18 +195,28 @@ fn should_keep_every_rule_unchanged_when_reading_the_table_for_each_harness() {
                     "pair",
                     "serve",
                 ],
+                interactive_flags: &[],
+                user_input_tools: &[],
                 tool_runner: None,
                 session_env: Some("OPENCODE_SESSION_ID"),
                 roots_by_cwd: true,
+                transcript_scan: false,
+                metered: true,
+                setup: None,
             },
             Harness::External(_) => HarnessRules {
                 binds_on_closing_hook: true,
                 rescans_on_run_end: false,
                 wakes: false,
                 batch_verbs: &[],
+                interactive_flags: &[],
+                user_input_tools: &[],
                 tool_runner: None,
                 session_env: None,
                 roots_by_cwd: true,
+                transcript_scan: false,
+                metered: true,
+                setup: None,
             },
         };
         assert_eq!(harness.rules(), rules, "{}", harness.name());

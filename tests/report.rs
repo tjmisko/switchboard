@@ -50,6 +50,13 @@ fn should_map_heartbeat_to_no_action_when_event_is_heartbeat() {
 }
 
 #[test]
+fn should_map_interrupt_to_run_end_and_denial_to_attention_clear_when_reported() {
+    let action = |event: &str| provided(send(with("event", json!(event))).unwrap()).action;
+    assert_eq!(action("RunInterrupted"), Some(Action::RunEnd));
+    assert_eq!(action("ApprovalDenied"), Some(Action::AttentionClear));
+}
+
+#[test]
 fn should_reject_datagram_when_v_is_2_missing_a_string_or_a_float() {
     for v in [
         json!(2),
@@ -158,6 +165,10 @@ fn should_reject_event_when_it_is_internal_unknown_or_miscased() {
     for event in [
         "PreToolUse",
         "ToolStart",
+        "ToolEnd",
+        "ToolFailed",
+        "PermissionDenied",
+        "Interrupt",
         "Usage",
         "ChildSpawn",
         "ProcessDetect",
@@ -184,9 +195,11 @@ fn should_accept_every_report_event_name_when_spelled_exactly() {
         "SessionStart",
         "RunStart",
         "RunEnd",
+        "RunInterrupted",
         "RunFailed",
         "AttentionRaise",
         "AttentionClear",
+        "ApprovalDenied",
         "SessionEnd",
         "Heartbeat",
     ] {
@@ -565,6 +578,18 @@ async fn should_go_to_permission_then_back_to_working_when_attention_raise_then_
         .await;
     assert_eq!(rig.rows().await[0].status, Status::Permission);
     rig.send(start(&rig, "aider", "a", "AttentionClear", 20))
+        .await;
+    assert_eq!(rig.rows().await[0].status, Status::Working);
+}
+
+#[tokio::test]
+async fn should_go_back_to_working_when_a_reported_approval_is_denied() {
+    let mut rig = Rig::new(Switchboard::new());
+    rig.send(start(&rig, "aider", "a", "RunStart", 0)).await;
+    rig.send(start(&rig, "aider", "a", "AttentionRaise", 10))
+        .await;
+    assert_eq!(rig.rows().await[0].status, Status::Permission);
+    rig.send(start(&rig, "aider", "a", "ApprovalDenied", 20))
         .await;
     assert_eq!(rig.rows().await[0].status, Status::Working);
 }

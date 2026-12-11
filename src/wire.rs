@@ -5,8 +5,8 @@ use crate::{
     harness::Harness,
     model::agents::AgentKey,
     model::events::{
-        Action, ChildObservation, Descendant, Event, EventKind, Hook, TaskDeclared, ToolCall,
-        ToolWait, TreeDiff, Usage,
+        Action, ChildKind, ChildObservation, Descendant, Event, EventKind, Hook, TaskDeclared,
+        ToolCall, ToolWait, TreeDiff, Usage,
     },
     model::tasks::{EndReason, ProcessOrigin, Role, TaskId, TaskKind},
     process::{Process, ProcessKey},
@@ -327,6 +327,9 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             if c.in_flight {
                 field(&mut out, 7, &[])?;
             }
+            if c.kind == ChildKind::Workflow {
+                field(&mut out, 8, &[])?;
+            }
         }
         EventKind::ToolWaitObserved(w) => {
             key(&mut out, w.key);
@@ -512,6 +515,9 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             field(&mut out, 7, u.message.as_bytes())?;
             if let Some(provider) = &u.provider {
                 field(&mut out, 8, provider.as_bytes())?;
+            }
+            if let Some(child) = &u.child {
+                field(&mut out, 3, child.as_bytes())?;
             }
         }
     }
@@ -1030,6 +1036,11 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 end,
                 blocking: fields.contains_key(&6),
                 in_flight: fields.contains_key(&7),
+                kind: if fields.contains_key(&8) {
+                    ChildKind::Workflow
+                } else {
+                    ChildKind::Plain
+                },
             })
         }
         14 => {
@@ -1112,6 +1123,13 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             if provider.as_ref().is_some_and(|s| s.len() > 256) {
                 return Err(invalid());
             }
+            let child = text(&fields, 3)?;
+            if child
+                .as_ref()
+                .is_some_and(|s| s.is_empty() || s.len() > 256)
+            {
+                return Err(invalid());
+            }
             if session.is_empty()
                 || session.len() > 256
                 || model.len() > 256
@@ -1127,6 +1145,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 model,
                 provider,
                 message,
+                child,
                 tokens,
                 cost_micros,
             })

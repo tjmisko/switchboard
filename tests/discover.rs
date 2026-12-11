@@ -169,3 +169,15 @@ fn should_treat_a_custom_process_as_non_interactive_when_it_runs_with_a_daemon_w
     assert!(!aider().interactive(&argv(&["aider", "--daemonize"])));
     assert!(!aider().interactive(&argv(&["aider", "app-server"])));
 }
+
+#[test]
+fn should_keep_a_batch_verb_batch_when_a_harness_other_than_claude_passes_dash_p() {
+    assert!(!interactive(
+        Harness::Codex,
+        &argv(&["codex", "exec", "-p", "work"])
+    ));
+    assert!(!interactive(
+        Harness::Opencode,
+        &argv(&["opencode", "run", "--print"])
+    ));
+}

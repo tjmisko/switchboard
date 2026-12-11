@@ -33,14 +33,21 @@ fn parse_all(
     at: i64,
 ) -> Vec<switchboard::model::events::Event> {
     common::default_config();
-    switchboard::claude::tasks::parse_all(payload, event, key, at)
+    switchboard::adapter::hook_events(Harness::Claude, payload, event, key, at)
 }
 
 #[test]
 fn whitelist_provider_payload_and_keep_call_ownership() {
     let payload = json!({"session_id":"test", "agent_id":"child", "tool_name":"AskUserQuestion", "tool_use_id":"call",
         "prompt":"PRIVATE PROMPT", "tool_input":{"secret":"PRIVATE INPUT"}, "tool_response":"PRIVATE RESPONSE"});
-    let record = parse(&payload, "PreToolUse", None, 10).unwrap();
+    let record = switchboard::adapter::hook_events(
+        switchboard::Harness::Claude,
+        &payload,
+        "PreToolUse",
+        None,
+        10,
+    )
+    .remove(0);
     let bytes = switchboard::wire::encode(&record).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
     let EventKind::Hook(h) = record.kind else {
@@ -97,7 +104,7 @@ fn parsed(payload: serde_json::Value, event: &str) -> Option<switchboard::model:
 fn should_emit_tool_start_with_call_and_tool_when_codex_runs_a_tool() {
     let h = parsed(
         json!({"session_id":"s", "tool_name":"Bash", "tool_use_id":"call", "tool_input":{"command":"PRIVATE"}, "turn_id":"t"}),
-        "PreToolUse",
+        "ToolStart",
     )
     .unwrap();
     assert_eq!(h.action, Action::ToolStart);
@@ -108,14 +115,14 @@ fn should_emit_tool_start_with_call_and_tool_when_codex_runs_a_tool() {
 
 #[test]
 fn should_drop_tool_start_when_call_id_is_missing() {
-    assert!(parsed(json!({"session_id":"s", "tool_name":"Bash"}), "PreToolUse").is_none());
+    assert!(parsed(json!({"session_id":"s", "tool_name":"Bash"}), "ToolStart").is_none());
 }
 
 #[test]
 fn should_keep_tool_name_when_permission_request_has_no_call_id() {
     let h = parsed(
         json!({"session_id":"s", "tool_name":"Bash"}),
-        "PermissionRequest",
+        "AttentionRaise",
     )
     .unwrap();
     assert_eq!(h.action, Action::AttentionRaise);
@@ -123,22 +130,41 @@ fn should_keep_tool_name_when_permission_request_has_no_call_id() {
     assert_eq!(h.tool.as_deref(), Some("Bash"));
 }
 
-#[test]
-fn should_end_the_run_when_codex_reports_an_interrupt() {
-    let h = parsed(json!({"session_id":"s", "turn_id":"t"}), "Interrupt").unwrap();
-    assert_eq!(h.action, Action::RunEnd);
-    assert_eq!(h.correlation, None);
+fn adapted(
+    harness: Harness,
+    payload: serde_json::Value,
+    event: &str,
+) -> Vec<switchboard::model::events::Hook> {
+    common::default_config();
+    hooks_of(switchboard::adapter::hook_events(
+        harness, &payload, event, None, 10,
+    ))
 }
 
 #[test]
-fn should_clear_attention_when_pi_resolves_a_dialog() {
-    let h = parsed(
-        json!({"session_id":"s", "tool_use_id":"pi-dialog"}),
-        "PermissionResolved",
-    )
-    .unwrap();
-    assert_eq!(h.action, Action::AttentionClear);
-    assert_eq!(h.correlation.as_deref(), Some("pi-dialog"));
+fn should_end_the_run_when_codex_reports_an_interrupt() {
+    for event in ["RunInterrupted", "Interrupt"] {
+        let h = adapted(
+            Harness::Codex,
+            json!({"session_id":"s", "turn_id":"t"}),
+            event,
+        )
+        .remove(0);
+        assert_eq!(h.action, Action::RunEnd, "{event}");
+        assert_eq!(h.correlation, None, "{event}");
+    }
+}
+
+#[test]
+fn should_clear_attention_when_pi_or_opencode_resolves_a_dialog() {
+    for harness in [Harness::Pi, Harness::Opencode] {
+        for event in ["AttentionClear", "PermissionResolved"] {
+            let payload = json!({"session_id":"s", "tool_use_id":"pi-dialog"});
+            let h = adapted(harness, payload, event).remove(0);
+            assert_eq!(h.action, Action::AttentionClear, "{event}");
+            assert_eq!(h.correlation.as_deref(), Some("pi-dialog"), "{event}");
+        }
+    }
 }
 
 #[test]
@@ -151,7 +177,7 @@ fn should_not_set_a_label_when_session_name_is_empty() {
 fn should_bound_tool_name_when_provider_sends_a_huge_one() {
     let h = parsed(
         json!({"session_id":"s", "tool_name":"x".repeat(5000)}),
-        "PermissionRequest",
+        "AttentionRaise",
     )
     .unwrap();
     assert_eq!(h.tool.unwrap().len(), 64);
@@ -376,11 +402,16 @@ impl Rig {
     }
 
     fn run(&self, name: &str, payload: &str) -> std::process::Output {
+        self.run_with(name, payload, &[])
+    }
+
+    fn run_with(&self, name: &str, payload: &str, extra: &[(&str, &str)]) -> std::process::Output {
         use std::io::Write;
         let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_switchboard-hook"))
             .args([name, "RunStart"])
             .env_clear()
             .envs(self.env())
+            .envs(extra.iter().copied())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -449,6 +480,45 @@ fn should_keep_the_session_unprefixed_when_the_name_is_built_in() {
     let rig = Rig::new("hook-builtin", "pbtool pbcomm\n");
     assert!(rig.run("claude", PAYLOAD).status.success());
     assert_eq!(rig.receive().unwrap().session, "abc");
+}
+
+#[test]
+fn should_route_a_claude_session_as_metered_when_the_hook_sees_a_backend_flag() {
+    let rig = Rig::new("hook-backend", "");
+    let route = |extra: &[(&str, &str)]| {
+        assert!(rig.run_with("claude", PAYLOAD, extra).status.success());
+        let hook = rig.receive().unwrap();
+        let session = switchboard::pricing::Session {
+            harness: Some(Harness::Claude),
+            cwd: None,
+            provider: hook.provider.as_deref(),
+        };
+        let report = switchboard::model::events::Usage {
+            at: 1,
+            key: ProcessKey {
+                pid: 1,
+                starttime: 1,
+                boot: 1,
+            }
+            .into(),
+            session: hook.session.clone(),
+            message: "m".into(),
+            child: None,
+            model: "claude-opus-5-5".into(),
+            provider: None,
+            tokens: [1, 0, 0, 0],
+            cost_micros: None,
+        };
+        switchboard::pricing::route(&[], &session, &report)
+    };
+    use switchboard::pricing::Route;
+    assert_eq!(route(&[("CLAUDE_CODE_USE_BEDROCK", "1")]), Route::Metered);
+    assert_eq!(route(&[("CLAUDE_CODE_USE_VERTEX", "1")]), Route::Metered);
+    assert_eq!(route(&[]), Route::Plan);
+    assert_eq!(route(&[("CLAUDE_CODE_USE_BEDROCK", "0")]), Route::Plan);
+    assert_eq!(route(&[("CLAUDE_CODE_USE_FOUNDRY", "1")]), Route::Metered);
+    assert_eq!(route(&[("CLAUDE_CODE_USE_FOUNDRY", "0")]), Route::Plan);
+    assert_eq!(route(&[("CLAUDE_CODE_USE_OTHER", "1")]), Route::Plan);
 }
 
 #[test]
@@ -528,7 +598,7 @@ fn should_clear_the_child_call_when_auto_mode_denies_it() {
     let h = parsed(
         json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash", "tool_use_id":"call",
             "tool_input":{"command":"PRIVATE"}, "reason":"PRIVATE REASON"}),
-        "PermissionDenied",
+        "ApprovalDenied",
     )
     .unwrap();
     assert_eq!(h.action, Action::AttentionClear);
@@ -542,13 +612,13 @@ fn should_clear_nothing_when_a_denial_has_no_call_id() {
     let mut spans = switchboard::model::spans::Spans::default();
     let raise = parsed(
         json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash", "tool_use_id":"call"}),
-        "PermissionRequest",
+        "AttentionRaise",
     )
     .unwrap();
     spans.apply(&raise, 10);
     let denied = parsed(
         json!({"session_id":"s", "agent_id":"child", "tool_name":"Bash"}),
-        "PermissionDenied",
+        "ApprovalDenied",
     )
     .unwrap();
     spans.apply(&denied, 20);
@@ -594,7 +664,7 @@ fn shell() -> serde_json::Value {
 fn stopped_with(tasks: serde_json::Value, wakes: bool) -> switchboard::model::spans::Spans {
     use switchboard::model::spans::Spans;
     let mut spans = Spans::new(wakes);
-    let start = parsed(json!({"session_id":"s"}), "UserPromptSubmit").unwrap();
+    let start = parsed(json!({"session_id":"s"}), "RunStart").unwrap();
     spans.apply(&start, 1000);
     for event in stop_events(json!({"session_id":"s", "background_tasks": tasks})) {
         match event.kind {
@@ -618,7 +688,7 @@ fn should_list_a_running_shell_in_the_snapshot_when_stop_lists_it() {
 #[test]
 fn should_not_send_the_shell_command_when_stop_lists_a_running_shell() {
     let payload = json!({"session_id":"s", "background_tasks": shell()});
-    let record = parse(&payload, "Stop", None, 10).unwrap();
+    let record = parse(&payload, "RunEnd", None, 10).unwrap();
     let bytes = switchboard::wire::encode(&record).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
 }
@@ -646,10 +716,10 @@ fn should_treat_background_tasks_as_absent_when_it_is_malformed() {
 fn should_show_waiting_until_the_wake_up_turn_when_stop_lists_a_running_shell() {
     let mut spans = stopped_with(shell(), true);
     assert_eq!(spans.status(), Status::Waiting);
-    let start = parsed(json!({"session_id":"s"}), "UserPromptSubmit").unwrap();
+    let start = parsed(json!({"session_id":"s"}), "RunStart").unwrap();
     spans.apply(&start, 3000);
     assert_eq!(spans.status(), Status::Working);
-    spans.apply(&parsed(json!({"session_id":"s"}), "Stop").unwrap(), 4000);
+    spans.apply(&parsed(json!({"session_id":"s"}), "RunEnd").unwrap(), 4000);
     spans.tasks.snapshot(&[], 4000);
     assert_eq!(spans.status(), Status::Idle);
 }
@@ -828,7 +898,7 @@ fn should_show_waiting_when_stop_has_the_2026_11_18_shape() {
 #[test]
 fn should_not_send_a_sleep_or_teammate_command_when_stop_lists_them() {
     let payload = json!({"session_id":"s", "background_tasks": [running_shell("PRIVATE SLEEP"), {"type":"teammate", "status":"running", "command":"PRIVATE TEAM"}]});
-    let record = parse(&payload, "Stop", None, 10).unwrap();
+    let record = parse(&payload, "RunEnd", None, 10).unwrap();
     let bytes = switchboard::wire::encode(&record).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
 }
@@ -852,7 +922,7 @@ fn should_list_a_cron_as_a_timer_when_stop_carries_session_crons() {
 fn should_show_scheduled_when_a_cron_is_scheduled_and_idle_when_the_list_is_empty() {
     use switchboard::model::spans::Spans;
     let mut spans = Spans::new(true);
-    let start = parsed(json!({"session_id":"s"}), "UserPromptSubmit").unwrap();
+    let start = parsed(json!({"session_id":"s"}), "RunStart").unwrap();
     spans.apply(&start, 1000);
     for (crons, expect) in [
         (
@@ -982,4 +1052,58 @@ fn should_report_bedrock_when_claude_code_use_bedrock_is_set() {
         switchboard::claude::claude_provider(env(&[("CLAUDE_CODE_USE_BEDROCK", "")])),
         "anthropic"
     );
+}
+
+#[test]
+fn should_ask_only_for_the_backend_flags_when_reading_the_provider() {
+    let asked = std::cell::RefCell::new(Vec::new());
+    switchboard::claude::claude_provider(|name| {
+        asked.borrow_mut().push(name.to_owned());
+        None
+    });
+    assert_eq!(
+        asked.into_inner(),
+        [
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_USE_FOUNDRY"
+        ]
+    );
+}
+
+#[test]
+fn should_raise_user_input_only_when_the_tool_is_that_harness_own_question_tool() {
+    let user_input = |harness, tool: &str| {
+        let payload = json!({"session_id":"s", "tool_name":tool, "tool_use_id":"call"});
+        match &switchboard::adapter::hook_events(harness, &payload, "ToolStart", None, 10)[0].kind {
+            EventKind::Hook(h) => (h.action.clone(), h.user_input),
+            _ => panic!(),
+        }
+    };
+    assert_eq!(
+        user_input(Harness::Claude, "ExitPlanMode"),
+        (Action::AttentionRaise, true)
+    );
+    assert_eq!(
+        user_input(Harness::Codex, "request_user_input"),
+        (Action::AttentionRaise, true)
+    );
+    assert_eq!(
+        user_input(Harness::Pi, "ExitPlanMode"),
+        (Action::ToolStart, false)
+    );
+    assert_eq!(
+        user_input(Harness::Codex, "AskUserQuestion"),
+        (Action::ToolStart, false)
+    );
+}
+
+#[test]
+fn should_raise_user_input_when_a_payload_names_it_in_the_neutral_field() {
+    let payload =
+        json!({"session_id":"s", "tool_name":"ask", "tool_use_id":"call", "user_input":true});
+    let EventKind::Hook(h) = parse(&payload, "ToolStart", None, 10).unwrap().kind else {
+        panic!()
+    };
+    assert_eq!((h.action, h.user_input), (Action::AttentionRaise, true));
 }

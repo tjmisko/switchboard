@@ -6,3 +6,4 @@ __pycache__/
 /ARCHITECTURE.md
 /CLAUDE.md
 /.commodore.toml
+/web/node_modules

@@ -290,6 +290,8 @@ pub async fn run_with(
     };
     // The event socket reports only changes, so read the window already focused.
     loop {
+        // The desktop can change while running.
+        let wm = (*desktop.borrow()).unwrap_or(wm);
         if !resolve_active(wm, &resolver, &live, &events).await {
             return;
         }

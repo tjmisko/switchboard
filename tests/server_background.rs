@@ -29,10 +29,10 @@ fn status_after_stop(tasks: Value) -> Status {
         server: vec!["zola serve".into()],
         work: vec!["tail -f".into()],
     });
-    spans.apply(&parsed(json!({"session_id":"s"}), "UserPromptSubmit"), 1000);
+    spans.apply(&parsed(json!({"session_id":"s"}), "RunStart"), 1000);
     for event in switchboard::claude::tasks::parse_all(
         &json!({"session_id":"s", "background_tasks": tasks}),
-        "Stop",
+        "RunEnd",
         None,
         2000,
     ) {

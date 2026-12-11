@@ -37,9 +37,9 @@ pub type ReadersRx = Option<watch::Receiver<Arc<crate::readers::Snapshot>>>;
 pub type ReadersRx = ();
 
 #[cfg(feature = "attention")]
-const NO_READERS: ReadersRx = None;
+pub const NO_READERS: ReadersRx = None;
 #[cfg(not(feature = "attention"))]
-const NO_READERS: ReadersRx = ();
+pub const NO_READERS: ReadersRx = ();
 
 #[cfg(feature = "attention")]
 async fn readers_changed(readers: &mut ReadersRx) {
@@ -61,7 +61,39 @@ pub async fn publish(
     focused: watch::Receiver<Focus>,
     path: PathBuf,
 ) {
-    publish_with(rx, focused, path, None, NO_READERS).await
+    let (lines, _) = watch::channel(Arc::from(""));
+    publish_with(rx, focused, path, None, NO_READERS, lines).await
+}
+
+pub async fn serve(listener: crate::local::LocalListener, lines: watch::Receiver<Arc<str>>) {
+    loop {
+        match listener.accept().await {
+            Ok((_, out)) => drop(tokio::spawn(subscriber(out, lines.clone()))),
+            Err(error) => {
+                eprintln!("live socket accept failed: {error}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+}
+
+// A slow subscriber skips to the latest line; publishing never waits on one.
+async fn subscriber(mut out: crate::local::Writer, mut lines: watch::Receiver<Arc<str>>) {
+    use tokio::io::AsyncWriteExt;
+    loop {
+        let line = lines.borrow_and_update().clone();
+        if !line.is_empty() {
+            let mut bytes = Vec::with_capacity(line.len() + 1);
+            bytes.extend_from_slice(line.as_bytes());
+            bytes.push(b'\n');
+            if out.write_all(&bytes).await.is_err() {
+                return;
+            }
+        }
+        if lines.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 pub fn combine(
@@ -109,6 +141,7 @@ pub async fn publish_with(
     path: PathBuf,
     mut remote: Option<watch::Receiver<Arc<crate::federation::RemoteView>>>,
     mut readers: ReadersRx,
+    lines: watch::Sender<Arc<str>>,
 ) {
     let owner = crate::process::key_for_pid(std::process::id() as i32).expect("publisher identity");
     let capabilities = capabilities();
@@ -125,6 +158,7 @@ pub async fn publish_with(
         let reader_rows = readers.as_mut().map(|r| r.borrow_and_update().clone());
         let dest = path.clone();
         let capabilities = capabilities.clone();
+        let lines = lines.clone();
         let result = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
             let tmp = dest.with_extension("tmp");
             let mut json = view.json();
@@ -147,10 +181,17 @@ pub async fn publish_with(
             if let Some(remote_view) = remote_view {
                 combine(&mut json, &view, &remote_view, &focus);
             }
-            let json = json.to_string();
-            std::fs::write(&tmp, &json)?;
+            let json: Arc<str> = json.to_string().into();
+            lines.send_if_modified(|current| {
+                let changed = *current != json;
+                if changed {
+                    *current = json.clone();
+                }
+                changed
+            });
+            std::fs::write(&tmp, json.as_bytes())?;
             std::fs::rename(tmp, dest)?;
-            *WRITTEN.lock().unwrap() = json;
+            *WRITTEN.lock().unwrap() = json.to_string();
             Ok(())
         })
         .await;

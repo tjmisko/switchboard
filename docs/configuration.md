@@ -115,6 +115,34 @@ is over six hours old, and after a failure it waits ten minutes. The request
 carries no account, key or session data. `SWITCHBOARD_PRICES_URL` takes the same
 values and wins over the line. A changed line is picked up at the next refresh.
 
+`pricing off` turns cost estimates off: no prices are fetched or read, and the
+API and dashboard carry no cost or billing route. Plan limits still show.
+`pricing on` is the default.
+
+## Billing
+
+Each session's cost counts as plan usage or as metered spend. Claude Code and
+Codex count as plan usage; other harnesses are metered. Claude Code counts as
+metered when `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or
+`CLAUDE_CODE_USE_FOUNDRY` is set in its environment, or when its model id is a
+Bedrock or Vertex one. `switchboard-hook` reads those three flags and no other
+variable to decide this; it never reads a key.
+
+An API key is not detected. A `billing` line says how a harness is billed,
+optionally only under a directory. The line may repeat:
+
+```
+billing metered claude
+billing metered claude /home/user/work/client
+billing plan codex /home/user/personal
+```
+
+The route is `plan` or `metered`, and the directory must be absolute. A session
+whose working directory is under a line's directory uses that line, and the
+longest such directory wins. Otherwise the line without a directory applies,
+then the flags and model id, then the harness default. Setting the same harness
+and directory twice is an error.
+
 ## Cargo features
 
 `history` and `dashboard` are on by default; a build without them has no SQLite
