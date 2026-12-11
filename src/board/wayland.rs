@@ -2270,6 +2270,31 @@ mod tests {
         std::fs::write(dir.join("card-long-cwd-font15-1.png"), png(&canvas)).unwrap();
         let circles = shot_strip(&model, Mode::Circles, 1., 800, size, &font);
         std::fs::write(dir.join("font15-circles-1.png"), png(&circles.image)).unwrap();
+        // a focused attention chip between working ones, and a focused idle chip
+        let row = |sessions: &[(&str, Status, bool)]| Model {
+            up: true,
+            sessions: sessions
+                .iter()
+                .map(|(label, status, focused)| shot_session(label, *status, *focused, false))
+                .collect(),
+        };
+        let attention = row(&[
+            ("switchboard Pre Push", Status::Working, false),
+            ("server Deploy", Status::Permission, true),
+            ("fathom.nvim Plan the fold", Status::Working, false),
+            ("dotfiles Waybar colors", Status::Working, false),
+        ]);
+        let idle = row(&[
+            ("switchboard Pre Push", Status::Working, false),
+            ("fathom.nvim Plan the fold", Status::Idle, true),
+            ("notes Weekly review", Status::Idle, false),
+            ("server Deploy", Status::Permission, false),
+        ]);
+        for (name, model) in [("focus-attention", attention), ("focus-idle", idle)] {
+            let shown = shot_strip(&model, Mode::Chips, 1., 1920, size, &font);
+            let file = format!("{name}-font15-1.png");
+            std::fs::write(dir.join(file), png(&shown.image)).unwrap();
+        }
     }
 
     // The strip with the card of session `index` above its chip, as on a bottom bar.

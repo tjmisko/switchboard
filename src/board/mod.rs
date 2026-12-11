@@ -96,6 +96,10 @@ const STRIP_CHIP_REST: f64 = 0.95;
 const STRIP_CHIP_DIM: f64 = 0.4;
 const STRIP_CHIP_GLOW_INNER: f64 = 6.;
 const STRIP_CHIP_GLOW_OUTER: f64 = 3.;
+// Idle and attention chips: a resting edge of the border color this far over the
+// fill, and a wider edge in the focus color.
+const STRIP_CHIP_REST_EDGE: f64 = 0.35;
+const STRIP_CHIP_FOCUS_EDGE: f64 = 2.;
 const STRIP_DOT: f64 = 10.;
 const STRIP_DOT_MARGIN: f64 = 7.;
 const STRIP_DOT_RING: f64 = 2.;
@@ -380,6 +384,11 @@ impl Image {
             }
         }
     }
+}
+
+// `from` moved `part` of the way toward `to`.
+fn mix(from: [u8; 3], to: [u8; 3], part: f64) -> [u8; 3] {
+    [0, 1, 2].map(|c| (f64::from(from[c]) * (1. - part) + f64::from(to[c]) * part).round() as u8)
 }
 
 // How much of a pixel at signed distance `distance` lies `inset` or more inside the edge.
@@ -729,7 +738,12 @@ pub fn render_strip(
                     chip * scale,
                 ];
                 let radius = STRIP_CHIP_RADIUS * scale;
-                let edge_color = if focus { shades.focus } else { shades.border };
+                let quiet = matches!(cell.status.tone(), Tone::Idle | Tone::Attention) && !cell.dim;
+                let edge_color = match (focus, quiet) {
+                    (true, _) => shades.focus,
+                    (false, true) => mix(shades.fill, shades.border, STRIP_CHIP_REST_EDGE),
+                    (false, false) => shades.border,
+                };
                 let (inner, outer) = match cell.status.tone() {
                     Tone::Attention => (0.40, 0.60),
                     Tone::Muted => (0.30, 0.50),
@@ -750,7 +764,10 @@ pub fn render_strip(
                 image.shade(rect, radius, 0., shades.fill, |d| {
                     opacity * rest * cover(d, edge)
                 });
-                let line = STRIP_CHIP_EDGE * scale;
+                let line = match focus && quiet && !cell.remote {
+                    true => STRIP_CHIP_FOCUS_EDGE,
+                    false => STRIP_CHIP_EDGE,
+                } * scale;
                 image.shade(rect, radius, 0., edge_color, |d| {
                     let ring = cover(d, 0.) - cover(d, line);
                     let second = if cell.remote {
@@ -1687,6 +1704,122 @@ mod tests {
         assert_eq!(edge(1)[..3], Palette::DEFAULT.working.border);
     }
 
+    // An idle or attention chip's edge at rest: its border color over its fill.
+    fn resting(shades: crate::bar::palette::Shades) -> [u8; 3] {
+        mix(shades.fill, shades.border, STRIP_CHIP_REST_EDGE)
+    }
+
+    // The user's Waybar colors.
+    fn waybar_palette() -> Palette {
+        let mut palette = Palette::DEFAULT;
+        for (role, colors) in [
+            ("working", &["213f2e", "4d7d5e", "a6e3a1"][..]),
+            ("idle", &["734819", "c8863c", "fab387"]),
+            ("attention", &["6b1c1a", "c8453e", "e2574c"]),
+            ("muted", &["313244", "6c7086", "a6adc8"]),
+            ("background", &["11111b"]),
+        ] {
+            palette.set(role, colors).unwrap();
+        }
+        palette
+    }
+
+    fn luminance(pixel: [u8; 4]) -> f64 {
+        0.2126 * f64::from(pixel[0]) + 0.7152 * f64::from(pixel[1]) + 0.0722 * f64::from(pixel[2])
+    }
+
+    // A chip's top edge and its middle, at scale 2.
+    fn edge_and_fill(frame: &Frame, index: usize) -> ([u8; 4], [u8; 4]) {
+        let segment = frame.segments[index];
+        let x = segment.x + segment.width / 2.;
+        (
+            at(frame, x, STRIP_CHIP_MARGIN + 0.25),
+            at(frame, x, STRIP_HEIGHT / 2.),
+        )
+    }
+
+    #[test]
+    fn should_make_the_focused_edge_twice_as_strong_when_the_chip_is_idle_or_attention() {
+        for palette in [Palette::DEFAULT, waybar_palette()] {
+            for status in ["idle", "permission"] {
+                let model = up(vec![
+                    session("abcdefgh", status, true),
+                    session("abcdefgh", status, false),
+                ]);
+                let frame = render_strip(&palette, &model, Mode::Chips, 2., strip(400.), &chars);
+                let contrast = |index: usize| {
+                    let (edge, fill) = edge_and_fill(&frame, index);
+                    (luminance(edge) - luminance(fill)).abs()
+                };
+                let (focused, resting) = (contrast(0), contrast(1));
+                assert!(focused >= 2. * resting, "{status}: {focused} vs {resting}");
+                let (edge, fill) = edge_and_fill(&frame, 0);
+                let shades = palette.shades(Status::from_name(status));
+                assert_eq!(
+                    (edge[..3].to_vec(), fill),
+                    (shades.focus.to_vec(), opaque(shades.fill))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn should_mute_every_idle_and_attention_edge_when_nothing_is_focused() {
+        let palette = waybar_palette();
+        let model = up(vec![
+            session("abcdef", "idle", false),
+            session("abcdef", "permission", false),
+        ]);
+        let frame = render_strip(&palette, &model, Mode::Chips, 2., strip(400.), &chars);
+        assert_eq!(edge_and_fill(&frame, 0).0[..3], resting(palette.idle));
+        assert_eq!(edge_and_fill(&frame, 1).0[..3], resting(palette.attention));
+        // the labels keep full strength
+        assert!(frame.labels.iter().all(|label| label.color[3] == 255));
+    }
+
+    #[test]
+    fn should_draw_a_two_point_focus_edge_inside_the_box_when_idle_is_focused() {
+        let plain = on_strip(&up(vec![session("abc", "idle", false)]), Mode::Chips);
+        let focused = on_strip(&up(vec![session("abc", "idle", true)]), Mode::Chips);
+        assert_eq!(plain.segments, focused.segments);
+        assert_eq!(plain.labels[0].x, focused.labels[0].x);
+        let segment = focused.segments[0];
+        let x = segment.x + segment.width / 2.;
+        let focus = Palette::DEFAULT.idle.focus;
+        assert_eq!(at(&focused, x, STRIP_CHIP_MARGIN + 0.25)[..3], focus);
+        assert_eq!(at(&focused, x, STRIP_CHIP_MARGIN + 1.25)[..3], focus);
+        assert_ne!(at(&focused, x, STRIP_CHIP_MARGIN + 2.25)[..3], focus);
+    }
+
+    #[test]
+    fn should_draw_working_and_muted_chips_as_before_when_focus_changes() {
+        for (status, shades) in [
+            ("working", Palette::DEFAULT.working),
+            ("unknown", Palette::DEFAULT.muted),
+        ] {
+            let model = up(vec![
+                session("abcdef", status, true),
+                session("abcdef", status, false),
+            ]);
+            let frame = on_strip(&model, Mode::Chips);
+            let pixel = |index: usize, y: f64| {
+                let segment = frame.segments[index];
+                at(&frame, segment.x + segment.width / 2., y)
+            };
+            let top = STRIP_CHIP_MARGIN;
+            // a 1 point edge: the full border at rest, the focus color when focused
+            assert_eq!(pixel(1, top + 0.25)[..3], shades.border, "{status}");
+            assert_eq!(pixel(0, top + 0.25)[..3], shades.focus, "{status}");
+            assert_ne!(pixel(0, top + 1.25)[..3], shades.focus, "{status}");
+            assert_eq!(
+                pixel(1, STRIP_HEIGHT / 2.),
+                over(shades.fill, STRIP_CHIP_REST)
+            );
+            assert_eq!(pixel(0, STRIP_HEIGHT / 2.), opaque(shades.fill));
+            assert!(frame.labels.iter().all(|label| label.color[3] == 255));
+        }
+    }
+
     #[test]
     fn should_keep_chip_widths_and_hits_when_focus_or_remote_changes() {
         let plain = on_strip(&up(vec![session("abc", "idle", false)]), Mode::Chips);
@@ -1727,9 +1860,11 @@ mod tests {
         let shades = Palette::DEFAULT.idle;
         let x = frame.segments[0].x + frame.segments[0].width / 2.;
         let top = STRIP_CHIP_MARGIN;
-        assert_eq!(at(&frame, x, top + 0.25)[..3], shades.border);
-        assert_ne!(at(&frame, x, top + 1.25)[..3], shades.border);
-        assert_eq!(at(&frame, x, top + 2.25)[..3], shades.border);
+        // both lines in the muted resting edge
+        let edge = resting(shades);
+        assert_eq!(at(&frame, x, top + 0.25)[..3], edge);
+        assert_ne!(at(&frame, x, top + 1.25)[..3], edge);
+        assert_eq!(at(&frame, x, top + 2.25)[..3], edge);
         assert_eq!(
             at(&frame, x, top + 4.)[..3],
             over(shades.fill, STRIP_CHIP_REST)[..3]
@@ -1928,8 +2063,9 @@ mod tests {
         let x = frame.segments[0].x + frame.segments[0].width / 2.;
         // 40 point bar, 34 point chip: 3 points above and below
         assert_eq!(at(&frame, x, 2.5), background);
-        assert_eq!(at(&frame, x, 3.25)[..3], Palette::DEFAULT.idle.border);
-        assert_eq!(at(&frame, x, 36.75)[..3], Palette::DEFAULT.idle.border);
+        let edge = resting(Palette::DEFAULT.idle);
+        assert_eq!(at(&frame, x, 3.25)[..3], edge);
+        assert_eq!(at(&frame, x, 36.75)[..3], edge);
         assert_eq!(at(&frame, x, 37.5), background);
     }
 
@@ -1983,7 +2119,7 @@ mod tests {
         assert_eq!(frame.image.pixel(10, 15), background);
         assert_eq!(
             frame.image.pixel(915, 15)[..3],
-            Palette::DEFAULT.idle.border
+            resting(Palette::DEFAULT.idle)
         );
         let dots = render_strip(
             &Palette::DEFAULT,
