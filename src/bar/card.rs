@@ -20,9 +20,24 @@ pub struct Span {
     pub caps: bool,
 }
 
+// What a line of the card says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Header,
+    Status,
+    Title,
+    Facts,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub part: Part,
+    pub spans: Vec<Span>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Card {
-    pub lines: Vec<Vec<Span>>,
+    pub lines: Vec<Line>,
 }
 
 // What to do with a field the session lacks.
@@ -77,15 +92,19 @@ impl Card {
             None => format!("up {}m · {children}", cell.up),
         };
         let lines = [
-            title,
-            vec![span(format!("● {state}"), Ink::Color(colour))],
-            vec![span(cell.task.clone(), Ink::Plain)],
-            vec![span(facts, muted)],
+            (Part::Header, title),
+            (
+                Part::Status,
+                vec![span(format!("● {state}"), Ink::Color(colour))],
+            ),
+            (Part::Title, vec![span(cell.task.clone(), Ink::Plain)]),
+            (Part::Facts, vec![span(facts, muted)]),
         ];
         Card {
             lines: lines
                 .into_iter()
-                .filter(|line| show || line.iter().any(|span| !span.text.trim().is_empty()))
+                .filter(|(_, spans)| show || spans.iter().any(|span| !span.text.trim().is_empty()))
+                .map(|(part, spans)| Line { part, spans })
                 .collect(),
         }
     }
@@ -95,7 +114,8 @@ impl Card {
         self.lines
             .iter()
             .map(|line| {
-                line.iter()
+                line.spans
+                    .iter()
                     .map(|span| {
                         let text = escape(&span.text);
                         let text = match span.ink {
@@ -147,7 +167,7 @@ mod tests {
     fn text(card: &Card) -> Vec<String> {
         card.lines
             .iter()
-            .map(|line| line.iter().map(|span| span.text.as_str()).collect())
+            .map(|line| line.spans.iter().map(|span| span.text.as_str()).collect())
             .collect()
     }
 
@@ -191,10 +211,13 @@ mod tests {
             task: String::new(),
             ..cell()
         };
+        let dropped = Card::of(&bare, Missing::Drop);
         assert_eq!(
-            text(&Card::of(&bare, Missing::Drop)),
+            text(&dropped),
             ["switchboard", "● working · 3m", "up 42m · 1 child"]
         );
+        let parts: Vec<Part> = dropped.lines.iter().map(|line| line.part).collect();
+        assert_eq!(parts, [Part::Header, Part::Status, Part::Facts]);
         assert_eq!(
             text(&Card::of(&cell(), Missing::Drop)),
             text(&Card::of(&cell(), Missing::Show))
@@ -211,7 +234,7 @@ mod tests {
             text(&Card::of(&paused, Missing::Drop))[1],
             "● working · suspended"
         );
-        let caps = &Card::of(&cell(), Missing::Drop).lines[0][0];
+        let caps = &Card::of(&cell(), Missing::Drop).lines[0].spans[0];
         assert!(caps.caps && caps.ink == Ink::Plain);
     }
 }

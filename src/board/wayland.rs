@@ -4,14 +4,14 @@
 use super::{
     Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Item, Label, Model, Poll, SCALE, Shape,
     Strip, bar_height, cover,
-    glyphs::{blend, draw_labels, load_font, text_width},
-    hit, render_strip, wire,
+    glyphs::{blend, draw_labels, load_bold_font, load_font, text_width},
+    hit, render_strip, strip_box, wire,
 };
 use crate::bar::{
-    card::{Card, Ink},
+    card::{Card, Ink, Part},
     palette::{self as colors, Palette, Style},
 };
-use crate::{config, keys};
+use crate::{config, keys, model::status::Status};
 use fontdue::Font;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use smithay_client_toolkit::{
@@ -79,7 +79,6 @@ const REFRESH: Timespec = Timespec {
 };
 // Popup sizes, in points.
 const ROW: f64 = 22.;
-const LINE: f64 = 16.;
 const RULE: f64 = 9.;
 const PAD_X: f64 = 10.;
 const PAD_Y: f64 = 5.;
@@ -95,11 +94,23 @@ const CARD_BACKGROUND: [u8; 3] = [0x1e, 0x1e, 0x2e];
 const CARD_BORDER: [u8; 3] = [0x45, 0x47, 0x5a];
 const CARD_TEXT: [u8; 3] = [0xcd, 0xd6, 0xf4];
 const CARD_RADIUS: f64 = 8.;
-const CARD_PAD_X: f64 = 10.;
-const CARD_PAD_Y: f64 = 6.;
-// Font sizes as parts of the chip font: small caps, and the last line.
-const CARD_CAPS: f64 = 0.8;
-const CARD_LAST: f64 = 0.9;
+const CARD_PAD_X: f64 = 14.;
+const CARD_PAD_Y: f64 = 10.;
+// Font sizes as parts of the chip font.
+const CARD_CAPS: f64 = 0.82;
+const CARD_PATH: f64 = 0.85;
+const CARD_STATUS: f64 = 0.92;
+const CARD_TITLE: f64 = 1.08;
+const CARD_FACTS: f64 = 0.85;
+// Letter spacing of the capitals, in ems of their size.
+const CARD_CAPS_SPACING: f64 = 0.06;
+// Line height in chip fonts, and the space between the header and the title.
+const CARD_LEADING: f64 = 1.4;
+const CARD_GROUP_GAP: f64 = 4.;
+// The longest directory, and the widest card, in characters of chip text.
+const CARD_PATH_CHARS: usize = 36;
+const CARD_MAX_CHARS: f64 = 60.;
+const CARD_GAP: i32 = 8;
 // How long to wait before showing the bar again on an output whose surface the
 // compositor closed.
 const REOPEN: Duration = Duration::from_secs(2);
@@ -110,10 +121,12 @@ fn draw_text(
     label: &Label,
     band: (f64, f64),
     size: f64,
+    spacing: f64,
     scale: f64,
     font: &Font,
 ) {
     let px = (size * scale) as f32;
+    let spacing = spacing * scale;
     let Some(line) = font.horizontal_line_metrics(px) else {
         return;
     };
@@ -129,14 +142,14 @@ fn draw_text(
             let rect = [pen + (advance - side) / 2., center - side / 2., side, side];
             let alpha = f64::from(a) / 255.;
             image.shade(rect, side / 2., 0., [r, g, b], |d| alpha * cover(d, 0.));
-            pen += advance;
+            pen += advance + spacing;
             continue;
         }
         let (metrics, coverage) = font.rasterize(character, px);
         let left = pen.round() as i64 + i64::from(metrics.xmin);
         let top = baseline - i64::from(metrics.ymin) - metrics.height as i64;
         blend(image, left, top, metrics.width, &coverage, label.color);
-        pen += f64::from(metrics.advance_width);
+        pen += f64::from(metrics.advance_width) + spacing;
     }
 }
 
@@ -373,8 +386,10 @@ struct Row {
     dot: Option<Style>,
     action: Option<Action>,
     rule: bool,
-    // The font size, in points.
+    // The font size, and the letter spacing, in points.
     size: f64,
+    spacing: f64,
+    bold: bool,
 }
 
 // A popup's rows, in points.
@@ -427,38 +442,76 @@ fn elide_left(text: &str, max: f64, measure: &dyn Fn(&str) -> f64) -> String {
     String::new()
 }
 
-// The hover card, no wider than `max` points: a row per span, the project in
-// capitals, and the directory cut from the left when the first line is too wide.
-fn card_sheet(card: &Card, max: f64, font: f64, measure: &dyn Fn(&str) -> f64) -> Sheet {
-    let max = max.floor().max(2. * CARD_PAD_X);
+// `text` cut from the left to at most `count` characters, at a `/` when one fits.
+fn shorten_left(text: &str, count: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= count {
+        return text.to_owned();
+    }
+    let tail: String = chars[chars.len() + 1 - count..].iter().collect();
+    let cut = tail.find('/').map_or(tail.as_str(), |at| &tail[at..]);
+    format!("…{cut}")
+}
+
+// The hover card: the project and directory, the status, the title in front, and the
+// facts below. `font` is the chip font and `measure` gives widths at it, bold or not;
+// the card is no narrower than `min` and no wider than `max` points.
+fn card_sheet(
+    card: &Card,
+    min: f64,
+    max: f64,
+    font: f64,
+    measure: &dyn Fn(&str, bool) -> f64,
+) -> Sheet {
+    let average = measure("abcdefghijklmnopqrstuvwxyz", false) / 26.;
+    let max = max
+        .min(CARD_MAX_CHARS * average + 2. * CARD_PAD_X)
+        .floor()
+        .max(2. * CARD_PAD_X);
     let room = max - 2. * CARD_PAD_X;
+    let muted = colors::hex(colors::colour(Status::Unknown)).unwrap_or(CARD_TEXT);
+    let height = CARD_LEADING * font;
     let mut top = CARD_PAD_Y;
     let mut width: f64 = 0.;
     let mut rows = Vec::new();
-    let count = card.lines.len();
-    for (index, line) in card.lines.iter().enumerate() {
-        let body = match index + 1 == count && count > 1 {
-            true => font * CARD_LAST,
-            false => font,
-        };
-        let height = LINE * body / CHIP_FONT;
+    let mut header = false;
+    for line in &card.lines {
+        let grouped = matches!(line.part, Part::Header | Part::Status);
+        if header && !grouped {
+            top += CARD_GROUP_GAP;
+            header = false;
+        }
+        header |= grouped;
         let mut x = CARD_PAD_X;
-        for (position, span) in line.iter().enumerate() {
-            let size = if span.caps { body * CARD_CAPS } else { body };
-            let sized = |text: &str| measure(text) * size / font;
-            let text = match span.caps {
-                true => span.text.to_uppercase(),
-                false => span.text.clone(),
+        for span in &line.spans {
+            let (part, bold) = match line.part {
+                Part::Header if span.caps => (CARD_CAPS, false),
+                Part::Header => (CARD_PATH, false),
+                Part::Status => (CARD_STATUS, false),
+                Part::Title => (CARD_TITLE, true),
+                Part::Facts => (CARD_FACTS, false),
             };
+            let size = font * part;
+            let spacing = if span.caps {
+                CARD_CAPS_SPACING * size
+            } else {
+                0.
+            };
+            let sized =
+                |text: &str| measure(text, bold) * part + spacing * text.chars().count() as f64;
             let left = room - (x - CARD_PAD_X);
-            let directory = index == 0 && position > 0 && position + 1 == line.len();
-            let text = match directory {
-                true => elide_left(&text, left, &sized),
-                false => elide(&text, left, &sized),
+            let directory = line.part == Part::Header && !span.caps && !span.text.trim().is_empty();
+            let text = match (span.caps, directory) {
+                (true, _) => elide(&span.text.to_uppercase(), left, &sized),
+                (false, true) => {
+                    elide_left(&shorten_left(&span.text, CARD_PATH_CHARS), left, &sized)
+                }
+                (false, false) => elide(&span.text, left, &sized),
             };
-            let [r, g, b] = match span.ink {
-                Ink::Plain => CARD_TEXT,
-                Ink::Color(hex) => colors::hex(hex).unwrap_or(CARD_TEXT),
+            let [r, g, b] = match (line.part, span.ink) {
+                (Part::Header, _) => muted,
+                (_, Ink::Plain) => CARD_TEXT,
+                (_, Ink::Color(hex)) => colors::hex(hex).unwrap_or(CARD_TEXT),
             };
             let advance = sized(&text);
             rows.push(Row {
@@ -473,6 +526,8 @@ fn card_sheet(card: &Card, max: f64, font: f64, measure: &dyn Fn(&str) -> f64) -
                 action: None,
                 rule: false,
                 size,
+                spacing,
+                bold,
             });
             x += advance;
         }
@@ -480,7 +535,7 @@ fn card_sheet(card: &Card, max: f64, font: f64, measure: &dyn Fn(&str) -> f64) -
         top += height;
     }
     Sheet {
-        width: (width + 2. * CARD_PAD_X).ceil().min(max),
+        width: (width + 2. * CARD_PAD_X).ceil().max(min.ceil()).min(max),
         height: (top + CARD_PAD_Y).ceil(),
         rows,
         background: CARD_BACKGROUND,
@@ -513,6 +568,8 @@ fn menu_sheet(
                 action: None,
                 rule: true,
                 size: font,
+                spacing: 0.,
+                bold: false,
             },
             Entry::Item(item) => {
                 let title = elide(&item.title, POPUP_MAX - text_x - PAD_X, measure);
@@ -530,6 +587,8 @@ fn menu_sheet(
                     action: item.action.clone(),
                     rule: false,
                     size: font,
+                    spacing: 0.,
+                    bold: false,
                 }
             }
         };
@@ -624,17 +683,23 @@ fn paint_popup(
     scale: f64,
     hover: Option<usize>,
     font: &Font,
+    bold: Option<&Font>,
 ) -> Image {
     let mut image = paint_sheet(sheet, palette, scale, hover);
     for row in &sheet.rows {
         if let Some(label) = &row.label {
+            let face = match (row.bold, bold) {
+                (true, Some(bold)) => bold,
+                _ => font,
+            };
             draw_text(
                 &mut image,
                 label,
                 (row.top, row.height),
                 row.size,
+                row.spacing,
                 scale,
-                font,
+                face,
             );
         }
     }
@@ -786,6 +851,8 @@ struct Bar {
     pointer: Option<wl_pointer::WlPointer>,
     seat: Option<wl_seat::WlSeat>,
     font: Rc<Font>,
+    // A heavier face for the card's title, when the system has one.
+    bold: Option<Rc<Font>>,
     palette: Palette,
     poll: Poll,
     act: Act,
@@ -1015,21 +1082,25 @@ impl Bar {
         let Some(panel) = self.panel_at(&surface).map(|at| &self.panels[at]) else {
             return;
         };
-        let Some(segment) = panel
-            .shown
-            .as_ref()
-            .and_then(|frame| frame.segments.get(*index).copied())
-        else {
+        let Some(chip) = panel.shown.as_ref().and_then(|frame| {
+            let segment = frame.segments.get(*index)?;
+            Some(strip_box(frame.mode, *segment))
+        }) else {
             return;
         };
         let max = match panel.size.0 {
             0 => POPUP_MAX,
             width => f64::from(width) / self.zoom - 2. * f64::from(POPUP_GAP),
         };
-        let sheet = card_sheet(card, max, self.font_size, &|line| {
-            text_width(&self.font, line, self.font_size)
-        });
-        let span = (segment.x * self.zoom, segment.width * self.zoom);
+        let measure = |text: &str, bold: bool| {
+            let face = match (bold, &self.bold) {
+                (true, Some(bold)) => bold,
+                _ => &self.font,
+            };
+            text_width(face, text, self.font_size)
+        };
+        let sheet = card_sheet(card, chip.width, max, self.font_size, &measure);
+        let span = (chip.x * self.zoom, chip.width * self.zoom);
         self.open_popup(qh, &surface, span, sheet, shown, None);
     }
 
@@ -1073,7 +1144,10 @@ impl Bar {
         positioner.set_size((size.0 as i32).max(1), (size.1 as i32).max(1));
         let (x, y, width, height) = anchor_rect(span.0, span.1, panel.asked.1);
         positioner.set_anchor_rect(x, y, width, height);
-        let gap = zoomed(POPUP_GAP, self.zoom);
+        let gap = match shown {
+            Shown::Card { .. } => zoomed(CARD_GAP, self.zoom),
+            Shown::Menu => zoomed(POPUP_GAP, self.zoom),
+        };
         if self.edge == Anchor::BOTTOM {
             positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
             positioner.set_gravity(xdg_positioner::Gravity::TopRight);
@@ -1127,6 +1201,7 @@ impl Bar {
             open.scale.factor() * self.zoom,
             open.hover,
             &self.font,
+            self.bold.as_deref(),
         );
         let size = popup_size(&open.sheet, self.zoom);
         let surface = open.popup.wl_surface();
@@ -1565,6 +1640,7 @@ pub fn run() -> io::Result<()> {
         pointer: None,
         seat: None,
         font,
+        bold: load_bold_font().map(Rc::new),
         palette,
         poll: poll_board,
         act,
@@ -2165,33 +2241,63 @@ mod tests {
         let shown = shot_strip(&five, Mode::Chips, 1.5, 1920, CHIP_FONT, &font);
         std::fs::write(dir.join("five-1920-1.5.png"), png(&shown.image)).unwrap();
         // the card of the focused chip, above it as on a bottom bar
-        let zoom = 1.5;
+        let bold = load_bold_font();
         let mut hovered = five.clone();
         hovered.sessions[0].card = sample_card();
-        let strip = shot_strip(&hovered, Mode::Chips, zoom, 1000, CHIP_FONT, &font);
-        let measure = |text: &str| text_width(&font, text, CHIP_FONT);
-        let max = 1000. / zoom - 2. * f64::from(POPUP_GAP);
-        let card = card_sheet(&hovered.sessions[0].card, max, CHIP_FONT, &measure);
-        let popup = paint_popup(&card, &shot_palette(), zoom, None, &font);
-        let gap = zoomed(POPUP_GAP, zoom) as usize;
-        let mut canvas = Image::new(strip.image.width, popup.height + gap + strip.image.height);
-        let left = (strip.segments[0].x * zoom) as usize;
-        blit(&mut canvas, &popup, left, 0);
-        blit(&mut canvas, &strip.image, 0, popup.height + gap);
+        let strip = shot_strip(&hovered, Mode::Chips, 1.5, 1000, CHIP_FONT, &font);
+        let canvas = shot_card(&strip, &hovered, 0, 1.5, CHIP_FONT, &font, bold.as_ref());
         std::fs::write(dir.join("card-1.5.png"), png(&canvas)).unwrap();
         // board-font-size 15 at board-scale 1, the card over the focused chip
         let size = 15.;
         let strip = shot_strip(&hovered, Mode::Chips, 1., 1920, size, &font);
-        let measure = |text: &str| text_width(&font, text, size);
-        let card = card_sheet(&hovered.sessions[0].card, 1912., size, &measure);
-        let popup = paint_popup(&card, &shot_palette(), 1., None, &font);
-        let gap = POPUP_GAP as usize;
-        let mut canvas = Image::new(strip.image.width, popup.height + gap + strip.image.height);
-        blit(&mut canvas, &popup, strip.segments[0].x as usize, 0);
-        blit(&mut canvas, &strip.image, 0, popup.height + gap);
+        let canvas = shot_card(&strip, &hovered, 0, 1., size, &font, bold.as_ref());
         std::fs::write(dir.join("font15-chips-1.png"), png(&canvas)).unwrap();
+        // a long directory, over the second chip
+        let long = crate::present::Cell {
+            cwd: "/home/user/Projects/clients/acme/infrastructure/terraform-modules/networking"
+                .into(),
+            task: "Split the VPC module and pin provider versions".into(),
+            full: "networking".into(),
+            status: Status::Idle,
+            age: 12,
+            up: 319,
+            pid: Some(206_985),
+            ..sample_cell()
+        };
+        hovered.sessions[1].card = Card::of(&long, crate::bar::card::Missing::Drop);
+        let strip = shot_strip(&hovered, Mode::Chips, 1., 1920, size, &font);
+        let canvas = shot_card(&strip, &hovered, 1, 1., size, &font, bold.as_ref());
+        std::fs::write(dir.join("card-long-cwd-font15-1.png"), png(&canvas)).unwrap();
         let circles = shot_strip(&model, Mode::Circles, 1., 800, size, &font);
         std::fs::write(dir.join("font15-circles-1.png"), png(&circles.image)).unwrap();
+    }
+
+    // The strip with the card of session `index` above its chip, as on a bottom bar.
+    fn shot_card(
+        strip: &Frame,
+        model: &Model,
+        index: usize,
+        zoom: f64,
+        size: f64,
+        font: &Font,
+        bold: Option<&Font>,
+    ) -> Image {
+        let chip = strip_box(Mode::Chips, strip.segments[index]);
+        let measure = |text: &str, heavy: bool| {
+            let face = match (heavy, bold) {
+                (true, Some(bold)) => bold,
+                _ => font,
+            };
+            text_width(face, text, size)
+        };
+        let max = strip.width_points() - 2. * f64::from(POPUP_GAP);
+        let card = card_sheet(&model.sessions[index].card, chip.width, max, size, &measure);
+        let popup = paint_popup(&card, &shot_palette(), zoom, None, font, bold);
+        let gap = zoomed(CARD_GAP, zoom) as usize;
+        let mut canvas = Image::new(strip.image.width, popup.height + gap + strip.image.height);
+        blit(&mut canvas, &popup, (chip.x * zoom) as usize, 0);
+        blit(&mut canvas, &strip.image, 0, popup.height + gap);
+        canvas
     }
 
     // Copy `image` into `canvas` with its top left at `x`, `y`, cut at the edges.
@@ -2219,13 +2325,13 @@ mod tests {
         let first = &menu.rows[0];
         assert_eq!((first.size, first.height), (16., ROW * 16. / CHIP_FONT));
         assert_eq!(menu.rows[2].size, 16.);
-        let card = card_sheet(&sample_card(), 1280., 16., &six);
+        let card = card_sheet(&sample_card(), 0., 1280., 16., &sixes);
         let sizes: Vec<f64> = card.rows.iter().map(|row| row.size).collect();
         assert_eq!(sizes[0], 16. * CARD_CAPS);
-        assert_eq!(sizes[2], 16.);
-        assert_eq!(sizes[5], 16. * CARD_LAST);
-        assert_eq!(card.rows[3].height, LINE * 16. / CHIP_FONT);
-        let small = card_sheet(&sample_card(), 1280., CHIP_FONT, &six);
+        assert_eq!(sizes[2], 16. * CARD_PATH);
+        assert_eq!(sizes[4], 16. * CARD_TITLE);
+        assert_eq!(card.rows[3].height, CARD_LEADING * 16.);
+        let small = card_sheet(&sample_card(), 0., 1280., CHIP_FONT, &sixes);
         assert!(card.height > small.height);
     }
 
@@ -2372,12 +2478,13 @@ mod tests {
         Card {
             lines: lines
                 .iter()
-                .map(|text| {
-                    vec![crate::bar::card::Span {
+                .map(|text| crate::bar::card::Line {
+                    part: Part::Title,
+                    spans: vec![crate::bar::card::Span {
                         text: text.to_string(),
                         ink: Ink::Plain,
                         caps: false,
-                    }]
+                    }],
                 })
                 .collect(),
         }
@@ -2446,69 +2553,144 @@ mod tests {
             .collect()
     }
 
+    fn sixes(text: &str, _: bool) -> f64 {
+        six(text)
+    }
+
     #[test]
-    fn should_lay_the_waybar_lines_when_building_a_card() {
-        let sheet = card_sheet(&sample_card(), 1280., CHIP_FONT, &six);
+    fn should_set_the_title_apart_and_shrink_the_rest_when_building_a_card() {
+        let sheet = card_sheet(&sample_card(), 0., 1280., CHIP_FONT, &sixes);
         let rows = texts(&sheet);
-        let line = |n: f64| CARD_PAD_Y + n * LINE;
+        let line = CARD_LEADING * CHIP_FONT;
+        let (header, status) = (CARD_PAD_Y, CARD_PAD_Y + line);
+        let title = status + line + CARD_GROUP_GAP;
+        let facts = title + line;
         assert_eq!(
             rows,
             [
-                (line(0.), "SWITCHBOARD".to_owned()),
-                (line(0.), "  ".to_owned()),
-                (line(0.), "/home/user/Projects/switchboard".to_owned()),
-                (line(1.), "● working · 0m".to_owned()),
-                (line(2.), "Pre Push Email Check History".to_owned()),
-                (line(3.), "up 42m · pid 1549084 · 1 child".to_owned()),
+                (header, "SWITCHBOARD".to_owned()),
+                (header, "  ".to_owned()),
+                (header, "/home/user/Projects/switchboard".to_owned()),
+                (status, "● working · 0m".to_owned()),
+                (title, "Pre Push Email Check History".to_owned()),
+                (facts, "up 42m · pid 1549084 · 1 child".to_owned()),
             ]
         );
-        // capitals at 0.8 of the font, the last line at 0.9
-        let sizes: Vec<f64> = sheet.rows.iter().map(|row| row.size).collect();
-        assert_eq!(sizes[0], CHIP_FONT * CARD_CAPS);
-        assert_eq!(sizes[2], CHIP_FONT);
-        assert_eq!(sizes[5], CHIP_FONT * CARD_LAST);
+        let sizes: Vec<f64> = sheet.rows.iter().map(|row| row.size / CHIP_FONT).collect();
+        assert_eq!(
+            sizes,
+            [
+                CARD_CAPS,
+                CARD_PATH,
+                CARD_PATH,
+                CARD_STATUS,
+                CARD_TITLE,
+                CARD_FACTS
+            ]
+        );
+        // only the title is bold, only the capitals are spaced
+        let bold: Vec<bool> = sheet.rows.iter().map(|row| row.bold).collect();
+        assert_eq!(bold, [false, false, false, false, true, false]);
+        assert_eq!(
+            sheet.rows[0].spacing,
+            CARD_CAPS_SPACING * CHIP_FONT * CARD_CAPS
+        );
+        assert!(sheet.rows[1..].iter().all(|row| row.spacing == 0.));
         let color = |index: usize| sheet.rows[index].label.as_ref().unwrap().color;
-        assert_eq!(color(0), [0xcd, 0xd6, 0xf4, 255]);
-        assert_eq!(color(2), [0x93, 0x99, 0xb2, 255]);
+        let muted = [0x93, 0x99, 0xb2, 255];
+        assert_eq!((color(0), color(2), color(5)), (muted, muted, muted));
         assert_eq!(color(3), [0xa6, 0xe3, 0xa1, 255]);
+        assert_eq!(color(4), [0xcd, 0xd6, 0xf4, 255]);
         assert_eq!(
             (sheet.background, sheet.border, sheet.radius),
             (CARD_BACKGROUND, CARD_BORDER, 8.)
         );
+        assert_eq!(sheet.height, (facts + line + CARD_PAD_Y).ceil());
         assert!(sheet.rows.iter().all(|row| row.action.is_none()));
     }
 
     #[test]
     fn should_size_the_card_to_its_longest_line_when_it_fits() {
-        let sheet = card_sheet(&sample_card(), 1280., CHIP_FONT, &six);
-        // the first line: 11 capitals at 0.8, two spaces and 31 characters
-        let first = 11. * 6. * CARD_CAPS + (2. + 31.) * 6.;
-        assert_eq!(sheet.width, (first + 2. * CARD_PAD_X).ceil());
-        assert_eq!(
-            sheet.height,
-            (2. * CARD_PAD_Y + 3. * LINE + LINE * CARD_LAST).ceil()
-        );
+        let sheet = card_sheet(&sample_card(), 0., 1280., CHIP_FONT, &sixes);
+        // the header: 11 spaced capitals, then two spaces and 31 characters at 0.85
+        let caps = 11. * (6. * CARD_CAPS + CARD_CAPS_SPACING * CHIP_FONT * CARD_CAPS);
+        let header = caps + 33. * 6. * CARD_PATH;
+        assert_eq!(sheet.width, (header + 2. * CARD_PAD_X).ceil());
         for row in &sheet.rows {
             let label = row.label.as_ref().unwrap();
-            let size = row.size;
-            let right = label.x + six(&label.text) * size / CHIP_FONT;
+            let chars = label.text.chars().count() as f64;
+            let right = label.x + six(&label.text) * row.size / CHIP_FONT + row.spacing * chars;
             assert!(right <= sheet.width - CARD_PAD_X + 1e-9, "{label:?}");
             assert!(row.top + row.height <= sheet.height - CARD_PAD_Y + 1e-9);
         }
     }
 
     #[test]
+    fn should_be_at_least_as_wide_as_the_chip_when_the_lines_are_short() {
+        let short = plain_card(&["ok"]);
+        assert_eq!(card_sheet(&short, 0., 1280., CHIP_FONT, &sixes).width, 41.);
+        assert_eq!(
+            card_sheet(&short, 120.4, 1280., CHIP_FONT, &sixes).width,
+            121.
+        );
+        // the output's edge still wins
+        assert_eq!(
+            card_sheet(&short, 300., 200., CHIP_FONT, &sixes).width,
+            200.
+        );
+    }
+
+    #[test]
+    fn should_stop_at_sixty_characters_when_the_title_is_long() {
+        let mut card = sample_card();
+        card.lines[2].spans[0].text = "word ".repeat(40);
+        let sheet = card_sheet(&card, 0., 1280., CHIP_FONT, &sixes);
+        let limit = 60. * 6. + 2. * CARD_PAD_X;
+        assert!(
+            sheet.width <= limit && sheet.width > limit - 10.,
+            "{}",
+            sheet.width
+        );
+        assert!(texts(&sheet)[4].1.ends_with('…'));
+    }
+
+    #[test]
     fn should_clamp_the_card_and_cut_the_directory_from_the_left_when_it_is_too_wide() {
-        let wide = card_sheet(&sample_card(), 1280., CHIP_FONT, &six);
-        let sheet = card_sheet(&sample_card(), 170., CHIP_FONT, &six);
-        assert!(sheet.width <= 170., "{}", sheet.width);
+        let wide = card_sheet(&sample_card(), 0., 1280., CHIP_FONT, &sixes);
+        let sheet = card_sheet(&sample_card(), 0., 200., CHIP_FONT, &sixes);
+        assert!(sheet.width <= 200., "{}", sheet.width);
         assert!(sheet.width < wide.width);
         let rows = texts(&sheet);
         assert_eq!(rows[0].1, "SWITCHBOARD");
         assert_eq!(rows[2].1, "…/switchboard");
         assert!(rows[4].1.ends_with('…'), "{rows:?}");
-        let narrow = card_sheet(&sample_card(), 3., CHIP_FONT, &six);
+        let narrow = card_sheet(&sample_card(), 0., 3., CHIP_FONT, &sixes);
         assert!(narrow.width <= 2. * CARD_PAD_X, "{}", narrow.width);
+    }
+
+    #[test]
+    fn should_shorten_a_long_directory_to_36_characters_when_building_a_card() {
+        let mut card = sample_card();
+        let long = "/home/user/Projects/clients/acme/some-long-repository/worktrees/feature";
+        card.lines[0].spans[2].text = long.into();
+        let shown = texts(&card_sheet(&card, 0., 1280., CHIP_FONT, &sixes))[2]
+            .1
+            .clone();
+        assert!(shown.chars().count() <= CARD_PATH_CHARS, "{shown}");
+        assert!(
+            shown.starts_with("…/") && long.ends_with(&shown[3..]),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn should_cut_at_a_slash_when_shortening_a_path_to_a_character_count() {
+        let path = "/home/user/Projects/switchboard";
+        assert_eq!(shorten_left(path, 36), path);
+        assert_eq!(shorten_left(path, 31), path);
+        assert_eq!(shorten_left(path, 25), "…/Projects/switchboard");
+        assert_eq!(shorten_left(path, 12), "…switchboard");
+        assert_eq!(shorten_left("", 5), "");
     }
 
     #[test]
@@ -2672,10 +2854,10 @@ mod tests {
                 return;
             }
         };
-        let measure = |text: &str| text_width(&font, text, CHIP_FONT);
-        let sheet = card_sheet(&sample_card(), 1280., CHIP_FONT, &measure);
+        let measure = |text: &str, _: bool| text_width(&font, text, CHIP_FONT);
+        let sheet = card_sheet(&sample_card(), 0., 1280., CHIP_FONT, &measure);
         let plain = paint_sheet(&sheet, &Palette::DEFAULT, 1.5, None);
-        let drawn = paint_popup(&sheet, &Palette::DEFAULT, 1.5, None, &font);
+        let drawn = paint_popup(&sheet, &Palette::DEFAULT, 1.5, None, &font, None);
         assert_ne!(drawn, plain);
         assert_eq!((drawn.width, drawn.height), (plain.width, plain.height));
         // the border row is untouched by text
@@ -2702,7 +2884,7 @@ mod tests {
     #[test]
     fn should_stay_within_the_maximum_width_when_a_card_line_is_long() {
         let card = plain_card(&["project", &"y".repeat(500)]);
-        let sheet = card_sheet(&card, POPUP_MAX, CHIP_FONT, &six);
+        let sheet = card_sheet(&card, 0., POPUP_MAX, CHIP_FONT, &sixes);
         assert!(sheet.width <= POPUP_MAX, "{}", sheet.width);
         let long = &sheet.rows[1].label.as_ref().unwrap().text;
         assert!(long.ends_with('…'), "{long}");

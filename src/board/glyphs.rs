@@ -4,8 +4,17 @@ use std::{io, process::Command};
 
 // The sans-serif font fontconfig picks, from one `fc-match` call.
 pub(super) fn load_font() -> io::Result<Font> {
+    load_matching("sans-serif")
+}
+
+// A semibold sans-serif face, or the nearest heavier one fontconfig has.
+pub(super) fn load_bold_font() -> Option<Font> {
+    load_matching("sans-serif:weight=semibold").ok()
+}
+
+fn load_matching(pattern: &str) -> io::Result<Font> {
     let output = Command::new("fc-match")
-        .args(["--format", "%{file}\n%{index}", "sans-serif"])
+        .args(["--format", "%{file}\n%{index}", pattern])
         .output()
         .map_err(|error| io::Error::other(format!("fc-match: {error}")))?;
     let text = String::from_utf8_lossy(&output.stdout);

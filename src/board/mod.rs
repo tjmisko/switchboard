@@ -582,6 +582,18 @@ fn center_offset(width: f64, row: f64, scale: f64) -> f64 {
     ((width - row) / 2. * scale).round() / scale
 }
 
+// The drawn chip or dot inside a strip segment, without its margins.
+pub fn strip_box(mode: Mode, segment: Segment) -> Segment {
+    let margin = match mode {
+        Mode::Circles => STRIP_DOT_MARGIN,
+        Mode::Chips => STRIP_CHIP_MARGIN,
+    };
+    Segment {
+        x: segment.x + margin,
+        width: (segment.width - 2. * margin).max(0.),
+    }
+}
+
 // The board as the Linux strip: the row on a bar the strip's width, chips and dots
 // styled after the Waybar bars.
 pub fn render_strip(
@@ -2006,6 +2018,38 @@ mod tests {
         let row: f64 = wide.segments.iter().map(|s| s.width).sum();
         assert!(row > 100., "{row}");
         assert_eq!(wide.segments[0].x, 0.);
+    }
+
+    #[test]
+    fn should_give_the_drawn_box_inside_the_segment_when_asked_for_a_strip_box() {
+        let segment = Segment {
+            x: 100.,
+            width: 60.,
+        };
+        assert_eq!(
+            strip_box(Mode::Chips, segment),
+            Segment {
+                x: 103.,
+                width: 54.
+            }
+        );
+        assert_eq!(
+            strip_box(
+                Mode::Circles,
+                Segment {
+                    x: 100.,
+                    width: 24.
+                }
+            ),
+            Segment {
+                x: 107.,
+                width: 10.
+            }
+        );
+        assert_eq!(
+            strip_box(Mode::Chips, Segment { x: 0., width: 2. }).width,
+            0.
+        );
     }
 
     #[test]
