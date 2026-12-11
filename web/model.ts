@@ -1796,6 +1796,42 @@ function escapeHTML(s: unknown): string {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as Record<string, string>)[c]);
 }
 
+export interface BoardSession {
+  selector?: string;
+  label?: string;
+  status?: string;
+  tone?: string;
+  focused?: boolean;
+  dim?: boolean;
+  tooltip?: string;
+}
+
+export interface Board {
+  up?: boolean;
+  attention?: number;
+  sessions?: (BoardSession | null)[];
+}
+
+const BOARD_TONES = ["working", "idle", "permission", "unknown"];
+
+export function liveBoardHTML(board: Board | null | undefined): string {
+  const sessions = board && Array.isArray(board.sessions) ? board.sessions : [];
+  const attention = board && Number.isInteger(board.attention) ? board.attention as number : 0;
+  const chips = sessions
+    .filter((s): s is BoardSession & { selector: string } => !!s && typeof s.selector === "string" && !!s.selector)
+    .map((s) => {
+      const tone = BOARD_TONES.includes(s.tone || "") ? s.tone : "unknown";
+      const cls = ["board-chip", `tone-${tone}`, s.focused ? "focused" : "", s.dim ? "dim" : ""].filter(Boolean).join(" ");
+      return `<button type="button" class="${cls}" data-selector="${escapeHTML(s.selector)}" title="${escapeHTML(s.tooltip || s.label)}">`
+        + `<span class="board-dot"></span><span class="board-label">${escapeHTML(s.label)}</span></button>`;
+    })
+    .join("");
+  const empty = board && board.up === false ? "Switchboard down" : "No sessions";
+  const attentionButton = `<button type="button" class="board-attention${attention ? " hot" : ""}" data-nav="attention" title="Focus the next session that needs you">`
+    + `Attention${attention ? ` <span class="board-count">${attention}</span>` : ""}</button>`;
+  return attentionButton + (chips || `<span class="board-empty">${empty}</span>`);
+}
+
 export function formulaRowsHTML(terms: FormulaTerm[] | null | undefined, result?: FormulaTerm | null): string {
   if (!Array.isArray(terms) || !terms.length) return "";
   const col = (name: string, value: string, bold?: boolean) =>

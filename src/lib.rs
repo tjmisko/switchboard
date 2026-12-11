@@ -22,6 +22,7 @@
 
 pub mod adapter;
 pub mod announce;
+pub mod app_window;
 pub mod backfill;
 pub mod bar;
 pub mod board;

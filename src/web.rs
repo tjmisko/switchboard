@@ -61,7 +61,9 @@ async fn connection(
     let request = std::str::from_utf8(&request).map_err(io::Error::other)?;
     let mut lines = request.split("\r\n");
     let mut first = lines.next().unwrap_or_default().split_whitespace();
-    if first.next() != Some("GET") {
+    let method = first.next().unwrap_or_default();
+    let path = first.next().unwrap_or_default();
+    if method != "GET" && !(method == "POST" && path.starts_with("/api/nav/")) {
         return respond(
             &mut stream,
             "405 Method Not Allowed",
@@ -71,7 +73,6 @@ async fn connection(
         )
         .await;
     }
-    let path = first.next().unwrap_or_default();
     let headers: Vec<_> = lines
         .filter_map(|line| line.split_once(':'))
         .map(|(k, v)| (k.to_ascii_lowercase(), v.trim()))
@@ -93,10 +94,18 @@ async fn connection(
         )
         .await;
     }
+    if method == "POST" {
+        return nav(&mut stream, path, header("origin"), header("host")).await;
+    }
     let bytes = if let Some((kind, bytes)) = asset(path) {
         return respond(&mut stream, "200 OK", kind, bytes, "").await;
     } else if path == "/api/live" {
         crate::feed::written().into_bytes()
+    } else if path == "/api/board" {
+        tokio::task::spawn_blocking(|| board(&crate::feed::written()))
+            .await
+            .map_err(io::Error::other)?
+            .into_bytes()
     } else if path == "/api/settings" {
         let settings = tokio::task::spawn_blocking(crate::config::dashboard_settings)
             .await
@@ -268,6 +277,73 @@ async fn connection(
         bytes
     };
     respond(&mut stream, "200 OK", "application/json", &bytes, &extra).await
+}
+
+fn board(written: &str) -> String {
+    use crate::{model::status::Tone, present};
+    let feed =
+        present::Feed::from_json(&serde_json::from_str(written).unwrap_or(serde_json::Value::Null));
+    let cells = present::cells(&feed, &present::Projects::load(), now_ms());
+    let attention = cells
+        .iter()
+        .filter(|cell| !cell.suspended && cell.status.tone() == Tone::Attention)
+        .count();
+    let sessions: Vec<_> = cells
+        .iter()
+        .map(|cell| {
+            serde_json::json!({"selector": cell.selector, "label": cell.label,
+                "status": cell.status.name(), "tone": cell.status.tone().class(),
+                "focused": cell.focused, "dim": cell.dim, "tooltip": cell.tooltip})
+        })
+        .collect();
+    serde_json::json!({"up": present::live_owner(&feed).is_some(), "attention": attention,
+        "sessions": sessions})
+    .to_string()
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+async fn nav(stream: &mut TcpStream, path: &str, origin: &str, host: &str) -> io::Result<()> {
+    if !same_origin(origin, host) {
+        return respond(stream, "403 Forbidden", "text/plain", b"cross-origin", "").await;
+    }
+    let Some(command) = nav_command(path) else {
+        return respond(stream, "404 Not Found", "text/plain", b"not found", "").await;
+    };
+    let (status, reply) =
+        match crate::nav::client(&crate::config::commands_socket(), &command).await {
+            Ok(reply) if reply.starts_with("error:") => ("409 Conflict", reply),
+            Ok(reply) => ("200 OK", reply),
+            Err(error) => ("503 Service Unavailable", error.to_string()),
+        };
+    respond(
+        stream,
+        status,
+        "text/plain",
+        reply.trim_end().as_bytes(),
+        "",
+    )
+    .await
+}
+
+/// Any page can make a browser post here, and a page on another site names
+/// itself in `Origin`. Only the dashboard's own page is let through.
+pub fn same_origin(origin: &str, host: &str) -> bool {
+    local_host(host) && origin.strip_prefix("http://") == Some(host)
+}
+
+pub fn nav_command(path: &str) -> Option<String> {
+    let rest = path.split('?').next()?.strip_prefix("/api/nav/")?;
+    if matches!(rest, "attention" | "next" | "prev") {
+        return Some(rest.into());
+    }
+    let selector = percent_decode(rest.strip_prefix("focus/")?, false).ok()?;
+    if selector.is_empty() || selector.chars().any(char::is_control) {
+        return None;
+    }
+    Some(format!("focus {selector}"))
 }
 
 fn status_line(status: u16) -> &'static str {

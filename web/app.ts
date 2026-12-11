@@ -16,7 +16,7 @@ import {
   adaptProviderTimeline, agentUptimeMs, alignLiveTail, aloftFlightSpans, apiEquivalentCost, awayIdleMs,
   billingMismatches, billingProviderLabel, callsOverlappingMs, clampISODate, collapsedStatus,
   concurrencyProfile, costCoveragePercent, dayViewAction, dayWindowMs, deflickerLanes, fitAloftSpan, fmtBytes,
-  fmtTokens, fmtToplineDuration, formulaRowsHTML, freeBlockStats, freeBucketStats, graphAwareAttention,
+  fmtTokens, fmtToplineDuration, formulaRowsHTML, liveBoardHTML, freeBlockStats, freeBucketStats, graphAwareAttention,
   guideKeyAction, incomingFocus, intersectMs, laneActiveMs, laneFlagKey, laneIdentity, laneInstanceKey,
   laneMemory, laneProvider, laneReadingMs, localDayBoundsMs, memoryWindow, monthGrid, nameSegments,
   normalizedCost, normalizeView, operatorTime, outgoingFocus, packLanes, parseISODate, presenceSplitMs,
@@ -4405,6 +4405,49 @@ function init() {
   setInterval(loadSummaries, SUMMARIES_POLL_MS);
   setInterval(loadMemory, MEMORY_POLL_MS);
   setInterval(() => { tickLive(); syncDayBounds(); }, 1000);
+  initLiveBoard();
+}
+
+const LIVE_BOARD_POLL_MS = 1000;
+let liveBoardShown: string = "";
+
+function initLiveBoard(): void {
+  const board = document.getElementById("live-board");
+  if (!board) return;
+  board.addEventListener("click", (event) => {
+    const button = (event.target as Element | null)?.closest("button");
+    if (!button) return;
+    if (button.dataset.selector) postNav("focus/" + encodeURIComponent(button.dataset.selector));
+    else if (button.dataset.nav) postNav(button.dataset.nav);
+  });
+  loadLiveBoard();
+  setInterval(() => { if (!document.hidden) loadLiveBoard(); }, LIVE_BOARD_POLL_MS);
+}
+
+async function loadLiveBoard(): Promise<void> {
+  const board = document.getElementById("live-board");
+  if (!board) return;
+  try {
+    const res = await fetch("/api/board", { cache: "no-cache" });
+    if (!res.ok) { board.hidden = true; return; }
+    const html = liveBoardHTML(await res.json());
+    board.hidden = false;
+    if (html === liveBoardShown) return;
+    liveBoardShown = html;
+    board.innerHTML = html;
+  } catch {
+    board.hidden = true;
+  }
+}
+
+async function postNav(command: string): Promise<void> {
+  try {
+    const res = await fetch("/api/nav/" + command, { method: "POST" });
+    if (!res.ok) showError(`${command}: ${(await res.text()) || res.status}`);
+  } catch (e) {
+    showError(String(e));
+  }
+  loadLiveBoard();
 }
 
 function renderSwitchboardCostCard(data: TimelineData) {
