@@ -531,6 +531,7 @@ fn should_route_a_claude_session_as_metered_when_the_hook_sees_a_backend_flag() 
     assert_eq!(route(&[("CLAUDE_CODE_USE_OTHER", "1")]), Route::Plan);
 }
 
+#[cfg(unix)]
 #[test]
 fn should_send_an_unprefixed_session_when_the_name_is_opencode_and_no_harness_is_listed() {
     let rig = Rig::new("hook-opencode", "");
