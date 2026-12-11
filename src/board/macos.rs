@@ -664,7 +664,15 @@ pub fn run() -> io::Result<()> {
         dashboard.is_some(),
         Box::new(text_width),
     );
-    let (poll, act) = wire(board, commands.clone(), dashboard, open_url);
+    let (poll, act) = wire(
+        board,
+        commands.clone(),
+        dashboard,
+        |url| match crate::app_window::open(url) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => open_url(url),
+            other => other,
+        },
+    );
     let hotkeys: Vec<(u32, u32)> = bindings.iter().map(|b| (b.modifiers, b.keycode)).collect();
     let on_press = move |index: usize| {
         if let Some(binding) = bindings.get(index) {

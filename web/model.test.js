@@ -16,7 +16,7 @@ const {
   freeBucketStats, FREE_BUCKETS,
   suspectTailMs, normalizeView, VIEW_ORDER, stepView, scaleGeometry, visiblePlotCenter, fitAloftSpan, dayViewAction,
   parseISODate, stepISODate, stepISOMonth, clampISODate, monthGrid,
-  localDayBoundsMs, dayWindowMs, formulaRowsHTML,
+  localDayBoundsMs, dayWindowMs, formulaRowsHTML, liveBoardHTML,
   fmtBytes, spawnedBytes, laneMemory, memoryWindow, pressureWindow,
   summaryTasks, summaryBodyHTML, summaryHintText,
   fmtTokens, shortModel, tokenBilled, tokenTotals, tokenRowsHTML,
@@ -3776,4 +3776,39 @@ test("should count overlapping reader windows once when totalling a session's re
   assert.equal(laneReadingMs({ session_id: "none" }, readers), 0);
   assert.equal(laneReadingMs({}, readers), 0);
   assert.equal(laneReadingMs({ session_id: "abc" }, null), 0);
+});
+
+test("liveBoardHTML: should draw one chip per session with its tone and selector", () => {
+  const html = liveBoardHTML({ up: true, attention: 1, sessions: [
+    { selector: "12:34", label: "api fix", tone: "permission", focused: true, dim: false, tooltip: "api fix\npermission" },
+    { selector: "56:78", label: "docs", tone: "working", focused: false, dim: true },
+  ] });
+  assert.match(html, /class="board-chip tone-permission focused" data-selector="12:34"/);
+  assert.match(html, /class="board-chip tone-working dim" data-selector="56:78" title="docs"/);
+  assert.match(html, /board-attention hot/);
+  assert.match(html, /<span class="board-count">1<\/span>/);
+});
+
+test("liveBoardHTML: should escape labels and selectors when they hold markup", () => {
+  const html = liveBoardHTML({ sessions: [{ selector: "a\"><img>", label: "<b>x</b>", tone: "idle" }] });
+  assert.ok(!html.includes("<img>"));
+  assert.ok(!html.includes("<b>x</b>"));
+  assert.match(html, /data-selector="a&quot;&gt;&lt;img&gt;"/);
+});
+
+test("liveBoardHTML: should fall back to a muted tone when the tone is unknown", () => {
+  const html = liveBoardHTML({ sessions: [{ selector: "s", label: "l", tone: "onclick=x" }] });
+  assert.match(html, /board-chip tone-unknown"/);
+});
+
+test("liveBoardHTML: should say why the board is empty when there are no sessions", () => {
+  assert.match(liveBoardHTML({ up: true, sessions: [] }), /No sessions/);
+  assert.match(liveBoardHTML({ up: false, sessions: [] }), /Switchboard down/);
+  assert.match(liveBoardHTML(null), /No sessions/);
+  assert.ok(!liveBoardHTML({ attention: 0, sessions: [] }).includes("hot"));
+});
+
+test("liveBoardHTML: should skip sessions without a selector", () => {
+  const html = liveBoardHTML({ sessions: [{ label: "x" }, null, { selector: "", label: "y" }] });
+  assert.ok(!html.includes("board-chip"));
 });
