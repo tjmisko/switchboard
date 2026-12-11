@@ -27,11 +27,13 @@ impl FeedWatch {
     }
 }
 
-// No file watch outside Linux yet: compare the file's stamp four times a second.
+// No inotify outside Linux: kqueue on macOS, else compare the file's stamp four times a second.
 #[cfg(not(target_os = "linux"))]
 pub struct FeedWatch {
     path: std::path::PathBuf,
     stamp: Option<(std::time::SystemTime, u64, u64)>,
+    #[cfg(target_os = "macos")]
+    dir: Option<crate::sys::macos::DirWatch>,
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -43,15 +45,30 @@ impl FeedWatch {
     }
 
     pub fn new(path: &Path) -> io::Result<FeedWatch> {
+        #[cfg(target_os = "macos")]
+        let dir = path
+            .parent()
+            .and_then(|dir| crate::sys::macos::watch_dir(dir).ok());
         Ok(FeedWatch {
             path: path.to_owned(),
             stamp: Self::stamp(path),
+            #[cfg(target_os = "macos")]
+            dir,
         })
+    }
+
+    async fn wake(&self) -> io::Result<()> {
+        #[cfg(target_os = "macos")]
+        if let Some(dir) = &self.dir {
+            return dir.changed().await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        Ok(())
     }
 
     pub async fn changed(&mut self) -> io::Result<()> {
         loop {
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            self.wake().await?;
             let stamp = Self::stamp(&self.path);
             if stamp != self.stamp {
                 self.stamp = stamp;
