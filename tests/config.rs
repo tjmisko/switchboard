@@ -209,3 +209,51 @@ fn should_reject_the_board_scale_when_it_is_not_a_sensible_number() {
         "{twice}"
     );
 }
+
+#[test]
+fn should_read_the_board_font_size_when_the_config_sets_one_from_8_to_32() {
+    let board = switchboard::config::resolve_board;
+    assert_eq!(board(None).unwrap().font_size, 12.);
+    for (line, size) in [
+        ("board-font-size 15\n", 15.),
+        ("board-font-size 8\n", 8.),
+        ("board-font-size 32  # big\n", 32.),
+        ("board-font-size 13.5\n", 13.5),
+    ] {
+        assert_eq!(board(Some(line)).unwrap().font_size, size, "{line}");
+    }
+    let both = board(Some("board-scale 1.25\nboard-font-size 15\n")).unwrap();
+    assert_eq!((both.scale, both.font_size), (1.25, 15.));
+    // the daemon reads the same file and must accept the line
+    assert!(switchboard::config::resolve_terminal(Some("board-font-size 15\n")).is_ok());
+}
+
+#[test]
+fn should_reject_the_board_font_size_when_it_is_out_of_range_or_not_a_number() {
+    let board = switchboard::config::resolve_board;
+    for bad in [
+        "board-font-size\n",
+        "board-font-size 7.9\n",
+        "board-font-size 32.5\n",
+        "board-font-size 0\n",
+        "board-font-size -12\n",
+        "board-font-size NaN\n",
+        "board-font-size inf\n",
+        "board-font-size 12pt\n",
+        "board-font-size twelve\n",
+        "board-font-size 12 14\n",
+    ] {
+        let error = board(Some(bad)).unwrap_err().to_string();
+        assert!(
+            error.contains("config line 1: board-font-size must be a number from 8 to 32 points"),
+            "{bad}: {error}"
+        );
+    }
+    let twice = board(Some("board-font-size 14\nboard-font-size 14\n")).unwrap_err();
+    assert!(
+        twice
+            .to_string()
+            .contains("config line 2: board-font-size is set twice"),
+        "{twice}"
+    );
+}

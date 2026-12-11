@@ -1,4 +1,4 @@
-use super::{CHIP_FONT, Image, Label};
+use super::{Image, Label};
 use fontdue::{Font, FontSettings};
 use std::{io, process::Command};
 
@@ -21,10 +21,10 @@ pub(super) fn load_font() -> io::Result<Font> {
         .map_err(|error| io::Error::other(format!("font {file:?}: {error}")))
 }
 
-// Width in points of `text` in the chip font. No shaping: one glyph per character.
-pub(super) fn text_width(font: &Font, text: &str) -> f64 {
+// Width in points of `text` at `size` points. No shaping: one glyph per character.
+pub(super) fn text_width(font: &Font, text: &str, size: f64) -> f64 {
     text.chars()
-        .map(|c| f64::from(font.metrics(c, CHIP_FONT as f32).advance_width))
+        .map(|c| f64::from(font.metrics(c, size as f32).advance_width))
         .sum()
 }
 
@@ -58,8 +58,8 @@ pub(super) fn blend(
 }
 
 // Draw the labels over the image, vertically centered.
-pub(super) fn draw_labels(image: &mut Image, labels: &[Label], scale: f64, font: &Font) {
-    let px = (CHIP_FONT * scale) as f32;
+pub(super) fn draw_labels(image: &mut Image, labels: &[Label], scale: f64, size: f64, font: &Font) {
+    let px = (size * scale) as f32;
     let Some(line) = font.horizontal_line_metrics(px) else {
         return;
     };
@@ -79,7 +79,7 @@ pub(super) fn draw_labels(image: &mut Image, labels: &[Label], scale: f64, font:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{Mode, Model, render};
+    use crate::board::{CHIP_FONT, Mode, Model, render};
 
     #[test]
     fn should_blend_the_color_by_coverage_when_drawing_a_glyph() {
@@ -117,9 +117,15 @@ mod tests {
                 return;
             }
         };
-        let (short, long) = (text_width(&font, "ab"), text_width(&font, "abcdefghij"));
+        let (short, long) = (
+            text_width(&font, "ab", CHIP_FONT),
+            text_width(&font, "abcdefghij", CHIP_FONT),
+        );
         assert!(short > 0. && long > short * 3., "{short} {long}");
-        assert_eq!(text_width(&font, ""), 0.);
+        assert_eq!(text_width(&font, "", CHIP_FONT), 0.);
+        // twice the size, twice the width
+        let double = text_width(&font, "abcdefghij", 2. * CHIP_FONT);
+        assert!((double - 2. * long).abs() < 0.5, "{double} {long}");
         let mut frame = render(
             &Model {
                 up: false,
@@ -127,10 +133,16 @@ mod tests {
             },
             Mode::Chips,
             2.,
-            &|text| text_width(&font, text),
+            &|text| text_width(&font, text, CHIP_FONT),
         );
         let plain = frame.image.clone();
-        draw_labels(&mut frame.image, &frame.labels, frame.scale, &font);
+        draw_labels(
+            &mut frame.image,
+            &frame.labels,
+            frame.scale,
+            CHIP_FONT,
+            &font,
+        );
         assert_ne!(frame.image, plain);
         // the text stays inside the chip: the corner and the border rows are untouched
         assert_eq!(frame.image.pixel(0, 0), [0, 0, 0, 0]);

@@ -2,7 +2,7 @@
 // the rendered frame through PutImage.
 
 use super::{
-    Act, Action, Board, Frame, Image, Poll, STRIP_HEIGHT, Strip,
+    Act, Action, Board, Frame, Image, Poll, Strip, bar_height,
     glyphs::{draw_labels, load_font, text_width},
     hit, render_strip, wire,
 };
@@ -78,9 +78,15 @@ fn strip_frame(polled: &Frame, palette: &Palette, strip: Strip, font: &Font) -> 
         polled.mode,
         polled.scale,
         strip,
-        &|text| text_width(font, text),
+        &|text| text_width(font, text, strip.font),
     );
-    draw_labels(&mut frame.image, &frame.labels, frame.scale, font);
+    draw_labels(
+        &mut frame.image,
+        &frame.labels,
+        frame.scale,
+        strip.font,
+        font,
+    );
     frame
 }
 
@@ -372,9 +378,10 @@ pub fn run() -> io::Result<()> {
     let palette = super::wayland::palette(&settings.colors)?;
     let font = Rc::new(load_font()?);
     let commands = keys::spawn_dispatch("switchboard ui")?;
+    let size = settings.font_size;
     let measure = {
         let font = font.clone();
-        move |text: &str| text_width(&font, text)
+        move |text: &str| text_width(&font, text, size)
     };
     let scale = scale(std::env::var("GDK_SCALE").ok().as_deref()) * settings.scale;
     let board = Board::new(config::feed_path(), None, false, Box::new(measure)).at_scale(scale);
@@ -391,7 +398,8 @@ pub fn run() -> io::Result<()> {
     let bottom = std::env::var("SWITCHBOARD_BOARD_ANCHOR").as_deref() == Ok("bottom");
     let strip = Strip {
         width: f64::from(screen.width_in_pixels) / scale,
-        height: STRIP_HEIGHT,
+        height: bar_height(size),
+        font: size,
         bottom,
     };
     let frame = strip_frame(&polled, &palette, strip, &font);
@@ -448,7 +456,7 @@ pub fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{Mode, Model, Session, render};
+    use crate::board::{CHIP_FONT, Mode, Model, STRIP_HEIGHT, Session, render};
     use crate::model::status::Status;
 
     fn frame(labels: &[&str]) -> Frame {
@@ -598,6 +606,7 @@ mod tests {
         let strip = Strip {
             width: 1920. / scale,
             height: STRIP_HEIGHT,
+            font: CHIP_FONT,
             bottom: true,
         };
         let model = Model {

@@ -88,6 +88,7 @@ const STRIP_RULE: [u8; 3] = [0x45, 0x47, 0x5a];
 const STRIP_RULE_ALPHA: f64 = 0.45;
 const STRIP_CHIP_MARGIN: f64 = 3.;
 const STRIP_CHIP_PAD: f64 = 8.;
+const STRIP_CHIP_PAD_Y: f64 = 4.;
 const STRIP_CHIP_EDGE: f64 = 1.;
 const STRIP_CHIP_REMOTE_EDGE: f64 = 3.;
 const STRIP_CHIP_RADIUS: f64 = 8.;
@@ -556,8 +557,20 @@ pub struct Strip {
     // In points.
     pub width: f64,
     pub height: f64,
+    // The label font size.
+    pub font: f64,
     // At the bottom of the output, so the rule runs along the top.
     pub bottom: bool,
+}
+
+// A strip chip's height: a line of `font`-point text, its padding and border.
+fn chip_height(font: f64) -> f64 {
+    (font * 7. / 6. - 1e-9).ceil() + 2. * (STRIP_CHIP_PAD_Y + STRIP_CHIP_EDGE)
+}
+
+// The strip's height in points for `font`-point labels, never below `STRIP_HEIGHT`.
+pub fn bar_height(font: f64) -> f64 {
+    (chip_height(font) + 2. * STRIP_CHIP_MARGIN).max(STRIP_HEIGHT)
 }
 
 // The board as the Linux strip: the row on a bar the strip's width, chips and dots
@@ -683,11 +696,12 @@ pub fn render_strip(
             }
             Mode::Chips => {
                 let opacity = if cell.dim { STRIP_CHIP_DIM } else { 1. };
+                let chip = chip_height(strip.font);
                 let rect = [
                     (segment.x + STRIP_CHIP_MARGIN) * scale,
-                    ((strip.height - STRIP_HEIGHT) / 2. + STRIP_CHIP_MARGIN) * scale,
+                    (strip.height - chip) / 2. * scale,
                     (segment.width - 2. * STRIP_CHIP_MARGIN) * scale,
-                    (STRIP_HEIGHT - 2. * STRIP_CHIP_MARGIN) * scale,
+                    chip * scale,
                 ];
                 let radius = STRIP_CHIP_RADIUS * scale;
                 let edge_color = if focus { shades.focus } else { shades.border };
@@ -1534,6 +1548,7 @@ mod tests {
         Strip {
             width,
             height: STRIP_HEIGHT,
+            font: CHIP_FONT,
             bottom: true,
         }
     }
@@ -1851,6 +1866,63 @@ mod tests {
         let fitted = fit_measured(&["abcdefgh".to_owned(), "ab".to_owned()], 10., 24., &chars);
         assert_eq!(fitted, ["abc…", "ab"]);
         assert_eq!(fit_measured(&[], 0., 24., &chars), Vec::<String>::new());
+    }
+
+    #[test]
+    fn should_fit_the_chip_font_in_the_bar_height_when_the_font_size_grows() {
+        assert_eq!(bar_height(12.), STRIP_HEIGHT);
+        assert_eq!(bar_height(16.), 35.);
+        assert_eq!(bar_height(20.), 40.);
+        assert_eq!(bar_height(8.), STRIP_HEIGHT);
+        assert_eq!(chip_height(12.), 24.);
+        for size in [8., 12., 15., 16., 20., 32.] {
+            let chip = chip_height(size);
+            assert!(
+                chip >= size + 2. * (STRIP_CHIP_PAD_Y + STRIP_CHIP_EDGE),
+                "{size}"
+            );
+            assert!(bar_height(size) >= chip + 2. * STRIP_CHIP_MARGIN, "{size}");
+        }
+    }
+
+    fn sized(model: &Model, mode: Mode, font: f64) -> Frame {
+        let strip = Strip {
+            height: bar_height(font),
+            font,
+            ..strip(400.)
+        };
+        render_strip(&Palette::DEFAULT, model, mode, 2., strip, &chars)
+    }
+
+    #[test]
+    fn should_center_the_taller_chip_in_the_taller_bar_when_the_font_size_is_set() {
+        let model = up(vec![session("abcdef", "idle", false)]);
+        let frame = sized(&model, Mode::Chips, 20.);
+        assert_eq!(frame.image.height, 80);
+        let background = opaque(Palette::DEFAULT.background);
+        let x = frame.segments[0].x + frame.segments[0].width / 2.;
+        // 40 point bar, 34 point chip: 3 points above and below
+        assert_eq!(at(&frame, x, 2.5), background);
+        assert_eq!(at(&frame, x, 3.25)[..3], Palette::DEFAULT.idle.border);
+        assert_eq!(at(&frame, x, 36.75)[..3], Palette::DEFAULT.idle.border);
+        assert_eq!(at(&frame, x, 37.5), background);
+    }
+
+    #[test]
+    fn should_keep_dots_centered_when_the_font_size_grows_the_bar() {
+        let model = up(vec![session("a", "idle", false)]);
+        let frame = sized(&model, Mode::Circles, 20.);
+        assert_eq!(frame.image.height, 80);
+        let segment = frame.segments[0];
+        assert_eq!(segment.width, STRIP_DOT + 2. * STRIP_DOT_MARGIN);
+        let x = segment.x + segment.width / 2.;
+        let edge = opaque(Palette::DEFAULT.idle.border);
+        let background = opaque(Palette::DEFAULT.background);
+        // the 10 point dot spans 15 to 25 of the 40 point bar
+        assert_eq!(at(&frame, x, 15.5), edge);
+        assert_eq!(at(&frame, x, 24.25), edge);
+        assert_eq!(at(&frame, x, 14.5), background);
+        assert_eq!(at(&frame, x, 25.5), background);
     }
 
     #[test]

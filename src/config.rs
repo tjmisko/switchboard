@@ -170,6 +170,7 @@ struct Lines {
     board_outputs: Vec<String>,
     board_colors: Vec<(String, Vec<String>)>,
     board_scale: Option<f64>,
+    board_font_size: Option<f64>,
 }
 
 #[cfg(feature = "attention")]
@@ -282,6 +283,17 @@ fn parse_lines(text: &str) -> io::Result<Lines> {
             lines.board_scale = Some(scale);
             continue;
         }
+        if key == "board-font-size" {
+            if lines.board_font_size.is_some() {
+                return Err(io::Error::other(format!(
+                    "config line {number}: board-font-size is set twice"
+                )));
+            }
+            let size = board_font_size(value)
+                .map_err(|e| io::Error::other(format!("config line {number}: {e}")))?;
+            lines.board_font_size = Some(size);
+            continue;
+        }
         if key == "reader" {
             let [name, comm, class] = value.split_whitespace().collect::<Vec<_>>()[..] else {
                 return Err(io::Error::other(format!(
@@ -360,6 +372,19 @@ fn board_scale(value: &str) -> Result<f64, String> {
         Ok(scale) if scale > 0. && scale <= BOARD_SCALE_MAX => Ok(scale),
         _ => Err(format!(
             "board-scale must be a number above 0 and at most {BOARD_SCALE_MAX}, not {value:?}"
+        )),
+    }
+}
+
+const BOARD_FONT_SIZES: std::ops::RangeInclusive<f64> = 8.0..=32.0;
+
+fn board_font_size(value: &str) -> Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(size) if BOARD_FONT_SIZES.contains(&size) => Ok(size),
+        _ => Err(format!(
+            "board-font-size must be a number from {} to {} points, not {value:?}",
+            BOARD_FONT_SIZES.start(),
+            BOARD_FONT_SIZES.end()
         )),
     }
 }
@@ -551,6 +576,8 @@ pub struct BoardSettings {
     pub outputs: Vec<String>,
     pub colors: Vec<(String, Vec<String>)>,
     pub scale: f64,
+    // Points; 12 unless set.
+    pub font_size: f64,
 }
 
 pub fn resolve_board(file: Option<&str>) -> io::Result<BoardSettings> {
@@ -559,6 +586,7 @@ pub fn resolve_board(file: Option<&str>) -> io::Result<BoardSettings> {
         outputs: lines.board_outputs,
         colors: lines.board_colors,
         scale: lines.board_scale.unwrap_or(1.),
+        font_size: lines.board_font_size.unwrap_or(12.),
     })
 }
 

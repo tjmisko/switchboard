@@ -61,6 +61,13 @@ above 0 up to 4; the default is 1. It sizes the X11 dock too.
 board-scale 1.5
 ```
 
+`board-font-size` sets the label, card and menu text in points, from 8 to 32;
+the default is 12. The bar grows to fit it, and `board-scale` multiplies on top.
+
+```
+board-font-size 15
+```
+
 The bar draws at each output's fractional scale when the compositor offers
 fractional-scale-v1 and viewporter, and at its whole scale otherwise. Restart
 `switchboard ui` after changing the file.
