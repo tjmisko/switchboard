@@ -457,6 +457,7 @@ mod tests {
                 dim: false,
                 remote: false,
                 tooltip: String::new(),
+                card: crate::bar::card::Card::default(),
             })
             .collect();
         render(&Model { up: true, sessions }, Mode::Circles, 1., &|_| 0.)

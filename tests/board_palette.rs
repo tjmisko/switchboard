@@ -20,6 +20,7 @@ fn model() -> Model {
             dim: false,
             remote: false,
             tooltip: "a\nworking".into(),
+            card: Default::default(),
         }],
     }
 }

@@ -5,7 +5,10 @@
 //! and `wayland.rs` put a `Frame` on screen.
 
 use crate::{
-    bar::palette::{Palette, Style},
+    bar::{
+        card::{Card, Missing},
+        palette::{Palette, Style},
+    },
     model::status::{Status, Tone},
     present::{self, Cell, Feed, Projects},
 };
@@ -135,6 +138,7 @@ pub struct Session {
     pub dim: bool,
     pub remote: bool,
     pub tooltip: String,
+    pub card: Card,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -169,6 +173,7 @@ pub fn model(cells: &[Cell], up: bool) -> Model {
             dim: cell.dim,
             remote: cell.remote,
             tooltip: cell.tooltip.clone(),
+            card: Card::of(cell, Missing::Drop),
         })
         .collect();
     Model { up, sessions }
@@ -994,6 +999,7 @@ mod tests {
             dim: status == "suspended",
             remote: false,
             tooltip: format!("{label}\n{status}"),
+            card: Card::default(),
         }
     }
 

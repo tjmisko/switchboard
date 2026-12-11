@@ -130,7 +130,7 @@ impl Default for Palette {
     }
 }
 
-fn hex(text: &str) -> Option<[u8; 3]> {
+pub fn hex(text: &str) -> Option<[u8; 3]> {
     let digits = text.strip_prefix('#').unwrap_or(text);
     if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
