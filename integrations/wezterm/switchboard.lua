@@ -177,10 +177,13 @@ function M.setup(opts)
     seen[window_id] = now
   end
 
+  -- Report at once rather than at the next status tick (a second by default), so the
+  -- board follows a click into or out of a WezTerm window without lag.
   wezterm.on('window-focus-changed', function(window, pane)
     if window then
       last[tostring(window:window_id())] = nil
     end
+    report(window, pane)
   end)
   wezterm.on('update-status', report)
 

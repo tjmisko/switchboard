@@ -2,12 +2,17 @@
 
 use super::{Window, app_address, ax_address, focus_with, focused_address, raise_or_press};
 use crate::nav::focus::FocusStrategy;
-use crate::sys::macos::{self as sys, AxWindow};
+use crate::sys::macos::{self as sys, AxWindow, WindowPlace};
 use crate::{
     route::Marker,
     terminal::{AppWindows, TerminalApp},
 };
+use std::collections::HashMap;
 use std::io;
+
+/// Window server ids of marked windows, kept across listings: Accessibility lists only
+/// the current Space, so a window on another Space keeps the id it had when last seen.
+static WINDOW_IDS: std::sync::Mutex<Option<HashMap<Marker, u32>>> = std::sync::Mutex::new(None);
 
 /// Desktop: the program that owns windows and keyboard focus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,12 +126,18 @@ impl Wm {
 async fn ax_terminal_windows() -> io::Result<Vec<Window>> {
     tokio::task::spawn_blocking(|| {
         let frontmost = sys::frontmost_pid();
-        let ax = |pid| ax_windows_on_every_space(pid, frontmost == Some(pid));
-        Ok(terminal_windows(
-            &crate::terminal::running_apps(),
-            frontmost,
-            ax,
-        ))
+        let mut ids = WINDOW_IDS.lock().unwrap_or_else(|e| e.into_inner());
+        let ids = ids.get_or_insert_with(HashMap::new);
+        let seen = std::cell::RefCell::new(Vec::new());
+        let ax = |pid| {
+            let listed = ax_windows_on_every_space(pid, frontmost == Some(pid));
+            seen.borrow_mut().extend(listed.iter().cloned());
+            listed
+        };
+        let mut windows = terminal_windows(&crate::terminal::running_apps(), frontmost, ax);
+        remember_window_ids(ids, &seen.into_inner());
+        place_windows(&mut windows, ids, sys::window_places);
+        Ok(windows)
     })
     .await
     .map_err(io::Error::other)?
@@ -236,6 +247,7 @@ pub fn other_space_windows(listed: &[AxWindow], menu: Vec<String>) -> Vec<AxWind
             title,
             focused: false,
             main: false,
+            id: None,
         })
         .collect()
 }
@@ -249,6 +261,51 @@ fn ax_windows_on_every_space(pid: i32, front: bool) -> Vec<AxWindow> {
     let menu = sys::ax_menu_window_titles(pid).unwrap_or_default();
     listed.extend(other_space_windows(&listed, menu));
     listed
+}
+
+/// Record the window id of each marked Accessibility window.
+pub fn remember_window_ids(ids: &mut HashMap<Marker, u32>, listed: &[AxWindow]) {
+    for window in listed {
+        let (Some(id), Some(marker)) = (window.id, Marker::trailing(&window.title)) else {
+            continue;
+        };
+        ids.insert(marker, id);
+    }
+}
+
+/// Give each marked window its desktop number and position, so sessions sort by
+/// desktop, then window, then tab as they do under a tiling window manager. A window
+/// whose id is unknown, or that `locate` cannot place, keeps desktop 0 and no place.
+/// Ids of windows that are gone are forgotten.
+pub fn place_windows(
+    windows: &mut [Window],
+    ids: &mut HashMap<Marker, u32>,
+    locate: impl FnOnce(&[u32]) -> HashMap<u32, WindowPlace>,
+) {
+    let marker_of = |window: &Window| {
+        window
+            .tag
+            .as_deref()
+            .and_then(Marker::parse)
+            .filter(|m| m.window.is_some())
+    };
+    let present: std::collections::HashSet<Marker> = windows.iter().filter_map(marker_of).collect();
+    ids.retain(|marker, _| present.contains(marker));
+    let mut wanted: Vec<u32> = ids.values().copied().collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let placed = locate(&wanted);
+    ids.retain(|_, id| placed.contains_key(id));
+    for window in windows.iter_mut() {
+        let Some(place) = marker_of(window)
+            .and_then(|marker| ids.get(&marker))
+            .and_then(|id| placed.get(id))
+        else {
+            continue;
+        };
+        window.workspace = place.desktop;
+        window.at = place.at;
+    }
 }
 
 /// Marker of the window that has the keyboard: the focused one, else the main one.

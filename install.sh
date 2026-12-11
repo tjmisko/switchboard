@@ -150,12 +150,13 @@ accessibility() {
 Switchboard needs Accessibility to raise the exact terminal window.
 Opening System Settings > Privacy & Security > Accessibility, and Finder at switchboard-launch.
 Turn on switchboard-launch in the list. If it is not listed, drag it in from the Finder window.
+If it is already on, remove it with - and drag it in again: the entry is for an older build.
 Waiting up to 5 minutes...
 EOF
     open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" </dev/null || true
     open -R "$launcher" </dev/null || true
     "$bin" setup --wait-accessibility 300 </dev/null ||
-        die "Accessibility was not granted. Turn on $launcher in System Settings, then run: $bin setup --check"
+        die "Accessibility was not granted. Turn on $launcher in System Settings (if it is already on, remove it with - and add it again), then run: $bin setup --check"
 }
 
 finish() {

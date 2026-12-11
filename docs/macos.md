@@ -42,6 +42,19 @@ pane on the route has the keyboard in its terminal (WezTerm's
 window), checked for 1.5 s after the dispatch; otherwise `metrics` counts a
 failure.
 
+## Order
+
+Sessions sort by desktop (Space), then window position, then tab, as they do under a
+tiling window manager. Desktops are numbered from 1 across displays in Mission
+Control's order. The desktop comes from the private CGS calls Mission Control uses
+(`CGSCopyManagedDisplaySpaces`, `CGSCopySpacesForWindows`), which macOS does not
+document; if a release changes them, sessions fall back to the order they were first
+seen. A window's id is read through Accessibility while it is on the current desktop
+and kept after it moves, so a WezTerm window on another desktop is placed once it has
+been seen since the daemon started. Tabs follow the tab bar, so dragging a tab
+re-sorts its sessions. Terminal.app sessions are not placed yet and sort after
+WezTerm's.
+
 ## Terminal.app
 
 Terminal.app has no CLI, so switchboard drives it over AppleScript, keyed by each
@@ -63,7 +76,11 @@ which binary to add:
   launcher starts switchboard as a child. switchboard itself is rebuilt by every
   `cargo install`, which changes its ad-hoc signature and voids a grant, and
   tccd on macOS 27 rejects a self-signed certificate requirement even when the
-  certificate is trusted. The launcher is rebuilt only when its source changes.
+  certificate is trusted. The launcher is replaced only when its source changes,
+  even when a release ships a different build of the same source. A grant pins
+  the launcher's exact build: after a replacement, System Settings still shows the
+  old entry turned on, but it no longer applies. Remove it with - and add the
+  launcher again.
 - Started from a terminal that holds the grant (WezTerm does), the daemon
   inherits it and needs no entry of its own.
 

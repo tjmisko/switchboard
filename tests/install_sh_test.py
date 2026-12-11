@@ -557,6 +557,8 @@ class InstallShTest(unittest.TestCase):
         self.assertIn(f"open -R {self.launcher()}\n", calls)
         self.assertIn("switchboard setup --wait-accessibility 300\n", calls)
         self.assertIn("Waiting up to 5 minutes", result.stdout)
+        # A toggle left on for an older launcher build looks granted but is not.
+        self.assertIn("already on, remove it with -", result.stdout)
         self.assertLess(calls.index("--wait-accessibility 300"), calls.index("setup --check"))
         self.assertIn("open http://127.0.0.1:8788\n", calls)
 
@@ -565,6 +567,7 @@ class InstallShTest(unittest.TestCase):
         result = self.run_script("--no-hooks", FAKE_ACCESS="denied")
         self.assertEqual(result.returncode, 1)
         self.assertIn(f"Accessibility was not granted. Turn on {self.launcher()}", result.stderr)
+        self.assertIn("remove it with - and add it again", result.stderr)
         self.assertNotIn("setup --check", self.calls())
 
     def test_should_not_open_settings_when_accessibility_is_already_granted(self):

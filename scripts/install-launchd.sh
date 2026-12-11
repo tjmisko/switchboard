@@ -40,24 +40,30 @@ bin=${1:-$(command -v switchboard || true)}
 [ -x "$bin" ] || { echo "no switchboard binary; run scripts/install or pass its path" >&2; exit 1; }
 mkdir -p "$agents"
 # launchd runs a small launcher that holds the privacy grants (see the comment in
-# switchboard-launch.c). It is rebuilt only when its source changes, so a rebuilt switchboard
-# keeps the grant.
+# switchboard-launch.c). The grant pins the launcher's exact binary, so it is replaced only
+# when its source changes: any other build of the same source, such as a release's after
+# a local one, would void the grant while System Settings still shows it on.
 support="$HOME/Library/Application Support/switchboard"
 launcher=$support/switchboard-launch
 mkdir -p "$support"
 shipped=$repo/scripts/switchboard-launch
-if [ -x "$shipped" ]; then
-  if ! cmp -s "$shipped" "$launcher"; then
-    cp "$shipped" "$launcher.new"
-    mv -f "$launcher.new" "$launcher"
-    cp "$repo/scripts/switchboard-launch.c" "$support/switchboard-launch.c"
-    echo "installed $launcher; grant it Accessibility in System Settings > Privacy & Security"
-  fi
-elif ! cmp -s "$repo/scripts/switchboard-launch.c" "$support/switchboard-launch.c" || [ ! -x "$launcher" ]; then
-  cc -O2 -o "$launcher" "$repo/scripts/switchboard-launch.c"
+source=$repo/scripts/switchboard-launch.c
+grant="grant it Accessibility in System Settings > Privacy & Security"
+if [ -x "$launcher" ]; then
+  grant="$grant; if an older switchboard-launch is listed, remove it with - and add this one again"
+fi
+if [ -x "$launcher" ] && cmp -s "$source" "$support/switchboard-launch.c"; then
+  :
+elif [ -x "$shipped" ]; then
+  cp "$shipped" "$launcher.new"
+  mv -f "$launcher.new" "$launcher"
+  cp "$source" "$support/switchboard-launch.c"
+  echo "installed $launcher; $grant"
+else
+  cc -O2 -o "$launcher" "$source"
   codesign --force --sign - --identifier com.switchboard.launch "$launcher"
-  cp "$repo/scripts/switchboard-launch.c" "$support/switchboard-launch.c"
-  echo "built $launcher; grant it Accessibility in System Settings > Privacy & Security"
+  cp "$source" "$support/switchboard-launch.c"
+  echo "built $launcher; $grant"
 fi
 # com.switchboard.keys is replaced by com.switchboard.ui, which registers the hotkeys itself.
 unload com.switchboard.keys

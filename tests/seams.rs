@@ -53,7 +53,8 @@ fn should_return_nothing_when_hyprland_output_is_malformed() {
 fn should_parse_panes_when_given_captured_wezterm_list() {
     let panes = parse_wezterm_panes(&fixture("wezterm/list.json"), Some(2450648), None, None);
     assert_eq!(panes.len(), 3);
-    assert_eq!(panes[1].tab, 10);
+    assert_eq!(panes[1].tab, 1, "the first tab of window 8");
+    assert_eq!(panes[2].tab, 2);
     assert!(matches!(
         panes[0].handle,
         PaneHandle::WezTerm {
@@ -116,4 +117,66 @@ fn should_reject_a_window_address_when_it_is_not_hex() {
 fn should_return_no_pane_when_the_tty_name_does_not_resolve() {
     let list = json!([{"tty_name":"/nonexistent/pty", "pane_id":1, "window_id":0}]);
     assert!(parse_wezterm_panes(&list, None, None, None).is_empty());
+}
+
+/// (pane id, tab position) of each parsed pane.
+fn tab_positions(list: serde_json::Value) -> Vec<(u64, u64)> {
+    parse_wezterm_panes(&list, Some(1), None, None)
+        .iter()
+        .map(|p| match p.handle {
+            PaneHandle::WezTerm { pane, .. } => (pane, p.tab),
+            _ => unreachable!("a WezTerm list gives WezTerm panes"),
+        })
+        .collect()
+}
+
+#[test]
+fn should_number_tabs_by_bar_order_when_tab_ids_are_out_of_order() {
+    // Tab 11 was dragged before tab 10: the list follows the bar, not the ids.
+    let panes = tab_positions(json!([
+        {"tty_name":"/dev/null", "pane_id":1, "window_id":0, "tab_id":11},
+        {"tty_name":"/dev/null", "pane_id":2, "window_id":0, "tab_id":10},
+        {"tty_name":"/dev/null", "pane_id":3, "window_id":0, "tab_id":4},
+    ]));
+    assert_eq!(panes, [(1, 1), (2, 2), (3, 3)]);
+}
+
+#[test]
+fn should_give_split_panes_their_tab_position_when_they_share_a_tab() {
+    let panes = tab_positions(json!([
+        {"tty_name":"/dev/null", "pane_id":1, "window_id":0, "tab_id":7},
+        {"tty_name":"/dev/null", "pane_id":2, "window_id":0, "tab_id":7},
+        {"tty_name":"/dev/null", "pane_id":3, "window_id":0, "tab_id":2},
+    ]));
+    assert_eq!(panes, [(1, 1), (2, 1), (3, 2)]);
+}
+
+#[test]
+fn should_count_tabs_per_window_when_several_windows_are_listed() {
+    let panes = tab_positions(json!([
+        {"tty_name":"/dev/null", "pane_id":1, "window_id":0, "tab_id":5},
+        {"tty_name":"/dev/null", "pane_id":2, "window_id":3, "tab_id":6},
+        {"tty_name":"/dev/null", "pane_id":3, "window_id":0, "tab_id":8},
+        {"tty_name":"/dev/null", "pane_id":4, "window_id":3, "tab_id":9},
+    ]));
+    assert_eq!(panes, [(1, 1), (2, 1), (3, 2), (4, 2)]);
+}
+
+#[test]
+fn should_still_count_a_tab_when_its_pane_has_no_tty() {
+    // A missing tty drops the pane, not its tab: later tabs keep their bar position.
+    let panes = tab_positions(json!([
+        {"pane_id":1, "window_id":0, "tab_id":5},
+        {"tty_name":"/dev/null", "pane_id":2, "window_id":0, "tab_id":6},
+    ]));
+    assert_eq!(panes, [(2, 2)]);
+}
+
+#[test]
+fn should_put_panes_without_a_tab_id_in_one_tab_when_the_field_is_missing() {
+    let panes = tab_positions(json!([
+        {"tty_name":"/dev/null", "pane_id":1, "window_id":0},
+        {"tty_name":"/dev/null", "pane_id":2, "window_id":0},
+    ]));
+    assert_eq!(panes, [(1, 1), (2, 1)]);
 }

@@ -1433,7 +1433,7 @@ pub fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{Mode, Model, Session, menu_in, render};
+    use crate::board::{HEIGHT, Mode, Model, Session, menu_in, render};
     use crate::model::status::Status;
 
     fn frame(mode: Mode, labels: &[&str]) -> Frame {
@@ -1611,7 +1611,7 @@ mod tests {
                         drawn.image.width,
                         drawn.image.height
                     );
-                    assert_eq!(height, (18. * factor).ceil() as usize);
+                    assert_eq!(height, (HEIGHT * factor).ceil() as usize);
                 }
             }
         }

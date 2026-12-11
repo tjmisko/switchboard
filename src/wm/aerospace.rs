@@ -277,6 +277,7 @@ mod macos {
                 title: w.title.clone(),
                 focused: focused == Some(w.id),
                 main: false,
+                id: None,
             })
             .collect()
     }
