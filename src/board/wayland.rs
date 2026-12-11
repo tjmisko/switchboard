@@ -113,9 +113,9 @@ fn draw_text(image: &mut Image, label: &Label, band: (f64, f64), scale: f64, fon
 
 // The image as `wl_shm` ARGB8888, padded with clear pixels to a multiple of
 // `scale` each way, since a buffer must be a whole number of surface units.
-fn argb(image: &Image, scale: usize) -> (usize, usize, Vec<u8>) {
-    let width = image.width.next_multiple_of(scale);
-    let height = image.height.next_multiple_of(scale);
+fn argb(image: &Image, scale: usize, size: (u32, u32)) -> (usize, usize, Vec<u8>) {
+    let width = size.0 as usize * scale;
+    let height = size.1 as usize * scale;
     argb_fitted(image, width, height)
 }
 
@@ -153,7 +153,7 @@ impl Scale {
 // fractional buffer is shown through a viewport at `size`.
 fn pixels(image: &Image, scale: Scale, size: (u32, u32)) -> (usize, usize, Vec<u8>) {
     match scale {
-        Scale::Whole(n) => argb(image, n.max(1) as usize),
+        Scale::Whole(n) => argb(image, n.max(1) as usize, size),
         Scale::Fraction(_) => {
             let factor = scale.factor();
             let width = (f64::from(size.0) * factor).ceil() as usize;
@@ -164,16 +164,29 @@ fn pixels(image: &Image, scale: Scale, size: (u32, u32)) -> (usize, usize, Vec<u
 }
 
 // The surface size of a polled frame, which is drawn at a whole scale.
-fn logical(frame: &Frame) -> (u32, u32) {
+fn logical(frame: &Frame, zoom: f64) -> (u32, u32) {
     (
-        frame.width_points().ceil() as u32,
-        frame.height_points().ceil() as u32,
+        (frame.width_points() * zoom).ceil() as u32,
+        (frame.height_points() * zoom).ceil() as u32,
     )
 }
 
+// A popup's surface size for its sheet times `zoom`.
+fn popup_size(sheet: &Sheet, zoom: f64) -> (u32, u32) {
+    (
+        (sheet.width * zoom).ceil() as u32,
+        (sheet.height * zoom).ceil() as u32,
+    )
+}
+
+// A length in surface units times `zoom`, rounded.
+fn zoomed(units: i32, zoom: f64) -> i32 {
+    (f64::from(units) * zoom).round() as i32
+}
+
 // The board for one surface, drawn at that surface's scale.
-fn paint_board(frame: &Frame, palette: &Palette, scale: Scale, font: &Font) -> Image {
-    let factor = scale.factor();
+fn paint_board(frame: &Frame, palette: &Palette, scale: Scale, zoom: f64, font: &Font) -> Image {
+    let factor = scale.factor() * zoom;
     let mut drawn = render_in(palette, &frame.model, frame.mode, factor, &|text| {
         text_width(font, text)
     });
@@ -188,10 +201,10 @@ enum Click {
 }
 
 // What a button press at `x`, in surface units, does.
-fn press(frame: &Frame, x: f64, button: u32) -> Option<Click> {
+fn press(frame: &Frame, x: f64, zoom: f64, button: u32) -> Option<Click> {
     match button {
         BUTTON_LEFT => Some(Click::Act(Action::Focus(
-            frame.targets.get(hit(&frame.segments, x)?)?.clone(),
+            frame.targets.get(hit(&frame.segments, x / zoom)?)?.clone(),
         ))),
         BUTTON_RIGHT => Some(Click::Menu),
         _ => None,
@@ -199,8 +212,8 @@ fn press(frame: &Frame, x: f64, button: u32) -> Option<Click> {
 }
 
 // The segment and card text of the session under `x`.
-fn card_at(frame: &Frame, x: f64) -> Option<(usize, String)> {
-    let index = hit(&frame.segments, x)?;
+fn card_at(frame: &Frame, x: f64, zoom: f64) -> Option<(usize, String)> {
+    let index = hit(&frame.segments, x / zoom)?;
     let selector = frame.targets.get(index)?;
     let session = frame
         .model
@@ -631,6 +644,8 @@ struct Bar {
     viewporter: Option<WpViewporter>,
     fractions: Option<WpFractionalScaleManagerV1>,
     edge: Anchor,
+    // The configured board-scale.
+    zoom: f64,
     // Output names from the config; empty leaves the choice to the compositor.
     chosen: Vec<String>,
     panels: Vec<Panel>,
@@ -667,7 +682,8 @@ impl Bar {
             output.as_ref(),
         );
         layer.set_anchor(self.edge);
-        layer.set_margin(MARGIN, 0, MARGIN, 0);
+        let margin = zoomed(MARGIN, self.zoom);
+        layer.set_margin(margin, 0, margin, 0);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         let (fractional, viewport) = match (&self.fractions, &self.viewporter) {
             (Some(fractions), Some(viewporter)) => (
@@ -785,7 +801,7 @@ impl Bar {
             return;
         };
         let panel = &mut self.panels[index];
-        let size = logical(frame);
+        let size = logical(frame, self.zoom);
         if size.0 == 0 || size.1 == 0 {
             return;
         }
@@ -800,7 +816,7 @@ impl Bar {
         if panel.waiting {
             return;
         }
-        let image = paint_board(frame, &self.palette, panel.scale, &self.font);
+        let image = paint_board(frame, &self.palette, panel.scale, self.zoom, &self.font);
         let surface = panel.layer.wl_surface();
         if attach(
             &mut self.pool,
@@ -834,7 +850,7 @@ impl Bar {
             return;
         }
         let wanted = self.hover.as_ref().and_then(|(surface, x)| {
-            let (index, text) = card_at(self.frame.as_ref()?, *x)?;
+            let (index, text) = card_at(self.frame.as_ref()?, *x, self.zoom)?;
             Some((surface.clone(), Shown::Card { index, text }))
         });
         let current = self
@@ -853,7 +869,8 @@ impl Bar {
         };
         let segment = frame.segments[*index];
         let sheet = card_sheet(text, &self.palette, &|line| text_width(&self.font, line));
-        self.open_popup(qh, &surface, (segment.x, segment.width), sheet, shown, None);
+        let span = (segment.x * self.zoom, segment.width * self.zoom);
+        self.open_popup(qh, &surface, span, sheet, shown, None);
     }
 
     fn open_menu(
@@ -892,17 +909,19 @@ impl Bar {
         let Ok(positioner) = XdgPositioner::new(xdg) else {
             return;
         };
-        positioner.set_size((sheet.width as i32).max(1), (sheet.height as i32).max(1));
+        let size = popup_size(&sheet, self.zoom);
+        positioner.set_size((size.0 as i32).max(1), (size.1 as i32).max(1));
         let (x, y, width, height) = anchor_rect(span.0, span.1, panel.asked.1);
         positioner.set_anchor_rect(x, y, width, height);
+        let gap = zoomed(POPUP_GAP, self.zoom);
         if self.edge == Anchor::BOTTOM {
             positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
             positioner.set_gravity(xdg_positioner::Gravity::TopRight);
-            positioner.set_offset(0, -POPUP_GAP);
+            positioner.set_offset(0, -gap);
         } else {
             positioner.set_anchor(xdg_positioner::Anchor::BottomLeft);
             positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
-            positioner.set_offset(0, POPUP_GAP);
+            positioner.set_offset(0, gap);
         }
         positioner.set_constraint_adjustment(
             xdg_positioner::ConstraintAdjustment::SlideX
@@ -945,11 +964,11 @@ impl Bar {
         let image = paint_popup(
             &open.sheet,
             &self.palette,
-            open.scale.factor(),
+            open.scale.factor() * self.zoom,
             open.hover,
             &self.font,
         );
-        let size = (open.sheet.width as u32, open.sheet.height as u32);
+        let size = popup_size(&open.sheet, self.zoom);
         let surface = open.popup.wl_surface();
         if attach(
             &mut self.pool,
@@ -970,7 +989,7 @@ impl Bar {
         if open.shown != Shown::Menu {
             return;
         }
-        let hover = y.and_then(|y| sheet_hit(&open.sheet, y));
+        let hover = y.and_then(|y| sheet_hit(&open.sheet, y / self.zoom));
         if hover == open.hover {
             return;
         }
@@ -986,7 +1005,7 @@ impl Bar {
             .and_then(|open| {
                 open.sheet
                     .rows
-                    .get(sheet_hit(&open.sheet, y)?)?
+                    .get(sheet_hit(&open.sheet, y / self.zoom)?)?
                     .action
                     .clone()
             });
@@ -1116,7 +1135,7 @@ impl PointerHandler for Bar {
                     let click = self
                         .frame
                         .as_ref()
-                        .and_then(|frame| press(frame, x, button));
+                        .and_then(|frame| press(frame, x, self.zoom, button));
                     match click {
                         Some(Click::Act(action)) => {
                             (self.act)(action);
@@ -1376,6 +1395,7 @@ pub fn run() -> io::Result<()> {
         viewporter: globals.bind(&qh, 1..=1, Global).ok(),
         fractions: globals.bind(&qh, 1..=1, Global).ok(),
         edge: anchor(),
+        zoom: settings.scale,
         chosen: settings.outputs,
         panels: Vec::new(),
         reopen: Vec::new(),
@@ -1480,7 +1500,7 @@ mod tests {
     fn should_write_argb_words_when_converting_the_image() {
         let mut image = Image::new(2, 2);
         image.rgba[4..8].copy_from_slice(&[1, 2, 3, 4]);
-        let (width, height, bytes) = argb(&image, 2);
+        let (width, height, bytes) = argb(&image, 2, (1, 1));
         assert_eq!((width, height), (2, 2));
         assert_eq!(
             u32::from_ne_bytes(bytes[4..8].try_into().unwrap()),
@@ -1493,19 +1513,19 @@ mod tests {
     fn should_pad_to_whole_surface_units_when_the_image_size_is_odd() {
         let mut image = Image::new(3, 1);
         image.rgba.fill(0xff);
-        let (width, height, bytes) = argb(&image, 2);
+        let (width, height, bytes) = argb(&image, 2, (2, 1));
         assert_eq!((width, height), (4, 2));
         assert_eq!(bytes.len(), 4 * 2 * 4);
         assert_eq!(bytes[..12], [0xff; 12]);
         // the padding column and row stay clear
         assert_eq!(bytes[12..], [0; 20]);
-        assert_eq!(argb(&Image::new(5, 3), 1).0, 5);
+        assert_eq!(argb(&Image::new(5, 3), 1, (5, 3)).0, 5);
     }
 
     #[test]
     fn should_keep_the_circles_when_converting_a_rendered_frame() {
         let frame = frame(Mode::Circles, &["a", "b"]);
-        let (width, _, bytes) = argb(&frame.image, 2);
+        let (width, _, bytes) = argb(&frame.image, 2, logical(&frame, 1.));
         let [r, g, b, a] = frame.image.pixel(15, 18);
         let at = (18 * width + 15) * 4;
         assert_eq!(
@@ -1519,12 +1539,12 @@ mod tests {
     fn should_focus_the_segment_under_the_pointer_when_left_clicked() {
         let frame = frame(Mode::Circles, &["a", "b"]);
         assert_eq!(
-            press(&frame, 1., BUTTON_LEFT),
+            press(&frame, 1., 1., BUTTON_LEFT),
             Some(Click::Act(Action::Focus("sel-a".into())))
         );
         let second = frame.segments[1];
         assert_eq!(
-            press(&frame, second.x + 1., BUTTON_LEFT),
+            press(&frame, second.x + 1., 1., BUTTON_LEFT),
             Some(Click::Act(Action::Focus("sel-b".into())))
         );
     }
@@ -1533,20 +1553,20 @@ mod tests {
     fn should_do_nothing_when_a_left_click_misses_every_segment() {
         let frame = frame(Mode::Circles, &["a", "b"]);
         for x in [-1., frame.width_points() + 1., f64::NAN] {
-            assert_eq!(press(&frame, x, BUTTON_LEFT), None, "{x}");
+            assert_eq!(press(&frame, x, 1., BUTTON_LEFT), None, "{x}");
         }
         // the placeholder has no target
-        assert_eq!(press(&down(), 1., BUTTON_LEFT), None);
+        assert_eq!(press(&down(), 1., 1., BUTTON_LEFT), None);
     }
 
     #[test]
     fn should_open_the_menu_when_right_clicked_anywhere() {
         let frame = frame(Mode::Chips, &["a"]);
-        assert_eq!(press(&frame, 1., BUTTON_RIGHT), Some(Click::Menu));
-        assert_eq!(press(&frame, -50., BUTTON_RIGHT), Some(Click::Menu));
-        assert_eq!(press(&down(), 1., BUTTON_RIGHT), Some(Click::Menu));
+        assert_eq!(press(&frame, 1., 1., BUTTON_RIGHT), Some(Click::Menu));
+        assert_eq!(press(&frame, -50., 1., BUTTON_RIGHT), Some(Click::Menu));
+        assert_eq!(press(&down(), 1., 1., BUTTON_RIGHT), Some(Click::Menu));
         // the middle button
-        assert_eq!(press(&frame, 1., 0x112), None);
+        assert_eq!(press(&frame, 1., 1., 0x112), None);
     }
 
     #[test]
@@ -1609,7 +1629,7 @@ mod tests {
             for labels in [&["a"][..], &["a", "bcdefg"], &["abc"; 7]] {
                 for mode in [Mode::Circles, Mode::Chips] {
                     let polled = frame(mode, labels);
-                    let size = logical(&polled);
+                    let size = logical(&polled, 1.);
                     let factor = Scale::Fraction(scale).factor();
                     let drawn = render(&polled.model, mode, factor, &|text| {
                         text.chars().count() as f64 * 6.
@@ -1628,6 +1648,120 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_todays_sizes_when_the_board_scale_is_one() {
+        let polled = frame(Mode::Circles, &["a", "b"]);
+        assert_eq!(logical(&polled, 1.), (34, 21));
+        assert_eq!(
+            logical(&polled, 1.),
+            (polled.width_points() as u32, HEIGHT as u32)
+        );
+        assert_eq!(zoomed(MARGIN, 1.), MARGIN);
+        assert_eq!(zoomed(POPUP_GAP, 1.), POPUP_GAP);
+        let sheet = menu_sheet(&menu(), &Palette::DEFAULT, &six);
+        assert_eq!(
+            popup_size(&sheet, 1.),
+            (sheet.width as u32, sheet.height as u32)
+        );
+    }
+
+    #[test]
+    fn should_scale_the_surface_and_gaps_when_the_board_scale_is_set() {
+        let polled = frame(Mode::Circles, &["a", "b"]);
+        // 34 by 21 points
+        assert_eq!(logical(&polled, 1.5), (51, 32));
+        assert_eq!(logical(&polled, 2.), (68, 42));
+        assert_eq!(logical(&polled, 1.25), (43, 27));
+        assert_eq!((zoomed(MARGIN, 1.5), zoomed(MARGIN, 2.)), (6, 8));
+        assert_eq!((zoomed(POPUP_GAP, 1.5), zoomed(POPUP_GAP, 2.)), (6, 8));
+        let sheet = menu_sheet(&menu(), &Palette::DEFAULT, &six);
+        assert_eq!(
+            popup_size(&sheet, 2.),
+            (2 * sheet.width as u32, 2 * sheet.height as u32)
+        );
+        let chips = frame(Mode::Chips, &["a", "bcdefg"]);
+        let (width, height) = logical(&chips, 1.);
+        assert_eq!(logical(&chips, 2.), (2 * width, 2 * height));
+    }
+
+    #[test]
+    fn should_hit_the_session_under_the_pointer_when_the_board_scale_is_set() {
+        let mut polled = frame(Mode::Circles, &["a", "b"]);
+        polled.model.sessions[0].tooltip = "a".into();
+        polled.model.sessions[1].tooltip = "b".into();
+        for zoom in [1., 1.25, 1.5, 2., 4.] {
+            for (index, segment) in polled.segments.iter().enumerate() {
+                let middle = (segment.x + segment.width / 2.) * zoom;
+                let target = format!("sel-{}", ["a", "b"][index]);
+                assert_eq!(
+                    press(&polled, middle, zoom, BUTTON_LEFT),
+                    Some(Click::Act(Action::Focus(target))),
+                    "{zoom}"
+                );
+                assert_eq!(card_at(&polled, middle, zoom).map(|c| c.0), Some(index));
+            }
+            let past = f64::from(logical(&polled, zoom).0) + 1.;
+            assert_eq!(press(&polled, past, zoom, BUTTON_LEFT), None, "{zoom}");
+            assert_eq!(card_at(&polled, past, zoom), None, "{zoom}");
+        }
+        // 20 units is inside b at scale 1 and inside a at scale 2
+        let focus = |zoom| press(&polled, 20., zoom, BUTTON_LEFT);
+        assert_eq!(focus(1.), Some(Click::Act(Action::Focus("sel-b".into()))));
+        assert_eq!(focus(2.), Some(Click::Act(Action::Focus("sel-a".into()))));
+    }
+
+    // Whether every pixel past `width` by `height` is clear, so cutting there loses nothing.
+    fn clear_outside(image: &Image, width: usize, height: usize) -> bool {
+        (0..image.height).all(|y| {
+            (0..image.width).all(|x| (x < width && y < height) || image.pixel(x, y)[3] == 0)
+        })
+    }
+
+    #[test]
+    fn should_fit_the_image_in_the_buffer_when_the_board_scale_is_set() {
+        let measure = |text: &str| text.chars().count() as f64 * 6.;
+        let scales = [120, 125, 144, 150, 168, 180, 210, 240, 300]
+            .map(Scale::Fraction)
+            .into_iter()
+            .chain((1..=3).map(Scale::Whole));
+        for scale in scales {
+            for zoom in [0.5, 1., 1.1, 1.25, 1.5, 1.75, 2., 3., 4.] {
+                for labels in [&["a"][..], &["a", "bcdefg"], &["abc"; 7]] {
+                    for mode in [Mode::Circles, Mode::Chips] {
+                        let polled = frame(mode, labels);
+                        let size = logical(&polled, zoom);
+                        let factor = scale.factor() * zoom;
+                        let drawn = render(&polled.model, mode, factor, &measure);
+                        let (width, height, _) = pixels(&drawn.image, scale, size);
+                        assert!(
+                            clear_outside(&drawn.image, width, height),
+                            "{scale:?} {zoom} {labels:?} {mode:?}: {}x{} in {width}x{height}",
+                            drawn.image.width,
+                            drawn.image.height
+                        );
+                        assert_eq!(size.1, (HEIGHT * zoom).ceil() as u32);
+                        if let Scale::Whole(n) = scale {
+                            assert_eq!(
+                                (width, height),
+                                (size.0 as usize * n as usize, size.1 as usize * n as usize)
+                            );
+                        }
+                    }
+                }
+                let sheet = menu_sheet(&menu(), &Palette::DEFAULT, &six);
+                let size = popup_size(&sheet, zoom);
+                let image = paint_sheet(&sheet, &Palette::DEFAULT, scale.factor() * zoom, None);
+                let (width, height, _) = pixels(&image, scale, size);
+                assert!(
+                    clear_outside(&image, width, height),
+                    "menu {scale:?} {zoom}: {}x{} in {width}x{height}",
+                    image.width,
+                    image.height
+                );
+            }
+        }
+    }
+
+    #[test]
     fn should_keep_running_when_a_read_or_flush_would_block() {
         let io = |kind| Err::<usize, _>(WaylandError::Io(io::Error::from(kind)));
         assert!(unless_would_block(io(io::ErrorKind::WouldBlock)).is_ok());
@@ -1638,7 +1772,7 @@ mod tests {
     #[test]
     fn should_give_the_same_surface_size_when_the_whole_scale_changes() {
         let polled = frame(Mode::Chips, &["a", "bcdefg"]);
-        let size = logical(&polled);
+        let size = logical(&polled, 1.);
         for whole in 1..=4 {
             let drawn = render(&polled.model, Mode::Chips, f64::from(whole), &|text| {
                 text.chars().count() as f64 * 6.
@@ -1694,16 +1828,19 @@ mod tests {
         let mut frame = frame(Mode::Circles, &["a", "b"]);
         frame.model.sessions[0].tooltip = "a\nworking".into();
         frame.model.sessions[1].tooltip = "b\nidle".into();
-        assert_eq!(card_at(&frame, 1.), Some((0, "a\nworking".into())));
+        assert_eq!(card_at(&frame, 1., 1.), Some((0, "a\nworking".into())));
         let second = frame.segments[1];
-        assert_eq!(card_at(&frame, second.x + 1.), Some((1, "b\nidle".into())));
+        assert_eq!(
+            card_at(&frame, second.x + 1., 1.),
+            Some((1, "b\nidle".into()))
+        );
         for x in [-1., frame.width_points() + 1., f64::NAN] {
-            assert_eq!(card_at(&frame, x), None, "{x}");
+            assert_eq!(card_at(&frame, x, 1.), None, "{x}");
         }
-        assert_eq!(card_at(&down(), 1.), None);
+        assert_eq!(card_at(&down(), 1., 1.), None);
         // a session with no tooltip has no card
         frame.model.sessions[0].tooltip = " \n".into();
-        assert_eq!(card_at(&frame, 1.), None);
+        assert_eq!(card_at(&frame, 1., 1.), None);
     }
 
     fn six(text: &str) -> f64 {

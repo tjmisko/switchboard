@@ -58,12 +58,21 @@ fn press(frame: &Frame, x: f64, button: u8) -> Option<Press> {
     }
 }
 
+// A pointer x in window pixels, in points from the frame's left edge.
+fn frame_x(event_x: i16, margin: u16, scale: f64) -> f64 {
+    (f64::from(event_x) - f64::from(margin)) / scale
+}
+
 // Whole pixels per point; `GDK_SCALE` is the one X11 setting toolkits share.
 fn scale(gdk_scale: Option<&str>) -> f64 {
     gdk_scale
         .and_then(|value| value.trim().parse::<u8>().ok())
         .filter(|scale| (1..=8).contains(scale))
         .map_or(1., f64::from)
+}
+
+fn margin(scale: f64) -> u16 {
+    (MARGIN * scale).round() as u16
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -324,7 +333,7 @@ impl Bar {
         match event {
             Event::Expose(expose) if expose.count == 0 => self.draw()?,
             Event::ButtonPress(button) => {
-                let x = (f64::from(button.event_x) - f64::from(self.margin)) / self.frame.scale;
+                let x = frame_x(button.event_x, self.margin, self.frame.scale);
                 match press(&self.frame, x, button.detail) {
                     Some(Press::Act(action)) => {
                         (self.act)(action);
@@ -349,13 +358,14 @@ impl Bar {
 // Put the board in a dock window and serve it on the calling thread until the
 // window is destroyed. The board is polled four times a second and after each click.
 pub fn run() -> io::Result<()> {
+    let settings = config::board()?;
     let font = Rc::new(load_font()?);
     let commands = keys::spawn_dispatch("switchboard ui")?;
     let measure = {
         let font = font.clone();
         move |text: &str| text_width(&font, text)
     };
-    let scale = scale(std::env::var("GDK_SCALE").ok().as_deref());
+    let scale = scale(std::env::var("GDK_SCALE").ok().as_deref()) * settings.scale;
     let board = Board::new(config::feed_path(), None, false, Box::new(measure)).at_scale(scale);
     let (mut poll_board, act) = wire(board, commands.clone(), None, |_| Ok(()));
     let Some(mut frame) = poll_board() else {
@@ -367,7 +377,7 @@ pub fn run() -> io::Result<()> {
     let screen = conn.setup().roots[screen_number].clone();
     check_visual(&conn, &screen)?;
     let msb_first = conn.setup().image_byte_order == ImageOrder::MSB_FIRST;
-    let margin = (MARGIN * scale).round() as u16;
+    let margin = margin(scale);
     let bottom = std::env::var("SWITCHBOARD_BOARD_ANCHOR").as_deref() == Ok("bottom");
     let dock = dock(
         (screen.width_in_pixels, screen.height_in_pixels),
@@ -555,6 +565,55 @@ mod tests {
         assert_eq!(coordinate(40_000), i16::MAX);
         assert_eq!(coordinate(usize::MAX), i16::MAX);
         assert_eq!(dock((100, u16::MAX), 10, 0, true).y, i16::MAX);
+    }
+
+    fn scaled(labels: &[&str], scale: f64) -> Frame {
+        let sessions = frame(labels).model.sessions;
+        render(&Model { up: true, sessions }, Mode::Circles, scale, &|_| 0.)
+    }
+
+    #[test]
+    fn should_keep_todays_dock_when_the_board_scale_is_one() {
+        let frame = scaled(&["a", "b"], 1.);
+        assert_eq!((frame.image.width, frame.image.height), (34, 21));
+        assert_eq!(margin(1.), 4);
+        let dock = dock((1920, 1080), frame.image.height as u16, margin(1.), true);
+        assert_eq!((dock.y, dock.height), (1051, 29));
+        assert_eq!(frame_x(14, 4, 1.), 10.);
+    }
+
+    #[test]
+    fn should_scale_the_dock_and_hits_when_the_board_scale_is_set() {
+        for (scale, height, edge) in [(1.5, 32, 6), (2., 42, 8), (3., 63, 12)] {
+            let frame = scaled(&["a", "b"], scale);
+            assert_eq!(frame.image.height, height, "{scale}");
+            assert_eq!(margin(scale), edge, "{scale}");
+            let dock = dock((1920, 1080), height as u16, edge, true);
+            assert_eq!(dock.strut[3], u32::from(dock.height));
+            assert_eq!(dock.height as usize, height + 2 * edge as usize);
+            for (index, segment) in frame.segments.iter().enumerate() {
+                let middle = (segment.x + segment.width / 2.) * scale + f64::from(edge);
+                let x = frame_x(middle as i16, edge, scale);
+                let target = format!("sel-{}", ["a", "b"][index]);
+                assert_eq!(
+                    press(&frame, x, BUTTON_LEFT),
+                    Some(Press::Act(Action::Focus(target))),
+                    "{scale}"
+                );
+            }
+            let past = frame.image.width as i16 + edge as i16 + 1;
+            assert_eq!(press(&frame, frame_x(past, edge, scale), BUTTON_LEFT), None);
+        }
+        // 24 pixels in is session b at scale 1 and session a at scale 2
+        let at = |scale| {
+            press(
+                &scaled(&["a", "b"], scale),
+                frame_x(24, 0, scale),
+                BUTTON_LEFT,
+            )
+        };
+        assert_eq!(at(1.), Some(Press::Act(Action::Focus("sel-b".into()))));
+        assert_eq!(at(2.), Some(Press::Act(Action::Focus("sel-a".into()))));
     }
 
     #[test]
