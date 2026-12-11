@@ -179,14 +179,6 @@
     </div>
   </div>
 
-  <footer class="footer">
-    <div class="footer-item"><span class="fk">durations</span><span class="fv">Nanoseconds (÷1e9)</span></div>
-    <div class="footer-item"><span class="fk">tokens</span><span class="fv">Raw counts</span></div>
-    <div class="footer-item"><span class="fk">cost</span><span class="fv">USD</span></div>
-    <div class="footer-item"><span class="fk">plan %</span><span class="fv">From the <code>plan</code> file, else polled; see <code>docs/configuration.md</code></span></div>
-    <div class="footer-item"><span class="fk">contract</span><span class="fv">Switchboard <code>docs/query.md</code></span></div>
-  </footer>
-
   <dialog id="guide-dialog" class="guide-dialog" aria-label="Guide">
     <button type="button" class="guide-close icon" id="guide-close" title="Close (Esc)" aria-label="Close guide">&times;</button>
     <section class="guide" id="guide" aria-label="Guide">
@@ -457,6 +449,14 @@
           <tr><td>No focus data</td><td>Without a focus record for the day, the three-way split, User steering time and Force multiplier show &mdash;.</td></tr>
         </table>
         <p class="hint prose">The 2 min, 15 s, 60 s, 2 s and 10 min figures are defaults. The dashboard settings file can change them.</p>
+        <h3>Units</h3>
+        <table class="kv-table prose">
+          <tr><td>Durations</td><td>Nanoseconds (÷1e9)</td></tr>
+          <tr><td>Tokens</td><td>Raw counts</td></tr>
+          <tr><td>Cost</td><td>USD</td></tr>
+          <tr><td>Plan %</td><td>From the <code>plan</code> file, else polled; see <code>docs/configuration.md</code></td></tr>
+          <tr><td>Contract</td><td>Switchboard <code>docs/query.md</code></td></tr>
+        </table>
       </section>
     </section>
   </dialog>

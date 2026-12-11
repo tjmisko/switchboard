@@ -1071,23 +1071,6 @@ body.view-tools .boxes { grid-template-columns: minmax(0, 2.15fr) minmax(0, 0.7f
   .cal-day { transition: none; }
 }
 
-.footer {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 7px 28px;
-  padding: 14px 18px 28px;
-  font-size: 11px;
-  border-top: 1px solid var(--border-soft);
-}
-.footer-item { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.footer .fk {
-  flex: none; min-width: 62px;
-  text-transform: uppercase; letter-spacing: 0.5px;
-  color: var(--fg-dim);
-}
-.footer .fv { color: var(--fg-muted); min-width: 0; }
-.footer code { font-family: var(--mono); color: var(--fg-muted); }
-
 .skeleton .ghost,
 .ghost-text,
 .proj-row.ghost-row .ghost-fill {
