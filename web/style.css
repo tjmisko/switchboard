@@ -183,7 +183,7 @@ button.icon:disabled:hover { border-color: var(--border); }
 :root[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 
 .live-board {
-  display: flex; align-items: center; gap: 6px;
+  display: flex; align-items: center; justify-content: safe center; gap: 6px;
   min-width: 0; flex: 1 1 0; overflow-x: auto; scrollbar-width: none;
 }
 .live-board::-webkit-scrollbar { display: none; }
@@ -193,7 +193,7 @@ button.icon:disabled:hover { border-color: var(--border); }
   padding: 5px 10px; font-size: 13px; line-height: 1.2;
   border-radius: 999px; cursor: pointer;
 }
-.board-chip { flex: 0 1 auto; min-width: 9ch; max-width: 22ch; }
+.board-chip { flex: 1 1 0; min-width: 9ch; max-width: max-content; }
 .live-board .board-attention { flex: none; border-radius: 6px; }
 .board-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--c-unknown); }
