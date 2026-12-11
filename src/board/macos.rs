@@ -724,6 +724,7 @@ mod tests {
                     status: crate::model::status::Status::Idle,
                     focused: false,
                     dim: false,
+                    remote: false,
                     tooltip: String::new(),
                 }],
             },

@@ -2,9 +2,10 @@
 //! frame, with fontdue for the chip labels.
 
 use super::{
-    Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Item, Label, Model, Poll, SCALE, Shape,
+    Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Item, Label, Model, Poll, SCALE,
+    STRIP_HEIGHT, Shape, Strip,
     glyphs::{blend, draw_labels, load_font, text_width},
-    hit, render_in, wire,
+    hit, render_strip, wire,
 };
 use crate::bar::palette::{Palette, Style};
 use crate::{config, keys};
@@ -69,8 +70,6 @@ const BUTTON_LEFT: u32 = 0x110;
 const BUTTON_RIGHT: u32 = 0x111;
 // One wheel notch in `axis_value120` units.
 const NOTCH: i32 = 120;
-// Space between the surface and the screen edge, in surface units.
-const MARGIN: i32 = 4;
 const REFRESH: Timespec = Timespec {
     tv_sec: 0,
     tv_nsec: 250_000_000,
@@ -179,19 +178,40 @@ fn popup_size(sheet: &Sheet, zoom: f64) -> (u32, u32) {
     )
 }
 
+// The configured size, with what was asked or the row's own width for a side left at 0.
+fn surface_size(configured: (u32, u32), asked: (u32, u32), row: (u32, u32)) -> (u32, u32) {
+    let pick = |given: u32, fallback: u32| if given == 0 { fallback } else { given };
+    (
+        pick(configured.0, pick(asked.0, row.0)),
+        pick(configured.1, asked.1),
+    )
+}
+
 // A length in surface units times `zoom`, rounded.
 fn zoomed(units: i32, zoom: f64) -> i32 {
     (f64::from(units) * zoom).round() as i32
 }
 
+// The strip's height in surface units.
+fn strip_height(zoom: f64) -> u32 {
+    (STRIP_HEIGHT * zoom - 1e-6).ceil() as u32
+}
+
 // The board for one surface, drawn at that surface's scale.
-fn paint_board(frame: &Frame, palette: &Palette, scale: Scale, zoom: f64, font: &Font) -> Image {
+fn paint_board(
+    frame: &Frame,
+    palette: &Palette,
+    scale: Scale,
+    zoom: f64,
+    strip: Strip,
+    font: &Font,
+) -> Frame {
     let factor = scale.factor() * zoom;
-    let mut drawn = render_in(palette, &frame.model, frame.mode, factor, &|text| {
+    let mut drawn = render_strip(palette, &frame.model, frame.mode, factor, strip, &|text| {
         text_width(font, text)
     });
     draw_labels(&mut drawn.image, &drawn.labels, factor, font);
-    drawn.image
+    drawn
 }
 
 #[derive(Debug, PartialEq)]
@@ -305,7 +325,7 @@ fn menu_change(shown: &Sheet, fresh: &Sheet) -> MenuChange {
     MenuChange::Close
 }
 
-fn palette(colors: &[(String, Vec<String>)]) -> io::Result<Palette> {
+pub(super) fn palette(colors: &[(String, Vec<String>)]) -> io::Result<Palette> {
     let mut palette = Palette::DEFAULT;
     for (role, values) in colors {
         let values: Vec<&str> = values.iter().map(String::as_str).collect();
@@ -554,6 +574,10 @@ struct Panel {
     // The surface size last asked for; a buffer waits for its configure.
     asked: (u32, u32),
     waiting: bool,
+    // The size the compositor gave, in surface units.
+    size: (u32, u32),
+    // What the panel shows, for hit-testing.
+    shown: Option<Frame>,
 }
 
 impl Drop for Panel {
@@ -681,9 +705,7 @@ impl Bar {
             Some("switchboard"),
             output.as_ref(),
         );
-        layer.set_anchor(self.edge);
-        let margin = zoomed(MARGIN, self.zoom);
-        layer.set_margin(margin, 0, margin, 0);
+        layer.set_anchor(self.edge | Anchor::LEFT | Anchor::RIGHT);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         let (fractional, viewport) = match (&self.fractions, &self.viewporter) {
             (Some(fractions), Some(viewporter)) => (
@@ -704,6 +726,8 @@ impl Bar {
             scale: Scale::Whole(whole),
             asked: (0, 0),
             waiting: false,
+            size: (0, 0),
+            shown: None,
         });
         self.present(self.panels.len() - 1);
     }
@@ -801,22 +825,32 @@ impl Bar {
             return;
         };
         let panel = &mut self.panels[index];
-        let size = logical(frame, self.zoom);
-        if size.0 == 0 || size.1 == 0 {
-            return;
-        }
-        if size != panel.asked {
-            panel.asked = size;
+        let asked = (0, strip_height(self.zoom));
+        if asked != panel.asked {
+            panel.asked = asked;
             panel.waiting = true;
-            panel.layer.set_size(size.0, size.1);
-            panel.layer.set_exclusive_zone(size.1 as i32);
+            panel.layer.set_size(asked.0, asked.1);
+            panel.layer.set_exclusive_zone(asked.1 as i32);
             panel.layer.commit();
             return;
         }
         if panel.waiting {
             return;
         }
-        let image = paint_board(frame, &self.palette, panel.scale, self.zoom, &self.font);
+        let size = surface_size(panel.size, asked, logical(frame, self.zoom));
+        let strip = Strip {
+            width: f64::from(size.0) / self.zoom,
+            height: f64::from(size.1) / self.zoom,
+            bottom: self.edge == Anchor::BOTTOM,
+        };
+        let drawn = paint_board(
+            frame,
+            &self.palette,
+            panel.scale,
+            self.zoom,
+            strip,
+            &self.font,
+        );
         let surface = panel.layer.wl_surface();
         if attach(
             &mut self.pool,
@@ -824,10 +858,11 @@ impl Bar {
             panel.viewport.as_ref(),
             panel.scale,
             size,
-            &image,
+            &drawn.image,
         ) {
             panel.layer.commit();
         }
+        panel.shown = Some(drawn);
     }
 
     fn rescale(&mut self, index: usize, scale: Scale) {
@@ -850,7 +885,8 @@ impl Bar {
             return;
         }
         let wanted = self.hover.as_ref().and_then(|(surface, x)| {
-            let (index, text) = card_at(self.frame.as_ref()?, *x, self.zoom)?;
+            let shown = self.panels[self.panel_at(surface)?].shown.as_ref()?;
+            let (index, text) = card_at(shown, *x, self.zoom)?;
             Some((surface.clone(), Shown::Card { index, text }))
         });
         let current = self
@@ -864,10 +900,16 @@ impl Bar {
         let Some((surface, shown)) = wanted else {
             return;
         };
-        let (Some(frame), Shown::Card { index, text }) = (&self.frame, &shown) else {
+        let Shown::Card { index, text } = &shown else {
             return;
         };
-        let segment = frame.segments[*index];
+        let Some(segment) = self
+            .panel_at(&surface)
+            .and_then(|at| self.panels[at].shown.as_ref())
+            .and_then(|frame| frame.segments.get(*index).copied())
+        else {
+            return;
+        };
         let sheet = card_sheet(text, &self.palette, &|line| text_width(&self.font, line));
         let span = (segment.x * self.zoom, segment.width * self.zoom);
         self.open_popup(qh, &surface, span, sheet, shown, None);
@@ -1050,12 +1092,13 @@ impl LayerShellHandler for Bar {
         _: &Connection,
         _: &QueueHandle<Self>,
         layer: &LayerSurface,
-        _: LayerSurfaceConfigure,
+        configure: LayerSurfaceConfigure,
         _: u32,
     ) {
         let Some(index) = self.panels.iter().position(|panel| &panel.layer == layer) else {
             return;
         };
+        self.panels[index].size = configure.new_size;
         self.panels[index].waiting = false;
         self.present(index);
     }
@@ -1133,8 +1176,8 @@ impl PointerHandler for Bar {
                         continue;
                     }
                     let click = self
-                        .frame
-                        .as_ref()
+                        .panel_at(&event.surface)
+                        .and_then(|at| self.panels[at].shown.as_ref())
                         .and_then(|frame| press(frame, x, self.zoom, button));
                     match click {
                         Some(Click::Act(action)) => {
@@ -1476,6 +1519,7 @@ mod tests {
                 status: Status::Idle,
                 focused: false,
                 dim: false,
+                remote: false,
                 tooltip: String::new(),
             })
             .collect();
@@ -1655,8 +1699,8 @@ mod tests {
             logical(&polled, 1.),
             (polled.width_points() as u32, HEIGHT as u32)
         );
-        assert_eq!(zoomed(MARGIN, 1.), MARGIN);
         assert_eq!(zoomed(POPUP_GAP, 1.), POPUP_GAP);
+        assert_eq!(strip_height(1.), 30);
         let sheet = menu_sheet(&menu(), &Palette::DEFAULT, &six);
         assert_eq!(
             popup_size(&sheet, 1.),
@@ -1671,8 +1715,9 @@ mod tests {
         assert_eq!(logical(&polled, 1.5), (51, 32));
         assert_eq!(logical(&polled, 2.), (68, 42));
         assert_eq!(logical(&polled, 1.25), (43, 27));
-        assert_eq!((zoomed(MARGIN, 1.5), zoomed(MARGIN, 2.)), (6, 8));
         assert_eq!((zoomed(POPUP_GAP, 1.5), zoomed(POPUP_GAP, 2.)), (6, 8));
+        assert_eq!((strip_height(1.5), strip_height(2.)), (45, 60));
+        assert_eq!(strip_height(1.25), 38);
         let sheet = menu_sheet(&menu(), &Palette::DEFAULT, &six);
         assert_eq!(
             popup_size(&sheet, 2.),
@@ -1725,20 +1770,33 @@ mod tests {
             .chain((1..=3).map(Scale::Whole));
         for scale in scales {
             for zoom in [0.5, 1., 1.1, 1.25, 1.5, 1.75, 2., 3., 4.] {
-                for labels in [&["a"][..], &["a", "bcdefg"], &["abc"; 7]] {
+                for output in [1000, 1280, 1366, 1920, 2560, 3840] {
                     for mode in [Mode::Circles, Mode::Chips] {
-                        let polled = frame(mode, labels);
-                        let size = logical(&polled, zoom);
+                        let polled = frame(mode, &["a", "bcdefg"]);
+                        let size = (output, strip_height(zoom));
                         let factor = scale.factor() * zoom;
-                        let drawn = render(&polled.model, mode, factor, &measure);
+                        let strip = Strip {
+                            width: f64::from(output) / zoom,
+                            height: f64::from(size.1) / zoom,
+                            bottom: true,
+                        };
+                        let drawn = render_strip(
+                            &Palette::DEFAULT,
+                            &polled.model,
+                            mode,
+                            factor,
+                            strip,
+                            &measure,
+                        );
                         let (width, height, _) = pixels(&drawn.image, scale, size);
                         assert!(
-                            clear_outside(&drawn.image, width, height),
-                            "{scale:?} {zoom} {labels:?} {mode:?}: {}x{} in {width}x{height}",
+                            drawn.image.width <= width && drawn.image.height <= height,
+                            "{scale:?} {zoom} {output} {mode:?}: {}x{} in {width}x{height}",
                             drawn.image.width,
                             drawn.image.height
                         );
-                        assert_eq!(size.1, (HEIGHT * zoom).ceil() as u32);
+                        // the strip fills the buffer, but for a pixel of rounding
+                        assert!(width - drawn.image.width <= 1 && height - drawn.image.height <= 1);
                         if let Scale::Whole(n) = scale {
                             assert_eq!(
                                 (width, height),
@@ -1757,6 +1815,186 @@ mod tests {
                     image.width,
                     image.height
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn should_take_the_configured_size_when_the_compositor_gives_one() {
+        assert_eq!(surface_size((1920, 45), (0, 45), (100, 21)), (1920, 45));
+        assert_eq!(surface_size((0, 0), (0, 45), (100, 21)), (100, 45));
+        assert_eq!(surface_size((0, 50), (0, 45), (100, 21)), (100, 50));
+    }
+
+    #[test]
+    fn should_hit_the_session_on_the_strip_when_the_board_scale_is_set() {
+        let polled = frame(Mode::Chips, &["a", "bcdefg", "hi"]);
+        for zoom in [1., 1.25, 1.5, 2.] {
+            let strip = Strip {
+                width: 1920. / zoom,
+                height: f64::from(strip_height(zoom)) / zoom,
+                bottom: true,
+            };
+            let shown = render_strip(
+                &Palette::DEFAULT,
+                &polled.model,
+                Mode::Chips,
+                zoom,
+                strip,
+                &six,
+            );
+            for (index, segment) in shown.segments.iter().enumerate() {
+                let x = (segment.x + segment.width / 2.) * zoom;
+                let target = shown.targets[index].clone();
+                assert_eq!(
+                    press(&shown, x, zoom, BUTTON_LEFT),
+                    Some(Click::Act(Action::Focus(target))),
+                    "{zoom}"
+                );
+            }
+            let last = shown.segments[2];
+            let past = (last.x + last.width) * zoom + 1.;
+            assert_eq!(press(&shown, past, zoom, BUTTON_LEFT), None, "{zoom}");
+        }
+    }
+
+    // The image as an RGBA PNG with stored deflate blocks.
+    fn png(image: &Image) -> Vec<u8> {
+        fn crc(bytes: &[u8]) -> u32 {
+            let mut c = !0u32;
+            for &byte in bytes {
+                c ^= u32::from(byte);
+                for _ in 0..8 {
+                    c = if c & 1 == 1 {
+                        0xedb8_8320 ^ (c >> 1)
+                    } else {
+                        c >> 1
+                    };
+                }
+            }
+            !c
+        }
+        let mut raw = Vec::new();
+        for y in 0..image.height {
+            raw.push(0);
+            for x in 0..image.width {
+                let [r, g, b, a] = image.pixel(x, y);
+                let straight = |c: u8| match a {
+                    0 => 0,
+                    _ => ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8,
+                };
+                raw.extend([straight(r), straight(g), straight(b), a]);
+            }
+        }
+        let mut zlib = vec![0x78, 0x01];
+        let blocks = raw.chunks(65_535).count();
+        for (index, block) in raw.chunks(65_535).enumerate() {
+            zlib.push(u8::from(index + 1 == blocks));
+            let length = block.len() as u16;
+            zlib.extend(length.to_le_bytes());
+            zlib.extend((!length).to_le_bytes());
+            zlib.extend(block);
+        }
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in &raw {
+            a = (a + u32::from(byte)) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        zlib.extend(((b << 16) | a).to_be_bytes());
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut chunk = |kind: &[u8], data: &[u8]| {
+            out.extend((data.len() as u32).to_be_bytes());
+            let body = [kind, data].concat();
+            out.extend(&body);
+            out.extend(crc(&body).to_be_bytes());
+        };
+        let mut header = Vec::new();
+        header.extend((image.width as u32).to_be_bytes());
+        header.extend((image.height as u32).to_be_bytes());
+        header.extend([8, 6, 0, 0, 0]);
+        chunk(b"IHDR", &header);
+        chunk(b"IDAT", &zlib);
+        chunk(b"IEND", &[]);
+        out
+    }
+
+    // The user's colors, as their config sets them.
+    fn shot_palette() -> Palette {
+        let mut palette = Palette::DEFAULT;
+        for (role, colors) in [
+            ("working", &["213f2e", "4d7d5e", "a6e3a1"][..]),
+            ("idle", &["734819", "c8863c", "fab387"]),
+            ("attention", &["6b1c1a", "c8453e", "e2574c"]),
+            ("muted", &["313244", "6c7086", "a6adc8"]),
+            ("text", &["f4f6fb"]),
+            ("background", &["11111b"]),
+        ] {
+            palette.set(role, colors).unwrap();
+        }
+        palette
+    }
+
+    fn shot_session(label: &str, status: Status, focused: bool, remote: bool) -> Session {
+        Session {
+            selector: format!("sel-{label}"),
+            label: label.into(),
+            short: label.into(),
+            status,
+            focused,
+            dim: status == Status::Suspended,
+            remote,
+            tooltip: format!("{label}\n{}", status.name()),
+        }
+    }
+
+    fn shots_dir() -> std::path::PathBuf {
+        let home = std::env::var_os("HOME").expect("HOME must be set");
+        let dir = std::path::PathBuf::from(home).join(".cache/board-shots");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    // The strip `width` units wide at board-scale `zoom` on a scale 1 output, with labels.
+    fn shot_strip(model: &Model, mode: Mode, zoom: f64, width: u32, font: &Font) -> Frame {
+        let strip = Strip {
+            width: f64::from(width) / zoom,
+            height: f64::from(strip_height(zoom)) / zoom,
+            bottom: true,
+        };
+        let polled = Frame {
+            model: model.clone(),
+            mode,
+            ..render(model, mode, 1., &|_| 0.)
+        };
+        paint_board(&polled, &shot_palette(), Scale::Whole(1), zoom, strip, font)
+    }
+
+    #[test]
+    #[ignore = "writes PNGs to ~/.cache/board-shots for a person to look at"]
+    fn should_write_board_shots_when_asked() {
+        let font = load_font().unwrap();
+        let model = Model {
+            up: true,
+            sessions: vec![
+                shot_session("switchboard Pre Push", Status::Working, true, false),
+                shot_session("fathom.nvim", Status::Idle, false, true),
+                shot_session("dotfiles", Status::Suspended, false, false),
+                shot_session("server Deploy", Status::Permission, false, false),
+            ],
+        };
+        let dir = shots_dir();
+        for mode in [Mode::Chips, Mode::Circles] {
+            for zoom in [1., 1.5] {
+                let shown = shot_strip(&model, mode, zoom, 800, &font);
+                let name = format!(
+                    "{}-{zoom}.png",
+                    if mode == Mode::Chips {
+                        "chips"
+                    } else {
+                        "circles"
+                    }
+                );
+                std::fs::write(dir.join(name), png(&shown.image)).unwrap();
             }
         }
     }

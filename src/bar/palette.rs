@@ -63,6 +63,15 @@ impl Palette {
         background: [0x1a, 0x1b, 0x26],
     };
 
+    pub fn shades(&self, status: Status) -> Shades {
+        match status.tone() {
+            Tone::Working => self.working,
+            Tone::Idle => self.idle,
+            Tone::Attention => self.attention,
+            Tone::Muted => self.muted,
+        }
+    }
+
     pub fn style(&self, status: Status, focused: bool) -> Style {
         let shades = match status.tone() {
             Tone::Working => self.working,

@@ -18,6 +18,7 @@ fn model() -> Model {
             status: Status::Working,
             focused: false,
             dim: false,
+            remote: false,
             tooltip: "a\nworking".into(),
         }],
     }
