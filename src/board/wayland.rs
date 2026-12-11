@@ -312,15 +312,21 @@ fn unmatched(chosen: &[String], found: &[Option<String>]) -> Option<String> {
 
 #[derive(Debug, PartialEq)]
 enum AfterClose {
-    Exit,
+    ReopenAny,
     Reopen,
     Forget,
+}
+
+// Whether to open the compositor's own panel again: a while after it was
+// closed, once no panel is open and there is an output to put it on.
+fn reopen_any_due(closed_at: Option<Instant>, now: Instant, open: bool, outputs: bool) -> bool {
+    closed_at.is_some_and(|at| now.duration_since(at) >= REOPEN) && !open && outputs
 }
 
 // What to do when the compositor closes a panel.
 fn after_close(chosen: &[String], output_present: bool) -> AfterClose {
     match (chosen.is_empty(), output_present) {
-        (true, _) => AfterClose::Exit,
+        (true, _) => AfterClose::ReopenAny,
         (false, true) => AfterClose::Reopen,
         (false, false) => AfterClose::Forget,
     }
@@ -848,6 +854,8 @@ struct Bar {
     panels: Vec<Panel>,
     // Outputs whose panel the compositor closed, and when.
     reopen: Vec<(wl_output::WlOutput, Instant)>,
+    // When the compositor closed the panel it placed itself.
+    reopen_any: Option<Instant>,
     pointer: Option<wl_pointer::WlPointer>,
     seat: Option<wl_seat::WlSeat>,
     font: Rc<Font>,
@@ -862,7 +870,6 @@ struct Bar {
     // The panel under the pointer and the pointer's x there.
     hover: Option<(wl_surface::WlSurface, f64)>,
     wheel: i32,
-    closed: bool,
 }
 
 impl Bar {
@@ -962,6 +969,11 @@ impl Bar {
         self.reopen = waiting;
         for (output, _) in due {
             self.sync_output(qh, output);
+        }
+        let outputs = self.outputs.outputs().next().is_some();
+        if reopen_any_due(self.reopen_any, now, !self.panels.is_empty(), outputs) {
+            self.reopen_any = None;
+            self.add_panel(qh, None);
         }
     }
 
@@ -1274,7 +1286,7 @@ impl LayerShellHandler for Bar {
             .as_ref()
             .is_some_and(|output| self.outputs.outputs().any(|known| &known == output));
         match (after_close(&self.chosen, present), output) {
-            (AfterClose::Exit, _) => self.closed = true,
+            (AfterClose::ReopenAny, _) => self.reopen_any = Some(Instant::now()),
             (AfterClose::Reopen, Some(output)) => self.reopen.push((output, Instant::now())),
             _ => {}
         }
@@ -1649,7 +1661,7 @@ pub fn run() -> io::Result<()> {
         open: None,
         hover: None,
         wheel: 0,
-        closed: false,
+        reopen_any: None,
     };
     if bar.chosen.is_empty() {
         bar.add_panel(&qh, None);
@@ -1667,7 +1679,7 @@ pub fn run() -> io::Result<()> {
         eprintln!("{warning}");
     }
     let notify = super::notify::feed_notify();
-    while !bar.closed {
+    loop {
         bar.refresh(&qh);
         unless_would_block(queue.flush())?;
         if let Some(guard) = queue.prepare_read() {
@@ -1694,7 +1706,6 @@ pub fn run() -> io::Result<()> {
         }
         queue.dispatch_pending(&mut bar).map_err(io::Error::other)?;
     }
-    Ok(())
 }
 
 // A non-blocking read or flush that has nothing to do yet is not a failure.
@@ -2958,9 +2969,20 @@ mod tests {
     }
 
     #[test]
-    fn should_exit_when_the_compositor_closes_the_only_bar() {
-        assert_eq!(after_close(&[], false), AfterClose::Exit);
-        assert_eq!(after_close(&[], true), AfterClose::Exit);
+    fn should_wait_to_reopen_when_the_compositor_closes_the_bar_it_placed() {
+        assert_eq!(after_close(&[], false), AfterClose::ReopenAny);
+        assert_eq!(after_close(&[], true), AfterClose::ReopenAny);
+    }
+
+    #[test]
+    fn should_reopen_the_placed_bar_only_when_due_with_no_panel_and_an_output() {
+        let now = Instant::now();
+        let closed = now - REOPEN;
+        assert!(reopen_any_due(Some(closed), now, false, true));
+        assert!(!reopen_any_due(None, now, false, true));
+        assert!(!reopen_any_due(Some(now), now, false, true));
+        assert!(!reopen_any_due(Some(closed), now, true, true));
+        assert!(!reopen_any_due(Some(closed), now, false, false));
     }
 
     #[test]
