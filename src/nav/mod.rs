@@ -90,7 +90,7 @@ pub fn route_for_address(
     }
     ttys.sort_unstable();
     if ttys.len() <= 1 {
-        return ttys.first().copied().or(current);
+        return ttys.first().copied();
     }
     let mut focused = ttys
         .iter()

@@ -323,12 +323,12 @@ fn should_select_the_session_in_a_focused_window_when_the_compositor_reports_its
 }
 
 #[test]
-fn should_leave_the_selection_unchanged_when_the_address_matches_no_route() {
+fn should_clear_the_selection_when_the_address_matches_no_route() {
     let routes = two_window_routes("0x200", None);
     let current = tty_of(&routes, "0x100");
     assert_eq!(
         route_for_address(&routes, Some("0x999"), Some(current)),
-        Some(current)
+        None
     );
     assert_eq!(route_for_address(&routes, Some("0x999"), None), None);
 }
