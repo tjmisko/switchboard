@@ -42,6 +42,19 @@ pane on the route has the keyboard in its terminal (WezTerm's
 window), checked for 1.5 s after the dispatch; otherwise `metrics` counts a
 failure.
 
+## Order
+
+Sessions sort by desktop (Space), then window position, then tab, as they do under a
+tiling window manager. Desktops are numbered from 1 across displays in Mission
+Control's order. The desktop comes from the private CGS calls Mission Control uses
+(`CGSCopyManagedDisplaySpaces`, `CGSCopySpacesForWindows`), which macOS does not
+document; if a release changes them, sessions fall back to the order they were first
+seen. A window's id is read through Accessibility while it is on the current desktop
+and kept after it moves, so a WezTerm window on another desktop is placed once it has
+been seen since the daemon started. Tabs follow the tab bar, so dragging a tab
+re-sorts its sessions. Terminal.app sessions are not placed yet and sort after
+WezTerm's.
+
 ## Terminal.app
 
 Terminal.app has no CLI, so switchboard drives it over AppleScript, keyed by each
