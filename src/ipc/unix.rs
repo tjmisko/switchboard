@@ -172,3 +172,45 @@ fn remove_stale(path: &Path) -> io::Result<()> {
         result => result,
     }
 }
+
+/// The live endpoint: a stream socket, mode 0600, that accepts only this user.
+pub struct LiveListener(tokio::net::UnixListener);
+
+pub type LiveReader = tokio::net::unix::OwnedReadHalf;
+pub type LiveWriter = tokio::net::unix::OwnedWriteHalf;
+
+/// Bind the live endpoint. A socket file a running daemon still answers on is
+/// refused with `AddrInUse`; a dead one is replaced.
+pub fn bind_live(path: &Path) -> io::Result<LiveListener> {
+    use std::os::unix::fs::PermissionsExt;
+    match std::os::unix::net::UnixStream::connect(path) {
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                format!("{} is served by a running daemon", path.display()),
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => remove_stale(path)?,
+        Err(error) => return Err(error),
+    }
+    let listener = tokio::net::UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(LiveListener(listener))
+}
+
+impl LiveListener {
+    pub async fn accept(&self) -> io::Result<(LiveReader, LiveWriter)> {
+        loop {
+            let (stream, _) = self.0.accept().await?;
+            let uid = rustix::process::getuid().as_raw();
+            if stream.peer_cred().is_ok_and(|peer| peer.uid() == uid) {
+                return Ok(stream.into_split());
+            }
+        }
+    }
+}
+
+pub async fn live_client(path: &Path) -> io::Result<(LiveReader, LiveWriter)> {
+    Ok(tokio::net::UnixStream::connect(path).await?.into_split())
+}

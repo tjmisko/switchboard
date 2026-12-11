@@ -115,3 +115,25 @@ impl CommandStream {
 pub async fn command_client(_path: &Path) -> io::Result<CommandStream> {
     Err(unsupported())
 }
+
+pub struct LiveListener(());
+
+pub type LiveReader = tokio::io::Empty;
+pub type LiveWriter = tokio::io::Sink;
+
+// WINDOWS-TODO(W2): a byte-mode pipe server for the live feed, refusing to bind while another
+// daemon serves it, and accepting only this user.
+pub fn bind_live(_path: &Path) -> io::Result<LiveListener> {
+    Err(unsupported())
+}
+
+impl LiveListener {
+    pub async fn accept(&self) -> io::Result<(LiveReader, LiveWriter)> {
+        Err(unsupported())
+    }
+}
+
+// WINDOWS-TODO(W2): connect to the live pipe.
+pub async fn live_client(_path: &Path) -> io::Result<(LiveReader, LiveWriter)> {
+    Err(unsupported())
+}

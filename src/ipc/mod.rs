@@ -24,6 +24,6 @@ use windows as os;
 
 pub use os::{
     CommandListener, CommandReader, CommandStream, CommandWriter, Datagram, DatagramSender,
-    RecordSender, bind_commands, bind_datagram, command_client, datagram_pair, record_sender,
-    send_record,
+    LiveListener, LiveReader, LiveWriter, RecordSender, bind_commands, bind_datagram, bind_live,
+    command_client, datagram_pair, live_client, record_sender, send_record,
 };
