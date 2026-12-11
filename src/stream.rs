@@ -1,6 +1,6 @@
 //! `switchboard stream`: live view for a hub to read over ssh
 
-use crate::{config, present};
+use crate::{config, present, present::subscribe::Change};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io, time::Duration};
 use tokio::{
@@ -13,7 +13,11 @@ pub const HEARTBEAT: Duration = Duration::from_secs(10);
 
 pub fn read_live_view() -> Option<(Value, crate::process::ProcessKey)> {
     let bytes = std::fs::read(config::feed_path()).ok()?;
-    let view: Value = serde_json::from_slice(&bytes).ok()?;
+    live_view(&bytes)
+}
+
+fn live_view(bytes: &[u8]) -> Option<(Value, crate::process::ProcessKey)> {
+    let view: Value = serde_json::from_slice(bytes).ok()?;
     let owner = present::live_owner(&present::Feed::from_json(&view))?;
     Some((view, owner))
 }
@@ -106,13 +110,17 @@ pub async fn stream<W: AsyncWrite + Unpin>(
 }
 
 pub async fn run() -> io::Result<()> {
-    let mut feed = present::watch::FeedWatch::new(&config::feed_path())?;
+    let mut feed = present::subscribe::Subscription::new(&config::feed_path());
+    let mut change = feed.next().await?;
     if read_live_view().is_none() {
         return Err(io::Error::other("Switchboard daemon is not running"));
     }
     let mut known: HashMap<(i64, u64), bool> = HashMap::new();
-    let mut source = move || {
-        let (mut view, owner) = read_live_view()?;
+    let mut source = move |change: Change| {
+        let (mut view, owner) = match change {
+            Change::Line(line) => live_view(line.as_bytes()),
+            Change::File => read_live_view(),
+        }?;
         let publisher = crate::process::open_watch(owner)?;
         let mut seen = HashMap::new();
         mark_reattach(&mut view, &mut |pid, starttime| {
@@ -129,15 +137,15 @@ pub async fn run() -> io::Result<()> {
     let mut started = false;
     let next = async move || -> io::Result<Option<Value>> {
         if std::mem::replace(&mut started, true) {
-            tokio::select! {
-                changed = feed.changed() => changed?,
+            change = tokio::select! {
+                change = feed.next() => change?,
                 _ = present::watch::exited(publisher.as_ref()) => {
                     publisher = None;
                     return Ok(None);
                 }
-            }
+            };
         }
-        let (view, watch) = source().unzip();
+        let (view, watch) = source(std::mem::replace(&mut change, Change::File)).unzip();
         publisher = watch;
         Ok(view)
     };

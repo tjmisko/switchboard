@@ -8,6 +8,8 @@ use crate::{
 use serde_json::Value;
 use std::{io, os::unix::fs::PermissionsExt, path::Path};
 
+pub mod subscribe;
+pub mod subscribe_sync;
 pub mod watch;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -112,8 +114,15 @@ fn publisher_of(view: &Value) -> Option<ProcessKey> {
 
 fn read_json(path: &Path) -> io::Result<Value> {
     let bytes = std::fs::read(path)?;
-    serde_json::from_slice(&bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    parse_json(&bytes)
+}
+
+fn parse_json(bytes: &[u8]) -> io::Result<Value> {
+    serde_json::from_slice(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+pub fn parse(line: &str) -> io::Result<Feed> {
+    parse_json(line.as_bytes()).map(|view| Feed::from_json(&view))
 }
 
 /// The only JSON parse on the consumer side.
