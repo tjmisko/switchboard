@@ -29,7 +29,6 @@ pub use state::{Done, Nav};
 use focus::FocusStrategy;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
     sync::{mpsc, oneshot, watch},
 };
 
@@ -588,13 +587,13 @@ pub struct Publish {
 }
 
 async fn accept(
-    listener: UnixListener,
+    listener: crate::ipc::CommandListener,
     tx: mpsc::Sender<Request>,
     queries: mpsc::Sender<crate::model::ingest::Query>,
     classifier: Arc<crate::model::tasks::Classifier>,
 ) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
+        let Ok(stream) = listener.accept().await else {
             return;
         };
         let tx = tx.clone();
@@ -668,7 +667,7 @@ fn spawn_desktop_setup(desktop: &watch::Receiver<Option<Wm>>) {
 }
 
 pub async fn serve(
-    listener: UnixListener,
+    listener: crate::ipc::CommandListener,
     mut views: watch::Receiver<Arc<LiveView>>,
     publish: Publish,
     events: mpsc::WeakSender<crate::model::events::Event>,
@@ -841,12 +840,12 @@ fn remote_bound(link: &Link, pane: federation::PaneId) -> Option<RemoteKey> {
 
 pub async fn client(path: &Path, command: &str) -> io::Result<String> {
     use tokio::io::AsyncReadExt;
-    let mut stream = UnixStream::connect(path).await?;
-    stream.write_all(format!("{command}\n").as_bytes()).await?;
+    let (mut reader, mut writer) = crate::ipc::command_client(path).await?.into_split();
+    writer.write_all(format!("{command}\n").as_bytes()).await?;
     let mut response = String::new();
     tokio::time::timeout(
         Duration::from_secs(10),
-        stream.read_to_string(&mut response),
+        reader.read_to_string(&mut response),
     )
     .await??;
     Ok(response)

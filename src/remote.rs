@@ -44,8 +44,7 @@ pub fn start(hosts: Vec<String>) -> (Link, Vec<tokio::task::AbortHandle>) {
     let (hub, inbox) = mpsc::channel(HUB_QUEUE);
     let (out, view) = watch::channel(Arc::new(RemoteView::default()));
     let ticking = !hosts.is_empty();
-    let key_dir =
-        std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".ssh");
+    let key_dir = crate::sys::home_dir().unwrap_or_default().join(".ssh");
     let mut handles =
         vec![tokio::spawn(run(Hosts::new(&hosts), ticking, inbox, out)).abort_handle()];
     for host in hosts {

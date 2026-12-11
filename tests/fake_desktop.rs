@@ -5,7 +5,7 @@ use switchboard::{
     wm::{Desktop, Window},
 };
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 const STRATEGY: FocusStrategy = FocusStrategy::ExactWindow;
 #[cfg(target_os = "macos")]
 const STRATEGY: FocusStrategy = FocusStrategy::AppLevel;

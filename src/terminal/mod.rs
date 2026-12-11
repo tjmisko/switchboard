@@ -47,11 +47,7 @@ async fn spawn(
     Ok(out.stdout)
 }
 
-pub fn tty_number(path: &str) -> Option<i32> {
-    use std::os::unix::fs::MetadataExt;
-    let dev = std::fs::metadata(path).ok()?.rdev();
-    Some(dev as i32)
-}
+pub use crate::sys::tty_number;
 
 /// Terminal: a program that owns panes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -593,12 +589,8 @@ impl Terminal {
 }
 
 fn on_path(program: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
     std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|dir| {
-            std::fs::metadata(dir.join(program))
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
+        std::env::split_paths(&paths).any(|dir| crate::sys::is_executable(&dir.join(program)))
     })
 }
 

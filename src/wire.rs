@@ -1,6 +1,7 @@
 //! Binary encoding of events used over sockets and in the journal.
 
 use crate::model::status::Status;
+use crate::sys::{path_bytes, path_from_bytes};
 use crate::{
     harness::Harness,
     model::agents::AgentKey,
@@ -11,46 +12,14 @@ use crate::{
     model::tasks::{EndReason, ProcessOrigin, Role, TaskId, TaskKind},
     process::{Process, ProcessKey},
 };
-use std::{
-    io,
-    os::unix::ffi::{OsStrExt, OsStringExt},
-    path::PathBuf,
-};
+use std::io;
 
 pub const MAX_RECORD: usize = 65536;
 /// Receive buffer for the hooks socket, so a backfill burst queues instead of failing.
 pub const RECEIVE_BUFFER: usize = 4 << 20;
 
-/// An unbound datagram socket that can send any record. macOS limits a
-/// datagram to the sender's send buffer, 2 KiB by default.
-pub fn record_sender() -> io::Result<std::os::unix::net::UnixDatagram> {
-    let socket = std::os::unix::net::UnixDatagram::unbound()?;
-    rustix::net::sockopt::set_socket_send_buffer_size(&socket, MAX_RECORD + 1024)?;
-    Ok(socket)
-}
-
-/// Send one record, retrying for up to `patience` while the receiver's queue is
-/// full. Linux blocks a full blocking send; macOS fails it with ENOBUFS.
-pub fn send_record(
-    socket: &std::os::unix::net::UnixDatagram,
-    bytes: &[u8],
-    target: &std::path::Path,
-    patience: std::time::Duration,
-) -> io::Result<()> {
-    let deadline = std::time::Instant::now() + patience;
-    loop {
-        let error = match socket.send_to(bytes, target) {
-            Ok(_) => return Ok(()),
-            Err(error) => error,
-        };
-        let full = error.kind() == io::ErrorKind::WouldBlock
-            || error.raw_os_error() == Some(rustix::io::Errno::NOBUFS.raw_os_error());
-        if !full || std::time::Instant::now() >= deadline {
-            return Err(error);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-}
+/// The hooks endpoint's sender lives in `ipc`; kept here for older callers.
+pub use crate::ipc::{record_sender, send_record};
 
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid Switchboard record")
@@ -224,7 +193,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             out.push(3);
             out.push(crate::sys::ProcState::Sleeping.to_char() as u8);
             if let Some(cwd) = cwd {
-                field(&mut out, 1, cwd.as_os_str().as_bytes())?;
+                field(&mut out, 1, path_bytes(cwd))?;
             }
             field(&mut out, 2, source.as_str().as_bytes())?;
         }
@@ -241,7 +210,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             });
             out.push(p.state.to_char() as u8);
             if let Some(cwd) = &p.cwd {
-                field(&mut out, 1, cwd.as_os_str().as_bytes())?;
+                field(&mut out, 1, path_bytes(cwd))?;
             }
             if let Harness::External(source) = &p.harness {
                 field(&mut out, 2, source.as_str().as_bytes())?;
@@ -467,7 +436,7 @@ pub fn encode(event: &Event) -> io::Result<Vec<u8>> {
             out.extend(w.pid.to_le_bytes());
             field(&mut out, 1, w.app.as_bytes())?;
             if let Some(project) = &w.project {
-                field(&mut out, 2, project.as_os_str().as_bytes())?;
+                field(&mut out, 2, path_bytes(project))?;
             }
         }
         #[cfg(feature = "attention")]
@@ -814,9 +783,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
                 4 => Harness::Opencode,
                 _ => return Err(invalid()),
             };
-            let cwd = fields
-                .get(&1)
-                .map(|b| PathBuf::from(std::ffi::OsString::from_vec(b.to_vec())));
+            let cwd = fields.get(&1).map(|bytes| path_from_bytes(bytes));
             let parent = match fields.get(&3) {
                 None => None,
                 Some(bytes) => {
@@ -1287,9 +1254,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Event> {
             let app = text(&fields, 1)?
                 .filter(|s| !s.is_empty() && s.len() <= 256)
                 .ok_or_else(invalid)?;
-            let project = fields
-                .get(&2)
-                .map(|b| PathBuf::from(std::ffi::OsString::from_vec(b.to_vec())));
+            let project = fields.get(&2).map(|bytes| path_from_bytes(bytes));
             if pid < 0 || project.as_ref().is_some_and(|p| p.as_os_str().is_empty()) {
                 return Err(invalid());
             }

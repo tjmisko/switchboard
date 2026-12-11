@@ -41,7 +41,8 @@ pub fn state_dir() -> PathBuf {
             std::env::var_os("XDG_STATE_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {
-                    PathBuf::from(std::env::var_os("HOME").expect("HOME must be set"))
+                    crate::sys::home_dir()
+                        .expect("HOME must be set")
                         .join(".local/state")
                 })
                 .join(NAME)
@@ -58,6 +59,11 @@ pub fn hooks_socket() -> PathBuf {
 
 pub fn events_socket() -> PathBuf {
     runtime_dir().join("events.sock")
+}
+
+/// Create `dir` and its parents; the ones created here are private to this user.
+pub fn create_private_dirs(dir: &Path) -> io::Result<()> {
+    crate::sys::private_dirs_create(dir)
 }
 
 pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -79,7 +85,7 @@ pub fn config_home_from(xdg: Option<OsString>, home: Option<OsString>) -> PathBu
 pub fn config_home() -> PathBuf {
     config_home_from(
         std::env::var_os("XDG_CONFIG_HOME"),
-        std::env::var_os("HOME"),
+        crate::sys::home_dir().map(OsString::from),
     )
 }
 
@@ -103,7 +109,7 @@ pub fn keys_path() -> PathBuf {
     resolve_keys_path(
         std::env::var_os("SWITCHBOARD_KEYS"),
         std::env::var_os("XDG_CONFIG_HOME"),
-        std::env::var_os("HOME"),
+        crate::sys::home_dir().map(OsString::from),
     )
 }
 

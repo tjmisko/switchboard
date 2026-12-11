@@ -382,8 +382,7 @@ async fn ask_health() -> Option<Health> {
 async fn gather() -> io::Result<Facts> {
     let exe = std::env::current_exe().and_then(std::fs::canonicalize)?;
     let installed = release_of(&exe).map(|(_, version)| version);
-    let home =
-        PathBuf::from(std::env::var_os("HOME").ok_or_else(|| io::Error::other("HOME is not set"))?);
+    let home = crate::sys::home_dir().ok_or_else(|| io::Error::other("HOME is not set"))?;
     let dashboard = config::listen_address()?.map(|address| (address, answers(address)));
     Ok(Facts {
         installed,
@@ -421,7 +420,9 @@ pub async fn desktop_missing() -> Option<String> {
 }
 
 fn ps() -> io::Result<String> {
-    let uid = rustix::process::getuid().as_raw().to_string();
+    let uid = crate::sys::own_uid()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "no user id"))?
+        .to_string();
     let output = std::process::Command::new("ps")
         .args(["-U", &uid, "-o", "pid=,args="])
         .output()?;

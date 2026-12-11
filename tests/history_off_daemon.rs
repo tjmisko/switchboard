@@ -1,3 +1,4 @@
+#![cfg(unix)]
 #![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
 mod common;
 use common::{Pty, Tool, within};

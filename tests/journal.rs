@@ -2,11 +2,9 @@
 mod common;
 
 use rusqlite::{Connection, params};
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, path::PathBuf, time::Duration};
+#[cfg(unix)]
+use std::{path::Path, time::Instant};
 use switchboard::model::status::Status;
 use switchboard::{
     Harness, Process, Switchboard,
@@ -1083,11 +1081,13 @@ fn should_add_the_journal_tables_when_a_version_4_database_is_opened() {
     assert_eq!(count(&conn, "SELECT count(*) FROM live"), 1);
 }
 
+#[cfg(unix)]
 struct Daemon {
     child: std::process::Child,
     root: PathBuf,
 }
 
+#[cfg(unix)]
 impl Daemon {
     fn start(root: &Path) -> Self {
         for dir in ["run", "state", "projects", "sessions"] {
@@ -1136,6 +1136,7 @@ impl Daemon {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Daemon {
     fn drop(&mut self) {
         let pid = rustix::process::Pid::from_child(&self.child);
@@ -1144,6 +1145,7 @@ impl Drop for Daemon {
     }
 }
 
+#[cfg(unix)]
 fn env(root: &Path) -> Vec<(&'static str, PathBuf)> {
     vec![
         ("SWITCHBOARD_RUNTIME_DIR", root.join("run")),
@@ -1159,6 +1161,7 @@ fn env(root: &Path) -> Vec<(&'static str, PathBuf)> {
     ]
 }
 
+#[cfg(unix)]
 fn sleeper() -> (std::process::Child, Process) {
     let child = std::process::Command::new("sleep")
         .arg("120")
@@ -1174,6 +1177,7 @@ fn sleeper() -> (std::process::Child, Process) {
     (child, process)
 }
 
+#[cfg(unix)]
 #[test]
 fn should_serve_navigation_with_the_replayed_status_within_a_second_of_startup() {
     let root = temp("daemon");

@@ -20,6 +20,8 @@ mod kwin;
 mod niri;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod session;
+#[cfg(windows)]
+mod win32;
 #[cfg(target_os = "linux")]
 pub mod x11;
 
@@ -27,6 +29,8 @@ pub mod x11;
 pub use accessibility::*;
 pub use aerospace::*;
 pub use ax::*;
+#[cfg(windows)]
+pub use win32::*;
 #[cfg(target_os = "linux")]
 pub use {hyprland::*, i3::*, kwin::*, niri::*, session::*};
 #[cfg(not(target_os = "linux"))]

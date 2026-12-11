@@ -45,6 +45,7 @@ async fn i3_read_frame<R: tokio::io::AsyncRead + Unpin>(
     Ok((kind, payload))
 }
 
+#[cfg(unix)]
 async fn i3_request(kind: u32, payload: &[u8]) -> io::Result<Vec<u8>> {
     use tokio::io::AsyncWriteExt;
     let path = i3_socket().ok_or_else(|| io::Error::other("no i3 socket"))?;
@@ -57,11 +58,13 @@ async fn i3_request(kind: u32, payload: &[u8]) -> io::Result<Vec<u8>> {
     tokio::time::timeout(std::time::Duration::from_millis(750), exchange).await?
 }
 
+#[cfg(unix)]
 pub(super) async fn i3_tree() -> io::Result<Value> {
     let reply = i3_request(I3_GET_TREE, b"").await?;
     serde_json::from_slice(&reply).map_err(io::Error::other)
 }
 
+#[cfg(unix)]
 pub(super) async fn focus_i3(address: &str) -> io::Result<()> {
     let valid =
         !address.is_empty() && address.len() <= 20 && address.bytes().all(|c| c.is_ascii_digit());
@@ -83,6 +86,7 @@ pub(super) async fn focus_i3(address: &str) -> io::Result<()> {
     Err(io::Error::other("i3 focus failed"))
 }
 
+#[cfg(unix)]
 pub(super) async fn watch_i3(changed: std::sync::Arc<tokio::sync::Notify>) {
     use tokio::io::AsyncWriteExt;
     loop {

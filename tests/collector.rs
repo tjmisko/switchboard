@@ -1,18 +1,19 @@
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use switchboard::collector::{self, DROPPED, MALFORMED};
+use switchboard::ipc::DatagramSender;
 use switchboard::model::events::{Action, Event, EventKind, Hook, Usage};
 use switchboard::{Harness, Process, process::ProcessKey, wire};
-use tokio::{net::UnixDatagram, sync::mpsc};
+use tokio::sync::mpsc;
 
-fn start(room: usize) -> (UnixDatagram, mpsc::Receiver<Event>) {
-    let (server, client) = UnixDatagram::pair().unwrap();
+fn start(room: usize) -> (DatagramSender, mpsc::Receiver<Event>) {
+    let (client, server) = switchboard::ipc::datagram_pair().unwrap();
     let (tx, rx) = mpsc::channel(room);
     tokio::spawn(collector::run(server, tx, mpsc::channel(16).0));
     (client, rx)
 }
 
-async fn send(client: &UnixDatagram, kind: EventKind) {
+async fn send(client: &DatagramSender, kind: EventKind) {
     client
         .send(&wire::encode(&Event { at: 10, kind }).unwrap())
         .await
@@ -63,6 +64,10 @@ fn usage(message: &str) -> EventKind {
     })
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "WINDOWS-TODO(W2): ipc::datagram_pair is unsupported"
+)]
 #[tokio::test]
 async fn should_count_a_process_detection_as_malformed_when_it_arrives_on_the_hooks_socket() {
     let (client, mut rx) = start(4);
@@ -84,6 +89,10 @@ async fn should_count_a_process_detection_as_malformed_when_it_arrives_on_the_ho
     assert_eq!(MALFORMED.load(Relaxed) - before, 1);
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "WINDOWS-TODO(W2): ipc::datagram_pair is unsupported"
+)]
 #[tokio::test]
 async fn should_drop_a_hook_when_the_queue_is_full() {
     let (client, mut rx) = start(1);
@@ -103,6 +112,10 @@ async fn should_drop_a_hook_when_the_queue_is_full() {
     assert!(matches!(receive(&mut rx).await, EventKind::Hook(h) if h.session == "next"));
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "WINDOWS-TODO(W2): ipc::datagram_pair is unsupported"
+)]
 #[tokio::test]
 async fn should_wait_for_room_when_a_usage_record_arrives_and_the_queue_is_full() {
     let (client, mut rx) = start(1);

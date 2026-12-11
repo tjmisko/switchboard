@@ -162,11 +162,16 @@ fn should_serve_a_stored_record_under_its_session_id_and_skip_foreign_files() {
         summary: "D".into(),
     };
     let path = summary::store(&dir, "0b1c-session_1", &record, 42).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(
-        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    #[cfg(not(unix))]
+    assert!(path.is_file());
     std::fs::write(dir.join("notes.txt"), "x").unwrap();
     std::fs::write(dir.join("broken.json"), "{").unwrap();
     std::fs::write(dir.join("list.json"), "[]").unwrap();

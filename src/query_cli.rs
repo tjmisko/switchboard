@@ -177,8 +177,7 @@ fn whoami(args: &[&str]) -> i32 {
 
 pub fn whoami_lookup(pid: Option<i32>) -> Result<Value, i32> {
     let explicit = pid.is_some();
-    let start =
-        pid.unwrap_or_else(|| rustix::process::getppid().map_or(0, |p| p.as_raw_nonzero().get()));
+    let start = pid.unwrap_or_else(crate::sys::parent_pid);
     let feed = std::fs::read_to_string(crate::config::feed_path()).ok();
     let stat = |pid: i32| {
         crate::sys::stat(pid)

@@ -184,14 +184,17 @@ fn should_accept_configured_and_built_in_names_and_reject_others() {
 }
 
 mod common;
+#[cfg(unix)]
 use common::{Pty, Tool};
 
+#[cfg(unix)]
 fn customs_for(tool: &Tool, words: &str) -> Vec<Custom> {
     let (customs, skipped) = parse_customs(&format!("pbtool {} {words}\n", tool.comm));
     assert!(skipped.is_empty());
     customs
 }
 
+#[cfg(unix)]
 fn found(customs: &[Custom], pid: i32) -> Option<switchboard::Process> {
     switchboard::process::scan_harnesses(customs)
         .unwrap()
@@ -263,10 +266,12 @@ fn should_snapshot_a_custom_key_on_a_pty_and_refuse_it_without_customs() {
     assert!(switchboard::process::snapshot(key, &[]).is_none());
 }
 
+#[cfg(unix)]
 fn tty_nr(pid: i32) -> i32 {
     switchboard::sys::stat(pid).unwrap().unwrap().tty
 }
 
+#[cfg(unix)]
 fn pbtool() -> Source {
     Source::parse("pbtool").unwrap()
 }
@@ -327,6 +332,7 @@ fn should_bind_with_tty_zero_when_the_configured_process_has_no_controlling_tty(
     assert_eq!(bound.unwrap().tty, 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn should_return_no_harnesses_when_the_path_is_a_fifo() {
     let dir = temp("fifo");

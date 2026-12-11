@@ -13,7 +13,7 @@ use std::{
     io,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
-use tokio::{net::UnixDatagram, sync::mpsc};
+use tokio::sync::mpsc;
 
 pub type Heard = HashMap<AgentKey, i64>;
 
@@ -351,52 +351,19 @@ fn reject(reason: &str) {
     }
 }
 
-#[cfg(all(feature = "attention", target_os = "linux"))]
-async fn receive(socket: &UnixDatagram, bytes: &mut [u8]) -> io::Result<(usize, Option<i32>)> {
-    use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
-    use std::{io::IoSliceMut, mem::MaybeUninit};
-    use tokio::io::Interest;
-    loop {
-        socket.readable().await?;
-        let got = socket.try_io(Interest::READABLE, || {
-            let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmCredentials(1))];
-            let mut ancillary = RecvAncillaryBuffer::new(&mut space);
-            let mut iov = [IoSliceMut::new(&mut *bytes)];
-            let received = recvmsg(socket, &mut iov, &mut ancillary, RecvFlags::empty())
-                .map_err(io::Error::from)?;
-            let pid = ancillary.drain().find_map(|message| match message {
-                RecvAncillaryMessage::ScmCredentials(credentials) => {
-                    Some(credentials.pid.as_raw_nonzero().get())
-                }
-                _ => None,
-            });
-            Ok((received.bytes, pid))
-        });
-        match got {
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
-            got => return got,
-        }
-    }
-}
-
-#[cfg(not(all(feature = "attention", target_os = "linux")))]
-async fn receive(socket: &UnixDatagram, bytes: &mut [u8]) -> io::Result<(usize, Option<i32>)> {
-    Ok((socket.recv(bytes).await?, None))
-}
-
 pub async fn listen(
-    socket: UnixDatagram,
+    socket: crate::ipc::Datagram,
     tx: mpsc::Sender<Event>,
     customs: &'static [Custom],
     #[cfg(feature = "attention")] readers: mpsc::Sender<crate::readers::Report>,
 ) -> io::Result<()> {
-    #[cfg(all(feature = "attention", target_os = "linux"))]
-    if let Err(error) = rustix::net::sockopt::set_socket_passcred(&socket, true) {
+    #[cfg(feature = "attention")]
+    if let Err(error) = socket.pass_credentials() {
         eprintln!("switchboard: reader credentials unavailable: {error}");
     }
     let mut bytes = vec![0; REPORT_MAX + 1];
     loop {
-        let (n, sender) = receive(&socket, &mut bytes).await?;
+        let (n, sender) = socket.recv_with_sender(&mut bytes).await?;
         RECEIVED.fetch_add(1, Ordering::Relaxed);
         let now = chrono::Utc::now().timestamp_millis();
         let mut event = match dispatch(&bytes[..n], now) {

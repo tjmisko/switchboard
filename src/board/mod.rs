@@ -12,9 +12,7 @@ use crate::{
     model::status::{Status, Tone},
     present::{self, Cell, Feed, Projects},
 };
-use std::{
-    io, net::SocketAddr, os::unix::fs::MetadataExt, path::PathBuf, sync::mpsc, time::SystemTime,
-};
+use std::{io, net::SocketAddr, path::PathBuf, sync::mpsc, time::SystemTime};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -944,7 +942,7 @@ pub struct Board {
     dashboard: bool,
     measure: Box<dyn Fn(&str) -> f64>,
     scale: f64,
-    stamp: Option<(SystemTime, u64, u64)>,
+    stamp: Option<crate::sys::FileStamp>,
     latest: Feed,
     shown: Option<Shown>,
 }
@@ -975,9 +973,7 @@ impl Board {
     }
 
     fn refresh_view(&mut self) {
-        let stamp = std::fs::metadata(&self.feed)
-            .ok()
-            .and_then(|m| Some((m.modified().ok()?, m.len(), m.ino())));
+        let stamp = crate::sys::file_stamp(&self.feed);
         if stamp == self.stamp && stamp.is_some() {
             return;
         }

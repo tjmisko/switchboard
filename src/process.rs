@@ -152,7 +152,7 @@ pub fn bind(
     if matches!(state, ProcState::Dead | ProcState::Zombie) {
         return None;
     }
-    if sys::uid(pid)? != rustix::process::getuid().as_raw() {
+    if !sys::same_user(pid)? {
         return None;
     }
     let tty = match Harness::from_comm(&stat.comm, customs) {
@@ -686,7 +686,7 @@ pub fn open_watch(key: ProcessKey) -> Option<sys::ExitWatch> {
 }
 
 async fn watch_death(key: ProcessKey, pidfd: sys::ExitWatch, deaths: mpsc::Sender<ProcessKey>) {
-    if pidfd.readable().await.is_ok() {
+    if pidfd.exited().await.is_ok() {
         let _ = deaths.send(key).await;
     }
 }

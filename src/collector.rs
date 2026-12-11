@@ -5,7 +5,7 @@ use crate::{
     wire,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
-use tokio::{net::UnixDatagram, sync::mpsc};
+use tokio::sync::mpsc;
 
 pub static RECEIVED: AtomicU64 = AtomicU64::new(0);
 pub static MALFORMED: AtomicU64 = AtomicU64::new(0);
@@ -18,7 +18,7 @@ enum Route {
 }
 
 pub async fn run(
-    socket: UnixDatagram,
+    socket: crate::ipc::Datagram,
     tx: mpsc::Sender<Event>,
     hints: mpsc::Sender<crate::process::ProcessKey>,
 ) -> std::io::Result<()> {

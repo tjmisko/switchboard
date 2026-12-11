@@ -238,9 +238,13 @@ fn should_reject_arguments_when_a_flag_or_the_session_dir_is_missing() {
     );
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "WINDOWS-TODO(W2): ipc::datagram_pair is unsupported"
+)]
 #[tokio::test]
 async fn should_accept_a_child_observed_datagram_and_reject_other_kinds_in_the_collector() {
-    let (server, client) = tokio::net::UnixDatagram::pair().unwrap();
+    let (client, server) = switchboard::ipc::datagram_pair().unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
     tokio::spawn(switchboard::collector::run(
         server,

@@ -95,9 +95,7 @@ fn listening(path: &Path, address: SocketAddr) -> io::Result<HashSet<u64>> {
                 .map(|c| format!("{:08X}", u32::from_ne_bytes(*c)))
                 .collect::<String>(),
         };
-        if host != expected
-            || columns[7].parse::<u32>().ok() != Some(rustix::process::getuid().as_raw())
-        {
+        if host != expected || columns[7].parse::<u32>().ok() != crate::sys::own_uid() {
             continue;
         }
         if let Ok(inode) = columns[9].parse() {
@@ -145,7 +143,7 @@ pub fn owner(address: SocketAddr, targets: &[Target]) -> io::Result<Option<Agent
 
 pub fn live(key: ProcessKey) -> bool {
     process::snapshot(key, &[]).is_some_and(|p| p.harness == Harness::Codex)
-        && crate::sys::uid(key.pid) == Some(rustix::process::getuid().as_raw())
+        && crate::sys::same_user(key.pid) == Some(true)
         && crate::sys::cmdline(key.pid)
             .is_some_and(|args| process::interactive(Harness::Codex, &args))
 }

@@ -4,7 +4,7 @@ use crate::model::live::Target;
 use std::path::{Path, PathBuf};
 
 fn home(tail: &str) -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(tail)
+    crate::sys::home_dir().unwrap_or_default().join(tail)
 }
 
 pub fn projects() -> PathBuf {

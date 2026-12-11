@@ -127,7 +127,6 @@ fn find_tmux(server: i32) -> PathBuf {
 }
 
 fn attach_here(tail: &str) -> io::Result<()> {
-    use std::os::unix::process::CommandExt;
     let host = crate::sys::hostname();
     let key = parse_tail(tail).ok_or_else(|| io::Error::other("attach: malformed session"))?;
     if crate::process::key_for_pid(key.pid) != Some(key) {
@@ -137,9 +136,8 @@ fn attach_here(tail: &str) -> io::Result<()> {
         .as_deref()
         .and_then(tmux_pane)
         .ok_or_else(|| io::Error::other(format!("{host}: session is not in tmux")))?;
-    let error = std::process::Command::new(find_tmux(pane.server))
-        .args(tmux_args(&pane))
-        .exec();
+    let error =
+        crate::sys::exec(std::process::Command::new(find_tmux(pane.server)).args(tmux_args(&pane)));
     Err(io::Error::other(format!("{host}: tmux: {error}")))
 }
 
@@ -177,14 +175,14 @@ pub async fn spawn(terminal: Vec<String>, key: RemoteKey) -> io::Result<u128> {
     let exe = std::env::current_exe()?;
     let (program, args) = spawn_args(&terminal, &exe, &key)
         .ok_or_else(|| io::Error::other("terminal command is empty"))?;
-    let mut child = tokio::process::Command::new(&program)
-        .args(&args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .process_group(0)
-        .spawn()
-        .map_err(|e| io::Error::other(format!("{program}: {e}")))?;
+    let mut child = crate::sys::spawn_detached(
+        tokio::process::Command::new(&program)
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    )
+    .map_err(|e| io::Error::other(format!("{program}: {e}")))?;
     match tokio::time::timeout(SPAWN_GRACE, child.wait()).await {
         Ok(Ok(status)) if !status.success() => {
             Err(io::Error::other(format!("{program} exited with {status}")))

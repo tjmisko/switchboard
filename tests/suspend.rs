@@ -1,3 +1,4 @@
+#![cfg(unix)]
 use rustix::process::{Pid, Signal, kill_process};
 use std::{
     collections::HashSet,

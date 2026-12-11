@@ -463,7 +463,7 @@ async fn active_pid() -> Option<i32> {
 }
 
 async fn watch_death(key: ProcessKey, watch: sys::ExitWatch, deaths: mpsc::Sender<ProcessKey>) {
-    if watch.readable().await.is_ok() {
+    if watch.exited().await.is_ok() {
         let _ = deaths.send(key).await;
     }
 }
@@ -471,11 +471,10 @@ async fn watch_death(key: ProcessKey, watch: sys::ExitWatch, deaths: mpsc::Sende
 async fn scan(configured: Vec<config::Reader>) -> Vec<Found> {
     tokio::task::spawn_blocking(move || {
         let now = chrono::Utc::now().timestamp_millis();
-        let owner = rustix::process::getuid().as_raw();
         discover(
             &sys::recent(sys::RECENT),
             &configured,
-            |pid| sys::uid(pid) == Some(owner),
+            |pid| sys::same_user(pid) == Some(true),
             |starttime| sys::started_ms(starttime).or(Some(now)),
         )
     })

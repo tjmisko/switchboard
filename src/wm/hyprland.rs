@@ -2,8 +2,10 @@
 
 use super::{Window, session::session_var};
 use serde_json::Value;
+#[cfg(unix)]
 use std::io;
 
+#[cfg(unix)]
 pub(super) async fn watch_hyprland(
     changed: std::sync::Arc<tokio::sync::Notify>,
     active: tokio::sync::watch::Sender<Option<String>>,
@@ -80,6 +82,7 @@ pub(super) fn event_socket() -> Option<std::path::PathBuf> {
     Some(hyprland_instance()?.join(".socket2.sock"))
 }
 
+#[cfg(unix)]
 pub async fn hyprland_request(request: &str) -> io::Result<Vec<u8>> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let path = hyprland_instance()
@@ -98,6 +101,7 @@ pub async fn hyprland_request(request: &str) -> io::Result<Vec<u8>> {
 pub(super) static TILED: std::sync::LazyLock<std::sync::Mutex<Tiled>> =
     std::sync::LazyLock::new(Default::default);
 
+#[cfg(unix)]
 pub(super) async fn focus_hyprland(address: &str) -> std::io::Result<()> {
     let valid = address.strip_prefix("0x").is_some_and(|s| {
         !s.is_empty() && s.len() <= 32 && s.bytes().all(|c| c.is_ascii_hexdigit())

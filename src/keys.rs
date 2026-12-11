@@ -144,6 +144,7 @@ pub fn load() -> io::Result<Vec<Binding>> {
         .map_err(|error| io::Error::other(format!("{}: {error}", config::keys_path().display())))
 }
 
+// WINDOWS-TODO(W3): RegisterHotKey on a message-loop thread, and a `keys` arm in main.rs.
 /// Register every binding and serve presses on the main thread until killed.
 #[cfg(target_os = "macos")]
 pub fn run() -> io::Result<()> {

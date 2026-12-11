@@ -967,6 +967,7 @@ fn should_bind_to_a_live_child_when_pid_and_starttime_match() {
     child.wait().unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn should_not_bind_when_starttime_mismatches_the_pid_is_dead_foreign_or_invalid() {
     let mut child = spawn_sleep();

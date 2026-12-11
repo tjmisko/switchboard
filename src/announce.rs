@@ -2,13 +2,7 @@
 //! user variable to the pane's tty. Also holds the focus token the WezTerm integration checks.
 
 use crate::{model::agents::AgentKey, model::live::LiveView, process::ProcessKey};
-use std::{
-    collections::HashSet,
-    io::Write,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{collections::HashSet, io::Write, sync::Arc};
 use tokio::sync::watch;
 
 const MAX_VALUE: usize = 512;
@@ -90,7 +84,7 @@ pub fn user_var(value: &str) -> Option<Vec<u8>> {
 
 /// Secret in `runtime_dir/focus-token` (0600) that a raise request must carry.
 pub fn focus_token() -> std::io::Result<String> {
-    use std::{io::Read, sync::Mutex};
+    use std::sync::Mutex;
     static TOKEN: Mutex<Option<String>> = Mutex::new(None);
     let mut held = TOKEN.lock().unwrap_or_else(|e| e.into_inner());
     let path = crate::config::runtime_dir().join("focus-token");
@@ -98,7 +92,7 @@ pub fn focus_token() -> std::io::Result<String> {
         Some(token) => token,
         None => {
             let mut bytes = [0u8; 16];
-            std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+            crate::sys::random_bytes(&mut bytes)?;
             bytes.iter().map(|b| format!("{b:02x}")).collect()
         }
     };
@@ -108,11 +102,7 @@ pub fn focus_token() -> std::io::Result<String> {
     }
     let temp = path.with_extension(format!("tmp{}", std::process::id()));
     let _ = std::fs::remove_file(&temp);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)?;
+    let mut file = crate::sys::private_file(&temp)?;
     file.write_all(token.as_bytes())?;
     std::fs::rename(&temp, &path)?;
     Ok(token.clone())
@@ -129,17 +119,8 @@ pub fn focus_var(token: &str, nonce: &str) -> Vec<u8> {
 
 pub use crate::sys::tty_path;
 
-pub fn write_to(path: &PathBuf, bytes: &[u8]) -> std::io::Result<()> {
-    let mut tty = std::fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(
-            rustix::fs::OFlags::NOCTTY.bits() as i32 | rustix::fs::OFlags::NONBLOCK.bits() as i32,
-        )
-        .open(path)?;
-    if tty.metadata()?.uid() != rustix::process::getuid().as_raw() {
-        return Err(std::io::Error::other("tty is not ours"));
-    }
-    tty.write_all(bytes)
+pub fn write_to(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    crate::sys::open_own_tty(path)?.write_all(bytes)
 }
 
 fn announce_one(key: ProcessKey, tty: i32, hostname: &str) {

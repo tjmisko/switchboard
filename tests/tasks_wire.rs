@@ -450,9 +450,13 @@ async fn receive(rx: &mut tokio::sync::mpsc::Receiver<Event>) -> Event {
         .unwrap()
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "WINDOWS-TODO(W2): ipc::datagram_pair is unsupported"
+)]
 #[tokio::test]
 async fn should_accept_task_started_and_task_snapshot_when_they_arrive_over_the_collector_socket() {
-    let (server, client) = tokio::net::UnixDatagram::pair().unwrap();
+    let (client, server) = switchboard::ipc::datagram_pair().unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
     let task = tokio::spawn(switchboard::collector::run(
         server,
@@ -467,9 +471,13 @@ async fn should_accept_task_started_and_task_snapshot_when_they_arrive_over_the_
     task.abort();
 }
 
+#[cfg_attr(
+    windows,
+    ignore = "WINDOWS-TODO(W2): ipc::datagram_pair is unsupported"
+)]
 #[tokio::test]
 async fn should_reject_process_tree_observed_when_it_arrives_over_the_collector_socket() {
-    let (server, client) = tokio::net::UnixDatagram::pair().unwrap();
+    let (client, server) = switchboard::ipc::datagram_pair().unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel(4);
     let task = tokio::spawn(switchboard::collector::run(
         server,

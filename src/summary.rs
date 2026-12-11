@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     io,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
@@ -190,11 +189,7 @@ pub fn store(dir: &Path, session: &str, record: &Record, at: i64) -> io::Result<
     value["generated_at"] = at.into();
     let tmp = path.with_extension("next");
     let _ = std::fs::remove_file(&tmp);
-    let mut out = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)?;
+    let mut out = crate::sys::private_file(&tmp)?;
     io::Write::write_all(&mut out, value.to_string().as_bytes())?;
     std::fs::rename(tmp, &path)?;
     Ok(path)
@@ -293,21 +288,16 @@ pub async fn run_command(
     cwd: &Path,
     timeout: Duration,
 ) -> io::Result<String> {
-    let mut child = tokio::process::Command::new("sh")
-        .arg("-c")
-        .arg(command)
-        .envs(env.iter().map(|(key, value)| (*key, value.as_str())))
-        .env(GUARD, "1")
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()?;
-    let group = child
-        .id()
-        .and_then(|pid| rustix::process::Pid::from_raw(pid as i32));
+    let (mut child, group) = crate::sys::spawn_group(
+        crate::sys::shell_command(command)
+            .envs(env.iter().map(|(key, value)| (*key, value.as_str())))
+            .env(GUARD, "1")
+            .current_dir(cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true),
+    )?;
     let mut stdin = child
         .stdin
         .take()
@@ -329,9 +319,7 @@ pub async fn run_command(
     };
     let result = tokio::time::timeout(timeout, work).await;
     feed.abort();
-    if let Some(group) = group {
-        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-    }
+    group.kill();
     match result {
         Err(_) => Err(io::Error::other(format!(
             "timed out after {} s",

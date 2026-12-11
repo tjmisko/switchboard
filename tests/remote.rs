@@ -153,6 +153,7 @@ fn key_dir(case: &str, hosts: &[&str]) -> std::path::PathBuf {
     dir
 }
 
+#[cfg(unix)]
 fn remote_args(host: &str) -> Vec<String> {
     let keys = key_dir("args", &[host]);
     let command = remote::ssh_command(host, &keys).unwrap();
@@ -165,6 +166,7 @@ fn remote_args(host: &str) -> Vec<String> {
     args[at + 1..].to_vec()
 }
 
+#[cfg(unix)]
 fn run_remote_through_sh(case: &str, home_leaf: &str) -> std::process::Output {
     let root = common::scratch(format!(
         "switchboard-remote-sh-{}-{case}",
@@ -188,6 +190,7 @@ fn run_remote_through_sh(case: &str, home_leaf: &str) -> std::process::Output {
     output
 }
 
+#[cfg(unix)]
 #[test]
 fn should_run_the_installed_binary_through_the_remote_shell_when_path_lacks_it() {
     let output = run_remote_through_sh("plain", "home");
@@ -195,6 +198,7 @@ fn should_run_the_installed_binary_through_the_remote_shell_when_path_lacks_it()
     assert_eq!(String::from_utf8_lossy(&output.stdout), "ran stream\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn should_expand_the_home_directory_when_it_contains_a_space() {
     let output = run_remote_through_sh("space", "with space");
@@ -268,6 +272,7 @@ async fn should_report_down_without_spawning_when_the_key_is_missing() {
     assert!(!spawned.exists());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn should_use_the_key_on_retry_when_it_appears_after_a_failed_attempt() {
     let keys = key_dir("retry", &[]);

@@ -84,7 +84,7 @@ fn should_write_the_sequence_when_the_target_is_our_own_file() {
 
 #[test]
 fn should_fail_without_hanging_when_the_tty_does_not_exist() {
-    assert!(announce::write_to(&"/nonexistent/pts/9".into(), b"x").is_err());
+    assert!(announce::write_to(std::path::Path::new("/nonexistent/pts/9"), b"x").is_err());
 }
 
 const PLAIN_FOO: &[u8] = b"\x1b]1337;SetUserVar=SWITCHBOARD_SESSION=Zm9v\x07";
