@@ -21,6 +21,7 @@
 //! `docs/design/` has the glossary and the design notes.
 
 pub mod announce;
+pub mod app_window;
 pub mod backfill;
 pub mod bar;
 pub mod board;
