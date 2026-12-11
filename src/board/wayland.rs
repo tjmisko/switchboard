@@ -2,11 +2,15 @@
 //! frame, with fontdue for the chip labels.
 
 use super::{
-    Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Item, Label, Model, Poll, SCALE, Shape,
+    Act, Action, Board, CHIP_FONT, Entry, Frame, Image, Item, Label, Model, Poll, SCALE,
+    STRIP_HEIGHT, Shape, Strip, cover,
     glyphs::{blend, draw_labels, load_font, text_width},
-    hit, render_in, wire,
+    hit, render_strip, wire,
 };
-use crate::bar::palette::{Palette, Style};
+use crate::bar::{
+    card::{Card, Ink},
+    palette::{self as colors, Palette, Style},
+};
 use crate::{config, keys};
 use fontdue::Font;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -69,8 +73,6 @@ const BUTTON_LEFT: u32 = 0x110;
 const BUTTON_RIGHT: u32 = 0x111;
 // One wheel notch in `axis_value120` units.
 const NOTCH: i32 = 120;
-// Space between the surface and the screen edge, in surface units.
-const MARGIN: i32 = 4;
 const REFRESH: Timespec = Timespec {
     tv_sec: 0,
     tv_nsec: 250_000_000,
@@ -86,16 +88,32 @@ const POPUP_RADIUS: f64 = 6.;
 const MENU_MIN: f64 = 140.;
 const POPUP_MAX: f64 = 360.;
 const POPUP_GAP: i32 = 4;
-// Text alpha of a card's later lines and of a disabled menu item.
-const SECONDARY: u8 = 170;
+// Text alpha of a disabled menu item.
 const DISABLED: u8 = 102;
+// The hover card, after the Waybar tooltip style.
+const CARD_BACKGROUND: [u8; 3] = [0x1e, 0x1e, 0x2e];
+const CARD_BORDER: [u8; 3] = [0x45, 0x47, 0x5a];
+const CARD_TEXT: [u8; 3] = [0xcd, 0xd6, 0xf4];
+const CARD_RADIUS: f64 = 8.;
+const CARD_PAD_X: f64 = 10.;
+const CARD_PAD_Y: f64 = 6.;
+// Font sizes as parts of the chip font: small caps, and the last line.
+const CARD_CAPS: f64 = 0.8;
+const CARD_LAST: f64 = 0.9;
 // How long to wait before showing the bar again on an output whose surface the
 // compositor closed.
 const REOPEN: Duration = Duration::from_secs(2);
 
 // Draw one label centered in the band `(top, height)`, in points.
-fn draw_text(image: &mut Image, label: &Label, band: (f64, f64), scale: f64, font: &Font) {
-    let px = (CHIP_FONT * scale) as f32;
+fn draw_text(
+    image: &mut Image,
+    label: &Label,
+    band: (f64, f64),
+    size: f64,
+    scale: f64,
+    font: &Font,
+) {
+    let px = (size * scale) as f32;
     let Some(line) = font.horizontal_line_metrics(px) else {
         return;
     };
@@ -103,6 +121,17 @@ fn draw_text(image: &mut Image, label: &Label, band: (f64, f64), scale: f64, fon
     let baseline = (center + f64::from(line.ascent + line.descent) / 2.).round() as i64;
     let mut pen = label.x * scale;
     for character in label.text.chars() {
+        // Many sans fonts lack the status dot; draw one in its place.
+        if character == '●' && font.lookup_glyph_index(character) == 0 {
+            let [r, g, b, a] = label.color;
+            let advance = f64::from(font.metrics(character, px).advance_width);
+            let side = (f64::from(px) * 0.6).min(advance * 0.8);
+            let rect = [pen + (advance - side) / 2., center - side / 2., side, side];
+            let alpha = f64::from(a) / 255.;
+            image.shade(rect, side / 2., 0., [r, g, b], |d| alpha * cover(d, 0.));
+            pen += advance;
+            continue;
+        }
         let (metrics, coverage) = font.rasterize(character, px);
         let left = pen.round() as i64 + i64::from(metrics.xmin);
         let top = baseline - i64::from(metrics.ymin) - metrics.height as i64;
@@ -179,19 +208,40 @@ fn popup_size(sheet: &Sheet, zoom: f64) -> (u32, u32) {
     )
 }
 
+// The configured size, with what was asked or the row's own width for a side left at 0.
+fn surface_size(configured: (u32, u32), asked: (u32, u32), row: (u32, u32)) -> (u32, u32) {
+    let pick = |given: u32, fallback: u32| if given == 0 { fallback } else { given };
+    (
+        pick(configured.0, pick(asked.0, row.0)),
+        pick(configured.1, asked.1),
+    )
+}
+
 // A length in surface units times `zoom`, rounded.
 fn zoomed(units: i32, zoom: f64) -> i32 {
     (f64::from(units) * zoom).round() as i32
 }
 
+// The strip's height in surface units.
+fn strip_height(zoom: f64) -> u32 {
+    (STRIP_HEIGHT * zoom - 1e-6).ceil() as u32
+}
+
 // The board for one surface, drawn at that surface's scale.
-fn paint_board(frame: &Frame, palette: &Palette, scale: Scale, zoom: f64, font: &Font) -> Image {
+fn paint_board(
+    frame: &Frame,
+    palette: &Palette,
+    scale: Scale,
+    zoom: f64,
+    strip: Strip,
+    font: &Font,
+) -> Frame {
     let factor = scale.factor() * zoom;
-    let mut drawn = render_in(palette, &frame.model, frame.mode, factor, &|text| {
+    let mut drawn = render_strip(palette, &frame.model, frame.mode, factor, strip, &|text| {
         text_width(font, text)
     });
     draw_labels(&mut drawn.image, &drawn.labels, factor, font);
-    drawn.image
+    drawn
 }
 
 #[derive(Debug, PartialEq)]
@@ -211,8 +261,8 @@ fn press(frame: &Frame, x: f64, zoom: f64, button: u32) -> Option<Click> {
     }
 }
 
-// The segment and card text of the session under `x`.
-fn card_at(frame: &Frame, x: f64, zoom: f64) -> Option<(usize, String)> {
+// The segment and card of the session under `x`.
+fn card_at(frame: &Frame, x: f64, zoom: f64) -> Option<(usize, Card)> {
     let index = hit(&frame.segments, x / zoom)?;
     let selector = frame.targets.get(index)?;
     let session = frame
@@ -220,8 +270,7 @@ fn card_at(frame: &Frame, x: f64, zoom: f64) -> Option<(usize, String)> {
         .sessions
         .iter()
         .find(|session| &session.selector == selector)?;
-    let text = session.tooltip.trim();
-    (!text.is_empty()).then(|| (index, text.to_owned()))
+    (!session.card.lines.is_empty()).then(|| (index, session.card.clone()))
 }
 
 // Whether the outputs named in the config include this one.
@@ -305,7 +354,7 @@ fn menu_change(shown: &Sheet, fresh: &Sheet) -> MenuChange {
     MenuChange::Close
 }
 
-fn palette(colors: &[(String, Vec<String>)]) -> io::Result<Palette> {
+pub(super) fn palette(colors: &[(String, Vec<String>)]) -> io::Result<Palette> {
     let mut palette = Palette::DEFAULT;
     for (role, values) in colors {
         let values: Vec<&str> = values.iter().map(String::as_str).collect();
@@ -324,6 +373,8 @@ struct Row {
     dot: Option<Style>,
     action: Option<Action>,
     rule: bool,
+    // The font size, in points.
+    size: f64,
 }
 
 // A popup's rows, in points.
@@ -332,6 +383,9 @@ struct Sheet {
     width: f64,
     height: f64,
     rows: Vec<Row>,
+    background: [u8; 3],
+    border: [u8; 3],
+    radius: f64,
 }
 
 // `text` cut with an ellipsis to fit in `max` points.
@@ -349,34 +403,89 @@ fn elide(text: &str, max: f64, measure: &dyn Fn(&str) -> f64) -> String {
     String::new()
 }
 
-// The hover card: one row per tooltip line, the first in full color.
-fn card_sheet(text: &str, palette: &Palette, measure: &dyn Fn(&str) -> f64) -> Sheet {
-    let [r, g, b] = palette.text;
-    let mut top = PAD_Y;
+// `text` cut from the left with an ellipsis to fit in `max` points, at a `/` when
+// one fits.
+fn elide_left(text: &str, max: f64, measure: &dyn Fn(&str) -> f64) -> String {
+    if measure(text) <= max {
+        return text.to_owned();
+    }
+    for (at, _) in text.match_indices('/').filter(|(at, _)| *at > 0) {
+        let cut = format!("…{}", &text[at..]);
+        if measure(&cut) <= max {
+            return cut;
+        }
+    }
+    let chars: Vec<char> = text.chars().collect();
+    for start in 1..chars.len() {
+        let cut: String = std::iter::once('…')
+            .chain(chars[start..].iter().copied())
+            .collect();
+        if measure(&cut) <= max {
+            return cut;
+        }
+    }
+    String::new()
+}
+
+// The hover card, no wider than `max` points: a row per span, the project in
+// capitals, and the directory cut from the left when the first line is too wide.
+fn card_sheet(card: &Card, max: f64, measure: &dyn Fn(&str) -> f64) -> Sheet {
+    let max = max.floor().max(2. * CARD_PAD_X);
+    let room = max - 2. * CARD_PAD_X;
+    let mut top = CARD_PAD_Y;
     let mut width: f64 = 0.;
     let mut rows = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        let line = elide(line, POPUP_MAX - 2. * PAD_X, measure);
-        width = width.max(measure(&line));
-        let alpha = if index == 0 { 255 } else { SECONDARY };
-        rows.push(Row {
-            top,
-            height: LINE,
-            label: Some(Label {
-                x: PAD_X,
-                text: line,
-                color: [r, g, b, alpha],
-            }),
-            dot: None,
-            action: None,
-            rule: false,
-        });
-        top += LINE;
+    let count = card.lines.len();
+    for (index, line) in card.lines.iter().enumerate() {
+        let body = match index + 1 == count && count > 1 {
+            true => CHIP_FONT * CARD_LAST,
+            false => CHIP_FONT,
+        };
+        let height = LINE * body / CHIP_FONT;
+        let mut x = CARD_PAD_X;
+        for (position, span) in line.iter().enumerate() {
+            let size = if span.caps { body * CARD_CAPS } else { body };
+            let sized = |text: &str| measure(text) * size / CHIP_FONT;
+            let text = match span.caps {
+                true => span.text.to_uppercase(),
+                false => span.text.clone(),
+            };
+            let left = room - (x - CARD_PAD_X);
+            let directory = index == 0 && position > 0 && position + 1 == line.len();
+            let text = match directory {
+                true => elide_left(&text, left, &sized),
+                false => elide(&text, left, &sized),
+            };
+            let [r, g, b] = match span.ink {
+                Ink::Plain => CARD_TEXT,
+                Ink::Color(hex) => colors::hex(hex).unwrap_or(CARD_TEXT),
+            };
+            let advance = sized(&text);
+            rows.push(Row {
+                top,
+                height,
+                label: Some(Label {
+                    x,
+                    text,
+                    color: [r, g, b, 255],
+                }),
+                dot: None,
+                action: None,
+                rule: false,
+                size,
+            });
+            x += advance;
+        }
+        width = width.max(x - CARD_PAD_X);
+        top += height;
     }
     Sheet {
-        width: (width + 2. * PAD_X).ceil(),
-        height: (top + PAD_Y).ceil(),
+        width: (width + 2. * CARD_PAD_X).ceil().min(max),
+        height: (top + CARD_PAD_Y).ceil(),
         rows,
+        background: CARD_BACKGROUND,
+        border: CARD_BORDER,
+        radius: CARD_RADIUS,
     }
 }
 
@@ -398,6 +507,7 @@ fn menu_sheet(entries: &[Entry], palette: &Palette, measure: &dyn Fn(&str) -> f6
                 dot: None,
                 action: None,
                 rule: true,
+                size: CHIP_FONT,
             },
             Entry::Item(item) => {
                 let title = elide(&item.title, POPUP_MAX - text_x - PAD_X, measure);
@@ -414,6 +524,7 @@ fn menu_sheet(entries: &[Entry], palette: &Palette, measure: &dyn Fn(&str) -> f6
                     dot: item.dot,
                     action: item.action.clone(),
                     rule: false,
+                    size: CHIP_FONT,
                 }
             }
         };
@@ -424,6 +535,9 @@ fn menu_sheet(entries: &[Entry], palette: &Palette, measure: &dyn Fn(&str) -> f6
         width: width.ceil(),
         height: (top + PAD_Y).ceil(),
         rows,
+        background: palette.background,
+        border: palette.muted.border,
+        radius: POPUP_RADIUS,
     }
 }
 
@@ -450,11 +564,11 @@ fn paint_sheet(sheet: &Sheet, palette: &Palette, scale: f64, hover: Option<usize
         y: 0.,
         width: sheet.width * scale,
         height: sheet.height * scale,
-        radius: POPUP_RADIUS * scale,
+        radius: sheet.radius * scale,
         border: scale,
         style: Style {
-            fill: palette.background,
-            border: palette.muted.border,
+            fill: sheet.background,
+            border: sheet.border,
         },
         opacity: 1.,
     });
@@ -509,7 +623,14 @@ fn paint_popup(
     let mut image = paint_sheet(sheet, palette, scale, hover);
     for row in &sheet.rows {
         if let Some(label) = &row.label {
-            draw_text(&mut image, label, (row.top, row.height), scale, font);
+            draw_text(
+                &mut image,
+                label,
+                (row.top, row.height),
+                row.size,
+                scale,
+                font,
+            );
         }
     }
     image
@@ -554,6 +675,10 @@ struct Panel {
     // The surface size last asked for; a buffer waits for its configure.
     asked: (u32, u32),
     waiting: bool,
+    // The size the compositor gave, in surface units.
+    size: (u32, u32),
+    // What the panel shows, for hit-testing.
+    shown: Option<Frame>,
 }
 
 impl Drop for Panel {
@@ -569,7 +694,7 @@ impl Drop for Panel {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Shown {
-    Card { index: usize, text: String },
+    Card { index: usize, card: Card },
     Menu,
 }
 
@@ -681,9 +806,7 @@ impl Bar {
             Some("switchboard"),
             output.as_ref(),
         );
-        layer.set_anchor(self.edge);
-        let margin = zoomed(MARGIN, self.zoom);
-        layer.set_margin(margin, 0, margin, 0);
+        layer.set_anchor(self.edge | Anchor::LEFT | Anchor::RIGHT);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         let (fractional, viewport) = match (&self.fractions, &self.viewporter) {
             (Some(fractions), Some(viewporter)) => (
@@ -704,6 +827,8 @@ impl Bar {
             scale: Scale::Whole(whole),
             asked: (0, 0),
             waiting: false,
+            size: (0, 0),
+            shown: None,
         });
         self.present(self.panels.len() - 1);
     }
@@ -801,22 +926,32 @@ impl Bar {
             return;
         };
         let panel = &mut self.panels[index];
-        let size = logical(frame, self.zoom);
-        if size.0 == 0 || size.1 == 0 {
-            return;
-        }
-        if size != panel.asked {
-            panel.asked = size;
+        let asked = (0, strip_height(self.zoom));
+        if asked != panel.asked {
+            panel.asked = asked;
             panel.waiting = true;
-            panel.layer.set_size(size.0, size.1);
-            panel.layer.set_exclusive_zone(size.1 as i32);
+            panel.layer.set_size(asked.0, asked.1);
+            panel.layer.set_exclusive_zone(asked.1 as i32);
             panel.layer.commit();
             return;
         }
         if panel.waiting {
             return;
         }
-        let image = paint_board(frame, &self.palette, panel.scale, self.zoom, &self.font);
+        let size = surface_size(panel.size, asked, logical(frame, self.zoom));
+        let strip = Strip {
+            width: f64::from(size.0) / self.zoom,
+            height: f64::from(size.1) / self.zoom,
+            bottom: self.edge == Anchor::BOTTOM,
+        };
+        let drawn = paint_board(
+            frame,
+            &self.palette,
+            panel.scale,
+            self.zoom,
+            strip,
+            &self.font,
+        );
         let surface = panel.layer.wl_surface();
         if attach(
             &mut self.pool,
@@ -824,10 +959,11 @@ impl Bar {
             panel.viewport.as_ref(),
             panel.scale,
             size,
-            &image,
+            &drawn.image,
         ) {
             panel.layer.commit();
         }
+        panel.shown = Some(drawn);
     }
 
     fn rescale(&mut self, index: usize, scale: Scale) {
@@ -850,8 +986,9 @@ impl Bar {
             return;
         }
         let wanted = self.hover.as_ref().and_then(|(surface, x)| {
-            let (index, text) = card_at(self.frame.as_ref()?, *x, self.zoom)?;
-            Some((surface.clone(), Shown::Card { index, text }))
+            let shown = self.panels[self.panel_at(surface)?].shown.as_ref()?;
+            let (index, card) = card_at(shown, *x, self.zoom)?;
+            Some((surface.clone(), Shown::Card { index, card }))
         });
         let current = self
             .open
@@ -864,11 +1001,24 @@ impl Bar {
         let Some((surface, shown)) = wanted else {
             return;
         };
-        let (Some(frame), Shown::Card { index, text }) = (&self.frame, &shown) else {
+        let Shown::Card { index, card } = &shown else {
             return;
         };
-        let segment = frame.segments[*index];
-        let sheet = card_sheet(text, &self.palette, &|line| text_width(&self.font, line));
+        let Some(panel) = self.panel_at(&surface).map(|at| &self.panels[at]) else {
+            return;
+        };
+        let Some(segment) = panel
+            .shown
+            .as_ref()
+            .and_then(|frame| frame.segments.get(*index).copied())
+        else {
+            return;
+        };
+        let max = match panel.size.0 {
+            0 => POPUP_MAX,
+            width => f64::from(width) / self.zoom - 2. * f64::from(POPUP_GAP),
+        };
+        let sheet = card_sheet(card, max, &|line| text_width(&self.font, line));
         let span = (segment.x * self.zoom, segment.width * self.zoom);
         self.open_popup(qh, &surface, span, sheet, shown, None);
     }
@@ -1050,12 +1200,13 @@ impl LayerShellHandler for Bar {
         _: &Connection,
         _: &QueueHandle<Self>,
         layer: &LayerSurface,
-        _: LayerSurfaceConfigure,
+        configure: LayerSurfaceConfigure,
         _: u32,
     ) {
         let Some(index) = self.panels.iter().position(|panel| &panel.layer == layer) else {
             return;
         };
+        self.panels[index].size = configure.new_size;
         self.panels[index].waiting = false;
         self.present(index);
     }
@@ -1133,8 +1284,8 @@ impl PointerHandler for Bar {
                         continue;
                     }
                     let click = self
-                        .frame
-                        .as_ref()
+                        .panel_at(&event.surface)
+                        .and_then(|at| self.panels[at].shown.as_ref())
                         .and_then(|frame| press(frame, x, self.zoom, button));
                     match click {
                         Some(Click::Act(action)) => {
@@ -1483,7 +1634,9 @@ mod tests {
                 status: Status::Idle,
                 focused: false,
                 dim: false,
+                remote: false,
                 tooltip: String::new(),
+                card: crate::bar::card::Card::default(),
             })
             .collect();
         render(&Model { up: true, sessions }, mode, 2., &|text| {
@@ -1662,8 +1815,8 @@ mod tests {
             logical(&polled, 1.),
             (polled.width_points() as u32, HEIGHT as u32)
         );
-        assert_eq!(zoomed(MARGIN, 1.), MARGIN);
         assert_eq!(zoomed(POPUP_GAP, 1.), POPUP_GAP);
+        assert_eq!(strip_height(1.), 30);
         let sheet = menu_sheet(&menu(), &Palette::DEFAULT, &six);
         assert_eq!(
             popup_size(&sheet, 1.),
@@ -1678,8 +1831,9 @@ mod tests {
         assert_eq!(logical(&polled, 1.5), (51, 32));
         assert_eq!(logical(&polled, 2.), (68, 42));
         assert_eq!(logical(&polled, 1.25), (43, 27));
-        assert_eq!((zoomed(MARGIN, 1.5), zoomed(MARGIN, 2.)), (6, 8));
         assert_eq!((zoomed(POPUP_GAP, 1.5), zoomed(POPUP_GAP, 2.)), (6, 8));
+        assert_eq!((strip_height(1.5), strip_height(2.)), (45, 60));
+        assert_eq!(strip_height(1.25), 38);
         let sheet = menu_sheet(&menu(), &Palette::DEFAULT, &six);
         assert_eq!(
             popup_size(&sheet, 2.),
@@ -1693,8 +1847,8 @@ mod tests {
     #[test]
     fn should_hit_the_session_under_the_pointer_when_the_board_scale_is_set() {
         let mut polled = frame(Mode::Circles, &["a", "b"]);
-        polled.model.sessions[0].tooltip = "a".into();
-        polled.model.sessions[1].tooltip = "b".into();
+        polled.model.sessions[0].card = plain_card(&["a"]);
+        polled.model.sessions[1].card = plain_card(&["b"]);
         for zoom in [1., 1.25, 1.5, 2., 4.] {
             for (index, segment) in polled.segments.iter().enumerate() {
                 let middle = (segment.x + segment.width / 2.) * zoom;
@@ -1732,20 +1886,33 @@ mod tests {
             .chain((1..=3).map(Scale::Whole));
         for scale in scales {
             for zoom in [0.5, 1., 1.1, 1.25, 1.5, 1.75, 2., 3., 4.] {
-                for labels in [&["a"][..], &["a", "bcdefg"], &["abc"; 7]] {
+                for output in [1000, 1280, 1366, 1920, 2560, 3840] {
                     for mode in [Mode::Circles, Mode::Chips] {
-                        let polled = frame(mode, labels);
-                        let size = logical(&polled, zoom);
+                        let polled = frame(mode, &["a", "bcdefg"]);
+                        let size = (output, strip_height(zoom));
                         let factor = scale.factor() * zoom;
-                        let drawn = render(&polled.model, mode, factor, &measure);
+                        let strip = Strip {
+                            width: f64::from(output) / zoom,
+                            height: f64::from(size.1) / zoom,
+                            bottom: true,
+                        };
+                        let drawn = render_strip(
+                            &Palette::DEFAULT,
+                            &polled.model,
+                            mode,
+                            factor,
+                            strip,
+                            &measure,
+                        );
                         let (width, height, _) = pixels(&drawn.image, scale, size);
                         assert!(
-                            clear_outside(&drawn.image, width, height),
-                            "{scale:?} {zoom} {labels:?} {mode:?}: {}x{} in {width}x{height}",
+                            drawn.image.width <= width && drawn.image.height <= height,
+                            "{scale:?} {zoom} {output} {mode:?}: {}x{} in {width}x{height}",
                             drawn.image.width,
                             drawn.image.height
                         );
-                        assert_eq!(size.1, (HEIGHT * zoom).ceil() as u32);
+                        // the strip fills the buffer, but for a pixel of rounding
+                        assert!(width - drawn.image.width <= 1 && height - drawn.image.height <= 1);
                         if let Scale::Whole(n) = scale {
                             assert_eq!(
                                 (width, height),
@@ -1764,6 +1931,234 @@ mod tests {
                     image.width,
                     image.height
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn should_take_the_configured_size_when_the_compositor_gives_one() {
+        assert_eq!(surface_size((1920, 45), (0, 45), (100, 21)), (1920, 45));
+        assert_eq!(surface_size((0, 0), (0, 45), (100, 21)), (100, 45));
+        assert_eq!(surface_size((0, 50), (0, 45), (100, 21)), (100, 50));
+    }
+
+    #[test]
+    fn should_hit_the_session_on_the_strip_when_the_board_scale_is_set() {
+        let polled = frame(Mode::Chips, &["a", "bcdefg", "hi"]);
+        for zoom in [1., 1.25, 1.5, 2.] {
+            let strip = Strip {
+                width: 1920. / zoom,
+                height: f64::from(strip_height(zoom)) / zoom,
+                bottom: true,
+            };
+            let shown = render_strip(
+                &Palette::DEFAULT,
+                &polled.model,
+                Mode::Chips,
+                zoom,
+                strip,
+                &six,
+            );
+            for (index, segment) in shown.segments.iter().enumerate() {
+                let x = (segment.x + segment.width / 2.) * zoom;
+                let target = shown.targets[index].clone();
+                assert_eq!(
+                    press(&shown, x, zoom, BUTTON_LEFT),
+                    Some(Click::Act(Action::Focus(target))),
+                    "{zoom}"
+                );
+            }
+            let last = shown.segments[2];
+            let past = (last.x + last.width) * zoom + 1.;
+            assert_eq!(press(&shown, past, zoom, BUTTON_LEFT), None, "{zoom}");
+        }
+    }
+
+    // The image as an RGBA PNG with stored deflate blocks.
+    fn png(image: &Image) -> Vec<u8> {
+        fn crc(bytes: &[u8]) -> u32 {
+            let mut c = !0u32;
+            for &byte in bytes {
+                c ^= u32::from(byte);
+                for _ in 0..8 {
+                    c = if c & 1 == 1 {
+                        0xedb8_8320 ^ (c >> 1)
+                    } else {
+                        c >> 1
+                    };
+                }
+            }
+            !c
+        }
+        let mut raw = Vec::new();
+        for y in 0..image.height {
+            raw.push(0);
+            for x in 0..image.width {
+                let [r, g, b, a] = image.pixel(x, y);
+                let straight = |c: u8| match a {
+                    0 => 0,
+                    _ => ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8,
+                };
+                raw.extend([straight(r), straight(g), straight(b), a]);
+            }
+        }
+        let mut zlib = vec![0x78, 0x01];
+        let blocks = raw.chunks(65_535).count();
+        for (index, block) in raw.chunks(65_535).enumerate() {
+            zlib.push(u8::from(index + 1 == blocks));
+            let length = block.len() as u16;
+            zlib.extend(length.to_le_bytes());
+            zlib.extend((!length).to_le_bytes());
+            zlib.extend(block);
+        }
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in &raw {
+            a = (a + u32::from(byte)) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        zlib.extend(((b << 16) | a).to_be_bytes());
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut chunk = |kind: &[u8], data: &[u8]| {
+            out.extend((data.len() as u32).to_be_bytes());
+            let body = [kind, data].concat();
+            out.extend(&body);
+            out.extend(crc(&body).to_be_bytes());
+        };
+        let mut header = Vec::new();
+        header.extend((image.width as u32).to_be_bytes());
+        header.extend((image.height as u32).to_be_bytes());
+        header.extend([8, 6, 0, 0, 0]);
+        chunk(b"IHDR", &header);
+        chunk(b"IDAT", &zlib);
+        chunk(b"IEND", &[]);
+        out
+    }
+
+    // The user's colors, as their config sets them.
+    fn shot_palette() -> Palette {
+        let mut palette = Palette::DEFAULT;
+        for (role, colors) in [
+            ("working", &["213f2e", "4d7d5e", "a6e3a1"][..]),
+            ("idle", &["734819", "c8863c", "fab387"]),
+            ("attention", &["6b1c1a", "c8453e", "e2574c"]),
+            ("muted", &["313244", "6c7086", "a6adc8"]),
+            ("text", &["f4f6fb"]),
+            ("background", &["11111b"]),
+        ] {
+            palette.set(role, colors).unwrap();
+        }
+        palette
+    }
+
+    fn shot_session(label: &str, status: Status, focused: bool, remote: bool) -> Session {
+        Session {
+            selector: format!("sel-{label}"),
+            label: label.into(),
+            short: label.into(),
+            status,
+            focused,
+            dim: status == Status::Suspended,
+            remote,
+            tooltip: format!("{label}\n{}", status.name()),
+            card: Card::default(),
+        }
+    }
+
+    fn shots_dir() -> std::path::PathBuf {
+        let home = std::env::var_os("HOME").expect("HOME must be set");
+        let dir = std::path::PathBuf::from(home).join(".cache/board-shots");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    // The strip `width` units wide at board-scale `zoom` on a scale 1 output, with labels.
+    fn shot_strip(model: &Model, mode: Mode, zoom: f64, width: u32, font: &Font) -> Frame {
+        let strip = Strip {
+            width: f64::from(width) / zoom,
+            height: f64::from(strip_height(zoom)) / zoom,
+            bottom: true,
+        };
+        let polled = Frame {
+            model: model.clone(),
+            mode,
+            ..render(model, mode, 1., &|_| 0.)
+        };
+        paint_board(&polled, &shot_palette(), Scale::Whole(1), zoom, strip, font)
+    }
+
+    #[test]
+    #[ignore = "writes PNGs to ~/.cache/board-shots for a person to look at"]
+    fn should_write_board_shots_when_asked() {
+        let font = load_font().unwrap();
+        let model = Model {
+            up: true,
+            sessions: vec![
+                shot_session("switchboard Pre Push", Status::Working, true, false),
+                shot_session("fathom.nvim", Status::Idle, false, true),
+                shot_session("dotfiles", Status::Suspended, false, false),
+                shot_session("server Deploy", Status::Permission, false, false),
+            ],
+        };
+        let dir = shots_dir();
+        for mode in [Mode::Chips, Mode::Circles] {
+            for zoom in [1., 1.5] {
+                let shown = shot_strip(&model, mode, zoom, 800, &font);
+                let name = format!(
+                    "{}-{zoom}.png",
+                    if mode == Mode::Chips {
+                        "chips"
+                    } else {
+                        "circles"
+                    }
+                );
+                std::fs::write(dir.join(name), png(&shown.image)).unwrap();
+            }
+        }
+        let five = Model {
+            up: true,
+            sessions: vec![
+                shot_session(
+                    "switchboard Pre Push Email Check History",
+                    Status::Working,
+                    true,
+                    false,
+                ),
+                shot_session("fathom.nvim Plan the fold", Status::Idle, false, false),
+                shot_session("dotfiles Waybar colors", Status::Working, false, true),
+                shot_session(
+                    "server Deploy the staging box",
+                    Status::Permission,
+                    false,
+                    false,
+                ),
+                shot_session("notes", Status::Suspended, false, false),
+            ],
+        };
+        let shown = shot_strip(&five, Mode::Chips, 1.5, 1920, &font);
+        std::fs::write(dir.join("five-1920-1.5.png"), png(&shown.image)).unwrap();
+        // the card of the focused chip, above it as on a bottom bar
+        let zoom = 1.5;
+        let mut hovered = five.clone();
+        hovered.sessions[0].card = sample_card();
+        let strip = shot_strip(&hovered, Mode::Chips, zoom, 1000, &font);
+        let measure = |text: &str| text_width(&font, text);
+        let max = 1000. / zoom - 2. * f64::from(POPUP_GAP);
+        let card = card_sheet(&hovered.sessions[0].card, max, &measure);
+        let popup = paint_popup(&card, &shot_palette(), zoom, None, &font);
+        let gap = zoomed(POPUP_GAP, zoom) as usize;
+        let mut canvas = Image::new(strip.image.width, popup.height + gap + strip.image.height);
+        let left = (strip.segments[0].x * zoom) as usize;
+        blit(&mut canvas, &popup, left, 0);
+        blit(&mut canvas, &strip.image, 0, popup.height + gap);
+        std::fs::write(dir.join("card-1.5.png"), png(&canvas)).unwrap();
+    }
+
+    // Copy `image` into `canvas` with its top left at `x`, `y`, cut at the edges.
+    fn blit(canvas: &mut Image, image: &Image, x: usize, y: usize) {
+        for row in 0..image.height.min(canvas.height.saturating_sub(y)) {
+            for column in 0..image.width.min(canvas.width.saturating_sub(x)) {
+                let at = ((y + row) * canvas.width + x + column) * 4;
+                canvas.rgba[at..at + 4].copy_from_slice(&image.pixel(column, row));
             }
         }
     }
@@ -1830,23 +2225,69 @@ mod tests {
         assert!(bad.to_string().contains("board-color text"), "{bad}");
     }
 
+    fn plain_card(lines: &[&str]) -> Card {
+        Card {
+            lines: lines
+                .iter()
+                .map(|text| {
+                    vec![crate::bar::card::Span {
+                        text: text.to_string(),
+                        ink: Ink::Plain,
+                        caps: false,
+                    }]
+                })
+                .collect(),
+        }
+    }
+
+    fn sample_cell() -> crate::present::Cell {
+        crate::present::Cell {
+            selector: "sel".into(),
+            label: "switchboard Pre Push Email Check History".into(),
+            project: "switchboard".into(),
+            full: "switchboard".into(),
+            task: "Pre Push Email Check History".into(),
+            status: Status::Working,
+            suspended: false,
+            stale: false,
+            dim: false,
+            focused: true,
+            remote: false,
+            navigable: true,
+            pid: Some(1_549_084),
+            cwd: "/home/user/Projects/switchboard".into(),
+            age: 0,
+            up: 42,
+            children: 1,
+            workspace: None,
+            tooltip: String::new(),
+        }
+    }
+
+    fn sample_card() -> Card {
+        Card::of(&sample_cell(), crate::bar::card::Missing::Drop)
+    }
+
     #[test]
     fn should_find_the_card_of_the_session_under_the_pointer_when_hovering() {
         let mut frame = frame(Mode::Circles, &["a", "b"]);
-        frame.model.sessions[0].tooltip = "a\nworking".into();
-        frame.model.sessions[1].tooltip = "b\nidle".into();
-        assert_eq!(card_at(&frame, 1., 1.), Some((0, "a\nworking".into())));
+        frame.model.sessions[0].card = plain_card(&["a", "working"]);
+        frame.model.sessions[1].card = plain_card(&["b", "idle"]);
+        assert_eq!(
+            card_at(&frame, 1., 1.),
+            Some((0, plain_card(&["a", "working"])))
+        );
         let second = frame.segments[1];
         assert_eq!(
             card_at(&frame, second.x + 1., 1.),
-            Some((1, "b\nidle".into()))
+            Some((1, plain_card(&["b", "idle"])))
         );
         for x in [-1., frame.width_points() + 1., f64::NAN] {
             assert_eq!(card_at(&frame, x, 1.), None, "{x}");
         }
         assert_eq!(card_at(&down(), 1., 1.), None);
-        // a session with no tooltip has no card
-        frame.model.sessions[0].tooltip = " \n".into();
+        // a session with no lines has no card
+        frame.model.sessions[0].card = Card::default();
         assert_eq!(card_at(&frame, 1., 1.), None);
     }
 
@@ -1854,18 +2295,88 @@ mod tests {
         text.chars().count() as f64 * 6.
     }
 
+    fn texts(sheet: &Sheet) -> Vec<(f64, String)> {
+        sheet
+            .rows
+            .iter()
+            .map(|row| (row.top, row.label.as_ref().unwrap().text.clone()))
+            .collect()
+    }
+
     #[test]
-    fn should_lay_one_row_per_line_when_building_a_card() {
-        let sheet = card_sheet("project\nworking · 3m", &Palette::DEFAULT, &six);
-        assert_eq!(sheet.rows.len(), 2);
-        assert_eq!(sheet.rows[0].top, PAD_Y);
-        assert_eq!(sheet.rows[1].top, PAD_Y + LINE);
-        assert_eq!(sheet.height, (2. * PAD_Y + 2. * LINE).ceil());
-        assert_eq!(sheet.width, (12. * 6. + 2. * PAD_X).ceil());
-        let first = sheet.rows[0].label.as_ref().unwrap();
-        let second = sheet.rows[1].label.as_ref().unwrap();
-        assert_eq!((first.color[3], second.color[3]), (255, SECONDARY));
+    fn should_lay_the_waybar_lines_when_building_a_card() {
+        let sheet = card_sheet(&sample_card(), 1280., &six);
+        let rows = texts(&sheet);
+        let line = |n: f64| CARD_PAD_Y + n * LINE;
+        assert_eq!(
+            rows,
+            [
+                (line(0.), "SWITCHBOARD".to_owned()),
+                (line(0.), "  ".to_owned()),
+                (line(0.), "/home/user/Projects/switchboard".to_owned()),
+                (line(1.), "● working · 0m".to_owned()),
+                (line(2.), "Pre Push Email Check History".to_owned()),
+                (line(3.), "up 42m · pid 1549084 · 1 child".to_owned()),
+            ]
+        );
+        // capitals at 0.8 of the font, the last line at 0.9
+        let sizes: Vec<f64> = sheet.rows.iter().map(|row| row.size).collect();
+        assert_eq!(sizes[0], CHIP_FONT * CARD_CAPS);
+        assert_eq!(sizes[2], CHIP_FONT);
+        assert_eq!(sizes[5], CHIP_FONT * CARD_LAST);
+        let color = |index: usize| sheet.rows[index].label.as_ref().unwrap().color;
+        assert_eq!(color(0), [0xcd, 0xd6, 0xf4, 255]);
+        assert_eq!(color(2), [0x93, 0x99, 0xb2, 255]);
+        assert_eq!(color(3), [0xa6, 0xe3, 0xa1, 255]);
+        assert_eq!(
+            (sheet.background, sheet.border, sheet.radius),
+            (CARD_BACKGROUND, CARD_BORDER, 8.)
+        );
         assert!(sheet.rows.iter().all(|row| row.action.is_none()));
+    }
+
+    #[test]
+    fn should_size_the_card_to_its_longest_line_when_it_fits() {
+        let sheet = card_sheet(&sample_card(), 1280., &six);
+        // the first line: 11 capitals at 0.8, two spaces and 31 characters
+        let first = 11. * 6. * CARD_CAPS + (2. + 31.) * 6.;
+        assert_eq!(sheet.width, (first + 2. * CARD_PAD_X).ceil());
+        assert_eq!(
+            sheet.height,
+            (2. * CARD_PAD_Y + 3. * LINE + LINE * CARD_LAST).ceil()
+        );
+        for row in &sheet.rows {
+            let label = row.label.as_ref().unwrap();
+            let size = row.size;
+            let right = label.x + six(&label.text) * size / CHIP_FONT;
+            assert!(right <= sheet.width - CARD_PAD_X + 1e-9, "{label:?}");
+            assert!(row.top + row.height <= sheet.height - CARD_PAD_Y + 1e-9);
+        }
+    }
+
+    #[test]
+    fn should_clamp_the_card_and_cut_the_directory_from_the_left_when_it_is_too_wide() {
+        let wide = card_sheet(&sample_card(), 1280., &six);
+        let sheet = card_sheet(&sample_card(), 170., &six);
+        assert!(sheet.width <= 170., "{}", sheet.width);
+        assert!(sheet.width < wide.width);
+        let rows = texts(&sheet);
+        assert_eq!(rows[0].1, "SWITCHBOARD");
+        assert_eq!(rows[2].1, "…/switchboard");
+        assert!(rows[4].1.ends_with('…'), "{rows:?}");
+        let narrow = card_sheet(&sample_card(), 3., &six);
+        assert!(narrow.width <= 2. * CARD_PAD_X, "{}", narrow.width);
+    }
+
+    #[test]
+    fn should_cut_a_path_at_a_slash_when_eliding_from_the_left() {
+        let path = "/home/user/Projects/switchboard";
+        assert_eq!(elide_left(path, 1000., &six), path);
+        assert_eq!(elide_left(path, 23. * 6., &six), "…/Projects/switchboard");
+        assert_eq!(elide_left(path, 15. * 6., &six), "…/switchboard");
+        assert_eq!(elide_left(path, 6. * 6., &six), "…board");
+        assert_eq!(elide_left(path, 5., &six), "");
+        assert_eq!(elide_left("", 0., &six), "");
     }
 
     fn menu() -> Vec<Entry> {
@@ -2019,7 +2530,7 @@ mod tests {
             }
         };
         let measure = |text: &str| text_width(&font, text);
-        let sheet = card_sheet("project\nworking", &Palette::DEFAULT, &measure);
+        let sheet = card_sheet(&sample_card(), 1280., &measure);
         let plain = paint_sheet(&sheet, &Palette::DEFAULT, 1.5, None);
         let drawn = paint_popup(&sheet, &Palette::DEFAULT, 1.5, None, &font);
         assert_ne!(drawn, plain);
@@ -2047,8 +2558,8 @@ mod tests {
 
     #[test]
     fn should_stay_within_the_maximum_width_when_a_card_line_is_long() {
-        let text = format!("project\n{}", "y".repeat(500));
-        let sheet = card_sheet(&text, &Palette::DEFAULT, &six);
+        let card = plain_card(&["project", &"y".repeat(500)]);
+        let sheet = card_sheet(&card, POPUP_MAX, &six);
         assert!(sheet.width <= POPUP_MAX, "{}", sheet.width);
         let long = &sheet.rows[1].label.as_ref().unwrap().text;
         assert!(long.ends_with('…'), "{long}");

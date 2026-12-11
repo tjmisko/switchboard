@@ -5,8 +5,11 @@
 //! and `wayland.rs` put a `Frame` on screen.
 
 use crate::{
-    bar::palette::{Palette, Style},
-    model::status::Status,
+    bar::{
+        card::{Card, Missing},
+        palette::{Palette, Style},
+    },
+    model::status::{Status, Tone},
     present::{self, Cell, Feed, Projects},
 };
 use std::{
@@ -79,6 +82,27 @@ const CHIP_RADIUS: f64 = 5.;
 pub const CHIP_FONT: f64 = 12.;
 const DIM: f64 = 0.4;
 
+// The Linux strip, after the Waybar style; sizes are in points.
+pub const STRIP_HEIGHT: f64 = 30.;
+const STRIP_RULE: [u8; 3] = [0x45, 0x47, 0x5a];
+const STRIP_RULE_ALPHA: f64 = 0.45;
+const STRIP_CHIP_MARGIN: f64 = 3.;
+const STRIP_CHIP_PAD: f64 = 8.;
+const STRIP_CHIP_EDGE: f64 = 1.;
+const STRIP_CHIP_REMOTE_EDGE: f64 = 3.;
+const STRIP_CHIP_RADIUS: f64 = 8.;
+const STRIP_CHIP_REST: f64 = 0.95;
+const STRIP_CHIP_DIM: f64 = 0.4;
+const STRIP_CHIP_GLOW_INNER: f64 = 6.;
+const STRIP_CHIP_GLOW_OUTER: f64 = 3.;
+const STRIP_DOT: f64 = 10.;
+const STRIP_DOT_MARGIN: f64 = 7.;
+const STRIP_DOT_RING: f64 = 2.;
+const STRIP_DOT_REST: f64 = 0.7;
+const STRIP_DOT_DIM: f64 = 0.3;
+const STRIP_DOT_GLOW: f64 = 6.;
+const STRIP_DOT_GLOW_SPREAD: f64 = 1.;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Circles,
@@ -114,7 +138,9 @@ pub struct Session {
     pub focused: bool,
     /// Suspended or stale rows are drawn at 40% opacity.
     pub dim: bool,
+    pub remote: bool,
     pub tooltip: String,
+    pub card: Card,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -136,11 +162,7 @@ pub fn model(cells: &[Cell], up: bool) -> Model {
         .take(MAX_SEGMENTS)
         .map(|cell| cell.label.clone())
         .collect();
-    let width = std::env::var("SWITCHBOARD_BOARD_WIDTH")
-        .ok()
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|n| n.is_finite() && *n > 0.)
-        .unwrap_or(BOARD_WIDTH);
+    let width = label_budget(BOARD_WIDTH);
     let mut fitted = present::fit(&labels, width).into_iter();
     let sessions = cells
         .iter()
@@ -151,10 +173,48 @@ pub fn model(cells: &[Cell], up: bool) -> Model {
             status: cell.status,
             focused: cell.focused,
             dim: cell.dim,
+            remote: cell.remote,
             tooltip: cell.tooltip.clone(),
+            card: Card::of(cell, Missing::Drop),
         })
         .collect();
     Model { up, sessions }
+}
+
+// Points for chip labels: `SWITCHBOARD_BOARD_WIDTH` when set, else `width`.
+fn label_budget(width: f64) -> f64 {
+    std::env::var("SWITCHBOARD_BOARD_WIDTH")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|n| n.is_finite() && *n > 0.)
+        .unwrap_or(width)
+}
+
+// Labels cut with an ellipsis, longest first, until they and `overhead` points per
+// label fit in `width`; none goes below three characters.
+fn fit_measured(
+    labels: &[String],
+    width: f64,
+    overhead: f64,
+    measure: &dyn Fn(&str) -> f64,
+) -> Vec<String> {
+    let mut kept: Vec<Vec<char>> = labels.iter().map(|label| label.chars().collect()).collect();
+    let mut shown: Vec<String> = labels.to_vec();
+    let mut widths: Vec<f64> = shown.iter().map(|label| measure(label)).collect();
+    let room = width - overhead * labels.len() as f64;
+    while widths.iter().sum::<f64>() > room {
+        let longest = (0..kept.len())
+            .filter(|&index| kept[index].len() > 3)
+            .max_by(|&a, &b| widths[a].total_cmp(&widths[b]));
+        let Some(index) = longest else {
+            break;
+        };
+        kept[index].pop();
+        let text: String = kept[index].iter().collect();
+        shown[index] = format!("{}…", text.trim_end());
+        widths[index] = measure(&shown[index]);
+    }
+    shown
 }
 
 /// A horizontal span of the image, in points.
@@ -274,6 +334,65 @@ impl Image {
             }
         }
     }
+}
+
+// A rectangle in pixels: x, y, width, height.
+pub type Rect = [f64; 4];
+
+impl Image {
+    // Blend `color` over each pixel at the alpha `alpha` gives for its signed distance to
+    // the rounded rectangle, in pixels and negative inside; `reach` bounds it outside.
+    pub fn shade(
+        &mut self,
+        rect: Rect,
+        radius: f64,
+        reach: f64,
+        color: [u8; 3],
+        alpha: impl Fn(f64) -> f64,
+    ) {
+        let [x, y, width, height] = rect;
+        let (half_w, half_h) = (width / 2., height / 2.);
+        let radius = radius.min(half_w).min(half_h).max(0.);
+        let (cx, cy) = (x + half_w, y + half_h);
+        let clamp = |v: f64, max: usize| (v.max(0.) as usize).min(max);
+        let x0 = clamp((x - reach - 1.).floor(), self.width);
+        let y0 = clamp((y - reach - 1.).floor(), self.height);
+        let x1 = clamp((x + width + reach + 1.).ceil(), self.width);
+        let y1 = clamp((y + height + reach + 1.).ceil(), self.height);
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let qx = (px as f64 + 0.5 - cx).abs() - (half_w - radius);
+                let qy = (py as f64 + 0.5 - cy).abs() - (half_h - radius);
+                let outside = qx.max(0.).hypot(qy.max(0.));
+                let distance = outside + qx.max(qy).min(0.) - radius;
+                let a = alpha(distance).clamp(0., 1.);
+                if a <= 0. {
+                    continue;
+                }
+                let at = (py * self.width + px) * 4;
+                for (channel, &over) in color.iter().enumerate() {
+                    let below = f64::from(self.rgba[at + channel]) * (1. - a);
+                    self.rgba[at + channel] = (f64::from(over) * a + below).round() as u8;
+                }
+                let below = f64::from(self.rgba[at + 3]) * (1. - a);
+                self.rgba[at + 3] = (a * 255. + below).round() as u8;
+            }
+        }
+    }
+}
+
+// How much of a pixel at signed distance `distance` lies `inset` or more inside the edge.
+fn cover(distance: f64, inset: f64) -> f64 {
+    (0.5 - distance - inset).clamp(0., 1.)
+}
+
+// A blurred edge at `x`: one well before it, half at it, none `blur` past it.
+fn falloff(x: f64, blur: f64) -> f64 {
+    if blur <= 0. {
+        return cover(x, 0.);
+    }
+    let t = ((x + blur) / (2. * blur)).clamp(0., 1.);
+    1. - t * t * (3. - 2. * t)
 }
 
 /// Cubic ease-out of progress `t`, clamped to `0..=1`: fast at first, settling gently.
@@ -405,6 +524,221 @@ pub fn render_in(
                 text: cell.text.clone(),
                 color: [r, g, b, (cell.opacity * 255.).round() as u8],
             });
+        }
+    }
+    let (segments, targets) = match placeholder {
+        Some(_) => (Vec::new(), Vec::new()),
+        None => (
+            segments,
+            model
+                .sessions
+                .iter()
+                .take(MAX_SEGMENTS)
+                .map(|s| s.selector.clone())
+                .collect(),
+        ),
+    };
+    Frame {
+        image,
+        scale,
+        segments,
+        targets,
+        labels,
+        tooltip: tooltip(model),
+        menu: Vec::new(),
+        model: model.clone(),
+        mode,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Strip {
+    // In points.
+    pub width: f64,
+    pub height: f64,
+    // At the bottom of the output, so the rule runs along the top.
+    pub bottom: bool,
+}
+
+// The board as the Linux strip: the row on a bar the strip's width, chips and dots
+// styled after the Waybar bars.
+pub fn render_strip(
+    palette: &Palette,
+    model: &Model,
+    mode: Mode,
+    scale: f64,
+    strip: Strip,
+    measure: &dyn Fn(&str) -> f64,
+) -> Frame {
+    struct Cell {
+        text: String,
+        status: Status,
+        focused: bool,
+        dim: bool,
+        remote: bool,
+    }
+    let placeholder = (!model.up)
+        .then_some("Switchboard down")
+        .or(model.sessions.is_empty().then_some("no sessions"));
+    let mut cells: Vec<Cell> = match placeholder {
+        Some(text) => vec![Cell {
+            text: text.into(),
+            status: Status::Unknown,
+            focused: false,
+            dim: true,
+            remote: false,
+        }],
+        None => model
+            .sessions
+            .iter()
+            .take(MAX_SEGMENTS)
+            .map(|s| Cell {
+                text: s.short.clone(),
+                status: s.status,
+                focused: s.focused,
+                dim: s.dim,
+                remote: s.remote,
+            })
+            .collect(),
+    };
+    if mode == Mode::Chips && placeholder.is_none() {
+        let labels: Vec<String> = model
+            .sessions
+            .iter()
+            .take(MAX_SEGMENTS)
+            .map(|s| s.label.clone())
+            .collect();
+        let overhead = 2. * (STRIP_CHIP_PAD + STRIP_CHIP_EDGE + STRIP_CHIP_MARGIN);
+        let fitted = fit_measured(&labels, label_budget(strip.width), overhead, measure);
+        for (cell, text) in cells.iter_mut().zip(fitted) {
+            cell.text = text;
+        }
+    }
+    let any_focused = cells.iter().any(|cell| cell.focused);
+    let chip_box = |text: &str| measure(text) + 2. * (STRIP_CHIP_PAD + STRIP_CHIP_EDGE);
+    let widths: Vec<f64> = cells
+        .iter()
+        .map(|cell| match mode {
+            Mode::Circles => STRIP_DOT + 2. * STRIP_DOT_MARGIN,
+            Mode::Chips => chip_box(&cell.text) + 2. * STRIP_CHIP_MARGIN,
+        })
+        .collect();
+    let (segments, _) = layout(&widths, 0.);
+    let mut image = Image::new(
+        // less a hair, so float noise does not add a column
+        (strip.width * scale - 1e-6).ceil().max(0.) as usize,
+        (strip.height * scale - 1e-6).ceil().max(0.) as usize,
+    );
+    let full = [0., 0., image.width as f64, image.height as f64];
+    image.shade(full, 0., 0., palette.background, |_| 1.);
+    let rule_y = if strip.bottom {
+        0.
+    } else {
+        image.height as f64 - scale
+    };
+    image.shade([0., rule_y, full[2], scale], 0., 0., STRIP_RULE, |d| {
+        STRIP_RULE_ALPHA * cover(d, 0.)
+    });
+    let mut labels = Vec::new();
+    for (cell, segment) in cells.iter().zip(&segments) {
+        let shades = palette.shades(cell.status);
+        let focus = cell.focused && !cell.dim;
+        match mode {
+            Mode::Circles => {
+                let opacity = if cell.dim {
+                    STRIP_DOT_DIM
+                } else if any_focused && !cell.focused {
+                    STRIP_DOT_REST
+                } else {
+                    1.
+                };
+                let side = STRIP_DOT * scale;
+                let rect = [
+                    (segment.x + STRIP_DOT_MARGIN) * scale,
+                    (image.height as f64 - side) / 2.,
+                    side,
+                    side,
+                ];
+                let edge = shades.border;
+                if focus {
+                    let strength = if cell.status.tone() == Tone::Muted {
+                        0.5
+                    } else {
+                        0.7
+                    };
+                    let (blur, spread) = (STRIP_DOT_GLOW * scale, STRIP_DOT_GLOW_SPREAD * scale);
+                    image.shade(rect, side / 2., blur + spread, edge, |d| {
+                        strength * falloff(d - spread, blur) * (1. - cover(d, 0.))
+                    });
+                }
+                let ring = STRIP_DOT_RING * scale;
+                image.shade(rect, side / 2., 0., edge, |d| {
+                    let body = if cell.remote {
+                        cover(d, 0.) - cover(d, ring)
+                    } else {
+                        cover(d, 0.)
+                    };
+                    opacity * body
+                });
+            }
+            Mode::Chips => {
+                let opacity = if cell.dim { STRIP_CHIP_DIM } else { 1. };
+                let rect = [
+                    (segment.x + STRIP_CHIP_MARGIN) * scale,
+                    ((strip.height - STRIP_HEIGHT) / 2. + STRIP_CHIP_MARGIN) * scale,
+                    (segment.width - 2. * STRIP_CHIP_MARGIN) * scale,
+                    (STRIP_HEIGHT - 2. * STRIP_CHIP_MARGIN) * scale,
+                ];
+                let radius = STRIP_CHIP_RADIUS * scale;
+                let edge_color = if focus { shades.focus } else { shades.border };
+                let (inner, outer) = match cell.status.tone() {
+                    Tone::Attention => (0.40, 0.60),
+                    Tone::Muted => (0.30, 0.50),
+                    _ => (0.35, 0.55),
+                };
+                let edge = if cell.remote {
+                    STRIP_CHIP_REMOTE_EDGE
+                } else {
+                    STRIP_CHIP_EDGE
+                } * scale;
+                if focus {
+                    let blur = STRIP_CHIP_GLOW_OUTER * scale;
+                    image.shade(rect, radius, blur, shades.focus, |d| {
+                        outer * falloff(d, blur) * (1. - cover(d, 0.))
+                    });
+                }
+                let rest = if focus { 1. } else { STRIP_CHIP_REST };
+                image.shade(rect, radius, 0., shades.fill, |d| {
+                    opacity * rest * cover(d, edge)
+                });
+                let line = STRIP_CHIP_EDGE * scale;
+                image.shade(rect, radius, 0., edge_color, |d| {
+                    let ring = cover(d, 0.) - cover(d, line);
+                    let second = if cell.remote {
+                        cover(d, edge - line) - cover(d, edge)
+                    } else {
+                        0.
+                    };
+                    opacity * (ring + second)
+                });
+                if focus {
+                    let blur = STRIP_CHIP_GLOW_INNER * scale;
+                    image.shade(rect, radius, 0., shades.focus, |d| {
+                        inner * falloff(-d - edge, blur) * cover(d, edge)
+                    });
+                }
+                let ink = if cell.dim {
+                    palette.muted.border
+                } else {
+                    palette.text
+                };
+                let [r, g, b] = ink;
+                labels.push(Label {
+                    x: segment.x + STRIP_CHIP_MARGIN + STRIP_CHIP_EDGE + STRIP_CHIP_PAD,
+                    text: cell.text.clone(),
+                    color: [r, g, b, (opacity * 255.).round() as u8],
+                });
+            }
         }
     }
     let (segments, targets) = match placeholder {
@@ -677,7 +1011,9 @@ mod tests {
             status: Status::from_name(status),
             focused,
             dim: status == "suspended",
+            remote: false,
             tooltip: format!("{label}\n{status}"),
+            card: Card::default(),
         }
     }
 
@@ -1192,6 +1528,329 @@ mod tests {
             .poll(Mode::Circles)
             .unwrap();
         assert_eq!(retina.image.height, (HEIGHT * SCALE) as usize);
+    }
+
+    fn strip(width: f64) -> Strip {
+        Strip {
+            width,
+            height: STRIP_HEIGHT,
+            bottom: true,
+        }
+    }
+
+    fn on_strip(model: &Model, mode: Mode) -> Frame {
+        render_strip(&Palette::DEFAULT, model, mode, 2., strip(400.), &chars)
+    }
+
+    // A pixel at a point of the strip drawn at scale 2.
+    fn at(frame: &Frame, x: f64, y: f64) -> [u8; 4] {
+        frame.image.pixel((x * 2.) as usize, (y * 2.) as usize)
+    }
+
+    fn opaque(color: [u8; 3]) -> [u8; 4] {
+        [color[0], color[1], color[2], 255]
+    }
+
+    // `color` at `alpha` over the strip background.
+    fn over(color: [u8; 3], alpha: f64) -> [u8; 4] {
+        let below = Palette::DEFAULT.background;
+        let mix = |c: usize| {
+            (f64::from(color[c]) * alpha + f64::from(below[c]) * (1. - alpha)).round() as u8
+        };
+        [mix(0), mix(1), mix(2), 255]
+    }
+
+    fn remote(mut session: Session) -> Session {
+        session.remote = true;
+        session
+    }
+
+    #[test]
+    fn should_fill_the_strip_with_the_background_and_a_rule_when_rendering_the_strip() {
+        let frame = on_strip(&up(vec![session("a", "idle", false)]), Mode::Chips);
+        assert_eq!((frame.image.width, frame.image.height), (800, 60));
+        let background = opaque(Palette::DEFAULT.background);
+        assert_eq!(frame.image.pixel(799, 30), background);
+        // anchored at the bottom, the rule runs along the top
+        assert_ne!(frame.image.pixel(799, 0), background);
+        assert_eq!(frame.image.pixel(799, 59), background);
+        let top = render_strip(
+            &Palette::DEFAULT,
+            &up(vec![]),
+            Mode::Chips,
+            2.,
+            Strip {
+                bottom: false,
+                ..strip(400.)
+            },
+            &chars,
+        );
+        assert_eq!(top.image.pixel(799, 0), background);
+        assert_ne!(top.image.pixel(799, 59), background);
+    }
+
+    #[test]
+    fn should_glow_around_the_focused_chip_only_when_rendering_chips() {
+        let model = up(vec![
+            session("a", "working", true),
+            session("b", "working", false),
+        ]);
+        let frame = on_strip(&model, Mode::Chips);
+        let background = opaque(Palette::DEFAULT.background);
+        let middle = STRIP_HEIGHT / 2.;
+        // a point into the 3 point margin, left of each chip
+        let margin = |index: usize| at(&frame, frame.segments[index].x + 2., middle);
+        assert_ne!(margin(0), background);
+        assert_eq!(margin(1), background);
+        let none = on_strip(
+            &up(vec![
+                session("a", "working", false),
+                session("b", "working", false),
+            ]),
+            Mode::Chips,
+        );
+        assert_eq!(at(&none, none.segments[0].x + 2., middle), background);
+        // the glow fades out within the margin: the strip's edge rows barely change
+        for y in [0, 59] {
+            for x in 0..frame.image.width {
+                let (glowing, plain) = (frame.image.pixel(x, y), none.image.pixel(x, y));
+                let most = (0..4).map(|c| glowing[c].abs_diff(plain[c])).max();
+                assert!(most <= Some(1), "{x},{y}: {glowing:?} {plain:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn should_fill_the_focused_chip_fully_and_rest_the_others_when_rendering_chips() {
+        let model = up(vec![
+            session("abcdef", "working", true),
+            session("abcdef", "working", false),
+        ]);
+        let frame = on_strip(&model, Mode::Chips);
+        let fill = Palette::DEFAULT.working.fill;
+        let center = |index: usize| {
+            let segment = frame.segments[index];
+            at(&frame, segment.x + segment.width / 2., STRIP_HEIGHT / 2.)
+        };
+        assert_eq!(center(0), opaque(fill));
+        assert_eq!(center(1), over(fill, STRIP_CHIP_REST));
+        // the focused border is the focus color, the resting one the border color
+        let edge = |index: usize| {
+            let segment = frame.segments[index];
+            at(
+                &frame,
+                segment.x + segment.width / 2.,
+                STRIP_CHIP_MARGIN + 0.25,
+            )
+        };
+        assert_eq!(edge(0)[..3], Palette::DEFAULT.working.focus);
+        assert_eq!(edge(1)[..3], Palette::DEFAULT.working.border);
+    }
+
+    #[test]
+    fn should_keep_chip_widths_and_hits_when_focus_or_remote_changes() {
+        let plain = on_strip(&up(vec![session("abc", "idle", false)]), Mode::Chips);
+        let focused = on_strip(&up(vec![session("abc", "idle", true)]), Mode::Chips);
+        let far = on_strip(
+            &up(vec![remote(session("abc", "idle", false))]),
+            Mode::Chips,
+        );
+        assert_eq!(plain.segments, focused.segments);
+        assert_eq!(plain.segments, far.segments);
+        assert_eq!(plain.labels[0].x, far.labels[0].x);
+        assert_eq!(
+            plain.segments[0].width,
+            18. + 2. * STRIP_CHIP_MARGIN + 2. * (STRIP_CHIP_PAD + STRIP_CHIP_EDGE)
+        );
+        let model = up(vec![
+            session("ab", "idle", false),
+            session("abcdef", "working", true),
+            session("a", "idle", false),
+        ]);
+        let frame = on_strip(&model, Mode::Chips);
+        for (index, segment) in frame.segments.iter().enumerate() {
+            assert_eq!(
+                hit(&frame.segments, segment.x + segment.width / 2.),
+                Some(index)
+            );
+        }
+        let last = frame.segments[2];
+        assert_eq!(hit(&frame.segments, last.x + last.width + 1.), None);
+    }
+
+    #[test]
+    fn should_draw_a_double_border_when_a_chip_is_remote() {
+        let frame = on_strip(
+            &up(vec![remote(session("abcdef", "idle", false))]),
+            Mode::Chips,
+        );
+        let shades = Palette::DEFAULT.idle;
+        let x = frame.segments[0].x + frame.segments[0].width / 2.;
+        let top = STRIP_CHIP_MARGIN;
+        assert_eq!(at(&frame, x, top + 0.25)[..3], shades.border);
+        assert_ne!(at(&frame, x, top + 1.25)[..3], shades.border);
+        assert_eq!(at(&frame, x, top + 2.25)[..3], shades.border);
+        assert_eq!(
+            at(&frame, x, top + 4.)[..3],
+            over(shades.fill, STRIP_CHIP_REST)[..3]
+        );
+    }
+
+    #[test]
+    fn should_draw_a_suspended_chip_faded_without_glow_when_it_is_focused() {
+        let frame = on_strip(&up(vec![session("abcdef", "suspended", true)]), Mode::Chips);
+        let background = opaque(Palette::DEFAULT.background);
+        let segment = frame.segments[0];
+        assert_eq!(at(&frame, segment.x + 2., STRIP_HEIGHT / 2.), background);
+        let fill = Palette::DEFAULT.muted.fill;
+        assert_eq!(
+            at(&frame, segment.x + segment.width / 2., STRIP_HEIGHT / 2.),
+            over(fill, STRIP_CHIP_DIM * STRIP_CHIP_REST)
+        );
+        let [r, g, b] = Palette::DEFAULT.muted.border;
+        assert_eq!(frame.labels[0].color, [r, g, b, 102]);
+    }
+
+    #[test]
+    fn should_rest_unfocused_dots_only_when_one_is_focused() {
+        let edge = Palette::DEFAULT.working.border;
+        let center = |frame: &Frame, index: usize| {
+            let segment = frame.segments[index];
+            at(frame, segment.x + segment.width / 2., STRIP_HEIGHT / 2.)
+        };
+        let focused = on_strip(
+            &up(vec![
+                session("a", "working", true),
+                session("b", "working", false),
+            ]),
+            Mode::Circles,
+        );
+        assert_eq!(center(&focused, 0), opaque(edge));
+        assert_eq!(center(&focused, 1), over(edge, STRIP_DOT_REST));
+        let none = on_strip(
+            &up(vec![
+                session("a", "working", false),
+                session("b", "working", false),
+            ]),
+            Mode::Circles,
+        );
+        assert_eq!(center(&none, 0), opaque(edge));
+        assert_eq!(center(&none, 1), opaque(edge));
+    }
+
+    #[test]
+    fn should_glow_around_the_focused_dot_only_when_rendering_circles() {
+        let frame = on_strip(
+            &up(vec![
+                session("a", "idle", true),
+                session("b", "idle", false),
+            ]),
+            Mode::Circles,
+        );
+        let background = opaque(Palette::DEFAULT.background);
+        // 3 points left of each dot, inside its 7 point margin
+        let beside = |index: usize| at(&frame, frame.segments[index].x + 4., STRIP_HEIGHT / 2.);
+        assert_ne!(beside(0), background);
+        assert_eq!(beside(1), background);
+        assert_eq!(frame.segments[0].width, STRIP_DOT + 2. * STRIP_DOT_MARGIN);
+        for y in [0, 59] {
+            assert_eq!(frame.image.pixel(10, y), frame.image.pixel(60, y), "{y}");
+        }
+    }
+
+    #[test]
+    fn should_hollow_the_dot_when_the_session_is_remote() {
+        let frame = on_strip(
+            &up(vec![remote(session("a", "idle", false))]),
+            Mode::Circles,
+        );
+        let segment = frame.segments[0];
+        let middle = STRIP_HEIGHT / 2.;
+        let x = segment.x + segment.width / 2.;
+        assert_eq!(at(&frame, x, middle), opaque(Palette::DEFAULT.background));
+        let ring = at(&frame, segment.x + STRIP_DOT_MARGIN + 1., middle);
+        assert_eq!(ring, opaque(Palette::DEFAULT.idle.border));
+    }
+
+    #[test]
+    fn should_fade_a_suspended_dot_without_glow_when_it_is_focused() {
+        let frame = on_strip(&up(vec![session("a", "suspended", true)]), Mode::Circles);
+        let segment = frame.segments[0];
+        let middle = STRIP_HEIGHT / 2.;
+        assert_eq!(
+            at(&frame, segment.x + segment.width / 2., middle),
+            over(Palette::DEFAULT.muted.border, STRIP_DOT_DIM)
+        );
+        assert_eq!(
+            at(&frame, segment.x + 4., middle),
+            opaque(Palette::DEFAULT.background)
+        );
+    }
+
+    fn labelled(labels: &[&str]) -> Model {
+        up(labels
+            .iter()
+            .map(|label| {
+                let mut session = session(label, "idle", false);
+                session.short = "x…".into();
+                session
+            })
+            .collect())
+    }
+
+    #[test]
+    fn should_show_whole_labels_when_the_strip_has_room() {
+        let labels = [
+            "switchboard Pre Push Email Check History",
+            "fathom.nvim Plan the fold",
+            "dotfiles",
+            "server Deploy",
+            "notes",
+        ];
+        let frame = render_strip(
+            &Palette::DEFAULT,
+            &labelled(&labels),
+            Mode::Chips,
+            1.,
+            strip(1280.),
+            &chars,
+        );
+        let shown: Vec<&str> = frame.labels.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(shown, labels);
+    }
+
+    #[test]
+    fn should_elide_evenly_and_fit_the_row_when_ten_long_labels_do_not_fit() {
+        let labels: Vec<String> = (0..10)
+            .map(|i| format!("project{i} {}", "a long task name ".repeat(1 + i % 3)))
+            .collect();
+        let names: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let frame = render_strip(
+            &Palette::DEFAULT,
+            &labelled(&names),
+            Mode::Chips,
+            1.,
+            strip(1280.),
+            &chars,
+        );
+        assert!(frame.labels.iter().all(|l| l.text.ends_with('…')));
+        let lengths: Vec<usize> = frame
+            .labels
+            .iter()
+            .map(|l| l.text.chars().count())
+            .collect();
+        let (shortest, longest) = (lengths.iter().min().unwrap(), lengths.iter().max().unwrap());
+        // a cut at a space drops the space too
+        assert!(longest - shortest <= 2, "{lengths:?}");
+        let last = frame.segments[9];
+        assert!(last.x + last.width <= 1280., "{}", last.x + last.width);
+    }
+
+    #[test]
+    fn should_keep_three_characters_when_the_strip_is_too_narrow() {
+        let fitted = fit_measured(&["abcdefgh".to_owned(), "ab".to_owned()], 10., 24., &chars);
+        assert_eq!(fitted, ["abc…", "ab"]);
+        assert_eq!(fit_measured(&[], 0., 24., &chars), Vec::<String>::new());
     }
 
     #[test]

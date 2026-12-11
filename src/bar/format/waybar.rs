@@ -1,6 +1,6 @@
 //! Waybar slots, chips and circles.
 
-use crate::bar::palette;
+use crate::bar::card::{Card, Missing};
 use crate::model::status::Status;
 use crate::present::{Cell, fit};
 use serde_json::json;
@@ -21,7 +21,7 @@ pub fn slot_width() -> f64 {
         .unwrap_or(1400.)
 }
 
-fn also_suspended(cell: &Cell) -> bool {
+pub(crate) fn also_suspended(cell: &Cell) -> bool {
     cell.suspended && cell.status != Status::Suspended
 }
 
@@ -47,26 +47,7 @@ fn classes(cell: &Cell) -> Vec<&'static str> {
 }
 
 fn markup(cell: &Cell) -> String {
-    let colour = palette::colour(cell.status);
-    let muted = palette::colour(Status::Unknown);
-    let status = cell.status.name();
-    let state = if also_suspended(cell) {
-        format!("{status} · suspended")
-    } else {
-        format!("{status} · {}m", cell.age)
-    };
-    format!(
-        "<span variant='small-caps'>{}</span>  <span foreground='{muted}'>{}</span>\n<span foreground='{colour}'>● {state}</span>\n{}\n<span foreground='{muted}'>up {}m · pid {} · {}</span>",
-        escape(&cell.full.to_lowercase()),
-        escape(&cell.cwd),
-        escape(&cell.task),
-        cell.up,
-        cell.pid.map_or("null".to_owned(), |pid| pid.to_string()),
-        match cell.children {
-            1 => "1 child".to_owned(),
-            n => format!("{n} children"),
-        }
-    )
+    Card::of(cell, Missing::Show).markup()
 }
 
 pub fn slots(cells: &[Cell], width: f64) -> Vec<String> {

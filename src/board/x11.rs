@@ -2,10 +2,11 @@
 // the rendered frame through PutImage.
 
 use super::{
-    Act, Action, Board, Frame, Image, Poll,
+    Act, Action, Board, Frame, Image, Poll, STRIP_HEIGHT, Strip,
     glyphs::{draw_labels, load_font, text_width},
-    hit, wire,
+    hit, render_strip, wire,
 };
+use crate::bar::palette::Palette;
 use crate::{config, keys};
 use fontdue::Font;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -28,8 +29,6 @@ const BUTTON_LEFT: u8 = 1;
 const BUTTON_RIGHT: u8 = 3;
 const WHEEL_UP: u8 = 4;
 const WHEEL_DOWN: u8 = 5;
-// Space around the frame, in points.
-const MARGIN: f64 = 4.;
 // The dock is opaque; this is the base of the bar palette.
 const BACKGROUND: [u8; 3] = [0x1e, 0x1e, 0x2e];
 const REFRESH: Timespec = Timespec {
@@ -71,8 +70,18 @@ fn scale(gdk_scale: Option<&str>) -> f64 {
         .map_or(1., f64::from)
 }
 
-fn margin(scale: f64) -> u16 {
-    (MARGIN * scale).round() as u16
+// The polled frame as the strip, at the polled frame's scale, with its labels.
+fn strip_frame(polled: &Frame, palette: &Palette, strip: Strip, font: &Font) -> Frame {
+    let mut frame = render_strip(
+        palette,
+        &polled.model,
+        polled.mode,
+        polled.scale,
+        strip,
+        &|text| text_width(font, text),
+    );
+    draw_labels(&mut frame.image, &frame.labels, frame.scale, font);
+    frame
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,6 +270,8 @@ struct Bar {
     // The frame's offset in the window, in pixels.
     margin: u16,
     font: Rc<Font>,
+    palette: Palette,
+    strip: Strip,
     poll: Poll,
     act: Act,
     commands: mpsc::SyncSender<String>,
@@ -270,11 +281,10 @@ struct Bar {
 
 impl Bar {
     fn refresh(&mut self) -> io::Result<()> {
-        let Some(mut frame) = (self.poll)() else {
+        let Some(polled) = (self.poll)() else {
             return Ok(());
         };
-        draw_labels(&mut frame.image, &frame.labels, frame.scale, &self.font);
-        self.frame = frame;
+        self.frame = strip_frame(&polled, &self.palette, self.strip, &self.font);
         self.draw()
     }
 
@@ -359,6 +369,7 @@ impl Bar {
 // window is destroyed. The board is polled four times a second and after each click.
 pub fn run() -> io::Result<()> {
     let settings = config::board()?;
+    let palette = super::wayland::palette(&settings.colors)?;
     let font = Rc::new(load_font()?);
     let commands = keys::spawn_dispatch("switchboard ui")?;
     let measure = {
@@ -368,17 +379,22 @@ pub fn run() -> io::Result<()> {
     let scale = scale(std::env::var("GDK_SCALE").ok().as_deref()) * settings.scale;
     let board = Board::new(config::feed_path(), None, false, Box::new(measure)).at_scale(scale);
     let (mut poll_board, act) = wire(board, commands.clone(), None, |_| Ok(()));
-    let Some(mut frame) = poll_board() else {
+    let Some(polled) = poll_board() else {
         return Err(io::Error::other("the board drew no first frame"));
     };
-    draw_labels(&mut frame.image, &frame.labels, frame.scale, &font);
 
     let (conn, screen_number) = RustConnection::connect(None).map_err(io::Error::other)?;
     let screen = conn.setup().roots[screen_number].clone();
     check_visual(&conn, &screen)?;
     let msb_first = conn.setup().image_byte_order == ImageOrder::MSB_FIRST;
-    let margin = margin(scale);
+    let margin = 0;
     let bottom = std::env::var("SWITCHBOARD_BOARD_ANCHOR").as_deref() == Ok("bottom");
+    let strip = Strip {
+        width: f64::from(screen.width_in_pixels) / scale,
+        height: STRIP_HEIGHT,
+        bottom,
+    };
+    let frame = strip_frame(&polled, &palette, strip, &font);
     let dock = dock(
         (screen.width_in_pixels, screen.height_in_pixels),
         frame.image.height as u16,
@@ -397,6 +413,8 @@ pub fn run() -> io::Result<()> {
         msb_first,
         margin,
         font,
+        palette,
+        strip,
         poll: poll_board,
         act,
         commands,
@@ -443,7 +461,9 @@ mod tests {
                 status: Status::Idle,
                 focused: false,
                 dim: false,
+                remote: false,
                 tooltip: String::new(),
+                card: crate::bar::card::Card::default(),
             })
             .collect();
         render(&Model { up: true, sessions }, Mode::Circles, 1., &|_| 0.)
@@ -574,32 +594,46 @@ mod tests {
     }
 
     fn scaled(labels: &[&str], scale: f64) -> Frame {
-        let sessions = frame(labels).model.sessions;
-        render(&Model { up: true, sessions }, Mode::Circles, scale, &|_| 0.)
+        let polled = frame(labels);
+        let strip = Strip {
+            width: 1920. / scale,
+            height: STRIP_HEIGHT,
+            bottom: true,
+        };
+        let model = Model {
+            up: true,
+            sessions: polled.model.sessions,
+        };
+        render_strip(
+            &Palette::DEFAULT,
+            &model,
+            Mode::Circles,
+            scale,
+            strip,
+            &|_| 0.,
+        )
     }
 
     #[test]
-    fn should_keep_todays_dock_when_the_board_scale_is_one() {
+    fn should_span_the_screen_when_the_board_scale_is_one() {
         let frame = scaled(&["a", "b"], 1.);
-        assert_eq!((frame.image.width, frame.image.height), (34, 21));
-        assert_eq!(margin(1.), 4);
-        let dock = dock((1920, 1080), frame.image.height as u16, margin(1.), true);
-        assert_eq!((dock.y, dock.height), (1051, 29));
-        assert_eq!(frame_x(14, 4, 1.), 10.);
+        assert_eq!((frame.image.width, frame.image.height), (1920, 30));
+        let dock = dock((1920, 1080), frame.image.height as u16, 0, true);
+        assert_eq!((dock.y, dock.height), (1050, 30));
+        assert_eq!(frame_x(14, 0, 1.), 14.);
     }
 
     #[test]
     fn should_scale_the_dock_and_hits_when_the_board_scale_is_set() {
-        for (scale, height, edge) in [(1.5, 32, 6), (2., 42, 8), (3., 63, 12)] {
+        for (scale, height) in [(1.5, 45), (2., 60), (3., 90)] {
             let frame = scaled(&["a", "b"], scale);
-            assert_eq!(frame.image.height, height, "{scale}");
-            assert_eq!(margin(scale), edge, "{scale}");
-            let dock = dock((1920, 1080), height as u16, edge, true);
+            assert_eq!((frame.image.width, frame.image.height), (1920, height));
+            let dock = dock((1920, 1080), height as u16, 0, true);
             assert_eq!(dock.strut[3], u32::from(dock.height));
-            assert_eq!(dock.height as usize, height + 2 * edge as usize);
+            assert_eq!(dock.height as usize, height);
             for (index, segment) in frame.segments.iter().enumerate() {
-                let middle = (segment.x + segment.width / 2.) * scale + f64::from(edge);
-                let x = frame_x(middle as i16, edge, scale);
+                let middle = (segment.x + segment.width / 2.) * scale;
+                let x = frame_x(middle as i16, 0, scale);
                 let target = format!("sel-{}", ["a", "b"][index]);
                 assert_eq!(
                     press(&frame, x, BUTTON_LEFT),
@@ -607,14 +641,15 @@ mod tests {
                     "{scale}"
                 );
             }
-            let past = frame.image.width as i16 + edge as i16 + 1;
-            assert_eq!(press(&frame, frame_x(past, edge, scale), BUTTON_LEFT), None);
+            let last = frame.segments[1];
+            let past = ((last.x + last.width) * scale) as i16 + 1;
+            assert_eq!(press(&frame, frame_x(past, 0, scale), BUTTON_LEFT), None);
         }
-        // 24 pixels in is session b at scale 1 and session a at scale 2
+        // 30 pixels in is session b at scale 1 and session a at scale 2
         let at = |scale| {
             press(
                 &scaled(&["a", "b"], scale),
-                frame_x(24, 0, scale),
+                frame_x(30, 0, scale),
                 BUTTON_LEFT,
             )
         };
