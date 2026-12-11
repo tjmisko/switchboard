@@ -15,10 +15,11 @@ Unix-specific APIs (`std::os::unix`, `rustix`, `tokio::net::Unix*`,
 - `src/sys/` (the OS boundary),
 - `src/ipc/` (the transport for the daemon's endpoints),
 - backend code that is gated to its OS: the modules `wm/x11.rs`, `mux/herdr.rs`,
-  `terminal/pty_owner.rs` and `window_context.rs` (Linux only), and the
-  `#[cfg(unix)]` socket calls inside `wm/hyprland.rs`, `wm/i3.rs`,
-  `terminal/herdr_app.rs` and Codex's control socket in `codex.rs` (their
-  parsers compile everywhere).
+  `terminal/pty_owner.rs`, `window_context.rs`, `wm/kwin.rs` and the bar's
+  `board/{notify,wayland,x11}.rs` (Linux only), `present/subscribe_sync.rs`
+  (Unix only), and the `#[cfg(unix)]` socket calls inside `wm/hyprland.rs`,
+  `wm/i3.rs`, `wm/niri.rs`, `terminal/herdr_app.rs` and Codex's control socket
+  in `codex.rs` (their parsers compile everywhere).
 
 `mux/tmux.rs` and `terminal/kitty.rs` compile on every OS and no longer contain
 Unix APIs.
@@ -36,6 +37,7 @@ file or socket fact.
 |---|---|---|---|---|
 | Hooks endpoint | `ipc::record_sender() -> RecordSender`, `RecordSender::{set_nonblocking, send}`, `ipc::send_record(&RecordSender, &[u8], &Path, Duration)` | `ipc/unix.rs`: unbound datagram socket, SO_SNDBUF 65 KiB, ENOBUFS/EAGAIN retry until the patience | stub | W2 |
 | Hooks and events receivers | `ipc::bind_datagram(&Path) -> Datagram`, `Datagram::{recv, recv_with_sender, pass_credentials}`; for tests `ipc::datagram_pair() -> (DatagramSender, Datagram)` | datagram socket, mode 0600, 4 MiB SO_RCVBUF; `SCM_CREDENTIALS` on Linux with `attention` | stub | W2 |
+| Live endpoint | `ipc::bind_live(&Path) -> LiveListener`, `LiveListener::accept() -> (LiveReader, LiveWriter)`, `ipc::live_client(&Path)`; `local` wraps them | stream socket, mode 0600, same uid only; a live daemon's socket is refused | stub | W2 |
 | Commands endpoint | `ipc::bind_commands(&Path) -> CommandListener`, `CommandListener::accept() -> CommandStream`, `CommandStream::into_split() -> (CommandReader, CommandWriter)`, `ipc::command_client(&Path) -> CommandStream` | stream socket, mode 0600 | stub | W2 |
 | Processes | `sys::{processes, stat, cmdline, cwd, environ, uid, started_ms, listening, hostname, boot_id}` | `sys/linux.rs`, `sys/macos/` | stub (empty, `None`); `hostname` real; `boot_id` zero (see below) | W1 |
 | Exits | `sys::watch_exit(pid, starttime) -> Option<ExitWatch>`, `ExitWatch::exited().await` | pidfd (Linux), kqueue (macOS) | stub (`None`); `exited()` never resolves | W1 |
@@ -65,7 +67,7 @@ lists them.
 | Unit | Where | Count |
 |---|---|---|
 | W1 | `src/sys/windows.rs` (24), `tests/sys.rs` (1) | 25 |
-| W2 | `src/ipc/windows.rs` (9), tests that need `ipc::datagram_pair` (8, `ignore`d on Windows) | 17 |
+| W2 | `src/ipc/windows.rs` (11), tests that need `ipc::datagram_pair` (8, `ignore`d on Windows) | 19 |
 | W3 | `src/wm/win32.rs` (8), `src/keys.rs` (1) | 9 |
 | W4 | `src/terminal/wezterm.rs` | 2 |
 | W5 | `src/sys/windows.rs` (`shutdown_signal`); the installer has no file yet | 1 |
@@ -115,7 +117,7 @@ What each unit does:
   is `#[cfg_attr(windows, ignore = "WINDOWS-TODO(...)")]`, so it shows as ignored.
   The collector tests run on `ipc::datagram_pair`; the remaining tests that
   bind raw Unix sockets (`activity`, `hook`, `datagram`, `history_off_daemon`,
-  `readers`, `report_daemon`, the fake Hyprland/i3/herdr compositors,
+  `readers`, `report_daemon`, `live_socket`, the fake Hyprland/i3/herdr compositors,
   `window_context_start`, `codex_recovery`, `tmux`) still use Unix types and stay
   Unix-only.
 
