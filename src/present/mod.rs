@@ -9,6 +9,7 @@ use serde_json::Value;
 use std::{io, path::Path};
 
 pub mod subscribe;
+#[cfg(unix)]
 pub mod subscribe_sync;
 pub mod watch;
 

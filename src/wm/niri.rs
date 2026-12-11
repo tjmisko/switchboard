@@ -10,6 +10,7 @@ pub(super) fn niri_socket() -> Option<std::path::PathBuf> {
     session_var("NIRI_SOCKET").map(std::path::PathBuf::from)
 }
 
+#[cfg(unix)]
 async fn niri_connect() -> io::Result<tokio::net::UnixStream> {
     let path = niri_socket().ok_or_else(|| io::Error::other("no niri socket"))?;
     tokio::net::UnixStream::connect(path).await
@@ -44,6 +45,7 @@ fn niri_reply(line: &[u8], key: &str) -> io::Result<Value> {
         .ok_or_else(|| io::Error::other(format!("niri ipc reply is not {key}")))
 }
 
+#[cfg(unix)]
 async fn niri_request(request: &Value, key: &str) -> io::Result<Value> {
     use tokio::io::AsyncWriteExt;
     let exchange = async {
@@ -57,17 +59,20 @@ async fn niri_request(request: &Value, key: &str) -> io::Result<Value> {
     tokio::time::timeout(std::time::Duration::from_millis(750), exchange).await?
 }
 
+#[cfg(unix)]
 pub(super) async fn niri_windows() -> io::Result<Vec<Window>> {
     let windows = niri_request(&Value::from("Windows"), "Windows").await?;
     let workspaces = niri_request(&Value::from("Workspaces"), "Workspaces").await?;
     Ok(parse_niri_windows(&windows, &workspaces))
 }
 
+#[cfg(unix)]
 pub(super) async fn niri_active() -> io::Result<Option<String>> {
     let window = niri_request(&Value::from("FocusedWindow"), "FocusedWindow").await?;
     Ok(window["id"].as_u64().map(|id| id.to_string()))
 }
 
+#[cfg(unix)]
 pub(super) async fn focus_niri(address: &str) -> io::Result<()> {
     let digits = address.bytes().all(|c| c.is_ascii_digit());
     let Some(id) = address.parse::<u64>().ok().filter(|_| digits) else {
@@ -77,6 +82,7 @@ pub(super) async fn focus_niri(address: &str) -> io::Result<()> {
     niri_request(&action, "Handled").await.map(|_| ())
 }
 
+#[cfg(unix)]
 pub(super) async fn watch_niri(
     changed: std::sync::Arc<tokio::sync::Notify>,
     active: tokio::sync::watch::Sender<Option<String>>,
