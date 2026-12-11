@@ -2188,6 +2188,51 @@ mod tests {
         );
     }
 
+    // What `unchanged_tones` drew at 25dbf46, before idle and attention edges changed.
+    const FINGERPRINT_25DBF46: u64 = 0xa155_bae7_1096_2dcc;
+
+    // FNV-1a over the frames' pixels.
+    fn fingerprint(frames: &[Frame]) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for frame in frames {
+            for &byte in &frame.image.rgba {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        hash
+    }
+
+    // Working and muted chips, local and remote, with each focus state, at three scales.
+    fn unchanged_tones() -> Vec<Frame> {
+        let mut frames = Vec::new();
+        for status in ["working", "unknown"] {
+            for focused in [None, Some(0), Some(2)] {
+                let model = up(vec![
+                    session("switchboard Pre Push", status, focused == Some(0)),
+                    session("abc", status, false),
+                    remote(session("fathom.nvim", status, focused == Some(2))),
+                ]);
+                for scale in [1., 1.5, 2.] {
+                    frames.push(render_strip(
+                        &Palette::DEFAULT,
+                        &model,
+                        Mode::Chips,
+                        scale,
+                        strip(400.),
+                        &chars,
+                    ));
+                }
+            }
+        }
+        frames
+    }
+
+    #[test]
+    fn should_draw_working_and_muted_chips_pixel_for_pixel_as_at_25dbf46() {
+        let frames = unchanged_tones();
+        assert_eq!(fingerprint(&frames), FINGERPRINT_25DBF46);
+    }
+
     #[test]
     fn should_prefer_wayland_when_both_displays_are_set() {
         assert_eq!(host(Some("wayland-1"), Some(":0")), Some(Host::Wayland));

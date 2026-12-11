@@ -2284,13 +2284,19 @@ mod tests {
             ("fathom.nvim Plan the fold", Status::Working, false),
             ("dotfiles Waybar colors", Status::Working, false),
         ]);
-        let idle = row(&[
-            ("switchboard Pre Push", Status::Working, false),
-            ("fathom.nvim Plan the fold", Status::Idle, true),
-            ("notes Weekly review", Status::Idle, false),
-            ("server Deploy", Status::Permission, false),
-        ]);
-        for (name, model) in [("focus-attention", attention), ("focus-idle", idle)] {
+        let idle = |focused: bool| {
+            row(&[
+                ("switchboard Pre Push", Status::Working, false),
+                ("fathom.nvim Plan the fold", Status::Idle, focused),
+                ("server Deploy", Status::Permission, false),
+                ("notes Weekly review", Status::Idle, false),
+            ])
+        };
+        for (name, model) in [
+            ("focus-attention", attention),
+            ("focus-idle", idle(true)),
+            ("rest-idle-attention", idle(false)),
+        ] {
             let shown = shot_strip(&model, Mode::Chips, 1., 1920, size, &font);
             let file = format!("{name}-font15-1.png");
             std::fs::write(dir.join(file), png(&shown.image)).unwrap();
