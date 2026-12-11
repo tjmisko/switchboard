@@ -1407,22 +1407,29 @@ pub fn run() -> io::Result<()> {
     if let Some(warning) = unmatched(&bar.chosen, &found) {
         eprintln!("{warning}");
     }
+    let notify = super::notify::feed_notify();
     while !bar.closed {
         bar.refresh(&qh);
         unless_would_block(queue.flush())?;
         if let Some(guard) = queue.prepare_read() {
-            let ready = match poll(
-                &mut [PollFd::from_borrowed_fd(
-                    guard.connection_fd(),
-                    PollFlags::IN,
-                )],
-                Some(&REFRESH),
-            ) {
-                Ok(ready) => ready,
-                Err(rustix::io::Errno::INTR) => 0,
+            let mut fds = vec![PollFd::from_borrowed_fd(
+                guard.connection_fd(),
+                PollFlags::IN,
+            )];
+            if let Some(notify) = &notify {
+                fds.push(PollFd::from_borrowed_fd(notify.fd(), PollFlags::IN));
+            }
+            match poll(&mut fds, Some(&REFRESH)) {
+                Ok(_) | Err(rustix::io::Errno::INTR) => {}
                 Err(error) => return Err(error.into()),
             };
-            if ready > 0 {
+            let wayland = fds[0].revents().contains(PollFlags::IN);
+            let feed = fds.get(1).is_some_and(|fd| !fd.revents().is_empty());
+            drop(fds);
+            if feed && let Some(notify) = &notify {
+                notify.drain()?;
+            }
+            if wayland {
                 unless_would_block(guard.read())?;
             }
         }

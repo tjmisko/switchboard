@@ -393,19 +393,25 @@ pub fn run() -> io::Result<()> {
         frame,
         closed: false,
     };
+    let notify = super::notify::feed_notify();
     while !bar.closed {
         while let Some(event) = bar.conn.poll_for_event().map_err(io::Error::other)? {
             bar.handle(event)?;
         }
         bar.refresh()?;
         bar.conn.flush().map_err(io::Error::other)?;
-        let ready = poll(
-            &mut [PollFd::new(bar.conn.stream(), PollFlags::IN)],
-            Some(&REFRESH),
-        );
-        match ready {
+        let mut fds = vec![PollFd::new(bar.conn.stream(), PollFlags::IN)];
+        if let Some(notify) = &notify {
+            fds.push(PollFd::from_borrowed_fd(notify.fd(), PollFlags::IN));
+        }
+        match poll(&mut fds, Some(&REFRESH)) {
             Ok(_) | Err(rustix::io::Errno::INTR) => {}
             Err(error) => return Err(error.into()),
+        }
+        let feed = fds.get(1).is_some_and(|fd| !fd.revents().is_empty());
+        drop(fds);
+        if feed && let Some(notify) = &notify {
+            notify.drain()?;
         }
     }
     Ok(())

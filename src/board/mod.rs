@@ -20,6 +20,8 @@ pub use macos::run;
 #[cfg(all(target_os = "linux", feature = "bar"))]
 mod glyphs;
 #[cfg(all(target_os = "linux", feature = "bar"))]
+mod notify;
+#[cfg(all(target_os = "linux", feature = "bar"))]
 mod wayland;
 #[cfg(all(target_os = "linux", feature = "bar"))]
 mod x11;
@@ -536,7 +538,14 @@ pub fn menu_in(
 
 /// What a drawn frame depends on: feed version, display mode, publisher identity, and
 /// when the project names last changed, so a rename redraws.
-type Shown = (Option<u64>, Mode, Option<(i32, u64)>, Option<SystemTime>);
+/// Focus is rewritten without a new version, so the focused session is part of it too.
+type Shown = (
+    Option<u64>,
+    Mode,
+    Option<(i32, u64)>,
+    Option<SystemTime>,
+    Option<String>,
+);
 
 /// Re-reads `live.json` when it changes and renders when what is drawn changes.
 pub struct Board {
@@ -599,8 +608,13 @@ impl Board {
             std::fs::metadata(crate::names::path())
                 .and_then(|m| m.modified())
                 .ok(),
+            self.latest
+                .rows
+                .iter()
+                .find(|row| row.focused)
+                .map(|row| row.selector.clone()),
         );
-        if self.shown == Some(key) {
+        if self.shown.as_ref() == Some(&key) {
             return None;
         }
         self.shown = Some(key);
@@ -1106,6 +1120,25 @@ mod tests {
         write_view(&path, 2, std::process::id() as i32);
         assert!(board.poll(Mode::Chips).is_some());
         assert!(board.poll(Mode::Chips).is_none());
+    }
+
+    #[test]
+    fn should_render_when_only_the_focus_changes_when_polling() {
+        let path = scratch("focus");
+        write_view(&path, 1, std::process::id() as i32);
+        let mut board = Board::new(path.clone(), None, false, Box::new(chars));
+        assert!(board.poll(Mode::Chips).is_some());
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut view: serde_json::Value = serde_json::from_str(&text).unwrap();
+        view["targets"][0]["focused"] = true.into();
+        let focused = view.to_string();
+        std::fs::write(&path, &focused).unwrap();
+        let frame = board.poll(Mode::Chips).expect("focus change");
+        assert!(frame.model.sessions[0].focused);
+        assert!(board.poll(Mode::Chips).is_none());
+        std::fs::write(&path, &text).unwrap();
+        let frame = board.poll(Mode::Chips).expect("focus moved away");
+        assert!(!frame.model.sessions[0].focused);
     }
 
     #[test]
